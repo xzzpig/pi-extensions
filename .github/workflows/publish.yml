@@ -54,6 +54,14 @@ jobs:
             bubblewrap socat ripgrep python3 strace zsh gcc libseccomp-dev
       - name: Prepare and verify sandbox namespaces (temporary runner only)
         run: bash scripts/ci-sandbox-setup.sh
+      - name: Install OpenSpec CLI for OPSX host-peer tests
+        run: |
+          set -euo pipefail
+          prefix="$RUNNER_TEMP/openspec-cli"
+          npm install --prefix "$prefix" --no-audit --no-fund \
+            --registry https://registry.npmjs.org @fission-ai/openspec@1.14.3
+          "$prefix/node_modules/.bin/openspec" --version
+          printf '%s\n' "$prefix/node_modules/.bin" >> "$GITHUB_PATH"
       - run: pnpm install --frozen-lockfile
       - run: pnpm run test:release
       - run: pnpm exec prettier --check .

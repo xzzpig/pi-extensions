@@ -42,7 +42,9 @@ even when every candidate marks its core peer optional. When OPSX is selected,
 the smoke test uses Pi 1.5.2 rather than the latest 1.x. Its separate host-peer
 checks use `OPSX_TEST_SDK_ENTRY` if provided; otherwise the release command
 installs the same fixed SDK in a temporary directory and removes it afterward.
-Neither path changes package peer contracts or disables npm peer checks. Behavior tests
+The publish workflow also puts OpenSpec CLI 1.14.3 on `PATH` for the host-peer
+tests that create a real change. Neither path changes package peer contracts or
+disables npm peer checks. Behavior tests
 requiring models or interactive TUI remain separate from this unattended
 package-startup smoke.
 
