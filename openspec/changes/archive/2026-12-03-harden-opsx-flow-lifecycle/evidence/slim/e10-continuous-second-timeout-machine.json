@@ -1,0 +1,28 @@
+{
+  "caseId": "E10-no-base-then-rollback-second-timeout",
+  "result": "FAIL",
+  "elapsedSecondsMonotonic": 180.2232,
+  "caseLimitSeconds": 180,
+  "goalId": "mwu10i9t-2hu2oj",
+  "reason": "Missing-baseline refusal preserved the goal. Explicit native resume then captured a baseline for the same goal. The driver did not observe a second native clear confirmation before the deadline. No successful rollback or archive was observed.",
+  "acceptanceReview": {
+    "qualified": false
+  },
+  "timing": {
+    "path": "/tmp/opsx-slim-e10-no-base-then-rollback.S7jOIG/evidence/case.jsonl",
+    "sha256": "858071e200764dd4f5dae8d48940e7e0b9b6b3623ee8adeb774723152b94be36"
+  },
+  "cast": {
+    "path": "/tmp/pi-e2e-opsx-slim-e10-no-base-then-rollback-S7jOIG/recordings/run-AxCDpf/session.cast",
+    "sha256": "f31f965bd743ff6bb902659bede302346db53e936581c73c2aeb02dade143013"
+  },
+  "refusalPane": {
+    "path": "/tmp/opsx-slim-e10-no-base-then-rollback.S7jOIG/evidence/no-baseline-refusal.txt",
+    "sha256": "a43a092fc9964bd6062a2592e2c48407bdd536bb7ed15d9715aac091dcde3921"
+  },
+  "timeoutPane": {
+    "path": "/tmp/opsx-slim-e10-no-base-then-rollback.S7jOIG/evidence/timeout.txt",
+    "sha256": "f9a114044f69453950c7a20a09d1e92171119493826d4c2e27acbb0db8689eed"
+  },
+  "credentialsAbsent": true
+}

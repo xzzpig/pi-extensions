@@ -50,6 +50,27 @@ test("startup harness installs one CLI for multiple exact archives", () => {
   assert.deepEqual(args.slice(-2), files);
 });
 
+test("a combined startup smoke with OPSX pins the supported Pi SDK", () => {
+  const args = buildStartupInstallArgs(
+    [
+      { name: "@xzzpig/pi-openspec-x", file: "/tmp/opsx.tgz" },
+      { name: "@xzzpig/pi-goal-x", file: "/tmp/goal.tgz" },
+    ],
+    "/tmp/npm",
+  );
+  for (const pkg of [
+    "pi-coding-agent",
+    "pi-tui",
+    "pi-ai",
+    "pi-agent-core",
+    "pi-schema",
+  ]) {
+    assert.ok(args.includes(`@earendil-works/${pkg}@1.5.2`));
+  }
+  assert.equal(args.includes("@earendil-works/pi-coding-agent@1"), false);
+  assert.deepEqual(args.slice(-2), ["/tmp/opsx.tgz", "/tmp/goal.tgz"]);
+});
+
 test("package startup smoke resolves the packed Pi extension entries", (t) => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "package-startup-test-"));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));

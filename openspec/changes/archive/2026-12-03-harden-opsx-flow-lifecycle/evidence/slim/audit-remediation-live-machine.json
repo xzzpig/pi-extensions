@@ -1,0 +1,93 @@
+{
+  "caseId": "slim-audit-remediation-live-bound-completion-binding-fault-policy-conflict",
+  "runtime": "Pi 1.5.2",
+  "peer": "fd9994d1f9fd56ca4fce1005061410d1444580e3",
+  "crossSession": {
+    "goalId": "mwsjyzuo-ck266k",
+    "focus": "71857389",
+    "blockedCompleteResult": "a453a76e",
+    "noAuditOrCompletion": true,
+    "sessionBeforeResume": {
+      "path": "/tmp/opsx-slim-audit-live.vGUTOv/evidence/cross-session-completion.jsonl",
+      "sha256": "574a372c6517ae2689226b0793178870347197f3367b7a33cd36df7e3da7e872"
+    }
+  },
+  "cancel": {
+    "sameGoalArchived": "mwsjyzuo-ck266k",
+    "roleAcquired": "2dc17f1e",
+    "roleCleared": "fc06e01d",
+    "preservedPolicy": "audit-operator",
+    "releaseNotice": "dbcb6436",
+    "focusCleared": "3aaf1315",
+    "nativeResultNotice": "96d43c78",
+    "rollbackBackupCreated": false,
+    "session": {
+      "path": "/tmp/pi-e2e-opsx-slim-audit-live-vGUTOv/sessions/2026-11-23T12-26-35-189Z_01a2085f-5533-7742-8243-e5040d0c055c.jsonl",
+      "sha256": "d3bb34077768a79be5a17cc248d0bb1e6a7e6857b836198f9474c9a92b005e53"
+    },
+    "recording": {
+      "path": "/tmp/pi-e2e-opsx-slim-audit-live-vGUTOv/recordings/run-d0OwT8/session.cast",
+      "sha256": "1e9785eff0e1d2a8dbf1667f294b73e4f57d65dbe69c9bc6f4187c35c0115b78",
+      "piExit": 0,
+      "recorderExit": 0,
+      "replayExit": 0,
+      "replayMarkers": [
+        {
+          "rendered": "OpenSpec has not confirmed the native audit",
+          "at": 104.515292
+        },
+        {
+          "rendered": "FIXTURE OPERATOR PROFILE SELECTED",
+          "at": 202.775225
+        },
+        {
+          "rendered": "OpenSpec released its lease",
+          "at": 257.256111
+        },
+        {
+          "rendered": "workspace files were kept.",
+          "at": 257.256224
+        }
+      ]
+    }
+  },
+  "coldFault": {
+    "schedulerOffer": {
+      "kind": "scheduler-offer",
+      "at": 1795437304781,
+      "goalId": "mwsa0qhq-kox72i",
+      "sessionId": "01a20611-8918-71d4-a190-bcd5b1cb8176"
+    },
+    "providerRequests": 0,
+    "newNativeCheckpoints": 0,
+    "newAssistantTurns": 0,
+    "newOpsxRoles": 0,
+    "session": {
+      "path": "/tmp/opsx-slim-audit-live.vGUTOv/cold-sessions/2026-11-23T01-42-22-234Z_01a20611-8918-71d4-a190-bcd5b1cb8176.jsonl",
+      "sha256": "0e0e89c8309c18dd356b033ca6d1d0b7990f7c5f118b0f4cf07f00c97092898a"
+    },
+    "boundaryLog": {
+      "path": "/tmp/opsx-slim-audit-live.vGUTOv/cold-evidence/boundaries.jsonl",
+      "sha256": "bfd0b7a8882ea0eda431056e038ff93b6457a37f2cc571d9f5d66fa1560a2306"
+    },
+    "recording": {
+      "path": "/tmp/pi-e2e-opsx-slim-audit-live-vGUTOv-cold-focus/recordings/run-h9cQny/session.cast",
+      "sha256": "2caec51283b2f83df549bfa3a55415ee62ae96011a9877b439535204d9162228",
+      "piExit": 0,
+      "recorderExit": 0,
+      "replayExit": 0,
+      "replayMarkers": [
+        {
+          "rendered": "Autonomous runs: 0/5.",
+          "at": 2.989011
+        },
+        {
+          "rendered": "OpenSpec flow command refused: Unexpected token",
+          "at": 9.106051
+        }
+      ]
+    },
+    "excludedUnfocusedAttempt": "/tmp/pi-e2e-opsx-slim-audit-live-vGUTOv-cold"
+  },
+  "businessUnchangedSettingsRestoredBindingRestoredCredentialsAbsent": true
+}

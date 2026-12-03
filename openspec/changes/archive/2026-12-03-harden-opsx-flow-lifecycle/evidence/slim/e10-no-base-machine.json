@@ -1,0 +1,76 @@
+{
+  "caseId": "e10-no-base",
+  "result": "PASS",
+  "runtime": "Pi 1.5.2",
+  "projectRoot": "/tmp/opsx-slim-e10-no-base.jcSuAx/project",
+  "goalId": "mwtltl1m-hffn7n",
+  "session": {
+    "path": "/tmp/pi-e2e-opsx-slim-e10-no-base-jcSuAx/sessions/2026-11-23T18-30-11-404Z_01a209ac-38ca-7601-9fc2-65405f5aa326.jsonl",
+    "sha256": "5b566dc30c5e47ce9cf111ca7304d117fe697f143650d5325a360d6730dd7c58"
+  },
+  "binding": {
+    "path": "/tmp/opsx-slim-e10-no-base.jcSuAx/project/.pi/opsx/bindings/271b0fdcb6c45c39094fc1089a98028dc583ec8226e057a162f728f0c6769bcc.json",
+    "sha256": "c517168fceadd379ec69d1eb5e147b4f8da686cdd6d901d3e20934cdbcd14249"
+  },
+  "goalLedger": {
+    "path": "/tmp/opsx-slim-e10-no-base.jcSuAx/goals/goal_events.jsonl",
+    "sha256": "fa382a873e3eb3e2e28a311b9fd6561f9fce020caec8136b13d7f8c82dbafee1"
+  },
+  "elapsedSecondsMonotonic": 1.8186,
+  "caseLimitSeconds": 180,
+  "timing": {
+    "path": "/tmp/opsx-slim-e10-no-base.jcSuAx/evidence/case.jsonl",
+    "sha256": "4e22007d3b3a7b5ef8f94c1967f87fe31fc3f127fc1c8e1844382a2e92e002a1"
+  },
+  "credentialsAbsent": true,
+  "noFixtureProcesses": true,
+  "goalArchived": false,
+  "baselinePeer": {
+    "commit": "fd9994d1f9fd56ca4fce1005061410d1444580e3",
+    "entries": {
+      "index.ts": {
+        "path": "/tmp/opsx-slim-e1.jXMTJ6/peer/packages/pi-subagents/index.ts",
+        "sha256": "88316d1ae0618d196fb2409d88bb881d214ccdce2809e7b1d82bbe604703fda4"
+      },
+      "src/api/delegation.ts": {
+        "path": "/tmp/opsx-slim-e1.jXMTJ6/peer/packages/pi-subagents/src/api/delegation.ts",
+        "sha256": "ff515391acaecf74c92089a395b7bbf88d267acd92a63fef5067943f105c7529"
+      }
+    },
+    "extensionArguments": {
+      "path": "/tmp/pi-e2e-opsx-slim-e10-no-base-jcSuAx/extensions.args",
+      "sha256": "242001fe56303598fefdce75c4883eedc88d1200b78d2e12b6d6f10c51669bdd"
+    }
+  },
+  "recording": {
+    "cast": {
+      "path": "/tmp/pi-e2e-opsx-slim-e10-no-base-jcSuAx/recordings/run-vxhS8H/session.cast",
+      "sha256": "bcc83663726a7f6e6324e9923700b2ba0934d0c3e09ee329d3a6b9e4b5acfdb2"
+    },
+    "playback": {
+      "path": "/tmp/opsx-slim-e10-no-base.jcSuAx/evidence/playback.txt",
+      "sha256": "f02323df424aa5132bf71261a89cdf2948c654cf7df2df0da608f94c3f5aae17"
+    },
+    "visualNeedles": [
+      {
+        "seconds": 337.25,
+        "needle": "Clear goal?"
+      },
+      {
+        "seconds": 337.493028,
+        "needle": "Back up and roll back"
+      },
+      {
+        "seconds": 338.051061,
+        "needle": "No bounded native execution-window baseline"
+      }
+    ],
+    "piExit": 0,
+    "recorderExit": 0,
+    "playbackExit": 0
+  },
+  "refusalPane": {
+    "path": "/tmp/opsx-slim-e10-no-base.jcSuAx/evidence/refused.txt",
+    "sha256": "ac93efce087225942c6fafa583791a800f2124bd4f819c18c11f5ee86cd3d211"
+  }
+}

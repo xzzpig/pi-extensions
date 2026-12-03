@@ -1,0 +1,44 @@
+{
+  "caseId": "slim-E8-direct-same-goal-repair-timed-rerecord",
+  "result": "FAIL — timed out before second audit verdict",
+  "runtime": "Pi 1.5.2",
+  "providerModel": "axonhub/hy4-flash",
+  "limitSeconds": 180,
+  "elapsedSecondsMonotonic": 180.174,
+  "goalId": "mwtelgcv-8zhp5l",
+  "firstAuditId": "e87b7293-e1ac-400c-ac3c-2e3113566f78",
+  "firstVerdict": "disapproved",
+  "firstVerdictObservedSeconds": 61.374,
+  "retryPromptSeconds": 63.891,
+  "secondAuditId": "c6a85478-10c9-46ef-8d69-bfc790fa4264",
+  "secondVerdict": null,
+  "goalCompleted": false,
+  "fixture": "/tmp/opsx-slim-e8-timed.bUKSmI",
+  "baselinePeer": {
+    "commit": "fd9994d1f9fd56ca4fce1005061410d1444580e3",
+    "loadedPath": "/tmp/opsx-slim-e1.jXMTJ6/peer/packages/pi-subagents",
+    "byteCompared": ["index.ts", "src/api/delegation.ts"]
+  },
+  "timingLog": {
+    "path": "/tmp/opsx-slim-e8-timed.bUKSmI/evidence/timed.jsonl",
+    "sha256": "9052b63807049263ec61701fa6f97d95dc95d8701af39058f1d1be0eb2dee27b"
+  },
+  "goalLedger": {
+    "path": "/tmp/opsx-slim-e8-timed.bUKSmI/goals/goal_events.jsonl",
+    "sha256": "ac405f182c2b9c689967691aab82a59f717984343c9de06fcd56a300245e57e0"
+  },
+  "recording": {
+    "path": "/tmp/pi-e2e-opsx-slim-e8-timed-bUKSmI/recordings/run-UCTxBV/session.cast",
+    "sha256": "42fd8fe48c4e4b60e79f0cd73437984a8758fa1d6477e7835b36ec60cfa87645",
+    "complete": false,
+    "stopExit": 1,
+    "stopLog": {
+      "path": "/tmp/opsx-slim-e8-timed.bUKSmI/evidence/stop.log",
+      "sha256": "06980ddbcefa59ec418aedb27b6a9f83ec5d2b0ea7f192e6079bd3ce6eb04acd"
+    },
+    "replay": "not acceptance evidence — force teardown after interrupted audit dialog"
+  },
+  "businessControlBytesUnchanged": true,
+  "credentialsAbsent": true,
+  "fixtureCwdProcessesRemaining": []
+}

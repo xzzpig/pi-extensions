@@ -21,17 +21,28 @@ test("two concurrent processes editing different keys never lose an update", asy
 		const globalFile = path.join(dir, "g.json");
 		fs.writeFileSync(globalFile, "{}", "utf8");
 
-		const runWriter = (key: string, iterations: number) =>
+		const rounds = new Int32Array(new SharedArrayBuffer(2 * Int32Array.BYTES_PER_ELEMENT));
+		const runWriter = (key: string, slot: number, iterations: number) =>
 			new Promise<void>((resolve, reject) => {
-				const worker = new Worker(WORKER, { workerData: { globalFile, key, iterations } });
-				worker.on("exit", (code) => (code === 0 ? resolve() : reject(new Error(`worker ${key} exited ${code}`))));
+				const worker = new Worker(WORKER, { workerData: { globalFile, key, iterations, rounds, slot } });
+				let failure: Error | undefined;
+				worker.on("error", (error: Error) => {
+					failure = error;
+				});
+				worker.on("exit", (code) => {
+					if (code === 0 && !failure) return resolve();
+					Atomics.store(rounds, slot, -1);
+					Atomics.notify(rounds, slot);
+					reject(failure ?? new Error(`worker ${key} exited ${code}`));
+				});
 			});
 
 		const ITERATIONS = 25;
-		await Promise.all([
-			runWriter("provider", ITERATIONS),
-			runWriter("model", ITERATIONS),
+		const results = await Promise.allSettled([
+			runWriter("provider", 0, ITERATIONS),
+			runWriter("model", 1, ITERATIONS),
 		]);
+		for (const result of results) if (result.status === "rejected") throw result.reason;
 
 		const final = JSON.parse(fs.readFileSync(globalFile, "utf8"));
 		assert.equal(final.auditor?.provider, `provider-${ITERATIONS - 1}`, "writer A's final value present");

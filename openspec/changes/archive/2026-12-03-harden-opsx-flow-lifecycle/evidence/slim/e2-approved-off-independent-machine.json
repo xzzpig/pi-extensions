@@ -1,0 +1,129 @@
+{
+  "caseId": "e2-approved-off-independent",
+  "result": "PASS",
+  "runtime": "Pi 1.5.2",
+  "projectRoot": "/tmp/opsx-slim-e2-approved-off-independent.9GZDB0/project",
+  "elapsedSecondsMonotonic": 66.94913331800035,
+  "elapsedSecondsFromUtcMarkers": 72.813686,
+  "caseLimitSeconds": 180,
+  "review": {
+    "path": "/tmp/opsx-slim-e2-approved-off-independent.9GZDB0/project/.pi/opsx/reviews/smoke-change-2dda7b63a2c024579c5662c7873cecf0942cddd89676c3ed188c77d33f77813f.json",
+    "sha256": "e91f26fe944055934795bfa025a1d04e721e4f2310171317f932a7b5f271eedd"
+  },
+  "nativeSuccessfulReviewHistory": {
+    "path": "/tmp/opsx-slim-e2-approved-off-independent.9GZDB0/native/async-subagent-results/foreground-history/51853ca7-1b53-4761-b1b5-8e4ff2e1f912.json",
+    "sha256": "cda247e327df8632f69e858627813b5c00c5e20adfc2d7ef97fe17fe736904f6"
+  },
+  "nativeReviewChildSession": {
+    "path": "/tmp/pi-e2e-opsx-slim-e2-approved-off-independent-9GZDB0/sessions/2026-11-24T04-46-19-541Z_01a20be0-4f94-7762-8c08-6025cba83d21/51853ca7-1b53-4761-b1b5-8e4ff2e1f912/run-0/session.jsonl",
+    "sha256": "bc58f09f26cd6183f4a7648b288e76d0582a4743c8e4dabae7ca5901d9f41d35"
+  },
+  "beforeAndAfterSameReviewBytes": true,
+  "disabledNoModelRequest": true,
+  "disabledNoAgentRoleOrModeCommitOrGoalBinding": true,
+  "abortedAssistant": "4c499112",
+  "businessUnchanged": true,
+  "credentialsAbsent": true,
+  "noFixtureProcesses": true,
+  "recordings": [
+    {
+      "session": {
+        "path": "/tmp/pi-e2e-opsx-slim-e2-approved-off-independent-9GZDB0/sessions/2026-11-24T04-46-19-541Z_01a20be0-4f94-7762-8c08-6025cba83d21.jsonl",
+        "sha256": "585b26ea13f6ff770f5f9f73bf4107d083cb995bfd68a59f760ccfd9cbfff19c"
+      },
+      "cast": {
+        "path": "/tmp/pi-e2e-opsx-slim-e2-approved-off-independent-9GZDB0/recordings/run-gOpDHE/session.cast",
+        "sha256": "afc80be3b1e2fa1463012b1dc79a9cd26b112a0287a879351847198ddecc79bf"
+      },
+      "playback": {
+        "path": "/tmp/opsx-slim-e2-approved-off-independent.9GZDB0/evidence/playback-opsx-slim-e2-approved-off-independent-9GZDB0.txt",
+        "sha256": "b045839f831f51d500345b885da51fafa1e998093901b9ee1ba618d2ecc4e76d"
+      },
+      "piExit": 0,
+      "recorderExit": 0,
+      "playbackExit": 0,
+      "visualNeedles": [
+        {
+          "needle": "Independent verdict: OKAY",
+          "seconds": 100.128305
+        }
+      ],
+      "extensions": {
+        "path": "/tmp/pi-e2e-opsx-slim-e2-approved-off-independent-9GZDB0/extensions.args",
+        "sha256": "45f974e06455920f6892439e04917b92a1059a6c09f9a4d1d3cbc816d6dc5442"
+      }
+    },
+    {
+      "session": {
+        "path": "/tmp/pi-e2e-opsx-slim-e2-approved-off-independent-9GZDB0-off/sessions/2026-11-24T04-48-12-004Z_01a20be2-06e3-7365-8bf2-b232648483bc.jsonl",
+        "sha256": "b00a2537501158398036dae73c21f1ade752b6c0a1812c4df833fa49df0c192a"
+      },
+      "cast": {
+        "path": "/tmp/pi-e2e-opsx-slim-e2-approved-off-independent-9GZDB0-off/recordings/run-YkF875/session.cast",
+        "sha256": "0571120da6e6b1cfe1fa79775dc4403fb1e4b6fb4df602c8fcbf9c91a55050c4"
+      },
+      "playback": {
+        "path": "/tmp/opsx-slim-e2-approved-off-independent.9GZDB0/evidence/playback-opsx-slim-e2-approved-off-independent-9GZDB0-off.txt",
+        "sha256": "1dba424b9e6d5f336bee92f789e91ab7745345ebfdc8c61d9960b40b1be5932a"
+      },
+      "piExit": 0,
+      "recorderExit": 0,
+      "playbackExit": 0,
+      "visualNeedles": [
+        {
+          "needle": "Operation aborted",
+          "seconds": 1.721134
+        },
+        {
+          "needle": "no confirmed filesystem isolation",
+          "seconds": 1.900217
+        }
+      ],
+      "extensions": {
+        "path": "/tmp/pi-e2e-opsx-slim-e2-approved-off-independent-9GZDB0-off/extensions.args",
+        "sha256": "45f974e06455920f6892439e04917b92a1059a6c09f9a4d1d3cbc816d6dc5442"
+      }
+    }
+  ],
+  "caseTiming": {
+    "path": "/tmp/opsx-slim-e2-approved-off-independent.9GZDB0/evidence/case.jsonl",
+    "sha256": "370dff2521c3d8f838cf31f7d89482dc8888babe24156c93939bc97cac1170c8"
+  },
+  "policyObservations": {
+    "path": "/tmp/opsx-slim-e2-approved-off-independent.9GZDB0/evidence/observations.jsonl",
+    "sha256": "9610f5ddc9a95267c92e4d468b17e9405ffe714400e3faadf82e4f3921310366"
+  },
+  "providerBoundaries": {
+    "path": "/tmp/opsx-slim-e2-approved-off-independent.9GZDB0/evidence/startup-boundaries.jsonl",
+    "sha256": "8617d312e58168b36127c505b9680875d7125158e1e54a3ad961165ba937256d"
+  },
+  "enabledLaunch": {
+    "path": "/tmp/opsx-slim-e2-approved-off-independent.9GZDB0/evidence/enabled-wrapper.sh",
+    "sha256": "b48817f3f568090162114955795bc94d5f3c5214196ecd9025097e705bd39852"
+  },
+  "disabledLaunch": {
+    "path": "/tmp/opsx-slim-e2-approved-off-independent.9GZDB0/evidence/disabled-wrapper.sh",
+    "sha256": "8a157ece12503fa626732fa9361fead011ef1199353dbb0fe9384d4d36601883"
+  },
+  "refusalPane": {
+    "path": "/tmp/opsx-slim-e2-approved-off-independent.9GZDB0/evidence/refusal.txt",
+    "sha256": "3bbbe86a5aaab8556999e484c5a0947d958f2326549a65b5691ac6d4db2d5960"
+  },
+  "driver": {
+    "path": "/tmp/opsx-e2-approved-off-drive.py",
+    "sha256": "2688dd388f2f73152963904b2f5a796a4187780f650f93542d1140123d68c60c"
+  },
+  "baselinePeer": {
+    "commit": "fd9994d1f9fd56ca4fce1005061410d1444580e3",
+    "files": {
+      "index.ts": {
+        "path": "/tmp/opsx-slim-e1.jXMTJ6/peer/packages/pi-subagents/index.ts",
+        "sha256": "88316d1ae0618d196fb2409d88bb881d214ccdce2809e7b1d82bbe604703fda4"
+      },
+      "src/api/delegation.ts": {
+        "path": "/tmp/opsx-slim-e1.jXMTJ6/peer/packages/pi-subagents/src/api/delegation.ts",
+        "sha256": "ff515391acaecf74c92089a395b7bbf88d267acd92a63fef5067943f105c7529"
+      }
+    }
+  }
+}

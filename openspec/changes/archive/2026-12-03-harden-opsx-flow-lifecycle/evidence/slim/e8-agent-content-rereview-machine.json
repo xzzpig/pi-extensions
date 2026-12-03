@@ -1,0 +1,38 @@
+{
+  "goalId": "mwsssyw1-gnuh8k",
+  "session": "/tmp/pi-e2e-opsx-slim-agent-audit-etOqmM/sessions/2026-11-23T05-01-12-670Z_01a206c7-945d-75fb-8907-85844e904273.jsonl",
+  "peerEntry": "/tmp/opsx-slim-e1.jXMTJ6/peer/packages/pi-subagents/index.ts",
+  "peerCommitCompared": "fd9994d1f9fd56ca4fce1005061410d1444580e3",
+  "auditIds": [
+    "c5b71434-9998-459f-a3b7-88e24e6acb0d",
+    "6ec9d156-863f-46c4-b1d5-5adb3660b14d"
+  ],
+  "verdicts": ["disapproved", "approved"],
+  "goalCompletedAt": "2026-11-23T05:12:18.223Z",
+  "credentialsAbsent": true,
+  "recording": {
+    "path": "/tmp/pi-e2e-opsx-slim-agent-audit-etOqmM/recordings/run-ZaoaS3/session.cast",
+    "sha256": "c596f55d73d4bfe50465493541b212526044d2f7df9bd26b26e7a4f0eee1c9c4",
+    "piExit": 0,
+    "recorderExit": 0,
+    "replayExit": 0,
+    "replayMarkers": [79.799853, 151.069213, 607.066589]
+  },
+  "caseId": "slim-E8-agent-content-refusal-then-repair-same-native-goal",
+  "binding": {
+    "goalId": "mwsssyw1-gnuh8k",
+    "changeId": "smoke-change",
+    "mode": "agent",
+    "revisionHash": "2dda7b63a2c024579c5662c7873cecf0942cddd89676c3ed188c77d33f77813f"
+  },
+  "rejectedWhileAllTasksComplete": true,
+  "businessScopeAndOperatorPolicyRestored": true,
+  "openSpecNotArchived": true,
+  "timingReview": {
+    "result": "FAIL — historical case exceeded the 180-second limit then in force",
+    "limitSeconds": 180,
+    "lowerBoundSeconds": 299.16,
+    "fromFirstAuditStarted": "2026-11-23T05:07:19.063Z",
+    "throughNativeGoalCompleted": "2026-11-23T05:12:18.223Z"
+  }
+}

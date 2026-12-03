@@ -1,0 +1,49 @@
+{
+  "caseId": "slim-E6-active-native-ready-goal-does-not-autocontinue-before-explicit-resume",
+  "goalId": "mwsa0qhq-kox72i",
+  "session": "/tmp/pi-e2e-opsx-slim-e6-parallel-6fNo1L/sessions/2026-11-23T01-42-22-234Z_01a20611-8918-71d4-a190-bcd5b1cb8176.jsonl",
+  "peerEntry": "/tmp/opsx-slim-e1.jXMTJ6/peer/packages/pi-subagents/index.ts",
+  "peerCommitCompared": "fd9994d1f9fd56ca4fce1005061410d1444580e3",
+  "primingOnly": {
+    "publicFixtureVetoAbsentFromColdRun": true,
+    "readyGoalAutoContinueTrueUsedAllowanceZero": true,
+    "recording": {
+      "path": "/tmp/pi-e2e-opsx-slim-e6-parallel-6fNo1L/recordings/run-LzlWlE/session.cast",
+      "sha256": "b85743359192654063513e9299d2ff3da0a0ded6540467f9556ccd5b05fc276f",
+      "piExit": 0,
+      "recorderExit": 0
+    }
+  },
+  "cold": {
+    "nativeSchedulerOfferedWork": {
+      "kind": "scheduler-offer",
+      "at": 1795409131083,
+      "goalId": "mwsa0qhq-kox72i",
+      "sessionId": "01a20611-8918-71d4-a190-bcd5b1cb8176"
+    },
+    "providerRequestsBeforeExplicitResume": 0,
+    "noNativeCheckpointOrOpsxLeaseUntilExplicitResume": true,
+    "restoredOperatorPolicyAndClearedOldRoleEntry": "0df8d7d0",
+    "observedForMs": 34592
+  },
+  "explicitResume": {
+    "acquiredRole": "150291d1",
+    "checkpoint": "563cc773",
+    "firstProviderBoundary": {
+      "kind": "provider",
+      "at": 1795409165769,
+      "id": "01a20611-8918-71d4-a190-bcd5b1cb8176",
+      "profile": "opsx-agent",
+      "enforced": true
+    }
+  },
+  "businessUnchangedSettingsRestoredCredentialsAbsent": true,
+  "recording": {
+    "path": "/tmp/pi-e2e-opsx-slim-e6-parallel-6fNo1L/recordings/run-lQ1gKy/session.cast",
+    "sha256": "e6c872c268102b8a4bd2c691a9b4ae41b82a7aed2f1f3c13c65e2b30c1cbc6b0",
+    "piExit": 0,
+    "recorderExit": 0,
+    "replayExit": 0,
+    "replayMarkers": [3.436495, 35.82298, 36.908557]
+  }
+}

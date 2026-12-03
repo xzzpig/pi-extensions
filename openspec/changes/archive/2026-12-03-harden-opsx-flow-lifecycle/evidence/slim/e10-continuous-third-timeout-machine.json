@@ -1,0 +1,28 @@
+{
+  "caseId": "E10-no-base-then-rollback-third-timeout",
+  "result": "FAIL",
+  "elapsedSecondsMonotonic": 180.0364,
+  "caseLimitSeconds": 180,
+  "goalId": "mwu1b7jb-a6fmqn",
+  "reason": "Missing-baseline refusal preserved the goal. On explicit resume, native Goal-X opened a real task-list confirmation during the resumed model turn. The driver waited for idle without handling the confirmation; no eligible second rollback or archive was observed. The fixture was stopped and its temporary credentials removed.",
+  "acceptanceReview": {
+    "qualified": false
+  },
+  "timing": {
+    "path": "/tmp/opsx-slim-e10-no-base-then-rollback.SgU6BY/evidence/case.jsonl",
+    "sha256": "034caf97ad048243f31eb6c02ad747ed011431ac2839cdb02c606f48d14d94ee"
+  },
+  "cast": {
+    "path": "/tmp/pi-e2e-opsx-slim-e10-no-base-then-rollback-SgU6BY/recordings/run-sz8HZX/session.cast",
+    "sha256": "adc0384fb06bb4b3fe9fbda148fcf68c0df683907ab2ab74f25b5b6f93a44708"
+  },
+  "refusalPane": {
+    "path": "/tmp/opsx-slim-e10-no-base-then-rollback.SgU6BY/evidence/no-baseline-refusal.txt",
+    "sha256": "e425e99f9629fe34c1c45c8a3726553c65e930b513199b931e827c1c8fa78f82"
+  },
+  "timeoutPane": {
+    "path": "/tmp/opsx-slim-e10-no-base-then-rollback.SgU6BY/evidence/timeout.txt",
+    "sha256": "e187df81d7c0251c40065d2e7ef0025f1e5c7e35fd1522c0a2fea782066670a8"
+  },
+  "credentialsAbsent": true
+}

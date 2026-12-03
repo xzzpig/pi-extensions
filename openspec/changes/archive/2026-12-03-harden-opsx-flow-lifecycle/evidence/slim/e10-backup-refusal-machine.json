@@ -1,0 +1,21 @@
+{
+  "caseId": "slim-E10-real-backup-creation-failure-keeps-goal-and-worktree",
+  "fixture": "/tmp/opsx-slim-e4.6fNo1L",
+  "peerEntry": "/tmp/opsx-slim-e1.jXMTJ6/peer/packages/pi-subagents/index.ts",
+  "peerCommitCompared": "fd9994d1f9fd56ca4fce1005061410d1444580e3",
+  "goalId": "mws8o1at-u128ag",
+  "baselinePresent": true,
+  "failure": "EACCES creating backup directory",
+  "goalKeptPaused": true,
+  "headAndBusinessFilesUnchanged": true,
+  "archivePermissionsRestored": true,
+  "credentialsAbsent": true,
+  "recording": {
+    "path": "/tmp/pi-e2e-opsx-slim-partial-rollback-6fNo1L/recordings/run-pbOV6M/session.cast",
+    "sha256": "a0714ba35854d6344aade6fb3ee6438606d08c1b9e58874ac108f60326ea7727",
+    "piExit": 0,
+    "recorderExit": 0,
+    "replayExit": 0,
+    "replayMarkers": [20.188361, 21.952596, 23.789162]
+  }
+}

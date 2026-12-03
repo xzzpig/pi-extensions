@@ -32,8 +32,9 @@ export interface TaskConfirmationResult {
 	decision: "confirm" | "cancel";
 }
 
-export async function showTaskConfirmation(ctx: ExtensionContext, proposalText: string): Promise<TaskConfirmationResult> {
-	if (process.env.PI_GOAL_AUTO_CONFIRM === "1") return { decision: "confirm" };
+export async function showTaskConfirmation(ctx: ExtensionContext, proposalText: string, requireInteractive = false): Promise<TaskConfirmationResult> {
+	if (requireInteractive && !ctx.hasUI) return { decision: "cancel" };
+	if (!requireInteractive && process.env.PI_GOAL_AUTO_CONFIRM === "1") return { decision: "confirm" };
 	if (!ctx.hasUI) return { decision: process.env.PI_GOAL_AUTO_CONFIRM === "0" ? "cancel" : "confirm" };
 	if (ctx.mode !== "rpc" && typeof ctx.ui.custom === "function") {
 		const result = await showTaskListConfirmationDialog(ctx, proposalText);

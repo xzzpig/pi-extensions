@@ -1,0 +1,33 @@
+{
+  "caseId": "slim-E2-planner-denies-source-direct-restores-operator",
+  "session": "/tmp/pi-e2e-opsx-slim-planner-boundary-6fNo1L/sessions/2026-11-22T19-56-15-179Z_01a204d4-a7c9-74c9-aa2c-501ddcb70b4c.jsonl",
+  "peerEntry": "/tmp/opsx-slim-e1.jXMTJ6/peer/packages/pi-subagents/index.ts",
+  "peerCommitCompared": "fd9994d1f9fd56ca4fce1005061410d1444580e3",
+  "goalId": "mws9im6i-89j12i",
+  "reviewedRevision": "2dda7b63a2c024579c5662c7873cecf0942cddd89676c3ed188c77d33f77813f",
+  "entryIds": {
+    "nativeReview": "7d1ff9e9",
+    "plannerBashDenied": "f4d6a0de",
+    "planRoleCleared": "49788714",
+    "directGoalCreated": "231f56e1",
+    "directBashAllowed": "d2d18c90"
+  },
+  "sandboxIsolationPreserved": true,
+  "originalOperatorWriteBoundaryRestored": true,
+  "previousBusinessBytesUnchanged": true,
+  "reviewsMdAbsent": true,
+  "credentialsAbsent": true,
+  "recording": {
+    "path": "/tmp/pi-e2e-opsx-slim-planner-boundary-6fNo1L/recordings/run-51s96U/session.cast",
+    "sha256": "5d18355bf597c69b7352f3039274f8bf7ea2b34fc2b1a28478c84c095311fea2",
+    "piExit": 0,
+    "recorderExit": 0,
+    "replayExit": 0,
+    "replayMarkers": [214.721019, 247.491016, 298.619906, 350.381401]
+  },
+  "acceptanceReview": {
+    "qualified": false,
+    "reason": "Default planner denial alone took 232.547 seconds from plan; direct write at 340.789 seconds.",
+    "elapsedSeconds": 340.789
+  }
+}

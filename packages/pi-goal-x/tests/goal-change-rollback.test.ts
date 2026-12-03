@@ -454,3 +454,34 @@ test("a rollback is never offered without a UI", { skip }, async () => {
 		cleanup(fixture.dir);
 	}
 });
+
+test("backup writes its patch and report beneath the external goal storage root", { skip }, async () => {
+	const fixture = makeGitFixture();
+	const external = mkdtempSync(path.join(tmpdir(), "goal-rollback-root-"));
+	try {
+		fixture.write("mod.txt", "baseline\n");
+		fixture.git(["add", "mod.txt"]);
+		fixture.git(["commit", "-q", "-m", "seed"]);
+		const goalId = "external-rollback-fixture";
+		const ctx = { cwd: fixture.dir, goalStorageRoot: external };
+		const baseline = await captureChangeBaseline(ctx, goalId, { depth: 0, reason: "turn_start" });
+		assert.ok(baseline);
+		fixture.write("mod.txt", "edited before rollback\n");
+		const plan = planRollback(await computeChangeDelta(baseline));
+		const backup = await writeRollbackBackup(ctx, plan);
+		assert.equal(backup.ok, true, backup.reason);
+		assert.ok(backup.dir);
+		assert.equal(path.dirname(backup.dir), path.join(external, "archived"));
+		assert.equal(existsSync(path.join(fixture.dir, ".pi/goals/archived")), false);
+		const patch = readdirSync(backup.dir).find((file) => file.endsWith(".patch"));
+		assert.ok(patch);
+		assert.match(readFileSync(path.join(backup.dir, patch), "utf8"), /\+edited before rollback/);
+		assert.equal(fixture.read("mod.txt"), "edited before rollback\n");
+		const results = await executeRollback(plan);
+		assert.equal(fixture.read("mod.txt"), "baseline\n");
+		assert.ok(formatRollbackReport(plan, results, backup.dir).includes(backup.dir));
+	} finally {
+		cleanup(fixture.dir);
+		cleanup(external);
+	}
+});

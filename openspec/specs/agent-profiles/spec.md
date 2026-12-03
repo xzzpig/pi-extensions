@@ -74,7 +74,9 @@ THEN `active_agent` 条目以 null name 追加，agent 作用域与 agent 声明
 
 ### Requirement: sandbox 显式服务
 
-pi-sandbox SHALL 提供公开的会话级服务 `SandboxService`，供同进程扩展调用：`setProfile(profileName: string | undefined): Promise<{ ok: boolean; message?: string }>`、`getProfile(): string | undefined`、`listProfiles(): string[]`。`setProfile` MUST 校验 profile 名为合法标识符且存在于全局注册表；非法或缺失名称 MUST 返回 `ok: false` 与明确消息，不得改变当前配置。当沙箱当前未启用时，`setProfile` MUST 应用配置但 MUST NOT 强制开启沙箱，并返回警告消息说明隔离未生效。服务 SHALL 按会话注册/注销，未注册会话的调用 MUST NOT 抛出未捕获异常。
+pi-sandbox SHALL 向同进程扩展提供按会话注册／注销的公开 `SandboxService`：`setProfile(profileName: string | undefined): Promise<{ ok: boolean; message?: string }>`、`getProfile(): string | undefined`、`listProfiles(): string[]`。设置 profile MUST 校验名称合法且存在于全局注册表；非法或不存在时返回 `ok: false` 与原因，不改变配置。未启用沙箱时可选择 profile，但 MUST NOT 开启沙箱，并须警告隔离未生效。未注册服务的调用不得抛出未捕获异常。
+
+服务 SHALL 提供版本化只读快照，包含所选 profile、初始化／失败状态、实际文件系统隔离、有效写入边界和策略代际。选择成功不表示隔离生效；调用方 MUST 能凭结构化字段判定。快照不得暴露密钥或可变配置；读取不改变策略，注销后不能读取旧快照。
 
 #### Scenario: 设置合法 profile
 
@@ -95,6 +97,16 @@ THEN 返回 `ok: true` 且消息警告"profile 已应用但沙箱未启用，隔
 
 WHEN 沙箱已启用且 `setProfile` 选中的合法 profile 在重新初始化时失败
 THEN 返回 `{ ok: false, message }`，会话保持 fail-closed（后续输入被阻塞），MUST NOT 静默以旧配置继续运行
+
+#### Scenario: 关闭状态快照
+
+- **WHEN** 未启用沙箱而选择合法 profile
+- **THEN** 快照显示已选择但文件系统隔离无效，开关不被强制开启
+
+#### Scenario: 有效边界与初始化失败
+
+- **WHEN** 策略实际建立、操作者同名 profile 覆盖或重新初始化失败
+- **THEN** 快照反映实际生效的写入边界及新的策略代际；失败时不返回有效隔离，旧策略不能被误认为仍生效
 
 ### Requirement: 项目信任门
 

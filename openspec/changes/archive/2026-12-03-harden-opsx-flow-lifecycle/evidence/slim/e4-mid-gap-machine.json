@@ -1,0 +1,96 @@
+{
+  "caseId": "slim-E4-gap-before-required-artifacts-exist",
+  "result": "PASS",
+  "runtime": "Pi 1.5.2",
+  "providerModel": "axonhub/hy4-flash",
+  "caseLimitSeconds": 180,
+  "elapsedSeconds": 54.54,
+  "timing": {
+    "path": "/tmp/opsx-slim-mid-gap.LDjqLm/evidence/case-elapsed",
+    "sha256": "cc2cb058e533ccf344e9961f203444edcec6b6d5c7b7b6bfd11c0d4b26c2bd9e"
+  },
+  "actualFilesOnReceipt": [
+    ".openspec.yaml",
+    "opsx-slim-deny.txt",
+    "proposal.md"
+  ],
+  "missingOnReceipt": ["design.md", "specs", "tasks.md"],
+  "filesSnapshot": {
+    "path": "/tmp/opsx-slim-mid-gap.LDjqLm/evidence/files-at-advisory",
+    "sha256": "9f3508a6c854fe78e58077780bf944964c24474c4bf417f8e9cd2315e9da265c"
+  },
+  "advisory": {
+    "path": "/tmp/opsx-slim-mid-gap.LDjqLm/project/.pi/opsx/advisories/smoke-change.json",
+    "sha256": "c8e53e89be912725dcfec59d90302c8a3bf79bc134acd8ed1888a7d25088acbb"
+  },
+  "advisoryBeforeColdReopen": {
+    "path": "/tmp/opsx-slim-mid-gap.LDjqLm/evidence/advisory-first.json",
+    "sha256": "c8e53e89be912725dcfec59d90302c8a3bf79bc134acd8ed1888a7d25088acbb"
+  },
+  "nativeSource": {
+    "requestId": "ad243331-fccd-446b-9d13-3fd3d84a8d74",
+    "ownerRunId": "opsx-review:ad243331-fccd-446b-9d13-3fd3d84a8d74",
+    "nodeId": "opsx:gap:ad243331-fccd-446b-9d13-3fd3d84a8d74",
+    "runId": "97d85bbd-b25b-48dc-9a80-b5446f96e24c"
+  },
+  "nativeRun": {
+    "path": "/tmp/opsx-slim-mid-gap.LDjqLm/native/async-subagent-results/foreground-history/97d85bbd-b25b-48dc-9a80-b5446f96e24c.json",
+    "sha256": "f84776a57e188d17b55c6271bf9a0aba9634e377f0227815b7b17953d92de220"
+  },
+  "childSession": {
+    "path": "/tmp/pi-e2e-opsx-slim-mid-gap-LDjqLm/sessions/2026-11-23T16-11-39-721Z_01a2092d-6548-7537-a23f-74bb61053440/97d85bbd-b25b-48dc-9a80-b5446f96e24c/run-0/session.jsonl",
+    "sha256": "9b28edb5f5336b4c5c63b04aa12eacefe31aba33b257254dabcc481a1844b0cb"
+  },
+  "session": {
+    "path": "/tmp/pi-e2e-opsx-slim-mid-gap-LDjqLm/sessions/2026-11-23T16-11-39-721Z_01a2092d-6548-7537-a23f-74bb61053440.jsonl",
+    "sha256": "d3904a19504fab70165fee3991af2642f9a58b94546e9fe1bb451df803e9541d"
+  },
+  "gapToolResultId": "70822cfa",
+  "implementationRefusalId": "4852b9d3",
+  "separateProcessColdReopenPreservedRecord": true,
+  "operatorFilledMissingArtifactsThenStrictPassed": true,
+  "noFormalReviewNoLaunchNoGoal": true,
+  "controlBytesUnchanged": true,
+  "credentialsAbsent": true,
+  "baselinePeer": {
+    "commit": "fd9994d1f9fd56ca4fce1005061410d1444580e3",
+    "loadedPath": "/tmp/opsx-slim-e1.jXMTJ6/peer/packages/pi-subagents",
+    "byteCompared": ["index.ts", "src/api/delegation.ts"]
+  },
+  "recordings": [
+    {
+      "path": "/tmp/pi-e2e-opsx-slim-mid-gap-LDjqLm/recordings/run-orxACX/session.cast",
+      "sha256": "ae380f321cc8f23ac17d30b4066e3cab7cb39fcb45fcb7113382e3d6dbe8910c",
+      "launch": {
+        "path": "/tmp/pi-e2e-opsx-slim-mid-gap-LDjqLm/recordings/run-orxACX/launch.sh",
+        "sha256": "de45b28638acf52834e251fd5e330558fbcae22cd5b31336a05d855092a49fd0"
+      },
+      "steps": {
+        "path": "/tmp/pi-e2e-opsx-slim-mid-gap-LDjqLm/recordings/run-orxACX/steps.tsv",
+        "sha256": "5ab350ee8a1f16fe156fecbb0475ced93627963b0ec32efd1b23dcf6394e6d0a"
+      },
+      "piExit": 0,
+      "recorderExit": 0,
+      "replayExit": 0,
+      "marker": "Advisory only; does not authorize",
+      "seconds": 90.15993
+    },
+    {
+      "path": "/tmp/pi-e2e-opsx-slim-mid-gap-LDjqLm/recordings/run-lb2kF4/session.cast",
+      "sha256": "a064bb63b1dea79deda7fa7e14e07056e2bdf6a6649dea040ffd92b87c7f7a5d",
+      "launch": {
+        "path": "/tmp/pi-e2e-opsx-slim-mid-gap-LDjqLm/recordings/run-lb2kF4/launch.sh",
+        "sha256": "87f207caaac9e65859c625bdd53ec07c03a298ad114d5f6fb4658c015f4c7ccd"
+      },
+      "steps": {
+        "path": "/tmp/pi-e2e-opsx-slim-mid-gap-LDjqLm/recordings/run-lb2kF4/steps.tsv",
+        "sha256": "cfe0d5ef5eb4a4fd91a7268435b1d4467afb40f084d9820f406af7753e938eef"
+      },
+      "piExit": 0,
+      "recorderExit": 0,
+      "replayExit": 0,
+      "marker": "no confirmed independent OKAY",
+      "seconds": 3.330968
+    }
+  ]
+}

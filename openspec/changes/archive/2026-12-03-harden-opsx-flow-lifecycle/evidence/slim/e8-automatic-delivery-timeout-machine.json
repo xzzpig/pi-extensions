@@ -1,0 +1,23 @@
+{
+  "result": "FAIL",
+  "fixture": "/tmp/opsx-slim-e8-self-timed.uqAWiH",
+  "reason": "The native audit approved and Goal-X completed, but no assistant delivery text followed before the 180 second cap. No follow-up prompt was sent.",
+  "nativeCompletedAt": "2026-11-23T17:18:18.371Z",
+  "goalLedger": {
+    "path": "/tmp/opsx-slim-e8-self-timed.uqAWiH/goals/goal_events.jsonl",
+    "sha256": "de943d8e525ac036c03175a2bef5efddfeb385916027434a7968135b2cf823e1"
+  },
+  "session": {
+    "path": "/tmp/pi-e2e-opsx-slim-e8-self-timed-uqAWiH/sessions/2026-11-23T17-13-46-522Z_01a20966-4318-75ad-8252-b358638e9fb5.jsonl",
+    "sha256": "a777c4c522bcf6a9709c8be54948c44cfc6ddcc48e96643b94dfdb382741cd31"
+  },
+  "timing": {
+    "path": "/tmp/opsx-slim-e8-self-timed.uqAWiH/evidence/timing.tsv",
+    "sha256": "4cb5cd2918cb2ec78441098477e5ff1df87b16af77872057126c814851b7482f"
+  },
+  "cast": {
+    "path": "/tmp/pi-e2e-opsx-slim-e8-self-timed-uqAWiH/recordings/run-V7IumE/session.cast",
+    "sha256": "2d0fd65a9c70957dd75cacc102a12f5e2f5a7516be826326c8e778a1860b082d"
+  },
+  "credentialsAbsent": true
+}

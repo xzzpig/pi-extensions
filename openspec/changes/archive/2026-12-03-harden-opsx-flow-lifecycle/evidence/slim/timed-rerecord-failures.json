@@ -1,0 +1,72 @@
+[
+  {
+    "case": "e4-timed",
+    "result": "FAIL",
+    "limitSeconds": 180,
+    "observedSeconds": 180,
+    "reason": "Native review tool returned an unsuccessful structured result; the renderer’s REJECT was not a durable decision; no qualified sequence before timeout.",
+    "fixture": "/tmp/opsx-slim-e4-timed.6hwjVr",
+    "session": {
+      "path": "/tmp/pi-e2e-opsx-slim-e4-timed-6hwjVr/sessions/2026-11-23T16-30-45-181Z_01a2093e-dfbb-73b0-a4e3-a2ac5c9b10e7.jsonl",
+      "sha256": "99a53c827b8fe15c5389ea0dc2b0b2772c8b3b7780e4459308d82ce2cb79600c"
+    },
+    "timing": {
+      "path": "/tmp/opsx-slim-e4-timed.6hwjVr/evidence/timing.tsv",
+      "sha256": "f80845080b60f110517304969c69846b2927bc9a0f082c09e76a1430fd78c700"
+    },
+    "recording": {
+      "path": "/tmp/pi-e2e-opsx-slim-e4-timed-6hwjVr/recordings/run-Nz4ATf/session.cast",
+      "sha256": "98c221dd36f154bbff6d1dfad84ff8162ec9c5d04e8cf42e968ff3cc3085d9fb",
+      "piExit": 0,
+      "recorderExit": 0
+    },
+    "credentialsAbsent": true
+  },
+  {
+    "case": "e8-self-timed",
+    "result": "FAIL",
+    "limitSeconds": 180,
+    "observedSeconds": 190.375476,
+    "reason": "Native approval observed at approximately 132 seconds, but the actual assistant delivery reminder was recorded at 190.375 seconds. Earlier rendered text was the auditor, not the assistant reminder.",
+    "fixture": "/tmp/opsx-slim-e8-self-timed.bK3by3",
+    "session": {
+      "path": "/tmp/pi-e2e-opsx-slim-e8-self-timed-bK3by3/sessions/2026-11-23T16-30-02-953Z_01a2093e-3ac8-7369-bc93-de8b2cac3f21.jsonl",
+      "sha256": "8b5f7c8b49adc726cb1fd7360f24dadeecc3db84894abb4a3b5eb4ba06454199"
+    },
+    "timing": {
+      "path": "/tmp/opsx-slim-e8-self-timed.bK3by3/evidence/timing.tsv",
+      "sha256": "72e799d91c28dadbfc000686acdb1133e41b6b1741a398fb567a4b8696eb0c23"
+    },
+    "recording": {
+      "path": "/tmp/pi-e2e-opsx-slim-e8-self-timed-bK3by3/recordings/run-DFtp1Q/session.cast",
+      "sha256": "6ea20d9cb000b8ec071ac7900be024d54b98a58c4216a18c67e80cfc54e1d55d",
+      "piExit": 0,
+      "recorderExit": 0
+    },
+    "credentialsAbsent": true,
+    "reminderEntryId": "b205694c"
+  },
+  {
+    "case": "e4-timed-second",
+    "result": "FAIL",
+    "limitSeconds": 180,
+    "observedSeconds": 180,
+    "reason": "Native ITERATE was correctly recorded, but the test driver at the time waited exclusively for REJECT and stopped at the case limit, without a second review.",
+    "fixture": "/tmp/opsx-slim-e4-timed.2tDWCU",
+    "session": {
+      "path": "/tmp/pi-e2e-opsx-slim-e4-timed-2tDWCU/sessions/2026-11-23T16-50-23-500Z_01a20950-da8a-728f-a1bc-281543d7710a.jsonl",
+      "sha256": "02dfe0dfd9633bd96c43717ea8706c2c0354ef35cb4f78498b8f131230068970"
+    },
+    "timing": {
+      "path": "/tmp/opsx-slim-e4-timed.2tDWCU/evidence/timing.tsv",
+      "sha256": "3330b1e17bd178b30201a2548f52e76fb701eb4ed7bbcb55675aa400c0e1bc13"
+    },
+    "recording": {
+      "path": "/tmp/pi-e2e-opsx-slim-e4-timed-2tDWCU/recordings/run-ssrqM4/session.cast",
+      "sha256": "9291f0003f497b6d5f2c9bd6b822dbd68a3b6f57af09ca94c0f0ea0062b6af11",
+      "piExit": 0,
+      "recorderExit": 0
+    },
+    "credentialsAbsent": true
+  }
+]

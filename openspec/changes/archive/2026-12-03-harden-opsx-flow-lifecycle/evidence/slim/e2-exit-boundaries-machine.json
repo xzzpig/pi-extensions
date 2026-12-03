@@ -1,0 +1,31 @@
+{
+  "caseId": "slim-E2-switch-cleanup-versus-process-shutdown",
+  "fixture": "/tmp/opsx-slim-e2-exit-boundaries.aRVBDD",
+  "peerEntry": "/tmp/opsx-slim-e1.jXMTJ6/peer/packages/pi-subagents/index.ts",
+  "peerCommitCompared": "fd9994d1f9fd56ca4fce1005061410d1444580e3",
+  "switch": {
+    "status": "PASS",
+    "session": "/tmp/pi-e2e-opsx-slim-e2-exit-aRVBDD/sessions/2026-11-23T02-23-38-088Z_01a20637-5067-760c-840d-2f173f293efd.jsonl",
+    "enteredRoleEntry": "14314b33",
+    "restoredRoleEntry": "c981c83c",
+    "restoredOperatorPolicySnapshotEqual": true
+  },
+  "processShutdown": {
+    "status": "FAIL",
+    "session": "/tmp/pi-e2e-opsx-slim-e2-exit-aRVBDD/sessions/2026-11-23T02-25-30-822Z_01a20639-08c6-760c-840d-2f18480fe359.jsonl",
+    "unrestoredRoleEntry": "a2e8e52c",
+    "cleanupWarningEntry": "69d22e48",
+    "reason": "Sandbox snapshot unavailable during spec-x cleanup",
+    "warningEvidence": "persisted session JSONL, not visible in closing pane"
+  },
+  "businessUnchanged": true,
+  "credentialsAbsent": true,
+  "recording": {
+    "path": "/tmp/pi-e2e-opsx-slim-e2-exit-aRVBDD/recordings/run-ixhABH/session.cast",
+    "sha256": "2bb919cc1e059e52eb655fbc02dc102f9e7879eb5219d25d975611b0f86afa5f",
+    "piExit": 0,
+    "recorderExit": 0,
+    "replayExit": 0,
+    "replayMarkers": [60.730879, 109.824531, 151.102575]
+  }
+}

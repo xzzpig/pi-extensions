@@ -99,6 +99,6 @@ describe("loadOpsxConfig", () => {
         cwd: tempDir("opsx-cwd-"),
       }).agentAllowWrite,
     ).toBeUndefined();
-    expect(DEFAULT_AGENT_ALLOW_WRITE).toContain("dist/**");
+    expect(DEFAULT_AGENT_ALLOW_WRITE).toEqual(["openspec/**"]);
   });
 });

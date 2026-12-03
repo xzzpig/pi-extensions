@@ -1,0 +1,96 @@
+{
+  "caseId": "e5-named-agent-independent",
+  "result": "PASS",
+  "projectRoot": "/tmp/opsx-slim-e5-named-agent-independent.DKvGBQ/project",
+  "elapsedSecondsMonotonic": 91.2414298980002,
+  "elapsedSecondsFromUtcMarkers": 97.10822,
+  "caseLimitSeconds": 180,
+  "runtime": "Pi 1.5.2",
+  "session": {
+    "path": "/tmp/pi-e2e-opsx-slim-e5-named-agent-independent-DKvGBQ/sessions/2026-11-24T04-39-54-894Z_01a20bda-710d-730e-83eb-7bd4df7669c6.jsonl",
+    "sha256": "980e261c7bde1fd9bb3b326c8ce8988e52b4d2f1a21981953502aa2dc76579f0"
+  },
+  "caseTiming": {
+    "path": "/tmp/opsx-slim-e5-named-agent-independent.DKvGBQ/evidence/case.jsonl",
+    "sha256": "3b4e0328b1040770c0fd4e006fdac0739bfa88d7fd4a4ad2a3e08e7a3d4ee64d"
+  },
+  "proofPane": {
+    "path": "/tmp/opsx-slim-e5-named-agent-independent.DKvGBQ/evidence/os-enforcement.txt",
+    "sha256": "18b9b3ab6009e95980076e8067e9a589635751d683aecc693925d0ad515764ab"
+  },
+  "statusPane": {
+    "path": "/tmp/opsx-slim-e5-named-agent-independent.DKvGBQ/evidence/status.txt",
+    "sha256": "6767f8d65ceb8154b5cb017ccabf4e7ad110399cb8d132514a3df2ed505a3bcb"
+  },
+  "statusOutput": "OpenSpec smoke-change: implementing; independent review OKAY.",
+  "noProviderStartedByStatus": true,
+  "policyObservations": {
+    "path": "/tmp/opsx-slim-e5-named-agent-independent.DKvGBQ/evidence/observations.jsonl",
+    "sha256": "086b685f2b3d14ecd259d1f60b60f39c2a7f7d61ecebe951bf9a47738551ce95"
+  },
+  "sandboxConfig": {
+    "path": "/tmp/opsx-slim-e5-named-agent-independent.DKvGBQ/agent/sandbox.json",
+    "sha256": "75c1360848bd43a5ad6fb5186c16c6f13e031483b2d06febda8802466d5d511c"
+  },
+  "overriddenRegistryNomination": {
+    "path": "/tmp/opsx-slim-e5-named-agent-independent.DKvGBQ/agent/pi-openspec-x.json",
+    "sha256": "9e8a4073b16f0d016ded1f7e1c8e491d4c2364cb115925b51ec21e34d9c133cd"
+  },
+  "contractId": "7de56930",
+  "displayAgreesWithActualPolicy": true,
+  "matrixResult": "df9fef28",
+  "businessHashes": {
+    "path": "/tmp/opsx-slim-e5-named-agent-independent.DKvGBQ/evidence/business.sha256",
+    "sha256": "d14835dfa2ea3423c2bc428dfd7236cd246fe95f539643bbcc624ff76e533095"
+  },
+  "baselinePeer": {
+    "commit": "fd9994d1f9fd56ca4fce1005061410d1444580e3",
+    "files": {
+      "index.ts": {
+        "path": "/tmp/opsx-slim-e1.jXMTJ6/peer/packages/pi-subagents/index.ts",
+        "sha256": "88316d1ae0618d196fb2409d88bb881d214ccdce2809e7b1d82bbe604703fda4"
+      },
+      "src/api/delegation.ts": {
+        "path": "/tmp/opsx-slim-e1.jXMTJ6/peer/packages/pi-subagents/src/api/delegation.ts",
+        "sha256": "ff515391acaecf74c92089a395b7bbf88d267acd92a63fef5067943f105c7529"
+      }
+    },
+    "extensionArguments": {
+      "path": "/tmp/pi-e2e-opsx-slim-e5-named-agent-independent-DKvGBQ/extensions.args",
+      "sha256": "45f974e06455920f6892439e04917b92a1059a6c09f9a4d1d3cbc816d6dc5442"
+    }
+  },
+  "credentialsAbsent": true,
+  "noFixtureProcesses": true,
+  "driver": {
+    "path": "/tmp/opsx-named-independent-drive.py",
+    "sha256": "131c4e8ab936495f714b8f8081347292470f8fb4e24d23cc972ef83b8e75a5bc"
+  },
+  "recording": {
+    "cast": {
+      "path": "/tmp/pi-e2e-opsx-slim-e5-named-agent-independent-DKvGBQ/recordings/run-SeqENS/session.cast",
+      "sha256": "50cdbd37588aa568e8f0a67b5051526b38e26165108d15546a7d3a5017bfba69"
+    },
+    "playback": {
+      "path": "/tmp/opsx-slim-e5-named-agent-independent.DKvGBQ/evidence/playback.txt",
+      "sha256": "2e36872209994fed9f0fe05d7b8a4a0f0fd39f3f8a813e2e4c97cfcaeb3ba9af"
+    },
+    "piExit": 0,
+    "recorderExit": 0,
+    "playbackExit": 0,
+    "visualNeedles": [
+      {
+        "needle": "(opsx-agent)",
+        "seconds": 116.067136
+      },
+      {
+        "needle": "Read-only file system",
+        "seconds": 133.026771
+      },
+      {
+        "needle": "OpenSpec smoke-change:",
+        "seconds": 141.249346
+      }
+    ]
+  }
+}

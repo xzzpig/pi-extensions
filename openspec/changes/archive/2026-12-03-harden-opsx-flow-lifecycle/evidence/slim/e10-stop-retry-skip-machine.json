@@ -1,0 +1,24 @@
+{
+  "caseId": "slim-E10-native-stop-error-retry-and-skip",
+  "goalId": "mws8evl2-89yeij",
+  "session": "/tmp/pi-e2e-opsx-slim-cancel-retry-6fNo1L/sessions/2026-11-22T19-21-36-796Z_01a204b4-f11a-76ca-bf5b-04ff43eb58fe.jsonl",
+  "events": {
+    "created": "575ef20f",
+    "cleared": "57372e61",
+    "archiveNotice": "d01bd737"
+  },
+  "retriedStopped": "2fcff2e5-ea97-49b3-bec3-ae73af558886",
+  "skippedCompletedNaturally": "ac1f402f-afb9-493b-aeb9-01707248cea3",
+  "injection": "A and B: exact fixture native stop inbox replaced with a regular file, independently restored; native EEXIST observed",
+  "abortAlternative": "Not exercised in this attempt",
+  "businessFilesUnchanged": true,
+  "credentialsAbsent": true,
+  "recording": {
+    "path": "/tmp/pi-e2e-opsx-slim-cancel-retry-6fNo1L/recordings/run-9semO6/session.cast",
+    "sha256": "eea85e9599b5b6bff455b2d096642d620e4d020e7fb6a30db5d19b5982f81017",
+    "piExit": 0,
+    "recorderExit": 0,
+    "replayExit": 0,
+    "replayMarkers": [555.049447, 573.346097, 573.346184, 574.949152]
+  }
+}

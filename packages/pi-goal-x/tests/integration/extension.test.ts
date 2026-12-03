@@ -104,7 +104,17 @@ async function start(h: Harness): Promise<void> {
 }
 
 const HOST_TOOLS = ["read", "bash", "edit", "write"];
-const THREE = ["create_goal", "get_goal", "update_goal"];
+const TASK_TOOLS = ["set_goal_tasks", "update_goal_task"];
+function selectFixtureOption(queue: string[], options: string[]): string | undefined {
+	const choice = queue.shift();
+	// Only these two rows are selected by their display-independent label.
+	if (choice === "provider:" || choice === "model:") {
+		const matches = options.filter((option) => option.startsWith(`  ${choice}`));
+		assert.equal(matches.length, 1, `missing/ambiguous ${choice} row`);
+		return matches[0];
+	}
+	return choice;
+}
 
 /** The installed profile (from captured setActiveTools calls) contains these names. */
 function installedProfileContains(history: string[][], names: string[]): boolean {
@@ -112,6 +122,16 @@ function installedProfileContains(history: string[][], names: string[]): boolean
 		if (names.every((name) => snapshot.includes(name))) return true;
 	}
 	return false;
+}
+
+async function assertTaskToolsDisabled(h: Harness): Promise<void> {
+	for (const tool of TASK_TOOLS) {
+		const input = tool === "set_goal_tasks"
+			? { tasks: [{ id: "t1", title: "X" }] }
+			: { task_id: "t1", status: "complete", evidence: "verified" };
+		const result = await (h.tools.get(tool)!.execute as any)(`disabled-${tool}`, input, new AbortController().signal, undefined, h.ctx);
+		assert.match(result.content?.[0]?.text ?? "", /disabled by settings/, tool);
+	}
 }
 
 function fixture(opts: { objective?: string; skipAuditor?: boolean; tasksEnabled?: boolean } = {}) {
@@ -130,7 +150,17 @@ function fixture(opts: { objective?: string; skipAuditor?: boolean; tasksEnabled
 	const sessionEntries = [
 		{ type: "custom", customType: "pi-goal-focus", data: goalFocusDetails(goal.id, "created") },
 	];
-	const cleanup = () => { try { rmSync(cwd, { recursive: true, force: true }); } catch {} };
+	const settingsEnv = ["PI_GOAL_GLOBAL_SETTINGS_FILE", "PI_GOAL_SETTINGS_FILE", "PI_GOAL_ROOT", "PI_GOAL_DISABLE_TASKS"] as const;
+	const previous = settingsEnv.map((name) => [name, process.env[name]] as const);
+	for (const name of settingsEnv) delete process.env[name];
+	process.env.PI_GOAL_GLOBAL_SETTINGS_FILE = path.join(cwd, "global-settings.json");
+	const cleanup = () => {
+		for (const [name, value] of previous) {
+			if (value === undefined) delete process.env[name];
+			else process.env[name] = value;
+		}
+		rmSync(cwd, { recursive: true, force: true });
+	};
 	return { cwd, goal: written, sessionEntries, cleanup };
 }
 
@@ -184,7 +214,7 @@ describe("five-tool handler integration", () => {
 			}
 			assert.ok(getActiveToolsCalls >= 1, "profile install at session_start calls getActiveTools once");
 		} finally {
-			try { rmSync(cwd, { recursive: true, force: true }); } catch {}
+			rmSync(cwd, { recursive: true, force: true });
 		}
 	});
 
@@ -377,15 +407,8 @@ describe("five-tool handler integration", () => {
 			for (const present of ["create_goal", "get_goal", "update_goal"]) {
 				assert.ok(h.tools.has(present), `${present} registered`);
 			}
-			// The fixed tool surface stays installed; settings enforce behavior at execution.
-			assert.ok(installedProfileContains(h.activeToolsHistory, [...HOST_TOOLS, ...THREE, "set_goal_tasks", "update_goal_task"]),
-				"captured profile retains core and task tools");
-			// The executors reject task calls when disabled.
-			const setTasks = h.tools.get("set_goal_tasks")!;
-			const result = await (setTasks.execute as any)("s-2", { tasks: [{ id: "t1", title: "X" }] },
-				new AbortController().signal, undefined, h.ctx);
-			const text = result.content?.[0]?.text ?? "";
-			assert.ok(text.includes("disabled by settings"), `task tool disabled message: ${text}`);
+			assert.ok(installedProfileContains(h.activeToolsHistory, [...HOST_TOOLS, ...TASK_TOOLS]));
+			await assertTaskToolsDisabled(h);
 		} finally {
 			f.cleanup();
 		}
@@ -417,7 +440,7 @@ describe("five-tool handler integration", () => {
 	it("goal-settings menu editing persists a field without stack overflow", async () => {
 		const f = fixture();
 		try {
-			writeFileSync(path.join(f.cwd, ".pi", "pi-goal-x-settings.json"), JSON.stringify({ disabled: true }));
+			writeFileSync(path.join(f.cwd, ".pi", "pi-goal-x-settings.json"), JSON.stringify({ auditor: { disabled: true } }));
 			const selects: string[] = ["  thinking_level: (default) (default)", "off", "Done"];
 			const inputs: string[] = ["off"];
 			const h = createHarness({
@@ -449,7 +472,7 @@ describe("five-tool handler integration", () => {
 			const f = fixture();
 			try {
 				writeFileSync(settingsPath(f.cwd), JSON.stringify({
-					disableTasks: true, subtaskDepth: 3, provider: "anthropic", thinking_level: "high", disabled: true,
+					disableTasks: true, subtaskDepth: 3, auditor: { provider: "anthropic", model: "claude-sonnet-4", thinkingLevel: "high", disabled: true },
 				}));
 				let firstOptions: string[] = [];
 				const h = createHarness({
@@ -470,7 +493,7 @@ describe("five-tool handler integration", () => {
 					"auditor disabled: true (source: project; project: true)",
 					"auditor agent: goal-auditor (source: default; project: unset)",
 					"provider: anthropic (source: project; project: anthropic)",
-					"model: (default) (source: default; project: unset)",
+					"model: claude-sonnet-4 (source: project; project: claude-sonnet-4)",
 					"oracle provider: (default) (source: default; project: unset)",
 					"oracle model: (default) (source: default; project: unset)",
 					"thinking_level: high (source: project; project: high)",
@@ -530,34 +553,40 @@ describe("five-tool handler integration", () => {
 			}
 		});
 
+
 		it("edits and clears provider and model text fields", async () => {
 			const f = fixture();
 			try {
 				// Set both via the manual provider/model entry: filter first, then
 				// pick "✎ Enter provider/model manually (advanced)", then type the pair.
 				const selects = [
-					"  provider: (default) (default)", "✎ Enter provider/model manually (advanced)",
-					"  model: claude-sonnet-4 (project override)", "✎ Enter provider/model manually (advanced)",
+					"provider:", "✎ Enter provider/model manually (advanced)",
+					"model:", "✎ Enter provider/model manually (advanced)",
 					"Done",
 				];
 				const inputs = ["", "anthropic/claude-sonnet-4", "", "anthropic/claude-sonnet-4"];
+				const manualDefaults: string[] = [];
 				const h = createHarness({
 					cwd: f.cwd, sessionEntries: f.sessionEntries, hasUI: true,
-					select: async () => selects.shift(),
-					input: async () => inputs.shift(),
+					select: async (_prompt, options) => selectFixtureOption(selects, options),
+					input: async (prompt, fallback) => {
+						if (prompt === "Set auditor provider/model") manualDefaults.push(fallback);
+						return inputs.shift();
+					},
 				});
 				await start(h);
 				await h.commands.get("goal-settings").handler("", h.ctx);
 				const saved = readSettings(f.cwd);
-				assert.equal(saved.auditor.provider, "anthropic");
-				assert.equal(saved.auditor.model, "claude-sonnet-4");
+				assert.deepEqual(manualDefaults, ["provider/model", "anthropic/claude-sonnet-4"]);
+				assert.equal(saved.auditor?.provider, "anthropic");
+				assert.equal(saved.auditor?.model, "claude-sonnet-4");
 				// Clear both by returning to the current-session/default choice from
 				// either row: the default choice deletes provider and model together.
-				const selects2 = ["  provider: anthropic (project override)", "  Current session / default (system default)", "Done"];
+				const selects2 = ["provider:", "  Current session / default (system default)", "Done"];
 				const inputs2 = [""];
 				const h2 = createHarness({
 					cwd: f.cwd, sessionEntries: f.sessionEntries, hasUI: true,
-					select: async () => selects2.shift(),
+					select: async (_prompt, options) => selectFixtureOption(selects2, options),
 					input: async () => inputs2.shift(),
 				});
 				await start(h2);
@@ -636,7 +665,7 @@ describe("five-tool handler integration", () => {
 			}
 		});
 
-		it("toggling tasks off, on, and off preserves the fixed tool profile", async () => {
+		it("toggling tasks off, on, and off changes executor results without reinstalling tools", async () => {
 			const f = fixture();
 			try {
 				const selects = [
@@ -645,18 +674,33 @@ describe("five-tool handler integration", () => {
 					"  disableTasks: false (default)", "Set project override to true",
 					"Done",
 				];
-				const enabledStates: boolean[] = [];
+				const transitions: boolean[] = [];
 				const h = createHarness({
 					cwd: f.cwd, sessionEntries: f.sessionEntries, hasUI: true,
-					select: async (title) => { if (title === "Goal settings") enabledStates.push(h.core.tasksEnabled); return selects.shift(); },
+					select: async (prompt, options) => {
+						if (prompt === "Goal settings" && selects.length % 2 === 1 && selects.length < 7) {
+							const disabled = readSettings(f.cwd).disableTasks === true;
+							transitions.push(disabled);
+							if (disabled) await assertTaskToolsDisabled(h);
+							else {
+								const tool = h.tools.get("set_goal_tasks")!;
+								const result = await (tool.execute as any)("reenabled", { tasks: [{ id: "reenabled", title: "Task after re-enable" }] }, new AbortController().signal, undefined, h.ctx);
+								assert.equal(result.terminate, true);
+							}
+						}
+						if (prompt !== "Goal settings" && !prompt.startsWith("disableTasks")) {
+							const confirm = options.find((option) => /confirm task list/i.test(option));
+							if (confirm) return confirm;
+						}
+						return selects.shift();
+					},
 				});
 				await start(h);
-				assert.equal(h.activeToolsHistory.length, 1, "one install at session_start");
 				await h.commands.get("goal-settings").handler("", h.ctx);
-				// Settings guards change behavior without rebuilding the host tool profile.
-				assert.equal(h.activeToolsHistory.length, 1, "settings toggles do not reinstall tools");
-				assert.ok(h.activeToolsHistory[0]!.includes("set_goal_tasks"), "fixed profile retains task tools");
-				assert.deepEqual(enabledStates, [true, false, true, false], "each setting change takes effect immediately");
+				assert.deepEqual(transitions, [true, false, true]);
+				assert.equal(h.activeToolsHistory.length, 1, "only startup installs the constant surface");
+				const goal = parseGoalFile(path.join(f.cwd, ".pi", "goals", activeGoalFiles(f.cwd)[0]!));
+				assert.equal(goal?.taskList?.tasks[0]?.id, "reenabled");
 				const saved = readSettings(f.cwd);
 				assert.equal(saved.disableTasks, true, "final file state has tasks disabled");
 			} finally {
@@ -742,16 +786,17 @@ describe("five-tool handler integration", () => {
 			}
 		});
 
-		it("environment overrides take precedence in the profile-reinstall decision", async () => {
+		it("environment overrides take precedence without reinstalling the tool surface", async () => {
 			const f = fixture();
 			const prevTasks = process.env.PI_GOAL_DISABLE_TASKS;
 			process.env.PI_GOAL_DISABLE_TASKS = "true";
 			try {
-				// The environment override forces disableTasks while the fixed tool surface remains installed.
+				// The environment disables execution even though the file is absent.
 				const h = createHarness({ cwd: f.cwd, sessionEntries: f.sessionEntries, hasUI: true });
 				await start(h);
-				assert.equal(h.activeToolsHistory.length, 1, "fixed tool install at session_start");
-				assert.ok(h.activeToolsHistory[0]!.includes("set_goal_tasks"), "env override retains the fixed task-tool surface");
+				assert.equal(h.activeToolsHistory.length, 1, "one startup install");
+				assert.ok(installedProfileContains(h.activeToolsHistory, TASK_TOOLS));
+				await assertTaskToolsDisabled(h);
 				// The env override makes the disableTasks row read-only: selecting it
 				// warns and never mutates, so no reinstall may happen.
 				const selects = ["  disableTasks: true (environment; read-only)", "Done"];
@@ -762,6 +807,8 @@ describe("five-tool handler integration", () => {
 				await start(h2);
 				await h2.commands.get("goal-settings").handler("", h2.ctx);
 				assert.equal(h2.activeToolsHistory.length, 1, "no reinstall when the effective setting never changed");
+				assert.ok(h2.notifies.some((n) => n.level === "warning" && n.msg.includes("PI_GOAL_DISABLE_TASKS")));
+				assert.equal(readSettings(f.cwd).disableTasks, undefined);
 			} finally {
 				if (prevTasks === undefined) delete process.env.PI_GOAL_DISABLE_TASKS;
 				else process.env.PI_GOAL_DISABLE_TASKS = prevTasks;

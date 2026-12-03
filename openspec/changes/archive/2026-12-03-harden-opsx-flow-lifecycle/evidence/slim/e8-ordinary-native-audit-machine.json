@@ -1,0 +1,26 @@
+{
+  "goalId": "mwst2t6d-fwk9ff",
+  "session": "/tmp/pi-e2e-opsx-slim-ordinary-audit-ll6gQg/sessions/2026-11-23T05-08-54-891Z_01a206ce-a1e9-7607-90ad-f0d2d49fce81.jsonl",
+  "peerEntry": "/tmp/opsx-slim-e1.jXMTJ6/peer/packages/pi-subagents/index.ts",
+  "peerCommitCompared": "fd9994d1f9fd56ca4fce1005061410d1444580e3",
+  "auditIds": ["5b7494c1-4904-4045-a9d2-e9187aadbed8"],
+  "verdicts": ["approved"],
+  "goalCompletedAt": "2026-11-23T05:12:04.616Z",
+  "credentialsAbsent": true,
+  "recording": {
+    "path": "/tmp/pi-e2e-opsx-slim-ordinary-audit-ll6gQg/recordings/run-Jta5ZB/session.cast",
+    "sha256": "67be95c75140abe73c4ba382ba4f26d55bfe0426b8f01c7298d608404d39ccce",
+    "piExit": 0,
+    "recorderExit": 0,
+    "replayExit": 0,
+    "replayMarkers": [9.380612, 182.136757]
+  },
+  "caseId": "slim-E8-ordinary-native-auditor-not-replaced",
+  "nativeReviewer": "goal-auditor",
+  "ordinaryPolicyAndCompletionPreserved": true,
+  "acceptanceReview": {
+    "qualified": false,
+    "reason": "Native ordinary goal create to complete took 186.813 seconds.",
+    "elapsedSeconds": 186.813
+  }
+}

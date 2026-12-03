@@ -1,0 +1,27 @@
+{
+  "caseId": "E10-no-base-then-rollback-timeout",
+  "result": "FAIL",
+  "elapsedSecondsMonotonic": 180.1676,
+  "caseLimitSeconds": 180,
+  "reason": "Native clear displayed the expected missing-baseline refusal. The driver then waited for a notification specific to the /opsx:flow cancel wrapper; native /goal-clear does not emit that notification after declining. No backup or retry was performed in this recording.",
+  "acceptanceReview": {
+    "qualified": false
+  },
+  "cast": {
+    "path": "/tmp/pi-e2e-opsx-slim-e10-no-base-then-rollback-PT9gt8/recordings/run-06EXdN/session.cast",
+    "sha256": "8e4e34e414b1a84306b31caa0f48933e4563c88df84e939bf4d00ef67cff054e"
+  },
+  "timing": {
+    "path": "/tmp/opsx-slim-e10-no-base-then-rollback.PT9gt8/evidence/case.jsonl",
+    "sha256": "1370bcfe8d214d7837048825153f424a29bf39c178b16d4f5a1efd0687216269"
+  },
+  "refusalPane": {
+    "path": "/tmp/opsx-slim-e10-no-base-then-rollback.PT9gt8/evidence/no-baseline-refusal.txt",
+    "sha256": "3330996a3a44d20df6e5ca16f53b2c01612023874f6d84d2cb591c74aba12db7"
+  },
+  "timeoutPane": {
+    "path": "/tmp/opsx-slim-e10-no-base-then-rollback.PT9gt8/evidence/timeout.txt",
+    "sha256": "1997211227f20ccdfb62edd4c628403c4d77a89343ac8aa0443b6ba267f17ae0"
+  },
+  "credentialsAbsent": true
+}

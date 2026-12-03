@@ -1,0 +1,831 @@
+import { randomUUID } from "node:crypto";
+import type {
+  AgentEndEvent,
+  ExtensionAPI,
+  ExtensionContext,
+} from "@earendil-works/pi-coding-agent";
+import {
+  prepareChangeDirectory,
+  resolveChangePaths,
+  resolveProjectRoot,
+} from "./change-paths.ts";
+import { sendObservation } from "./command-util.ts";
+import { readSessionRole, SESSION_ROLE_ENTRY } from "./session-role.ts";
+import { loadVersionedSandboxService } from "./dependencies.ts";
+import { publishLifecycle } from "./lifecycle.ts";
+import { ModeTransaction, type TransactionMode } from "./mode-transaction.ts";
+import type { AppliedSandboxPolicy } from "./policy-display.ts";
+import {
+  renderDelegationPlanningInstructions,
+  renderPlanModeContract,
+} from "./plan-flow.ts";
+
+const CONTRACT = "pi-openspec-x/plan-mode-contract";
+const NOTICE = "pi-openspec-x/plan-notice";
+const DELEGATION_START = "pi-openspec-x/delegation-start";
+
+type PlanContext = Pick<ExtensionContext, "cwd" | "sessionManager">;
+type PlanningStartContext = PlanContext & Pick<ExtensionContext, "isIdle">;
+
+function assertIdleForDelegation(ctx: PlanningStartContext) {
+  if (!ctx.isIdle())
+    throw new Error(
+      "Pi is busy. Wait for the current operation to finish, then retry plan --agent.",
+    );
+}
+
+interface PlanEntryOptions {
+  service?: typeof loadVersionedSandboxService;
+  /** Caller's view of an already-bound implementation. */
+  implementationActive?(ctx: PlanContext): boolean;
+}
+interface ImplementationStart {
+  mode: "direct" | "agent";
+  assertReviewed(ctx: PlanContext): void;
+  instructions(policy?: AppliedSandboxPolicy): string;
+  onFailed?(): void;
+}
+interface Replanning {
+  id: string;
+  assertPaused(): void;
+}
+interface Entry {
+  id: string;
+  root: string;
+  changeId: string;
+  prefix: string[];
+  token: string;
+  text: string;
+  mode: TransactionMode;
+  implementation?: ImplementationStart;
+  replan?: Replanning;
+  agentPlanning?: boolean;
+  supplement?: { text: string; prefix: string[] };
+  previousPlan?: Entry;
+  state: "queued" | "entering" | "active" | "cleanup-failed";
+  expired: boolean;
+  entered?: boolean;
+  transaction?: ModeTransaction;
+}
+
+function assertContext(ctx: PlanContext, entry: Entry, allowExpired = false) {
+  const branch = ctx.sessionManager.getBranch();
+  if (
+    (!allowExpired && entry.expired) ||
+    ctx.sessionManager.getSessionId() !== entry.id ||
+    resolveChangePaths(ctx.cwd, entry.changeId).projectRoot !== entry.root ||
+    !entry.prefix.every((id, i) => branch[i]?.id === id)
+  ) {
+    throw new Error("Planning context changed.");
+  }
+}
+
+function isStartupMessage(
+  message:
+    | { role: string; content?: unknown; customType?: unknown }
+    | undefined,
+  expected: string,
+): boolean {
+  if (message?.role === "custom")
+    return (
+      message.customType === DELEGATION_START && message.content === expected
+    );
+  if (message?.role !== "user") return false;
+  if (typeof message.content === "string") return message.content === expected;
+  if (!Array.isArray(message.content)) return false;
+  return message.content.some(
+    (block) => block?.type === "text" && block.text === expected,
+  );
+}
+
+function respondedToDelegation(event: AgentEndEvent, text: string) {
+  const start = event.messages.findIndex((message) =>
+    isStartupMessage(message, text),
+  );
+  if (start === -1) return false;
+  const first = event.messages
+    .slice(start + 1)
+    .find((message) => message.role === "assistant");
+  return first?.stopReason === "stop" || first?.stopReason === "toolUse";
+}
+
+type CreateChange = (
+  project: string,
+  directory: string,
+  assertPolicy: () => void,
+  markCreated: () => void,
+) => Promise<void>;
+interface CreatePlanPorts {
+  entries: Map<string, Entry>;
+  assertCanCreate(ctx: PlanContext): void;
+  acquirePolicy(
+    ctx: PlanContext,
+    entry: Entry,
+    check: (allowExpired?: boolean) => void,
+  ): Promise<AppliedSandboxPolicy | undefined>;
+  activate(entry: Entry): void;
+  release(
+    entry: Entry,
+    options: { preserveIdentity: boolean; keepOperatorPolicy: boolean },
+  ): Promise<boolean>;
+}
+
+async function createPlanInRun(
+  ports: CreatePlanPorts,
+  ctx: PlanContext,
+  changeId: string,
+  assertRequest: () => void,
+  create: CreateChange,
+) {
+  assertRequest();
+  ports.assertCanCreate(ctx);
+  const destination = prepareChangeDirectory(ctx.cwd, changeId);
+  const entry: Entry = {
+    id: ctx.sessionManager.getSessionId(),
+    root: destination.root,
+    changeId,
+    mode: "plan",
+    prefix: ctx.sessionManager.getBranch().map(({ id }) => id),
+    token: randomUUID(),
+    text: "",
+    state: "entering",
+    expired: false,
+  };
+  ports.entries.set(entry.id, entry);
+  function check(allowExpired = false) {
+    const branch = ctx.sessionManager.getBranch();
+    if (entry.entered) return assertContext(ctx, entry, allowExpired);
+    if (!allowExpired) assertRequest();
+    if (
+      (!allowExpired && entry.expired) ||
+      ports.entries.get(entry.id) !== entry ||
+      ctx.sessionManager.getSessionId() !== entry.id ||
+      resolveProjectRoot(ctx.cwd) !== entry.root ||
+      !entry.prefix.every((id, i) => branch[i]?.id === id)
+    )
+      throw new Error("OpenSpec change creation context changed.");
+  }
+  function assertPolicy() {
+    check();
+    if (!entry.transaction?.hasValidLease())
+      throw new Error("OpenSpec planning policy changed during creation.");
+  }
+  let created = false;
+  try {
+    const policy = await ports.acquirePolicy(ctx, entry, check);
+    await create(
+      entry.root,
+      destination.directory,
+      () => {
+        assertPolicy();
+        destination.assertAbsent();
+      },
+      () => {
+        created = true;
+      },
+    );
+    assertPolicy();
+    destination.confirm().readText(".openspec.yaml");
+    const instructions = renderPlanModeContract(changeId, policy);
+    ports.activate(entry);
+    return instructions;
+  } catch (error) {
+    await ports.release(entry, {
+      preserveIdentity: entry.expired,
+      keepOperatorPolicy: true,
+    });
+    if (created)
+      throw new Error(
+        `Created OpenSpec change ${changeId}, but planning did not activate. Retry with /opsx:flow plan ${changeId}.`,
+        { cause: error },
+      );
+    throw error;
+  }
+}
+
+/** In-memory plan admission. No OpenSpec workflow state is read from or written to session JSONL. */
+export function registerPlanEntry(
+  pi: ExtensionAPI,
+  options: PlanEntryOptions = {},
+) {
+  const entries = new Map<string, Entry>();
+  const queuedInputs = new Map<string, "delegation" | "follow-up">();
+  const delegationRuns = new Map<
+    string,
+    { text: string; planner?: Entry; responded?: boolean }
+  >();
+  const delegationContract = {
+    customType: CONTRACT,
+    display: true,
+    content: renderDelegationPlanningInstructions(),
+  };
+  const isAgentPlanning = (entry: Entry) =>
+    entry.agentPlanning === true ||
+    delegationRuns.get(entry.id)?.planner === entry;
+
+  const activeEntry = (id: string) => {
+    const entry = entries.get(id);
+    return entry?.state === "queued" && entry.previousPlan
+      ? entry.previousPlan
+      : entry;
+  };
+  const service = options.service ?? loadVersionedSandboxService;
+  const report = (reason: string) => sendObservation(pi, NOTICE, reason);
+
+  async function release(
+    entry: Entry,
+    options: { preserveIdentity?: boolean; keepOperatorPolicy?: boolean } = {},
+  ) {
+    try {
+      const transaction = entry.transaction;
+      const lease = transaction?.currentLease();
+      const offer = options.keepOperatorPolicy
+        ? transaction?.keepSelectionOffer(options.preserveIdentity)
+        : undefined;
+      // Reapplying the same profile also advances the policy generation.
+      // Preserve the operator's effective selection in either case.
+      const keepSelection =
+        offer &&
+        lease &&
+        (offer.policy.generation !== lease.expectedPolicy.generation ||
+          offer.policy.selectedProfile !== lease.expectedPolicy.selectedProfile)
+          ? offer
+          : undefined;
+      const result = await transaction?.release({
+        preserveIdentity: options.preserveIdentity,
+        preserveReplacedIdentity: options.keepOperatorPolicy,
+        keepSelection,
+      });
+      if (result && !result.ok) throw new Error(result.reason);
+      if (result?.keptPolicy)
+        report(
+          "OpenSpec released its lease without changing the operator's current policy.",
+        );
+    } catch (error) {
+      entry.state = "cleanup-failed";
+      report(
+        `OpenSpec mode cleanup was not confirmed: ${error instanceof Error ? error.message : "unknown error"}`,
+      );
+      return false;
+    }
+    if (entries.get(entry.id) === entry) {
+      if (entry.previousPlan) entries.set(entry.id, entry.previousPlan);
+      else entries.delete(entry.id);
+    }
+    if (entry.entered) {
+      entry.entered = false;
+      publishLifecycle(pi.events, {
+        type: "mode_exited",
+        mode: entry.mode,
+        change: entry.changeId,
+      });
+    } else entry.implementation?.onFailed?.();
+    return true;
+  }
+
+  async function invalidate(ctx: PlanContext, preserveIdentity: boolean) {
+    const id = ctx.sessionManager.getSessionId();
+    delegationRuns.delete(id);
+    const entry = entries.get(id);
+    if (!entry) return true;
+    // The in-flight context handler owns the policy until it settles.
+    if (entry.state === "entering") {
+      if (preserveIdentity) entry.expired = true;
+      return false;
+    }
+    entry.expired = true;
+    const releaseOptions = { preserveIdentity, keepOperatorPolicy: true };
+    if (!(await release(entry, releaseOptions))) return false;
+    const previous = entry.previousPlan;
+    if (!previous) return true;
+    previous.expired = true;
+    return release(previous, releaseOptions);
+  }
+
+  async function acquirePolicy(
+    ctx: PlanContext,
+    entry: Entry,
+    check = (allowExpired = false) => assertContext(ctx, entry, allowExpired),
+  ) {
+    const assertPolicyContext = (allowExpired = false) => {
+      check(allowExpired);
+      if (!allowExpired) entry.replan?.assertPaused();
+    };
+    let policy: AppliedSandboxPolicy | undefined;
+    if (entry.mode !== "direct") {
+      const sandbox = await service(entry.id);
+      assertPolicyContext();
+      if (entry.agentPlanning && options.implementationActive?.(ctx))
+        throw new Error("An implementation is already active.");
+      const restrictedRole =
+        entry.mode === "plan" ? "opsx-planner" : "opsx-agent";
+      entry.transaction = new ModeTransaction({
+        context: () => ({
+          sessionId: entry.id,
+          flowInstanceId: entry.token,
+          contextEpoch: 0,
+        }),
+        service: sandbox,
+        readIdentity: () => readSessionRole(ctx),
+        writeIdentity: (identity) => {
+          assertPolicyContext(identity !== restrictedRole);
+          pi.appendEntry(SESSION_ROLE_ENTRY, { name: identity });
+        },
+        commit: async () => assertPolicyContext(),
+      });
+      const mode = await entry.transaction.enter(entry.mode);
+      assertPolicyContext();
+      if (!mode.ok) throw new Error(mode.reason);
+      policy = mode.policy;
+      if (!policy?.filesystemEnforced || !entry.transaction.hasValidLease())
+        throw new Error("The restricted policy is no longer valid.");
+    }
+    return policy;
+  }
+
+  function activate(entry: Entry) {
+    entry.state = "active";
+    entry.entered = true;
+    publishLifecycle(pi.events, {
+      type: entry.mode === "plan" ? "plan_started" : "implement_started",
+      change: entry.changeId,
+      mode: entry.mode,
+    });
+  }
+
+  pi.on("session_tree", async (_event, ctx) => {
+    await invalidate(ctx, true);
+  });
+  async function beforeLeaving(_event: unknown, ctx: PlanContext) {
+    if (!(await invalidate(ctx, false))) {
+      report(
+        "Session switch was not started: OpenSpec could not confirm lease cleanup.",
+      );
+      return { cancel: true };
+    }
+  }
+  pi.on("session_before_switch", beforeLeaving);
+  pi.on("session_before_fork", beforeLeaving);
+  pi.on("session_shutdown", async (_event, ctx) => {
+    await invalidate(ctx, false);
+  });
+  function sendPlanningInput(text: string, idleOnly = false) {
+    if (queuedInputs.size >= 32)
+      throw new Error(
+        "Too many invalidated planning inputs; reload before starting another plan.",
+      );
+    queuedInputs.set(text, idleOnly ? "delegation" : "follow-up");
+    try {
+      if (idleOnly) {
+        // An idle custom trigger claims the native run without the asynchronous
+        // user-input pipeline. This path never uses a follow-up queue.
+        pi.sendMessage(
+          { customType: DELEGATION_START, content: text, display: true },
+          { triggerTurn: true },
+        );
+      } else pi.sendUserMessage(text, { deliverAs: "followUp" });
+    } catch (error) {
+      queuedInputs.delete(text);
+      throw error;
+    }
+  }
+
+  function assertSupplementOwner(entry: Entry, ctx: PlanContext) {
+    assertContext(ctx, entry);
+    if (
+      entry.state !== "active" ||
+      !entry.transaction?.hasValidLease() ||
+      options.implementationActive?.(ctx)
+    )
+      throw new Error("The active planning policy or ownership changed.");
+  }
+
+  function startSupplement(entry: Entry, ctx: PlanContext) {
+    assertSupplementOwner(entry, ctx);
+    if (entry.supplement) return false;
+    const prefix = ctx.sessionManager.getBranch().map(({ id }) => id);
+    const text = `[OPSX PLAN SUPPLEMENT ${randomUUID()}]\nSupplement the plan for ${entry.changeId} only after this request receives its committed planning instructions.`;
+    entry.supplement = {
+      text,
+      prefix,
+    };
+    try {
+      sendPlanningInput(text, true);
+    } catch (error) {
+      entry.supplement = undefined;
+      throw error;
+    }
+    return true;
+  }
+
+  pi.on("before_agent_start", (event, ctx) => {
+    const id = ctx.sessionManager.getSessionId();
+    delegationRuns.delete(id);
+    if (!("message" in event) || event.message.customType !== DELEGATION_START)
+      return;
+    const text = event.message.content;
+    if (typeof text !== "string" || queuedInputs.get(text) !== "delegation") {
+      ctx.abort();
+      return;
+    }
+    delegationRuns.set(id, { text });
+  });
+
+  function retireDelegation(id: string, text: string) {
+    delegationRuns.delete(id);
+    queuedInputs.delete(text);
+    const pending = entries.get(id);
+    if (pending?.state === "queued" && pending.text === text)
+      entries.delete(id);
+    const planner = activeEntry(id);
+    if (planner?.supplement?.text === text) planner.supplement = undefined;
+  }
+
+  pi.on("agent_end", (event, ctx) => {
+    const id = ctx.sessionManager.getSessionId();
+    const run = delegationRuns.get(id);
+    if (!run || run.responded) return;
+    // Pi can fail before context and still continue ordinary follow-ups before
+    // agent_settled. Retire the exact delegation input at the failed loop's end.
+    if (run.planner && respondedToDelegation(event, run.text))
+      run.responded = true;
+    else retireDelegation(id, run.text);
+  });
+
+  pi.on("agent_settled", (_event, ctx) => {
+    const id = ctx.sessionManager.getSessionId();
+    const run = delegationRuns.get(id);
+    if (!run) return;
+    retireDelegation(id, run.text);
+    const entry = activeEntry(id);
+    if (
+      entry &&
+      run?.planner === entry &&
+      !entry.expired &&
+      run.responded === true
+    ) {
+      entry.agentPlanning = true;
+      pi.sendMessage(delegationContract, { triggerTurn: false });
+    }
+  });
+
+  pi.on("context", async (event, ctx) => {
+    const id = ctx.sessionManager.getSessionId();
+    const entry = entries.get(id);
+    const run = delegationRuns.get(id);
+    const messages = event.messages.filter(
+      (message) =>
+        message.role !== "custom" ||
+        message.customType !== DELEGATION_START ||
+        message.content === run?.text,
+    );
+    const delegationMessage = () => ({
+      ...delegationContract,
+      role: "custom" as const,
+      timestamp: Date.now(),
+    });
+    // Keep the ordinary path's latest-user semantics. Historical startup inputs
+    // can remain in the transcript even if Pi failed before delivering context.
+    const lastUser = messages.findLast((message) => message.role === "user");
+    const deliveredInputs = [...queuedInputs].flatMap(([text, kind]) => {
+      const delivered =
+        kind === "delegation"
+          ? text === run?.text &&
+            messages.some((message) => isStartupMessage(message, text))
+          : isStartupMessage(lastUser, text);
+      return delivered ? [text] : [];
+    });
+    if (!deliveredInputs.length) {
+      const planner = activeEntry(id);
+      if (run?.planner && run.planner === planner && !planner.expired)
+        return { messages: [...messages, delegationMessage()] };
+      return messages.length === event.messages.length
+        ? undefined
+        : { messages };
+    }
+    for (const text of deliveredInputs) queuedInputs.delete(text);
+    if (deliveredInputs.length !== 1) {
+      ctx.abort();
+      report(
+        "OpenSpec plan aborted: multiple queued startup inputs arrived together.",
+      );
+      return;
+    }
+    const [delivered] = deliveredInputs;
+    // A queued implementation does not own the planner's current turn.
+    const planningOwner = activeEntry(id);
+    const supplement = planningOwner?.supplement;
+    if (planningOwner && supplement?.text === delivered) {
+      try {
+        assertSupplementOwner(planningOwner, ctx);
+        const branch = ctx.sessionManager.getBranch();
+        if (!supplement.prefix.every((id, index) => branch[index]?.id === id))
+          throw new Error("Planning context changed.");
+        if (!run || run.text !== delivered)
+          throw new Error(
+            "The planning request was not delivered to this run.",
+          );
+        run.planner = planningOwner;
+        return { messages: [...messages, delegationMessage()] };
+      } catch (error) {
+        planningOwner.supplement = undefined;
+        ctx.abort();
+        report(
+          `OpenSpec plan supplement aborted: ${error instanceof Error ? error.message : "unknown error"}`,
+        );
+        return;
+      }
+    }
+    if (!entry || entry.state !== "queued" || entry.text !== delivered) {
+      ctx.abort();
+      report("OpenSpec plan aborted: queued startup was invalidated.");
+      return;
+    }
+    entry.state = "entering";
+    try {
+      assertContext(ctx, entry);
+      if (options.implementationActive?.(ctx))
+        throw new Error("An implementation is already active.");
+      entry.implementation?.assertReviewed(ctx);
+      const previous = entry.previousPlan;
+      if (previous) {
+        assertContext(ctx, previous);
+        if (!(await release(previous)))
+          throw new Error(
+            "Cannot confirm cleanup of the previous planner policy.",
+          );
+        entry.previousPlan = undefined;
+        assertContext(ctx, entry);
+        entry.implementation?.assertReviewed(ctx);
+      }
+      const policy = await acquirePolicy(ctx, entry);
+      entry.implementation?.assertReviewed(ctx);
+      const message = {
+        customType: entry.implementation
+          ? "pi-openspec-x/implement-start"
+          : CONTRACT,
+        display: true,
+        content: entry.implementation
+          ? entry.implementation.instructions(policy)
+          : renderPlanModeContract(entry.changeId, policy),
+      };
+      pi.sendMessage(message, { triggerTurn: false });
+      const isDelegationStart = run?.text === delivered;
+      if (isDelegationStart) {
+        // The ongoing run can review delegation immediately, but a failed
+        // request must not make later, unrelated turns delegation planning.
+        entry.agentPlanning = false;
+        run.planner = entry;
+      }
+      activate(entry);
+      return {
+        messages: [
+          ...messages,
+          { ...message, role: "custom", timestamp: Date.now() },
+          ...(isDelegationStart ? [delegationMessage()] : []),
+        ],
+      };
+    } catch (error) {
+      ctx.abort();
+      await release(entry, { preserveIdentity: entry.expired });
+      report(
+        `OpenSpec ${entry.implementation ? "implementation" : "plan"} aborted: ${error instanceof Error ? error.message : "startup failed"}`,
+      );
+    }
+  });
+
+  function assertCanCreate(ctx: PlanContext) {
+    if (
+      entries.has(ctx.sessionManager.getSessionId()) ||
+      options.implementationActive?.(ctx)
+    )
+      throw new Error(
+        "An OpenSpec plan or implementation is already active or pending.",
+      );
+  }
+
+  return {
+    assertCanCreate,
+    createInRun(
+      ctx: PlanContext,
+      changeId: string,
+      assertRequest: () => void,
+      create: CreateChange,
+    ) {
+      return createPlanInRun(
+        { entries, assertCanCreate, acquirePolicy, activate, release },
+        ctx,
+        changeId,
+        assertRequest,
+        create,
+      );
+    },
+    start(
+      changeId: string,
+      ctx: PlanningStartContext,
+      implementation?: ImplementationStart,
+      agentPlanning = false,
+      replan?: Replanning,
+    ) {
+      if (agentPlanning) assertIdleForDelegation(ctx);
+      const root = resolveChangePaths(ctx.cwd, changeId).projectRoot;
+      const id = ctx.sessionManager.getSessionId();
+      let prior = entries.get(id);
+      // A native custom run claims busy synchronously. An idle explicit retry
+      // can replace a submission that never made it through run preparation.
+      if (
+        agentPlanning &&
+        prior?.supplement &&
+        queuedInputs.delete(prior.supplement.text)
+      )
+        prior.supplement = undefined;
+      if (
+        agentPlanning &&
+        prior?.state === "queued" &&
+        prior.mode === "plan" &&
+        prior.agentPlanning &&
+        queuedInputs.delete(prior.text)
+      ) {
+        entries.delete(id);
+        prior = undefined;
+      }
+      if (
+        agentPlanning &&
+        prior?.mode === "plan" &&
+        prior.changeId === changeId &&
+        prior.root === root
+      ) {
+        if (prior.state === "queued" && prior.agentPlanning) return false;
+        return startSupplement(prior, ctx);
+      }
+      const previousPlan =
+        implementation &&
+        prior?.state === "active" &&
+        prior.mode === "plan" &&
+        prior.changeId === changeId
+          ? prior
+          : undefined;
+      if ((prior && !previousPlan) || options.implementationActive?.(ctx))
+        throw new Error(
+          "An OpenSpec plan or implementation is already active or pending.",
+        );
+      const token = randomUUID();
+      const text = implementation
+        ? `[OPSX IMPLEMENT START ${token}]\nImplement ${changeId} only after this request receives its committed startup instructions.`
+        : `[OPSX PLAN START ${token}]\nPrepare the OpenSpec plan for ${changeId} using the applied planning instructions.`;
+      const entry: Entry = {
+        id,
+        root,
+        changeId,
+        prefix: ctx.sessionManager.getBranch().map((row) => row.id),
+        token,
+        text,
+        mode: implementation?.mode ?? "plan",
+        implementation,
+        replan,
+        previousPlan,
+        agentPlanning,
+        state: "queued",
+        expired: false,
+      };
+      entries.set(id, entry);
+      try {
+        sendPlanningInput(text, agentPlanning);
+      } catch (error) {
+        if (previousPlan) entries.set(id, previousPlan);
+        else entries.delete(id);
+        throw error;
+      }
+      return true;
+    },
+    activity(ctx: PlanContext) {
+      const entry = activeEntry(ctx.sessionManager.getSessionId());
+      if (!entry || entry.state !== "active") return;
+      const assertCurrent = () => {
+        assertContext(ctx, entry);
+        if (
+          activeEntry(entry.id) !== entry ||
+          entry.state !== "active" ||
+          (entry.mode !== "direct" && !entry.transaction?.hasValidLease())
+        )
+          throw new Error("The active planning policy or ownership changed.");
+      };
+      assertCurrent();
+      return {
+        changeId: entry.changeId,
+        project: entry.root,
+        mode: entry.mode,
+        token: entry.token,
+        assertCurrent,
+      };
+    },
+    async prepareResume(
+      changeId: string,
+      mode: "agent" | "direct",
+      ctx: PlanContext,
+      signal: AbortSignal,
+    ) {
+      const id = ctx.sessionManager.getSessionId();
+      if (entries.has(id))
+        throw new Error("Another OpenSpec flow owns this session's policy.");
+      const entry: Entry = {
+        id,
+        root: resolveChangePaths(ctx.cwd, changeId).projectRoot,
+        changeId,
+        mode,
+        prefix: ctx.sessionManager.getBranch().map(({ id }) => id),
+        token: randomUUID(),
+        text: "",
+        state: "entering",
+        expired: false,
+      };
+      const assertCurrent = () => {
+        assertContext(ctx, entry);
+        if (
+          signal.aborted ||
+          entries.get(id) !== entry ||
+          (mode === "agent" && !entry.transaction?.hasValidLease())
+        )
+          throw new Error(
+            "The implementation recovery policy could not be confirmed.",
+          );
+      };
+      const releasePrepared = async () => {
+        if (entries.get(id) !== entry) return true;
+        return release(entry, { preserveIdentity: entry.expired });
+      };
+      entries.set(id, entry);
+      try {
+        if (signal.aborted) throw new Error("Implementation recovery expired.");
+        const staleRole = readSessionRole(ctx);
+        if (staleRole === "opsx-agent" || staleRole === "opsx-planner")
+          pi.appendEntry(SESSION_ROLE_ENTRY, { name: null });
+        await acquirePolicy(ctx, entry);
+        assertCurrent();
+        return {
+          assertCurrent,
+          activate: () => activate(entry),
+          release: releasePrepared,
+        };
+      } catch (error) {
+        await releasePrepared();
+        throw error;
+      }
+    },
+    planning(ctx: PlanContext) {
+      if (activeEntry(ctx.sessionManager.getSessionId())?.mode !== "plan")
+        return;
+      const activity = this.activity(ctx);
+      const entry = activeEntry(ctx.sessionManager.getSessionId());
+      if (!activity || !entry) return;
+      const agentPlanning = isAgentPlanning(entry);
+      return {
+        ...activity,
+        ...(agentPlanning ? { agentPlanning: true as const } : {}),
+        ...(entry.replan ? { replanId: entry.replan.id } : {}),
+        assertCurrent() {
+          activity.assertCurrent();
+          entry.replan?.assertPaused();
+          if (isAgentPlanning(entry) !== agentPlanning)
+            throw new Error(
+              "The requested planning mode changed; request a new review.",
+            );
+        },
+      };
+    },
+    clearOwner(
+      ctx: PlanContext,
+      target: { changeId: string; mode: TransactionMode },
+    ) {
+      const entry = entries.get(ctx.sessionManager.getSessionId());
+      if (
+        entry &&
+        (entry.state === "entering" ||
+          entry.changeId !== target.changeId ||
+          entry.mode !== target.mode)
+      )
+        throw new Error(
+          "Another OpenSpec mode owns this session; nothing was cleared.",
+        );
+      if (entry) assertContext(ctx, entry, true);
+      return entry?.token;
+    },
+    async release(
+      ctx: PlanContext,
+      target?: { changeId: string; mode: TransactionMode },
+    ) {
+      const entry = entries.get(ctx.sessionManager.getSessionId());
+      if (!entry) return true;
+      if (entry.state === "entering") return false;
+      if (
+        target &&
+        (entry.changeId !== target.changeId || entry.mode !== target.mode)
+      )
+        return false;
+      // Do not require a valid lease to clean a policy the operator replaced.
+      // Do require the owning branch before touching its role.
+      assertContext(ctx, entry, true);
+      return release(entry, { keepOperatorPolicy: true });
+    },
+  };
+}

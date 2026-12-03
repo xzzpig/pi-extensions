@@ -37,8 +37,7 @@ function openspecXCacheRoot(agentDir: string): string {
 }
 
 /**
- * Versioned skills cache directory: the CLI version is the cache key, so a
- * CLI upgrade regenerates instead of reusing stale skills.
+ * Parent of digest-keyed skill bundles for an already validated CLI version.
  */
 export function openspecXSkillsDir(
   agentDir: string,

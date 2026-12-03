@@ -9,6 +9,7 @@ import { debuglog } from "node:util";
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
 import type { AgentBeforeSettleEvent, AgentBeforeSettleEventResult, ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { buildCompletionKey, markSeenWithTtl } from "./completion-dedupe.ts";
+import { completionWakeDeferred, partitionCompletionWakes } from "./fork-completion-wake-gate.ts";
 import {
 	type CompletionBatchConfig,
 	type CompletionBatcher,
@@ -562,6 +563,7 @@ interface PendingCompletion {
 	sessionId: string;
 	completionOwnerId: unknown;
 	triggerTurn: boolean;
+	displayOnly?: true;
 	resolve(accepted: boolean): void;
 }
 
@@ -677,7 +679,7 @@ function sendCompletion(pi: Pick<ParentWake, "sendMessage" | "isHeld">, items: P
 	const formatted = details.length === 1 ? formatSingleCompletion(details[0]!) : formatGroupedCompletion(details);
 	const held = pi.isHeld();
 	const content = triggerTurn ? `${formatted}\n\nParent action: ${held ? HELD_COMPLETION_ACTION : COMPLETION_ACTION}` : formatted;
-	const display = details.some((detail) => detail.source === "foreground" || detail.status !== "completed" || detail.scheduleOrigin !== undefined);
+	const display = items.some((item) => item.displayOnly === true) || details.some((detail) => detail.source === "foreground" || detail.status !== "completed" || detail.scheduleOrigin !== undefined);
 	// A held notice starts no wake, so the silent-wake reminder must not later tell the model to resume the stopped task.
 	const tracked = triggerTurn && !held;
 	const message: SubagentNotifyMessage = {
@@ -929,10 +931,13 @@ export default function registerSubagentNotify(
 			traceNotification("send_joined", item.trace);
 			void claim.outcome.then((outcome) => settle([item], outcome, outcome ? undefined : "send_failed"));
 		}
-		const claimedItems = claimed.map(({ item }) => item);
-		const sent = sendCompletion(pi, claimedItems, unstartedWakes, unansweredCompletions, updateSettleSubscription, queuedNotices);
-		for (const { claim } of claimed) claim.settle?.(sent);
-		settle(claimedItems, sent, sent ? "send_accepted" : "send_failed");
+		const groups = partitionCompletionWakes(pi.events, claimed.map(({ item }) => item));
+		const claims = new Map(claimed.map(({ item, claim }) => [item.key, claim]));
+		for (const items of [groups.visible, groups.regular]) {
+			const sent = sendCompletion(pi, items, unstartedWakes, unansweredCompletions, updateSettleSubscription, queuedNotices);
+			for (const item of items) claims.get(item.key)?.settle?.(sent);
+			settle(items, sent, sent ? "send_accepted" : "send_failed");
+		}
 	};
 	const getBatcher = (result: CompletionNotification) => {
 		const key = completionBatchKey(result);
@@ -1013,7 +1018,9 @@ export default function registerSubagentNotify(
 		if (disposed || boundSessionId !== sessionId) return;
 		for (const message of messages) {
 			if (unstartedWakes.includes(message.content)) continue;
-			const tracked = !pi.isHeld();
+			const runs = message.details?.runs;
+			const deferred = runs?.length > 0 && runs.every((run) => completionWakeDeferred(pi.events, state.currentSessionId, run));
+			const tracked = !deferred && !pi.isHeld();
 			if (tracked) {
 				unstartedWakes.push(message.content);
 				unansweredCompletions.set(message.content, { reminded: false });
@@ -1026,7 +1033,7 @@ export default function registerSubagentNotify(
 				if (!unstartedWakes.includes(message.content)) queuedNotices.delete(message.content);
 			};
 			try {
-				if (pi.sendMessage(message, { triggerTurn: true }) && tracked) release();
+				if (pi.sendMessage(deferred ? { ...message, display: true } : message, { triggerTurn: !deferred }) && tracked) release();
 			} catch (error) {
 				console.error("Failed to resend a subagent completion notice recorded at the last shutdown; the next start retries it:", error);
 				if (tracked) {

@@ -1,0 +1,34 @@
+{
+  "caseId": "slim-E6-cross-session-native-confirmation",
+  "peerEntry": "/tmp/opsx-slim-e1.jXMTJ6/peer/packages/pi-subagents/index.ts",
+  "peerCommitCompared": "fd9994d1f9fd56ca4fce1005061410d1444580e3",
+  "newSession": "/tmp/pi-e2e-opsx-slim-e6-native-cross-6fNo1L/sessions/2026-11-23T00-38-35-928Z_01a205d7-2697-72e8-8d29-de502178490e.jsonl",
+  "oldSession": "/tmp/pi-e2e-opsx-slim-worker-partial-6fNo1L/sessions/2026-11-22T20-15-02-744Z_01a204e5-dc56-704d-b55a-b6de1554d3ec.jsonl",
+  "oldFixtureSessionTemporarilyWithheldAndRestoredSha256": "4cd951e2e656f40d0546ef2bee8eb4bc12579f65f480abd2a9e1f99e88a89b33",
+  "goalId": "mwsa0qhq-kox72i",
+  "sameProjectBinding": {
+    "goalId": "mwsa0qhq-kox72i",
+    "changeId": "smoke-change",
+    "mode": "agent",
+    "revisionHash": "2dda7b63a2c024579c5662c7873cecf0942cddd89676c3ed188c77d33f77813f"
+  },
+  "entryIds": {
+    "nativeFocusSelection": "4dc44939",
+    "roleAcquired": "77aefe63",
+    "nativeSchedulerCheckpoint": "b389f0a2",
+    "firstNativeContinuationAssistant": "754868fd"
+  },
+  "confirmation": "One Pi resume destination selection, then one native Goal-X Resume paused goal? confirmation; no explicit spec-x resume command in this case",
+  "newSessionPolicyConfirmedBeforeProvider": true,
+  "nativeTasksStillPendingAndBusinessUnchanged": true,
+  "oldSessionWasNotRunning": true,
+  "credentialsAbsent": true,
+  "recording": {
+    "path": "/tmp/pi-e2e-opsx-slim-e6-native-cross-6fNo1L/recordings/run-Fhs3rB/session.cast",
+    "sha256": "83915e85798fd69120ca5063fa789d9497ea392b784c653a45e2c02b5e9280f8",
+    "piExit": 0,
+    "recorderExit": 0,
+    "replayExit": 0,
+    "replayMarkers": [30.308482, 110.947444, 126.30818, 147.125254, 151.111923]
+  }
+}

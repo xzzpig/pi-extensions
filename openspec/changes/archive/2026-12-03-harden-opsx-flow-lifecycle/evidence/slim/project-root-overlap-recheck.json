@@ -1,0 +1,87 @@
+{
+  "method": "Original session header cwd; duplicate evidence references and intended longitudinal cases are not counted as distinct until classified. This is a review input, not qualification.",
+  "rootsNeedingClassification": {
+    "/tmp/opsx-slim-e4-rereview.BGuDKr/project": {
+      "e3-idle-startup-provider-boundary-machine.json": [
+        "/tmp/pi-e2e-opsx-slim-idle-implement-3Oc7nI/sessions/2026-11-23T05-24-00-512Z_01a206dc-737f-7634-9e3c-7e5a88f6892e.jsonl"
+      ],
+      "e8-agent-content-rereview-machine.json": [
+        "/tmp/pi-e2e-opsx-slim-agent-audit-etOqmM/sessions/2026-11-23T05-01-12-670Z_01a206c7-945d-75fb-8907-85844e904273.jsonl"
+      ]
+    },
+    "/tmp/opsx-slim-e4.6fNo1L/project": {
+      "agent-native-handoff-machine.json": [
+        "/tmp/pi-e2e-opsx-slim-agent-6fNo1L/sessions/2026-11-22T18-47-46-463Z_01a20495-f61d-76dc-8bdf-61be86dbf5bc.jsonl",
+        "/tmp/pi-e2e-opsx-slim-agent-off-retry-6fNo1L/sessions/2026-11-22T18-46-23-128Z_01a20494-b095-7355-a0c1-cf033428df62.jsonl"
+      ],
+      "audit-remediation-live-machine.json": [
+        "/tmp/pi-e2e-opsx-slim-audit-live-vGUTOv/sessions/2026-11-23T12-26-35-189Z_01a2085f-5533-7742-8243-e5040d0c055c.jsonl"
+      ],
+      "e10-foreign-clear-machine.json": [
+        "/tmp/pi-e2e-opsx-slim-foreign-clear-HSCDPJ/sessions/2026-11-23T14-26-50-758Z_01a208cd-6f05-70da-8e82-a6023833eca3.jsonl"
+      ],
+      "e10-late-work-abandon-rollback-machine.json": [
+        "/tmp/pi-e2e-opsx-slim-rollback-late-7CEDSS/sessions/2026-11-23T13-37-42-413Z_01a208a0-720c-7101-a322-b218525d32d9.jsonl"
+      ],
+      "e10-native-clear-machine.json": [
+        "/tmp/pi-e2e-opsx-slim-native-clear-ELYkh8/sessions/2026-11-23T13-15-24-905Z_01a2088c-0968-70ed-8688-8086adbbab6e.jsonl"
+      ],
+      "e10-same-profile-machine.json": [
+        "/tmp/pi-e2e-opsx-slim-same-profile-tPIm0l/sessions/2026-11-23T14-20-08-135Z_01a208c7-4a46-758a-b308-3fe3c1f1f1cd.jsonl"
+      ],
+      "e10-stop-abort-machine.json": [
+        "/tmp/pi-e2e-opsx-slim-cancel-abort-6fNo1L/sessions/2026-11-22T19-43-07-177Z_01a204c8-a1a8-72ea-82bd-e796d243f581.jsonl"
+      ],
+      "e10-stop-retry-skip-machine.json": [
+        "/tmp/pi-e2e-opsx-slim-cancel-retry-6fNo1L/sessions/2026-11-22T19-21-36-796Z_01a204b4-f11a-76ca-bf5b-04ff43eb58fe.jsonl"
+      ],
+      "e2-cold-no-inheritance-machine.json": [
+        "/tmp/pi-e2e-opsx-slim-e6-parallel-6fNo1L/sessions/2026-11-23T01-42-22-234Z_01a20611-8918-71d4-a190-bcd5b1cb8176.jsonl"
+      ],
+      "e2-e5-agent-boundaries-machine.json": [
+        "/tmp/pi-e2e-opsx-slim-boundaries-6fNo1L/sessions/2026-11-22T19-48-45-504Z_01a204cd-cb3e-758e-b66c-250ec22eeb90.jsonl"
+      ],
+      "e2-e5-named-profiles-machine.json": [
+        "/tmp/pi-e2e-opsx-slim-agent-named-6fNo1L/sessions/2026-11-22T20-07-14-354Z_01a204de-b6b1-749a-9733-325876c3e560.jsonl",
+        "/tmp/pi-e2e-opsx-slim-planner-named-6fNo1L/sessions/2026-11-22T20-08-21-651Z_01a204df-bd92-76e6-a372-37061f8a45ed.jsonl"
+      ],
+      "e2-filesystem-off-machine.json": [
+        "/tmp/pi-e2e-opsx-slim-filesystem-off-6fNo1L/sessions/2026-11-22T20-22-19-580Z_01a204ec-86bb-7115-8ccc-1cb2c2856437.jsonl"
+      ],
+      "e2-no-sandbox-plan-machine.json": [
+        "/tmp/pi-e2e-opsx-slim-no-sandbox-plan-6fNo1L/sessions/2026-11-23T00-26-42-906Z_01a205cc-4558-7554-b2ec-ea6a4316802b.jsonl"
+      ],
+      "e2-role-only-session-switch-machine.json": [
+        "/tmp/pi-e2e-opsx-slim-role-only-UEJAPL/sessions/2026-11-23T14-54-34-787Z_01a208e6-d321-75e6-a095-457d6e9cb559.jsonl"
+      ],
+      "e3-busy-startup-machine.json": [
+        "/tmp/pi-e2e-opsx-slim-e3-busy-6fNo1L/sessions/2026-11-23T00-52-36-899Z_01a205e3-fba1-76dc-b7cc-ef96f28ee3ae.jsonl"
+      ],
+      "e6-active-cold-gate-machine.json": [
+        "/tmp/pi-e2e-opsx-slim-e6-parallel-6fNo1L/sessions/2026-11-23T01-42-22-234Z_01a20611-8918-71d4-a190-bcd5b1cb8176.jsonl"
+      ],
+      "e6-native-cross-resume-machine.json": [
+        "/tmp/pi-e2e-opsx-slim-e6-native-cross-6fNo1L/sessions/2026-11-23T00-38-35-928Z_01a205d7-2697-72e8-8d29-de502178490e.jsonl",
+        "/tmp/pi-e2e-opsx-slim-worker-partial-6fNo1L/sessions/2026-11-22T20-15-02-744Z_01a204e5-dc56-704d-b55a-b6de1554d3ec.jsonl"
+      ],
+      "e6-original-resume-machine.json": [
+        "/tmp/pi-e2e-opsx-slim-worker-partial-6fNo1L/sessions/2026-11-22T20-15-02-744Z_01a204e5-dc56-704d-b55a-b6de1554d3ec.jsonl"
+      ],
+      "e6-parallel-takeover-machine.json": [
+        "/tmp/pi-e2e-opsx-slim-e6-parallel-6fNo1L/sessions/2026-11-23T01-42-22-234Z_01a20611-8918-71d4-a190-bcd5b1cb8176.jsonl",
+        "/tmp/pi-e2e-opsx-slim-worker-partial-6fNo1L/sessions/2026-11-22T20-15-02-744Z_01a204e5-dc56-704d-b55a-b6de1554d3ec.jsonl"
+      ],
+      "e6-policy-refusal-machine.json": [
+        "/tmp/pi-e2e-opsx-slim-e6-native-cross-6fNo1L/sessions/2026-11-23T00-38-35-928Z_01a205d7-2697-72e8-8d29-de502178490e.jsonl"
+      ]
+    },
+    "/tmp/opsx-slim-e8-self-check.xuPsas/project": {
+      "e3-idle-startup-provider-boundary-machine.json": [
+        "/tmp/pi-e2e-opsx-slim-idle-plan-9ZOnOF/sessions/2026-11-23T05-24-00-548Z_01a206dc-73a3-72e4-98b7-5f60d7a2ef29.jsonl"
+      ],
+      "e6-ordinary-resume-machine.json": [
+        "/tmp/pi-e2e-opsx-slim-ordinary-zXFB1m/sessions/2026-11-23T04-30-31-392Z_01a206ab-7bdf-74ec-b758-4be2b25a9d9a.jsonl"
+      ]
+    }
+  }
+}

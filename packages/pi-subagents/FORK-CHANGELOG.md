@@ -69,6 +69,12 @@ These notes were already present without a release version; they are not new unr
   upstream runner refactor; upstream's removal of `completionGuard` was
   adopted.
 
+## [0.25.4] - 2026-12-03
+
+- Emit exact native pre-launch refusal evidence for supported rejected dispatches; management errors do not imply a native launch was refused.
+- Preserve verified process closure across parent exit for supported local Linux async runners, using an independent observer. Missing evidence is not inferred from PID disappearance or a result file.
+- Allow cooperating extensions to defer an owned completion's automatic model wake while preserving visible delivery and unrelated notifications.
+
 ## [0.25.3] - 2026-11-22
 
 ### Fixed

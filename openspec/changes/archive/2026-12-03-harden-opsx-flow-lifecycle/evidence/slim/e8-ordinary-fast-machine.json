@@ -1,0 +1,86 @@
+{
+  "caseId": "e8-ordinary-fast",
+  "result": "PASS",
+  "fixture": "/tmp/opsx-slim-e8-ordinary-fast.8XB5OI",
+  "projectRoot": "/tmp/opsx-slim-e8-ordinary-fast.8XB5OI/project",
+  "runtime": "Pi 1.5.2",
+  "baselinePeer": {
+    "commit": "fd9994d1f9fd56ca4fce1005061410d1444580e3",
+    "entries": {
+      "index.ts": {
+        "path": "/tmp/opsx-slim-e1.jXMTJ6/peer/packages/pi-subagents/index.ts",
+        "sha256": "88316d1ae0618d196fb2409d88bb881d214ccdce2809e7b1d82bbe604703fda4"
+      },
+      "src/api/delegation.ts": {
+        "path": "/tmp/opsx-slim-e1.jXMTJ6/peer/packages/pi-subagents/src/api/delegation.ts",
+        "sha256": "ff515391acaecf74c92089a395b7bbf88d267acd92a63fef5067943f105c7529"
+      }
+    },
+    "extensionArguments": {
+      "path": "/tmp/pi-e2e-opsx-slim-e8-ordinary-fast-8XB5OI/extensions.args",
+      "sha256": "5d6dd598ff874b9ac7e62b92c5e7a468a03700be736bd9a3b6a25d82c4183af1"
+    }
+  },
+  "nativeRun": {
+    "runId": "9f12b7a1-8cc0-4c8d-a64a-5fdfe88bdd9a",
+    "agent": "goal-auditor",
+    "history": {
+      "path": "/tmp/opsx-slim-e8-ordinary-fast.8XB5OI/native/async-subagent-results/foreground-history/9f12b7a1-8cc0-4c8d-a64a-5fdfe88bdd9a.json",
+      "sha256": "be5d803f82d3a87c7dba5eafca1c53044103ac7f4576e35cb71198892385249d"
+    },
+    "session": {
+      "path": "/tmp/pi-e2e-opsx-slim-e8-ordinary-fast-8XB5OI/sessions/2026-11-23T17-13-45-378Z_01a20966-3ea0-7692-bf0b-4e5501459446/9f12b7a1-8cc0-4c8d-a64a-5fdfe88bdd9a/run-0/session.jsonl",
+      "sha256": "1932605c2a2d2914af15c0b144eb16ef434fd919e36e374b4cb2be14f43e9927"
+    }
+  },
+  "goalId": "mwtj1dgu-3ajzwg",
+  "session": {
+    "path": "/tmp/pi-e2e-opsx-slim-e8-ordinary-fast-8XB5OI/sessions/2026-11-23T17-13-45-378Z_01a20966-3ea0-7692-bf0b-4e5501459446.jsonl",
+    "sha256": "7161e733dd8c490bff31b915a5311ac230174b0bbe7327e7e9aed0af756c0fd7"
+  },
+  "goalLedger": {
+    "path": "/tmp/opsx-slim-e8-ordinary-fast.8XB5OI/goals/goal_events.jsonl",
+    "sha256": "712867840b08379f0815bc899659e4882053dfb199a8cde70f691bd4a989493d"
+  },
+  "policyObservations": {
+    "path": "/tmp/opsx-slim-e8-ordinary-fast.8XB5OI/evidence/observations.jsonl",
+    "sha256": "7c813b5b0c8fba63fdcd67a70a41caff19ef37311b6a7d4fd0d129aa2e93001f"
+  },
+  "caseLimitSeconds": 180,
+  "elapsedSecondsFromUtcMarkers": 61.405461,
+  "elapsedSecondsShellUpperBound": 62,
+  "timing": {
+    "path": "/tmp/opsx-slim-e8-ordinary-fast.8XB5OI/evidence/timing.tsv",
+    "sha256": "bda4ef1601e542b2516cc8835e70622994dda500314b83fbae174012ebd67fce"
+  },
+  "recording": {
+    "cast": {
+      "path": "/tmp/pi-e2e-opsx-slim-e8-ordinary-fast-8XB5OI/recordings/run-qgIUkl/session.cast",
+      "sha256": "5d9bc61b07f74b51e2348f5e01dd58a0c6f172f3ffc62c9b938c37ac06732420"
+    },
+    "visualNeedles": [
+      {
+        "needle": "Verify the existing src/a.ts",
+        "seconds": 109.528887
+      },
+      {
+        "needle": "Goal audit approved",
+        "seconds": 167.297755
+      }
+    ],
+    "piExit": 0,
+    "recorderExit": 0,
+    "playbackExit": 0
+  },
+  "credentialsAbsent": true,
+  "noFixtureProcesses": true,
+  "operatorPolicyRetainedOrRestored": true,
+  "auditId": "5fe820fe-bf64-48b2-adbe-ea3bcc27a3b4",
+  "goalCreated": "2026-11-23T17:15:40.782Z",
+  "goalCompleted": "2026-11-23T17:16:41.494Z",
+  "noOpsxBindingOrRole": true,
+  "pane": {
+    "path": "/tmp/opsx-slim-e8-ordinary-fast.8XB5OI/evidence/complete.txt",
+    "sha256": "959d884c9c1b5a683971a521c867b8083aebcef7da3d542d48cb3e8556dec95f"
+  }
+}

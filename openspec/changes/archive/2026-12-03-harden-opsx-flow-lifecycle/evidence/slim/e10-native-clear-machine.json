@@ -1,0 +1,32 @@
+{
+  "caseId": "slim-E10-native-goal-clear-shared-preparation",
+  "runtime": "Pi 1.5.2",
+  "baselinePeerCommit": "fd9994d1f9fd56ca4fce1005061410d1444580e3",
+  "session": {
+    "path": "/tmp/pi-e2e-opsx-slim-native-clear-ELYkh8/sessions/2026-11-23T13-15-24-905Z_01a2088c-0968-70ed-8688-8086adbbab6e.jsonl",
+    "sha256": "45fb535869f5a15ee1cc597fbba88c88ea1af838c46dc2871ae98641474863f0"
+  },
+  "recording": {
+    "path": "/tmp/pi-e2e-opsx-slim-native-clear-ELYkh8/recordings/run-VXZ05r/session.cast",
+    "sha256": "00e96168c63c01a3d889e0ca9c6067298814072698a90acde0e1bb2e3934c536",
+    "piExit": 0,
+    "recorderExit": 0,
+    "replayExit": 0,
+    "replayMarkers": [
+      ["FIXTURE OPERATOR PROFILE SELECTED", 372.658335],
+      ["Clear goal?", 374.055901],
+      ["Keep workspace files and archive the goal", 425.98255],
+      ["OpenSpec released its lease", 427.754691],
+      ["Goal cleared and archived.", 427.754691]
+    ]
+  },
+  "credentialsAbsent": true,
+  "nativeCommand": "/goal-clear",
+  "goalId": "mwsjyzuo-ck266k",
+  "policyPreserved": "audit-operator",
+  "roleCleared": "ae5cbd80",
+  "nativeFocusCleared": "4f76c9cb",
+  "roleClearedBeforeNativeFocus": true,
+  "matchingGoalArchived": true,
+  "businessUnchanged": true
+}

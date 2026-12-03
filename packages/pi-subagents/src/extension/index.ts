@@ -82,6 +82,7 @@ import { recordWorkflowResumeRefusal, releaseWorkflowResumeClaim, resumedRunStar
 import { workflowResumeRefusal } from "../workflows/workflow-resume.ts";
 import { finalizeToolResult } from "./tool-result.ts";
 import { flattenSubagentToolOptions } from "./subagent-options.ts";
+import { lowerNativeToolInput, NATIVE_NOT_STARTED_EVENT, prelaunchRefusalOf, type NativeNotStarted } from "./fork-native-not-started.ts";
 import { collectGoalContinuationNotices } from "../missions/goal-driver.ts";
 import { restoreForegroundRunHistory } from "../runs/foreground/foreground-history.ts";
 import { createInterruptedElsewhereCollector } from "../runs/background/interrupted-elsewhere.ts";
@@ -786,7 +787,12 @@ export default function registerSubagentExtension(pi: ExtensionAPI): void {
 		parameters,
 
 		async execute(id, params, signal, onUpdate, ctx) {
-			return finalizeToolResult(await executeSubagentCollapsed(id, flattenSubagentToolOptions(params, disabledFeatures), signal ?? new AbortController().signal, onUpdate, ctx));
+			const publish = (fact: NativeNotStarted) => pi.events.emit(NATIVE_NOT_STARTED_EVENT, fact);
+			const lowered = lowerNativeToolInput(() => flattenSubagentToolOptions(params, disabledFeatures), publish, ctx, id, params.action);
+			const result = await executeSubagentCollapsed(id, lowered, signal ?? new AbortController().signal, onUpdate, ctx);
+			const refusal = prelaunchRefusalOf(result);
+			if (refusal) publish(refusal);
+			return finalizeToolResult(result);
 		},
 
 		renderCall(args, theme) {

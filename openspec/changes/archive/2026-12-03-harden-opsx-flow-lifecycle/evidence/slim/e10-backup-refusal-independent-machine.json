@@ -1,0 +1,103 @@
+{
+  "caseId": "e10-backup-refusal-independent",
+  "result": "PASS",
+  "projectRoot": "/tmp/opsx-slim-e10-backup-refusal-independent.vVUvcU/project",
+  "runtime": "Pi 1.5.2",
+  "elapsedSecondsMonotonic": 74.93156804000137,
+  "elapsedSecondsFromUtcMarkers": 80.808055,
+  "caseLimitSeconds": 180,
+  "goalId": "mwu8hrzt-06fgwx",
+  "goalRetained": {
+    "path": "/tmp/opsx-slim-e10-backup-refusal-independent.vVUvcU/goals/active_goal_2026112413081650_mwu8hrzt-06fgwx.md",
+    "sha256": "11a1608425749d7226f3d6fc665c2723a0620f914edb925a074212da349f387c"
+  },
+  "nativeBaseline": {
+    "path": "/tmp/opsx-slim-e10-backup-refusal-independent.vVUvcU/goals/mwu8hrzt-06fgwx.baseline.json",
+    "sha256": "5c92f8e03501a8d0d1b70ec75ca5fda7f0fc8189c9496710ecf6833d75ce2157"
+  },
+  "binding": {
+    "path": "/tmp/opsx-slim-e10-backup-refusal-independent.vVUvcU/project/.pi/opsx/bindings/0be3c2f0a162de364716765cdaf42cd43597f765cc67ad4431a5fa1fb03eaa84.json",
+    "sha256": "bcce4c70bb3b6f7d958b7a550785098b4ee4ab247add7df146077cf713501ddd"
+  },
+  "goalLedger": {
+    "path": "/tmp/opsx-slim-e10-backup-refusal-independent.vVUvcU/goals/goal_events.jsonl",
+    "sha256": "f3ebb27179a1cf7fc68484e862b351f284ec6d80592aa3521e240bb49a54ade3"
+  },
+  "caseTiming": {
+    "path": "/tmp/opsx-slim-e10-backup-refusal-independent.vVUvcU/evidence/case.jsonl",
+    "sha256": "342f25b2174a883df92a86520c765ee2439cec1be9b7be3c4efb17b421c7907d"
+  },
+  "permissionFailurePane": {
+    "path": "/tmp/opsx-slim-e10-backup-refusal-independent.vVUvcU/evidence/refusal.txt",
+    "sha256": "194a5996655eef0e6609a40ba2527905da77aa5d425d4d45735646906684e8df"
+  },
+  "keptGoalPane": {
+    "path": "/tmp/opsx-slim-e10-backup-refusal-independent.vVUvcU/evidence/goal-kept.txt",
+    "sha256": "8c3588a51a37d00d7cf6291c4dab9217351a5e0d67c22e2da66bcee13fa25d77"
+  },
+  "beforeHashes": {
+    "path": "/tmp/opsx-slim-e10-backup-refusal-independent.vVUvcU/evidence/before.json",
+    "sha256": "e2adbd50b59d2a9633ce3d5858b6c98281db74369063fc35a8ed16316afde1b7"
+  },
+  "worktreeAndGitIndexUnchangedByRefusal": true,
+  "archiveModeRestored": true,
+  "nativeArchiveEmpty": true,
+  "credentialsAbsent": true,
+  "noFixtureProcesses": true,
+  "driver": {
+    "path": "/tmp/opsx-e10-backup-refusal-independent-drive.py",
+    "sha256": "78cd03694f48f89899af5966f80211270318034da513213b15c129262483109d"
+  },
+  "session": {
+    "path": "/tmp/pi-e2e-opsx-slim-e10-backup-refusal-independent-vVUvcU/sessions/2026-11-24T05-06-22-536Z_01a20bf2-aac7-7020-ba02-eabb6a95c933.jsonl",
+    "sha256": "a0669adcd7ddb843bfd73cf08e78b9fd35ca9f250f9def782821d808e6ae75ad"
+  },
+  "recording": {
+    "cast": {
+      "path": "/tmp/pi-e2e-opsx-slim-e10-backup-refusal-independent-vVUvcU/recordings/run-wV8XrG/session.cast",
+      "sha256": "77768a7baa76695f80a6b86cf6faf426b1f77cd825d3b72d07a0e307b9147017"
+    },
+    "playback": {
+      "path": "/tmp/opsx-slim-e10-backup-refusal-independent.vVUvcU/evidence/playback.txt",
+      "sha256": "e6555ed4d03e56af7f50a961300a08abac8805d2e9cf8f48ef399c353701bd48"
+    },
+    "visualNeedles": [
+      {
+        "needle": "Clear goal?",
+        "seconds": 119.731805
+      },
+      {
+        "needle": "Back up and roll back",
+        "seconds": 119.844714
+      },
+      {
+        "needle": "cannot create backup directory: EACCES",
+        "seconds": 120.174972
+      },
+      {
+        "needle": "Keep the goal; abort cancel",
+        "seconds": 120.174972
+      }
+    ],
+    "piExit": 0,
+    "recorderExit": 0,
+    "playbackExit": 0
+  },
+  "baselinePeer": {
+    "commit": "fd9994d1f9fd56ca4fce1005061410d1444580e3",
+    "files": {
+      "index.ts": {
+        "path": "/tmp/opsx-slim-e1.jXMTJ6/peer/packages/pi-subagents/index.ts",
+        "sha256": "88316d1ae0618d196fb2409d88bb881d214ccdce2809e7b1d82bbe604703fda4"
+      },
+      "src/api/delegation.ts": {
+        "path": "/tmp/opsx-slim-e1.jXMTJ6/peer/packages/pi-subagents/src/api/delegation.ts",
+        "sha256": "ff515391acaecf74c92089a395b7bbf88d267acd92a63fef5067943f105c7529"
+      }
+    },
+    "extensions": {
+      "path": "/tmp/pi-e2e-opsx-slim-e10-backup-refusal-independent-vVUvcU/extensions.args",
+      "sha256": "45f974e06455920f6892439e04917b92a1059a6c09f9a4d1d3cbc816d6dc5442"
+    }
+  }
+}

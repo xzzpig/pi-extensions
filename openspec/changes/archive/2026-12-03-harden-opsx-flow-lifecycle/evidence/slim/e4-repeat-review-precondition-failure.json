@@ -1,0 +1,16 @@
+{
+  "caseId": "slim-E4-initial-planner-edited-before-explicit-review",
+  "projectRoot": "/tmp/opsx-slim-e4-repeat-review.IOcpKy/project",
+  "result": "FAIL",
+  "qualified": false,
+  "reason": "The initial planner edited the artifacts before the operator could make the first controlled revision. No qualifying repeated-review sequence; the attempt was stopped and not reused.",
+  "caseTiming": {
+    "path": "/tmp/opsx-slim-e4-repeat-review.IOcpKy/evidence/case.jsonl",
+    "sha256": "b834f96a4f0e62794c4166f2e92d597c9bb58f0df1b47f9d43507a00e1294d46"
+  },
+  "cast": {
+    "path": "/tmp/pi-e2e-opsx-slim-e4-repeat-review-IOcpKy/recordings/run-90bXwa/session.cast",
+    "sha256": "e4afe0f83f6ece1ca72b4da0436f67bd2425275a85f3e72c84bbeda2712b436d"
+  },
+  "credentialsAbsent": true
+}

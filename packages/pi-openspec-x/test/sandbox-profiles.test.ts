@@ -29,11 +29,13 @@ import {
 } from "../src/config.ts";
 import piOpenspecX from "../src/index.ts";
 import { buildSandboxProfiles } from "../src/sandbox-profiles.ts";
+import { ModeTransaction } from "../src/mode-transaction.ts";
 
 const OPSX_PROFILE_NAMES = ["opsx-agent", "opsx-planner", "opsx-reviewer"];
 
 const originalAgentDir = process.env.PI_CODING_AGENT_DIR;
 const roots: string[] = [];
+const closeSandboxes: (() => Promise<void>)[] = [];
 
 /**
  * The runtime registry is process-global by design; clear it between tests via
@@ -43,7 +45,8 @@ const PROFILE_REGISTRY_KEY = Symbol.for(
   "@xzzpig/pi-sandbox/session-profile-registry",
 );
 
-afterEach(() => {
+afterEach(async () => {
+  for (const close of closeSandboxes.splice(0).reverse()) await close();
   (
     globalThis as typeof globalThis &
       Record<symbol, Map<string, unknown> | undefined>
@@ -54,7 +57,9 @@ afterEach(() => {
     fs.rmSync(root, { recursive: true, force: true });
 });
 
-function createWorkspace(options: { profiles?: Record<string, unknown> } = {}) {
+function createWorkspace(
+  options: { profiles?: Record<string, unknown>; enabled?: boolean } = {},
+) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "pi-openspec-x-sandbox-"));
   roots.push(root);
   const agentDir = path.join(root, "agent");
@@ -64,7 +69,11 @@ function createWorkspace(options: { profiles?: Record<string, unknown> } = {}) {
   const sandboxJsonPath = path.join(agentDir, "sandbox.json");
   fs.writeFileSync(
     sandboxJsonPath,
-    JSON.stringify({ enabled: false, profiles: options.profiles ?? {} }),
+    JSON.stringify({
+      enabled: options.enabled ?? false,
+      network: { disabled: true, allowedDomains: [], deniedDomains: [] },
+      profiles: options.profiles ?? {},
+    }),
   );
   const sandboxJsonBefore = fs.readFileSync(sandboxJsonPath, "utf-8");
   process.env.PI_CODING_AGENT_DIR = agentDir;
@@ -145,10 +154,12 @@ async function startOpsxSession(
       "the sandbox extension must register a session_start handler",
     );
   }
-  await startHandler(
-    { reason: "startup" },
-    headlessContext(workspace.cwd, sessionId),
-  );
+  const ctx = headlessContext(workspace.cwd, sessionId);
+  closeSandboxes.push(async () => {
+    for (const handler of sandbox.handlers.get("session_shutdown") ?? [])
+      await handler({ reason: "quit" }, ctx);
+  });
+  await startHandler({ reason: "startup" }, ctx);
   const service = getSandboxService(sessionId);
   expect(
     service,
@@ -248,3 +259,59 @@ describe("opsx sandbox profiles (D4)", () => {
     ).toEqual(["openspec/**"]);
   });
 });
+
+it.each([false, true])(
+  "agent lease applies actual default/operator boundary (override=%s)",
+  async (override) => {
+    const workspace = createWorkspace({
+      enabled: true,
+      profiles: override
+        ? { "opsx-agent": { filesystem: { allowWrite: ["operator-only/**"] } } }
+        : undefined,
+    });
+    const sid = "opsx-agent-lease";
+    const service = await startOpsxSession(workspace, sid);
+    const before = service.getPolicySnapshot();
+    expect(before.filesystemEnforced).toBe(true);
+    let role: string | null = "fixture-operator";
+    const modes = new ModeTransaction({
+      context: () => ({
+        sessionId: sid,
+        flowInstanceId: "lease-fixture",
+        contextEpoch: 0,
+      }),
+      service,
+      readIdentity: () => role,
+      writeIdentity: (name) => {
+        role = name;
+      },
+      commit: async () => {},
+    });
+    const lease = await modes.enter("agent");
+    expect(lease.ok).toBe(true);
+    expect(modes.hasValidLease()).toBe(true);
+    expect(role).toBe("opsx-agent");
+    const policy = service.getPolicySnapshot();
+    expect(policy.filesystemEnforced).toBe(true);
+    expect(policy.selectedProfile).toBe("opsx-agent");
+    const allow = policy.writeBoundary.allowWrite;
+    const allowsDirectory = (directory: string) =>
+      allow.some((p) => p.split(path.sep).includes(directory));
+    expect(allowsDirectory(override ? "operator-only" : "openspec")).toBe(true);
+    expect(allowsDirectory(override ? "openspec" : "operator-only")).toBe(
+      false,
+    );
+    expect(
+      allow.some((p) =>
+        ["dist", "node_modules", "coverage", ".cache"].some((d) =>
+          p.startsWith(path.join(workspace.cwd, d)),
+        ),
+      ),
+    ).toBe(false);
+    expect((await modes.release()).ok).toBe(true);
+    expect(role).toBe("fixture-operator");
+    const restored = service.getPolicySnapshot();
+    expect(restored.selectedProfile).toBe(before.selectedProfile);
+    expect(restored.writeBoundary).toEqual(before.writeBoundary);
+  },
+);

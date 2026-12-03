@@ -1,0 +1,43 @@
+{
+  "acceptanceReview": {
+    "qualified": false
+  },
+  "attempts": [
+    {
+      "caseId": "e3-idle-plan-timeout",
+      "result": "FAIL",
+      "projectRoot": "/tmp/opsx-slim-e3-idle-plan-independent.1Rn5Ln/project",
+      "reason": "计划启动已进入实际 provider，但模型随后自行派发原生审查，未在驱动截止前回到空闲；不以早期 provider 观测代替整案。",
+      "timing": {
+        "path": "/tmp/opsx-slim-e3-idle-plan-independent.1Rn5Ln/evidence/case.jsonl",
+        "sha256": "fb69a06aeac2ff1fe241ea839f225e40ea4347a90d4ba2b31a4603e58014d482"
+      },
+      "providerObservations": {
+        "path": "/tmp/opsx-slim-e3-idle-plan-independent.1Rn5Ln/evidence/startup-boundaries.jsonl",
+        "sha256": "e56b8efd4a935e650918de770fbbe77502b0ca4de642a9801a24add7ebebf454"
+      },
+      "cast": {
+        "path": "/tmp/pi-e2e-opsx-slim-e3-idle-plan-independent-1Rn5Ln/recordings/run-06pElR/session.cast",
+        "sha256": "215b85b6c535e3a5b7a4c30b45ae39aa3c068bb75c1d71997e618841c34fef80"
+      }
+    },
+    {
+      "caseId": "e3-idle-plan-assertion-refused",
+      "result": "FAIL",
+      "projectRoot": "/tmp/opsx-slim-e3-idle-plan-independent.OoN9qb/project",
+      "reason": "夹具误要求仅供展示的 plan-mode-contract 条目在首个 provider 请求前已出现。未完成该试次驱动；以新项目重录，直接在 provider 边界读取实际策略，仍核查唯一启动输入和回合。",
+      "timing": {
+        "path": "/tmp/opsx-slim-e3-idle-plan-independent.OoN9qb/evidence/case.jsonl",
+        "sha256": "f695c9f99851256ee7ebba0a217a4ffe325c9c125254352db949e1821ca57aa4"
+      },
+      "providerObservations": {
+        "path": "/tmp/opsx-slim-e3-idle-plan-independent.OoN9qb/evidence/startup-boundaries.jsonl",
+        "sha256": "a6003cdca43eb8ca4aeffbda893c475718bb043181d93cefba18fc7b5951709e"
+      },
+      "cast": {
+        "path": "/tmp/pi-e2e-opsx-slim-e3-idle-plan-independent-OoN9qb/recordings/run-S9PoCb/session.cast",
+        "sha256": "943ae9664cf5ebcfa3649e2687f6e6ec137c74e72542e10e6923ce8454aa499d"
+      }
+    }
+  ]
+}

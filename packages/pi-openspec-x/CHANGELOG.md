@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.3.0 — 2026-12-03
+
+- **Breaking:** Use `/opsx:flow` for exploration, planning, implementation, status, resume and cancel. The old slash commands have no aliases. The separate approval step and OPSX-specific task acceptance and verification protocols are gone. Old goal-only binding filenames are not migrated.
+- Explore without writing project files; explicitly start planning to create and review a new change in one flow. `plan --agent` adds delegation orchestration, and agent implementation requires independent review of that scope for the current revision.
+- Complete plan reviews can answer supervisor questions within the original review run through a read-only side session; only that run's final verdict can be recorded.
+- Use native Goal-X auditing and Subagents results. Replanning can hand off to a new goal with the original execution baseline, and cancellation keeps workspace files by default with optional explicit backup and rollback.
+- Generate local workflow skeletons from live OpenSpec schema discovery, with asynchronous CLI queries and a verified, versioned skill cache.
+- Upgrade the companion packages to Goal-X 0.12.7+, Sandbox 0.9.4+ and Subagents 0.25.4+ within the supported ranges. Pi 1.5.2–1.5.x and OpenSpec 1.14.3–1.14.x are supported.
+
 ## 0.2.3 — 2026-11-15
 
 - Fix `Cannot find module '@earendil-works/pi-schema'` on Pi 1.5. Pi neither
@@ -43,7 +52,7 @@ parent session no longer transcribes reports.
 
 ## 0.1.0
 
-Initial release.
+Historical release notes. The old command names and skill behavior below are retained only to explain migration from 0.1.0 to the current source.
 
 - Official-track skills extracted from the installed OpenSpec CLI, cached by
   CLI version under `<agentDir>/cache/pi-openspec-x/skills/<version>/`.

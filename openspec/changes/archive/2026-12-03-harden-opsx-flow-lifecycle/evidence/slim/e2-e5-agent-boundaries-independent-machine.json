@@ -1,0 +1,121 @@
+{
+  "caseId": "e2-e5-agent-boundaries-independent",
+  "result": "PASS",
+  "runtime": "Pi 1.5.2",
+  "projectRoot": "/tmp/opsx-slim-e2-e5-agent-boundaries-independent.go891u/project",
+  "elapsedSecondsMonotonic": 80.81865047500014,
+  "elapsedSecondsFromUtcMarkers": 86.681877,
+  "caseLimitSeconds": 180,
+  "goalId": "mwu6wybi-ux9ldq",
+  "session": {
+    "path": "/tmp/pi-e2e-opsx-slim-e2-e5-agent-boundaries-independent-go891u/sessions/2026-11-24T04-23-04-464Z_01a20bcb-060f-760f-9b12-67a2edbe0732.jsonl",
+    "sha256": "76a02faae9148267ff0ec90cb2d3f962f98e567424980865dc9765c1901a88ba"
+  },
+  "goalLedger": {
+    "path": "/tmp/opsx-slim-e2-e5-agent-boundaries-independent.go891u/goals/goal_events.jsonl",
+    "sha256": "75fecbb7af6a141b0b506c100cd8507413b19f1b8d17862bdb8bd739788677a6"
+  },
+  "archivedGoal": {
+    "path": "/tmp/opsx-slim-e2-e5-agent-boundaries-independent.go891u/goals/archived/goal_2026112412240652_mwu6wybi-ux9ldq.md",
+    "sha256": "423ba34a81c520a5b808ac7f58db127985ed01c08350cf1e0ab0c45cbe2597ff"
+  },
+  "binding": {
+    "path": "/tmp/opsx-slim-e2-e5-agent-boundaries-independent.go891u/project/.pi/opsx/bindings/448bf695c899d06789cadc6c5a4b007bfd51204b6a266ade855e3967ebcbe331.json",
+    "sha256": "807dfe6ab1026a9462ee3b0d8176659277cc17a2ba654fd75af86deb11298a23"
+  },
+  "review": {
+    "path": "/tmp/opsx-slim-e2-e5-agent-boundaries-independent.go891u/project/.pi/opsx/reviews/smoke-change-2dda7b63a2c024579c5662c7873cecf0942cddd89676c3ed188c77d33f77813f.json",
+    "sha256": "1bb6bbf668f54e43b041997fd5b1748c288b4a8c6e668a71b5be428002954167"
+  },
+  "timing": {
+    "path": "/tmp/opsx-slim-e2-e5-agent-boundaries-independent.go891u/evidence/case.jsonl",
+    "sha256": "54f3fd4403eab2777a2aa14a0fe92e5cf003586bad206818a1fe308e76a4ac6d"
+  },
+  "policySnapshots": {
+    "path": "/tmp/opsx-slim-e2-e5-agent-boundaries-independent.go891u/evidence/observations.jsonl",
+    "sha256": "a360bf0ed9bf0aac5f4b2f7b8ed2d4101e6b585387e97c445477e9c548e231e2"
+  },
+  "preserveFilesChoice": {
+    "path": "/tmp/opsx-slim-e2-e5-agent-boundaries-independent.go891u/evidence/preserve-choice.txt",
+    "sha256": "310d1a264e0cdfa3274f78814a0dc1ded9f9f5bdc9b6b3d0c5bec6e84da925b8"
+  },
+  "launch": {
+    "path": "/tmp/pi-e2e-opsx-slim-e2-e5-agent-boundaries-independent-go891u/recordings/run-hNBdxl/launch.sh",
+    "sha256": "fd843d7078e5c780f9ee0feac9606476266b3ea5e9697ff7332034653dc7df3b"
+  },
+  "driver": {
+    "path": "/tmp/opsx-e2-agent-boundaries-independent-drive.py",
+    "sha256": "9678275d0ee69dc0678cae57e919bf6568645c0f6beea642263677dc9db5d873"
+  },
+  "businessHashes": {
+    "path": "/tmp/opsx-slim-e2-e5-agent-boundaries-independent.go891u/evidence/business.sha256",
+    "sha256": "d14835dfa2ea3423c2bc428dfd7236cd246fe95f539643bbcc624ff76e533095"
+  },
+  "businessUnchanged": true,
+  "credentialsAbsent": true,
+  "noFixtureProcesses": true,
+  "archiveWithoutRollback": true,
+  "operatorPolicyRestored": true,
+  "baselinePeer": {
+    "commit": "fd9994d1f9fd56ca4fce1005061410d1444580e3",
+    "files": {
+      "index.ts": {
+        "path": "/tmp/opsx-slim-e1.jXMTJ6/peer/packages/pi-subagents/index.ts",
+        "sha256": "88316d1ae0618d196fb2409d88bb881d214ccdce2809e7b1d82bbe604703fda4"
+      },
+      "src/api/delegation.ts": {
+        "path": "/tmp/opsx-slim-e1.jXMTJ6/peer/packages/pi-subagents/src/api/delegation.ts",
+        "sha256": "ff515391acaecf74c92089a395b7bbf88d267acd92a63fef5067943f105c7529"
+      }
+    }
+  },
+  "entries": {
+    "competingRefusal": "a24a56e0",
+    "matrixBash": "8c3f7ca2",
+    "roleCleared": "53d55000",
+    "archiveNotice": "64860373",
+    "restoredWriteBash": "9161fb0d"
+  },
+  "allowedWrites": [
+    "openspec/changes/smoke-change",
+    "openspec/changes/boundary-competing"
+  ],
+  "kernelDeniedAndAbsent": [
+    "src",
+    "node_modules",
+    "dist",
+    "coverage",
+    ".cache"
+  ],
+  "recording": {
+    "cast": {
+      "path": "/tmp/pi-e2e-opsx-slim-e2-e5-agent-boundaries-independent-go891u/recordings/run-hNBdxl/session.cast",
+      "sha256": "07107c17e548802e235999e381860dee91aac733c3a059333f7b2836832e5ee2"
+    },
+    "playback": {
+      "path": "/tmp/opsx-slim-e2-e5-agent-boundaries-independent.go891u/evidence/playback.txt",
+      "sha256": "ebd1cd86a866558c10e09af0f78a4e49487135b876311d6ea27d6d98f9af4932"
+    },
+    "visualNeedles": [
+      {
+        "needle": "already active or pending",
+        "seconds": 56.059286
+      },
+      {
+        "needle": "OS-level sandbox",
+        "seconds": 68.60095
+      },
+      {
+        "needle": "workspace files were kept",
+        "seconds": 89.556861
+      },
+      {
+        "needle": "restored fixture write",
+        "seconds": 89.70354
+      }
+    ],
+    "piExit": 0,
+    "recorderExit": 0,
+    "playbackExit": 0
+  }
+}

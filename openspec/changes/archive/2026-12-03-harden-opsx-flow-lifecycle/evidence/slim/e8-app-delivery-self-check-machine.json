@@ -1,0 +1,142 @@
+{
+  "caseId": "slim-E8-application-self-check-notice",
+  "result": "PASS",
+  "runtime": "Pi 1.5.2",
+  "projectRoot": "/tmp/opsx-slim-e8-self-timed.Hq7Z7m/project",
+  "baselinePeer": {
+    "commit": "fd9994d1f9fd56ca4fce1005061410d1444580e3",
+    "entries": {
+      "index.ts": {
+        "path": "/tmp/opsx-slim-e1.jXMTJ6/peer/packages/pi-subagents/index.ts",
+        "sha256": "88316d1ae0618d196fb2409d88bb881d214ccdce2809e7b1d82bbe604703fda4"
+      },
+      "src/api/delegation.ts": {
+        "path": "/tmp/opsx-slim-e1.jXMTJ6/peer/packages/pi-subagents/src/api/delegation.ts",
+        "sha256": "ff515391acaecf74c92089a395b7bbf88d267acd92a63fef5067943f105c7529"
+      }
+    },
+    "extensionArguments": {
+      "path": "/tmp/pi-e2e-opsx-slim-e8-self-timed-Hq7Z7m/extensions.args",
+      "sha256": "e59c43b7232c74a7fdf7e572e693e1b57a58488d68ea7cdfa46cc32917d90f5c"
+    }
+  },
+  "goalId": "mwtl4fus-ft5j7b",
+  "binding": {
+    "path": "/tmp/opsx-slim-e8-self-timed.Hq7Z7m/project/.pi/opsx/bindings/532180d31047dc1ae7aef23239b1074804c92bbab02788b62fa7d86b462cc4bb.json",
+    "sha256": "842b09373de27dbbc7db508cabf95ba96684b3ded4d4eecec37848f5d79eb5b4"
+  },
+  "review": {
+    "path": "/tmp/opsx-slim-e8-self-timed.Hq7Z7m/project/.pi/opsx/reviews/smoke-change-efc338b93c8fcbfcc219e421f79391854496f875f222856f3dae10b02d776bfa.json",
+    "sha256": "85bc9c895856e7adc1106b8d74b1f21b265910b647bca0512f5394e7e0f74820"
+  },
+  "proposal": {
+    "path": "/tmp/opsx-slim-e8-self-timed.Hq7Z7m/project/openspec/changes/smoke-change/proposal.md",
+    "sha256": "5df427f7ab8fd24b8180509300cb29bc024e56ff4c609f17afea539a7ab3cf61"
+  },
+  "nativeRuns": [
+    {
+      "runId": "8a5620b9-0f1f-456a-b5d1-262ba7b16728",
+      "agent": "opsx-reviewer",
+      "nativeHistory": {
+        "path": "/tmp/opsx-slim-e8-self-timed.Hq7Z7m/native/async-subagent-results/foreground-history/8a5620b9-0f1f-456a-b5d1-262ba7b16728.json",
+        "sha256": "be93e0d2022d7fd3e8e29dde52bbb1de279fcd05a89c4735c5277678a2e3d524"
+      },
+      "childSession": {
+        "path": "/tmp/pi-e2e-opsx-slim-e8-self-timed-Hq7Z7m/sessions/2026-11-23T18-05-01-170Z_01a20995-2d71-727d-8860-7dadad7e9b3f/8a5620b9-0f1f-456a-b5d1-262ba7b16728/run-0/session.jsonl",
+        "sha256": "2c62ab6cadb2fc07792dbb6fdf4eae3ff6e367b632c5e16bb2e7ae562a39e3a5"
+      }
+    },
+    {
+      "runId": "8cebba90-4700-4dc8-b7a5-82022d860b96",
+      "agent": "opsx-plan-review",
+      "nativeHistory": {
+        "path": "/tmp/opsx-slim-e8-self-timed.Hq7Z7m/native/async-subagent-results/foreground-history/8cebba90-4700-4dc8-b7a5-82022d860b96.json",
+        "sha256": "ce7bce4046d0574f178c052ccae1dfd1a0ac13861e0e2305aa74cccefef58006"
+      },
+      "childSession": {
+        "path": "/tmp/pi-e2e-opsx-slim-e8-self-timed-Hq7Z7m/sessions/2026-11-23T18-05-01-170Z_01a20995-2d71-727d-8860-7dadad7e9b3f/8cebba90-4700-4dc8-b7a5-82022d860b96/run-0/session.jsonl",
+        "sha256": "4238f395f7c1c2c73dbf428dd001c12c82cd9379dfd06d358f20f87f2f4cf7c5"
+      }
+    }
+  ],
+  "auditId": "4a7c3464-a2d6-4f70-8feb-80da154e72e5",
+  "auditSeconds": 44.666,
+  "goalLedger": {
+    "path": "/tmp/opsx-slim-e8-self-timed.Hq7Z7m/goals/goal_events.jsonl",
+    "sha256": "28f0ecfb673869f6dbe32cef7df2f95cff69319d570820a26a3ea575379d919a"
+  },
+  "nativeCompletedAt": "2026-11-23T18:15:11.513Z",
+  "session": {
+    "path": "/tmp/pi-e2e-opsx-slim-e8-self-timed-Hq7Z7m/sessions/2026-11-23T18-05-01-170Z_01a20995-2d71-727d-8860-7dadad7e9b3f.jsonl",
+    "sha256": "3622e11dd16e419d0bcb3f8db6cce226ed6973b016d4ce6e5ea880afe6fa9625"
+  },
+  "completionToolResultId": "b98836c1",
+  "notice": {
+    "id": "f59027bc",
+    "at": "2026-11-23T18:15:11.516Z",
+    "content": "Independent audit approved and Goal-X completed smoke-change. You may archive the OpenSpec change.\nOptional post-delivery self-check: follow the reviewed proposal to verify the result yourself. User confirmation has not been recorded."
+  },
+  "providerProbe": {
+    "path": "/tmp/opsx-slim-e8-self-timed.Hq7Z7m/evidence/provider.ts",
+    "sha256": "ff2c5a7a04e86db2490ccb9e5ae5cf555cfd90fc3fda20a9d0619f5fb47ef5f5"
+  },
+  "providerLog": {
+    "path": "/tmp/opsx-slim-e8-self-timed.Hq7Z7m/evidence/providers.jsonl",
+    "sha256": "c620814416c5b3ab1cc7b16ab7318a998ab4901fd1a1e892560dd238120ffc44"
+  },
+  "providerRequestsAfterNativeCompletion": 0,
+  "noUserFollowUp": true,
+  "noNewAssistantTurn": true,
+  "modeReleased": true,
+  "policyObservations": {
+    "path": "/tmp/opsx-slim-e8-self-timed.Hq7Z7m/evidence/observations.jsonl",
+    "sha256": "6fbcc3c12e132f032fd82a27e0c77ca752a7d2fd995bd1bc9bd49ec605024abd"
+  },
+  "verification": {
+    "path": "/tmp/opsx-slim-e8-self-timed.Hq7Z7m/evidence/check.txt",
+    "sha256": "043f92f482dfdc3a0e52244eb66392bf248fc1ca0d5466d829973729f9e84d10"
+  },
+  "caseLimitSeconds": 180,
+  "elapsedSecondsShellUpperBound": 74,
+  "elapsedSecondsFromUtcMarkers": 71.700553,
+  "timing": {
+    "path": "/tmp/opsx-slim-e8-self-timed.Hq7Z7m/evidence/timing.tsv",
+    "sha256": "bd63820b0b8a283c300c0ffc825a94c81eb6e66cd2ece2250cc80da4276812c5"
+  },
+  "timingDriver": {
+    "path": "/tmp/opsx-slim-self-drive-app.sh",
+    "sha256": "e028facf5fa755c9cdb6100ee7237d759ca9d3616f7925e832817bd643edbc75"
+  },
+  "pane": {
+    "path": "/tmp/opsx-slim-e8-self-timed.Hq7Z7m/evidence/delivered.txt",
+    "sha256": "42d3168f023da52dda5f42e7fff4754adbf2e9a3e97dc35b96a99c0defc7b064"
+  },
+  "credentialsAbsent": true,
+  "recording": {
+    "cast": {
+      "path": "/tmp/pi-e2e-opsx-slim-e8-self-timed-Hq7Z7m/recordings/run-r0849j/session.cast",
+      "sha256": "9d4c4d08ea16950008b6433f71b24aa5d3c730e231db8b5d34b25505a9bd093d"
+    },
+    "replay": {
+      "path": "/tmp/opsx-slim-e8-self-timed.Hq7Z7m/evidence/playback.txt",
+      "sha256": "46aa5567cd49869725dcfe48aa8f7aa617b1047fdc12745895afb047722c6b21"
+    },
+    "visualNeedles": [
+      {
+        "needle": "Implement smoke-change as direct",
+        "seconds": 515.713085
+      },
+      {
+        "needle": "Goal audit approved",
+        "seconds": 580.782037
+      },
+      {
+        "needle": "Optional post-delivery self-check: follow the reviewed proposal",
+        "seconds": 580.782037
+      }
+    ],
+    "piExit": 0,
+    "recorderExit": 0,
+    "playbackExit": 0
+  }
+}

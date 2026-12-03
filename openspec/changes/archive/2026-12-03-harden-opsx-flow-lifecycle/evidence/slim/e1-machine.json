@@ -1,0 +1,19 @@
+{
+  "case": "E1",
+  "cast": "/tmp/pi-e2e-opsx-slim-e1-jXMTJ6/recordings/run-G72b7l/session.cast",
+  "sha256": "492a0d5826fe7bdeebc999ec421fabffc7a32235ae863126f6d6185b37df0016",
+  "replay": [
+    "five-item menu",
+    "insert implement",
+    "unknown prefix",
+    "no second-argument menu",
+    "status"
+  ],
+  "piExit": 0,
+  "recorderExit": 0,
+  "replayExit": 0,
+  "noModelTurns": true,
+  "noExtraCLI": true,
+  "unchangedFiles": true,
+  "peer": "fd9994d1f9fd56ca4fce1005061410d1444580e3"
+}

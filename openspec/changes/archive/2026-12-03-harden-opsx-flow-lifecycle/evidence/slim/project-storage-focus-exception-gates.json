@@ -1,0 +1,171 @@
+{
+  "scope": "Final regression after the early clear diagnostic and operator-approved exception for native focus selection only. No new TUI claim.",
+  "hostPeerSdk": "/nix/store/vdn4ax59di54mbhqh6kh3jkmp1p9hqn3-pi-1.5.2/lib/pi/node_modules/@earendil-works/pi-coding-agent/dist/index.js",
+  "currentGates": {
+    "ordinary": {
+      "exit": 0,
+      "log": {
+        "path": "/tmp/opsx-scope-final.DHk24v/ordinary.log",
+        "sha256": "f4157f9a5e05047d5a3e43a8978069d00861c2faff4b5c9747305ecfbc1e87d2"
+      }
+    },
+    "host": {
+      "exit": 0,
+      "log": {
+        "path": "/tmp/opsx-scope-final.DHk24v/host.log",
+        "sha256": "a95b4b2abbf4f8c6373625cbb64b7cd7b1a96e14283eefd0780cd4ec7015026e"
+      }
+    },
+    "types": {
+      "exit": 0,
+      "log": {
+        "path": "/tmp/opsx-scope-final.DHk24v/types.log",
+        "sha256": "399b00e7c2feec44202c4511b7d0380dc235746bb4c81767df975d49858a1940"
+      }
+    },
+    "build": {
+      "exit": 0,
+      "log": {
+        "path": "/tmp/opsx-scope-final.DHk24v/build.log",
+        "sha256": "de739f488c5aeeaa3b1ffe9e55237d36f20b0bbbb8fcdbfd3fa065cd911d11fe"
+      }
+    },
+    "pack": {
+      "exit": 0,
+      "log": {
+        "path": "/tmp/opsx-scope-final.DHk24v/pack.log",
+        "sha256": "b6215e30d4a00fd51e5fc07cfb61cf43ec8ba92751d3e81223eb11e6b9910e89"
+      }
+    },
+    "fork": {
+      "exit": 0,
+      "log": {
+        "path": "/tmp/opsx-scope-final.DHk24v/fork.log",
+        "sha256": "c12a209f439147a838e6e95621d4915c5bdcf03f4bd324221814c4d837fff66a"
+      }
+    },
+    "identity": {
+      "exit": 0,
+      "log": {
+        "path": "/tmp/opsx-scope-final.DHk24v/identity.log",
+        "sha256": "bf658ba35c387650e2e925ae3eaf375f2c4ae07aec3651baa892ad0cfa028300"
+      }
+    },
+    "metadata": {
+      "exit": 0,
+      "log": {
+        "path": "/tmp/opsx-scope-final.DHk24v/metadata.log",
+        "sha256": "bead91c72cd8d0a368ebbb78e226b8550a1543dd41fedc7069f99c49e2d3cdcf"
+      }
+    },
+    "format": {
+      "exit": 0,
+      "log": {
+        "path": "/tmp/opsx-scope-final.DHk24v/format.log",
+        "sha256": "290a5840551ae66dbe5b5887d036f697ac640307a7a139a65722ebc4bed300b5"
+      }
+    },
+    "strict": {
+      "exit": 0,
+      "log": {
+        "path": "/tmp/opsx-scope-final.DHk24v/strict.log",
+        "sha256": "a3f5a5e664d71689a1c09226230cd4d12214373eb8e162185ad231cb674b7d1b"
+      }
+    },
+    "diff": {
+      "exit": 0,
+      "log": {
+        "path": "/tmp/opsx-scope-final.DHk24v/diff.log",
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      }
+    },
+    "staged": {
+      "exit": 0,
+      "log": {
+        "path": "/tmp/opsx-scope-final.DHk24v/staged.log",
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      }
+    }
+  },
+  "commandScript": {
+    "path": "/tmp/opsx-scope-final.DHk24v/run.sh",
+    "sha256": "7f5bae59b55af42a674919610b14189c76a22b6b63f3a5ce4c9a787a25448dda"
+  },
+  "peerPackageGatesBeforeScopeRevision": {
+    "goal-typecheck": {
+      "exit": 0,
+      "log": {
+        "path": "/tmp/opsx-storage-gates.R6HbMR/goal-typecheck.log",
+        "sha256": "e74a54d174b780b4567febd8770ba29a87b2ef2871698cbbf409f91178d4bb7b"
+      }
+    },
+    "goal-all-retry": {
+      "exit": 0,
+      "log": {
+        "path": "/tmp/opsx-storage-gates.R6HbMR/goal-all-retry.log",
+        "sha256": "0915bc983cf11075f4bd0f76032da06d35c084fc2c902cdb980e7de22cf6f04f"
+      }
+    },
+    "sandbox-check": {
+      "exit": 0,
+      "log": {
+        "path": "/tmp/opsx-storage-gates.R6HbMR/sandbox-check.log",
+        "sha256": "e74a54d174b780b4567febd8770ba29a87b2ef2871698cbbf409f91178d4bb7b"
+      }
+    },
+    "sandbox-test": {
+      "exit": 0,
+      "log": {
+        "path": "/tmp/opsx-storage-gates.R6HbMR/sandbox-test.log",
+        "sha256": "c333a00a59cff22293dd4d6630e6ada2744629d24c98c5ed8937b85993da64c5"
+      }
+    }
+  },
+  "peerScope": "No Goal-X or Sandbox source changed for the diagnostic or scope revision. Goal-X fork documentation corrected.",
+  "counts": {
+    "opsxTests": 1086,
+    "hostPeerTests": 114,
+    "goalX": {
+      "unit": 1664,
+      "integration": 35,
+      "sdk": 48,
+      "e2e": 39
+    },
+    "sandbox": {
+      "passed": 214,
+      "skipped": 4
+    }
+  },
+  "packEntries": 46,
+  "liveOriginalRecheck": {
+    "caseReceipts": 43,
+    "fixtureRoots": 42,
+    "digestsChecked": 612,
+    "credentialFilesAbsent": true,
+    "fixtureCwdProcessesAbsent": true,
+    "assertionRecheck": "e10-continuous-artifact-recheck.json",
+    "newTuiRuns": false
+  },
+  "sources": [
+    {
+      "path": "packages/pi-openspec-x/src/project-records.ts",
+      "sha256": "77adc125975d093b23b51d5ea31cc2ee8237266522bd1b3c23a320751109f4f6"
+    },
+    {
+      "path": "packages/pi-openspec-x/src/project-flow-cancel.ts",
+      "sha256": "fa876e367d9957e82af031ef2f8bc25429a67126e5713d5361451cd86c57ad7a"
+    },
+    {
+      "path": "packages/pi-openspec-x/src/implementation-entry.ts",
+      "sha256": "d959cda714bb10ae470f2e7847918c92f0ce04989295b72d187ec95bb4f5b66a"
+    },
+    {
+      "path": "packages/pi-openspec-x/test/implementation-completion-admission.test.ts",
+      "sha256": "a948868b527062c9ad0ebe37535bbef5adf07ca185752f832e80ece2cad8f117"
+    },
+    {
+      "path": "packages/pi-openspec-x/test/goal-workflow-binding-sdk.test.ts",
+      "sha256": "fd9c20427493757179dc3d0f2018e4a89a69a71c2d47372e521155d2bc5914b2"
+    }
+  ]
+}

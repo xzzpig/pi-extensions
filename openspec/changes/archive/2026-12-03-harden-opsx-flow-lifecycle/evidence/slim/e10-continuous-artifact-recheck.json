@@ -1,0 +1,25 @@
+{
+  "caseId": "e10-no-base-then-rollback",
+  "elapsedSecondsMonotonic": 3.8858,
+  "result": "PASS",
+  "scope": "Re-executed assertions against unchanged original inputs; this is not a new live run.",
+  "originalAssertionsAtReceipt": {
+    "path": "/tmp/opsx-e10-new-assert.py",
+    "sha256": "50c369b2484e026a7d438ffeac2421cc7e21940ee061a7419389f587364c9cd0"
+  },
+  "originalAssertionDriverDigestChanged": true,
+  "recheckScript": {
+    "path": "/tmp/opsx-e10-continuous-independent-recheck.0grAB5/recheck.py",
+    "sha256": "8b645e30061da8c5a51a9b8e468e45b147d1aa7231a8da00fb55f02f9f4d81c2"
+  },
+  "recheckOutput": {
+    "path": "/tmp/opsx-e10-continuous-independent-recheck.0grAB5/result.log",
+    "sha256": "f95efb3b0647443abfbdf2bff341aaa4eeb14680540c6dfabd7c68af1354c109"
+  },
+  "recheckReceipt": {
+    "path": "/tmp/opsx-e10-continuous-independent-recheck.0grAB5/e10-no-base-then-rollback-machine.json",
+    "sha256": "8fd639679c17b4e03e6212c7be4cd6a4310fb7b7df8b874a74ce9a95df83b6e3"
+  },
+  "recheckExit": 0,
+  "allOtherReceiptFieldsMatch": true
+}

@@ -1,21 +1,20 @@
-/**
- * E2E observation probe (task 7.1).
- *
- * This file exists only so the live acceptance run can read back what the main
- * session's tool surface actually looked like. It observes and nothing else:
- * it registers no tools, touches no business state, and never throws into the
- * run. It is not part of the published package (`files` lists only `index.ts`,
- * `src`, and the top-level docs), and vitest does not collect it because it is
- * not a `*.test.ts`.
- *
- * The payload is `pi-openspec-x-e2e/surface` (version 1 in the payload, per the
- * repository's customType convention) and carries `reportSurface`, which is
- * what the E1/E1b assertions in `e2e.md` read.
- */
-import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+/** Read-only live evidence: no command/tool registrations or session mutations. */
+import fs from "node:fs";
+import path from "node:path";
+import {
+  getAgentDir,
+  type ExtensionAPI,
+  type ExtensionContext,
+} from "@earendil-works/pi-coding-agent";
+import { goalStorageRoot } from "../../../pi-goal-x/extensions/storage/goal-root.ts";
+import { getGoalWorkflowControl } from "../../../pi-goal-x/extensions/goal-workflow-control.ts";
+import { getSandboxService } from "../../../pi-sandbox/src/service.ts";
+import { TEMP_ROOT_DIR } from "../../../pi-subagents/src/shared/types.ts";
+import { OPSX_LIFECYCLE_CHANNEL } from "../../src/lifecycle.ts";
+import { readPlanRevision } from "../../src/plan-revision.ts";
+import { projectRecords } from "../../src/project-records.ts";
 
-export const SURFACE_ENTRY = "pi-openspec-x-e2e/surface";
-export const SURFACE_VERSION = 1;
+export const SURFACE_VERSION = 2;
 
 /** The three role-scoped reporting tools this change is isolating. */
 const REPORT_TOOLS = [
@@ -24,8 +23,8 @@ const REPORT_TOOLS = [
   "report_work",
 ];
 
-/** The parent-side plan tools that must stay registered on the main session. */
-const PARENT_TOOLS = ["opsx_plan_gap_analysis", "opsx_plan_verdict"];
+const REVIEW_REQUEST = "opsx_review_spec";
+const RETIRED_TOOLS = ["opsx_plan_gap_analysis", "opsx_plan_verdict"];
 
 /**
  * Phrases that only appear when a reporting tool's `promptSnippet` or
@@ -47,7 +46,8 @@ export interface SurfaceSnapshot {
     active: string[];
     promptMentions: string[];
   };
-  parentToolsPresent: string[];
+  reviewRequestRegistered: boolean;
+  retiredParentToolsPresent: string[];
   systemPromptHasReportRules: boolean;
   registeredCount: number;
   activeCount: number;
@@ -85,7 +85,8 @@ export function readSurface(
       active: active.filter((name) => REPORT_TOOLS.includes(name)),
       promptMentions: REPORT_TOOLS.filter((name) => text.includes(name)),
     },
-    parentToolsPresent: PARENT_TOOLS.filter((name) =>
+    reviewRequestRegistered: registered.includes(REVIEW_REQUEST),
+    retiredParentToolsPresent: RETIRED_TOOLS.filter((name) =>
       registered.includes(name),
     ),
     systemPromptHasReportRules: REPORT_RULE_MARKERS.some((marker) =>
@@ -97,22 +98,113 @@ export function readSurface(
   };
 }
 
-export default function probeExtension(pi: ExtensionAPI): void {
-  const write = (phase: string, systemPrompt?: string): void => {
+function observe(
+  pi: ExtensionAPI,
+  phase: string,
+  ctx: ExtensionContext,
+  systemPrompt?: string,
+) {
+  const manager = ctx.sessionManager;
+  const id = manager.getSessionId();
+  const policy = getSandboxService(id)?.getPolicySnapshot();
+  const workflow = getGoalWorkflowControl(id);
+  const goal = workflow?.getIdentity();
+  const records = projectRecords(ctx.cwd);
+  const binding = goal ? records.readBinding(goal.goalId) : undefined;
+  const changeId = binding?.changeId ?? process.env.OPSX_E2E_CHANGE_ID;
+  let reviewed;
+  if (changeId) {
     try {
-      pi.appendEntry(SURFACE_ENTRY, {
-        phase,
-        ...readSurface(pi, systemPrompt),
-      });
-    } catch {
-      // Observation only. A probe that breaks the run it measures is worse
-      // than no probe, so every failure is swallowed.
+      const { revisionHash } = readPlanRevision(ctx.cwd, changeId);
+      const decision = records.readReview(changeId, revisionHash);
+      reviewed = {
+        changeId,
+        revisionHash,
+        verdict: decision?.verdict,
+        source: decision?.source,
+      };
+    } catch (error) {
+      reviewed = {
+        changeId,
+        unavailable: error instanceof Error ? error.name : "unknown",
+      };
+    }
+  }
+  const branch = manager.getBranch();
+  const retiredFlowEntryIds = branch.flatMap((entry) =>
+    entry.type === "custom" && entry.customType === "pi-openspec-x/flow-event"
+      ? [entry.id]
+      : [],
+  );
+  return {
+    phase,
+    ...readSurface(pi, systemPrompt),
+    paths: {
+      cwd: ctx.cwd,
+      agent: getAgentDir(),
+      goal: workflow && goalStorageRoot(ctx),
+      native: TEMP_ROOT_DIR,
+      sessionDir: manager.getSessionDir(),
+      sessionFile: manager.getSessionFile(),
+    },
+    commands: pi.getCommands().map(({ name, source }) => ({ name, source })),
+    policy: policy && {
+      version: policy.version,
+      generation: policy.generation,
+      selectedProfile: policy.selectedProfile,
+      initialized: policy.initialized,
+      filesystemEnforced: policy.filesystemEnforced,
+      writeBoundary: policy.writeBoundary,
+    },
+    goal,
+    binding,
+    reviewed,
+    workflowVersion: workflow?.version,
+    hasLogicalSnapshot: typeof workflow?.getSnapshot === "function",
+    retiredFlowEntryIds,
+  };
+}
+
+export default function probeExtension(pi: ExtensionAPI): void {
+  const evidence = process.env.OPSX_E2E_OBSERVATIONS;
+  if (!evidence) return;
+  const lifecycle: unknown[] = [];
+  pi.events.on(OPSX_LIFECYCLE_CHANNEL, (event) => {
+    if (lifecycle.length >= 256) return;
+    if (!event || typeof event !== "object" || !("type" in event)) return;
+    if (
+      event.type === "plan_started" ||
+      event.type === "implement_started" ||
+      event.type === "mode_exited" ||
+      event.type === "review_verdict"
+    )
+      lifecycle.push(event);
+  });
+  const write = (
+    phase: string,
+    ctx: ExtensionContext,
+    systemPrompt?: string,
+  ) => {
+    try {
+      const record = { ...observe(pi, phase, ctx, systemPrompt), lifecycle };
+      fs.appendFileSync(
+        path.join(evidence, "observations.jsonl"),
+        `${JSON.stringify(record)}\n`,
+        { mode: 0o600 },
+      );
+    } catch (error) {
+      // Report the failed observation, without feeding it back to the model.
+      ctx.ui.notify(
+        `OPSX evidence probe: ${phase}: ${error instanceof Error ? error.name : "unknown error"}`,
+        "warning",
+      );
     }
   };
-
-  pi.on("session_start", () => write("session_start"));
-  pi.on("before_agent_start", (event) =>
-    write("before_agent_start", event.systemPrompt),
+  pi.on("session_start", (_event, ctx) => write("session_start", ctx));
+  pi.on("before_agent_start", (event, ctx) =>
+    write("before_agent_start", ctx, event.systemPrompt),
   );
-  pi.on("turn_end", () => write("turn_end"));
+  pi.on("agent_start", (_event, ctx) => write("agent_start", ctx));
+  pi.on("turn_end", (_event, ctx) => write("turn_end", ctx));
+  pi.on("session_tree", (_event, ctx) => write("session_tree", ctx));
 }

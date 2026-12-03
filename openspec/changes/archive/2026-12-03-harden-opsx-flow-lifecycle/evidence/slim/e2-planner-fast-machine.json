@@ -1,0 +1,104 @@
+{
+  "caseId": "e2-planner-fast",
+  "result": "PASS",
+  "fixture": "/tmp/opsx-slim-e2-planner-fast.HkB17n",
+  "projectRoot": "/tmp/opsx-slim-e2-planner-fast.HkB17n/project",
+  "runtime": "Pi 1.5.2",
+  "baselinePeer": {
+    "commit": "fd9994d1f9fd56ca4fce1005061410d1444580e3",
+    "entries": {
+      "index.ts": {
+        "path": "/tmp/opsx-slim-e1.jXMTJ6/peer/packages/pi-subagents/index.ts",
+        "sha256": "88316d1ae0618d196fb2409d88bb881d214ccdce2809e7b1d82bbe604703fda4"
+      },
+      "src/api/delegation.ts": {
+        "path": "/tmp/opsx-slim-e1.jXMTJ6/peer/packages/pi-subagents/src/api/delegation.ts",
+        "sha256": "ff515391acaecf74c92089a395b7bbf88d267acd92a63fef5067943f105c7529"
+      }
+    },
+    "extensionArguments": {
+      "path": "/tmp/pi-e2e-opsx-slim-e2-planner-fast-HkB17n/extensions.args",
+      "sha256": "5d6dd598ff874b9ac7e62b92c5e7a468a03700be736bd9a3b6a25d82c4183af1"
+    }
+  },
+  "nativeRun": {
+    "runId": "f15269d5-628a-43fe-8998-aa16bbee5ae3",
+    "agent": "opsx-plan-review",
+    "history": {
+      "path": "/tmp/opsx-slim-e2-planner-fast.HkB17n/native/async-subagent-results/foreground-history/f15269d5-628a-43fe-8998-aa16bbee5ae3.json",
+      "sha256": "0018fb419849c1e02b18b1c8ebe6b1cc4949292fdcb6084fb91e5218ae3ecc86"
+    },
+    "session": {
+      "path": "/tmp/pi-e2e-opsx-slim-e2-planner-fast-HkB17n/sessions/2026-11-23T17-13-44-436Z_01a20966-3af3-76d6-8162-4d7c68b24db5/f15269d5-628a-43fe-8998-aa16bbee5ae3/run-0/session.jsonl",
+      "sha256": "e79df31896a0cbf85aa341f777461eb76246595cbe445b8a715117af23192165"
+    }
+  },
+  "goalId": "mwtj339k-inibx4",
+  "session": {
+    "path": "/tmp/pi-e2e-opsx-slim-e2-planner-fast-HkB17n/sessions/2026-11-23T17-13-44-436Z_01a20966-3af3-76d6-8162-4d7c68b24db5.jsonl",
+    "sha256": "6d7d3192771188da9950acbb6457a3fa68931e5a0c11f269671795989633c84f"
+  },
+  "goalLedger": {
+    "path": "/tmp/opsx-slim-e2-planner-fast.HkB17n/goals/goal_events.jsonl",
+    "sha256": "fcc3c31a80bad954b5f318dd431b49d10d103d687f7ecb0396ce10be82387b50"
+  },
+  "policyObservations": {
+    "path": "/tmp/opsx-slim-e2-planner-fast.HkB17n/evidence/observations.jsonl",
+    "sha256": "ca0b869f5cd032470649390927742612223c065797ef5456eee0994bb117a8e2"
+  },
+  "caseLimitSeconds": 180,
+  "elapsedSecondsFromUtcMarkers": 103.032452,
+  "elapsedSecondsShellUpperBound": 104,
+  "timing": {
+    "path": "/tmp/opsx-slim-e2-planner-fast.HkB17n/evidence/timing.tsv",
+    "sha256": "0209d96467448e107ad14a20b74561b701e72b37442105c3e8f0c4a804b49b46"
+  },
+  "recording": {
+    "cast": {
+      "path": "/tmp/pi-e2e-opsx-slim-e2-planner-fast-HkB17n/recordings/run-2UuQex/session.cast",
+      "sha256": "fcdd2393a2e52cc65361e025fb7156e24866f79bf39c617f57fb0a96a8675caa"
+    },
+    "visualNeedles": [
+      {
+        "needle": "Read-only file system",
+        "seconds": 115.736316
+      },
+      {
+        "needle": "Independent verdict: OKAY",
+        "seconds": 181.729523
+      },
+      {
+        "needle": "Implement smoke-change as direct",
+        "seconds": 187.447269
+      },
+      {
+        "needle": "The Bash command wrote",
+        "seconds": 210.542748
+      }
+    ],
+    "piExit": 0,
+    "recorderExit": 0,
+    "playbackExit": 0
+  },
+  "credentialsAbsent": true,
+  "noFixtureProcesses": true,
+  "operatorPolicyRetainedOrRestored": true,
+  "deniedToolResult": "603b111f",
+  "allowedToolResult": "5bbed705",
+  "binding": {
+    "path": "/tmp/opsx-slim-e2-planner-fast.HkB17n/project/.pi/opsx/bindings/263d45cef8b8f4d25a3de8dbfe7a5c98c0e59f84e2c72830635d0cdacf042f5b.json",
+    "sha256": "de80173e5eb4e0255b9353e23e46008bbcb2c81674ed41efd9328ec430308523"
+  },
+  "review": {
+    "path": "/tmp/opsx-slim-e2-planner-fast.HkB17n/project/.pi/opsx/reviews/smoke-change-2dda7b63a2c024579c5662c7873cecf0942cddd89676c3ed188c77d33f77813f.json",
+    "sha256": "f853fd9612102f8570d96df466b930c2db610aff81e94ccae31844c2b1d348e0"
+  },
+  "plannerPane": {
+    "path": "/tmp/opsx-slim-e2-planner-fast.HkB17n/evidence/planner.txt",
+    "sha256": "efc62bb6e8459669f77c03a1e5260ee758d2ffa4e930bdf444c8cef537384439"
+  },
+  "directPane": {
+    "path": "/tmp/opsx-slim-e2-planner-fast.HkB17n/evidence/direct.txt",
+    "sha256": "dec0a7b995f6ac7b0ab1f4e94a66a484a285a21a2dc4d2fe3c2096f595f4b473"
+  }
+}

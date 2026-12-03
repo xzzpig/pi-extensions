@@ -9,7 +9,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 
-export const FAKE_CLI_VERSION = "9.9.9-test";
+export const FAKE_CLI_VERSION = "1.14.3";
 
 export const FAKE_SCHEMAS = [
   {

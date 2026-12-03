@@ -1,0 +1,83 @@
+{
+  "caseId": "e3-idle-plan-independent",
+  "result": "PASS",
+  "runtime": "Pi 1.5.2",
+  "projectRoot": "/tmp/opsx-slim-e3-idle-plan-independent.bv9BBI/project",
+  "elapsedSecondsMonotonic": 1.2846613259998776,
+  "caseLimitSeconds": 180,
+  "startupInput": "033e994b",
+  "roleEntry": "536b6616",
+  "visibleModeMessage": "bbc15045",
+  "oneAgentLoop": true,
+  "firstProviderVerifiedPolicy": {
+    "kind": "provider",
+    "file": "/tmp/pi-e2e-opsx-slim-e3-idle-plan-independent-bv9BBI/sessions/2026-11-24T03-55-34-239Z_01a20bb1-d7dd-737d-bc84-2486b61063eb.jsonl",
+    "profile": "opsx-planner",
+    "enforced": true,
+    "startup": ["033e994b"],
+    "commit": []
+  },
+  "businessUnchanged": true,
+  "credentialsAbsent": true,
+  "session": {
+    "path": "/tmp/pi-e2e-opsx-slim-e3-idle-plan-independent-bv9BBI/sessions/2026-11-24T03-55-34-239Z_01a20bb1-d7dd-737d-bc84-2486b61063eb.jsonl",
+    "sha256": "d22ae4caa346906639daa03b42c452358c71bbd1a3c149c0095ff8ad77dfaf87"
+  },
+  "timing": {
+    "path": "/tmp/opsx-slim-e3-idle-plan-independent.bv9BBI/evidence/case.jsonl",
+    "sha256": "ec74c5c4f59fda5cfd0c6cf74f3b17f5b14ac89027270d753b9271927908351d"
+  },
+  "firstProviderObservation": {
+    "path": "/tmp/opsx-slim-e3-idle-plan-independent.bv9BBI/evidence/startup-boundaries.jsonl",
+    "sha256": "80be5426d3e8fda8a2b58dd34250012321858b757e950f1b8ca0f8e42c30b048"
+  },
+  "observer": {
+    "path": "/tmp/opsx-e3-readonly-observer.ts",
+    "sha256": "18a3090ce8605650b9c63d0f2e411a9cfc2c1fa53294631c9b9d08e3a6bc9684"
+  },
+  "driver": {
+    "path": "/tmp/opsx-e3-idle-plan-only-drive.py",
+    "sha256": "1dddbbe2f9d4597b309f4c0a9bcedc404adfe505436f2c165aae260e7824fbd8"
+  },
+  "recording": {
+    "cast": {
+      "path": "/tmp/pi-e2e-opsx-slim-e3-idle-plan-independent-bv9BBI/recordings/run-q8Jqgi/session.cast",
+      "sha256": "ca262fdc3b7998e339e8a76a3b4b7312224d50295873fef1439c50423b415c8d"
+    },
+    "playback": {
+      "path": "/tmp/opsx-slim-e3-idle-plan-independent.bv9BBI/evidence/playback.txt",
+      "sha256": "200d8150b9e5f26ee70ed8ee7e5929807b7df7268f19e8be9fda9226df208d1d"
+    },
+    "visualNeedles": [
+      {
+        "seconds": 24.984082,
+        "needle": "[OPSX PLAN START"
+      },
+      {
+        "seconds": 25.654048,
+        "needle": "Operation aborted"
+      }
+    ],
+    "piExit": 0,
+    "recorderExit": 0,
+    "playbackExit": 0
+  },
+  "baselinePeer": {
+    "commit": "fd9994d1f9fd56ca4fce1005061410d1444580e3",
+    "entries": {
+      "index.ts": {
+        "path": "/tmp/opsx-slim-e1.jXMTJ6/peer/packages/pi-subagents/index.ts",
+        "sha256": "88316d1ae0618d196fb2409d88bb881d214ccdce2809e7b1d82bbe604703fda4"
+      },
+      "src/api/delegation.ts": {
+        "path": "/tmp/opsx-slim-e1.jXMTJ6/peer/packages/pi-subagents/src/api/delegation.ts",
+        "sha256": "ff515391acaecf74c92089a395b7bbf88d267acd92a63fef5067943f105c7529"
+      }
+    },
+    "extensionArguments": {
+      "path": "/tmp/pi-e2e-opsx-slim-e3-idle-plan-independent-bv9BBI/extensions.args",
+      "sha256": "45f974e06455920f6892439e04917b92a1059a6c09f9a4d1d3cbc816d6dc5442"
+    }
+  },
+  "scope": "Idle startup through first provider under applied policy, then intentionally interrupted through the real terminal. This does not assert review approval."
+}

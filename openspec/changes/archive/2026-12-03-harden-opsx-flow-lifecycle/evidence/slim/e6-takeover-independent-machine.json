@@ -1,0 +1,150 @@
+{
+  "caseId": "e6-takeover-independent",
+  "result": "PASS",
+  "runtime": "Pi 1.5.2",
+  "elapsedSecondsMonotonic": 62.764691777999815,
+  "caseLimitSeconds": 180,
+  "projectRoot": "/tmp/opsx-slim-e6-takeover-independent.MFvKHJ/project",
+  "sameGoalId": "mwu54xe7-9ogyw0",
+  "sourceRunId": "ca2fed89-7de5-4f89-bcaf-674831a602a0",
+  "sourceSession": {
+    "path": "/tmp/pi-e2e-opsx-slim-e6-takeover-independent-MFvKHJ/sessions/2026-11-24T03-31-48-221Z_01a20b9c-157b-7208-b871-92f3f0a05c05.jsonl",
+    "sha256": "e0cfa1572ba5ee77b380efb75fc400cbcaeec587b5d849937a30886c71bf7a11"
+  },
+  "destinationSession": {
+    "path": "/tmp/pi-e2e-opsx-slim-e6-takeover-independent-MFvKHJ-destination/sessions/2026-11-24T03-34-26-949Z_01a20b9e-8184-76af-97c7-437ba14d56d8.jsonl",
+    "sha256": "38c855c57ce0403a33e5750838be3fc26dd0da0cc9cbdd53669e2b020156fcdd"
+  },
+  "sourceWorkerSession": {
+    "path": "/tmp/pi-e2e-opsx-slim-e6-takeover-independent-MFvKHJ/sessions/2026-11-24T03-31-48-221Z_01a20b9c-157b-7208-b871-92f3f0a05c05/ca2fed89-7de5-4f89-bcaf-674831a602a0/run-0/session.jsonl",
+    "sha256": "4bd6c70ebfabf2031147ed29a8149d7616a242e8a43b899c81ecb659cfcfa89d"
+  },
+  "sourceNativeTerminal": {
+    "path": "/tmp/opsx-slim-e6-takeover-independent.MFvKHJ/native/async-subagent-runs/ca2fed89-7de5-4f89-bcaf-674831a602a0/status.json",
+    "sha256": "a36906cc190d3efcd5783c7824b95b5622cac95410684ae93ce6b88e841c4d98"
+  },
+  "sourceBeforeResume": {
+    "path": "/tmp/opsx-slim-e6-takeover-independent.MFvKHJ/evidence/source-before-resume.json",
+    "sha256": "c2d66dfd2dfa838964dc699413aaf6c492078e213b7bb6ea7761382437a4dfac"
+  },
+  "sourceAfterResume": {
+    "path": "/tmp/opsx-slim-e6-takeover-independent.MFvKHJ/evidence/source-after-resume.json",
+    "sha256": "efd3b0ba67128d4780c5ac870516585c6872fd46ef745b447c6738e1a4b3022a"
+  },
+  "sourceOnlyNotice": "5030dbef",
+  "destinationRole": "08d6bd9f",
+  "destinationCheckpoint": "50db7138",
+  "destinationFirstProvider": {
+    "kind": "provider",
+    "at": 1795491281459,
+    "id": "01a20b9e-8184-76af-97c7-437ba14d56d8",
+    "profile": "opsx-agent",
+    "enforced": true
+  },
+  "nativeResume": {
+    "type": "goal_resumed",
+    "goalId": "mwu54xe7-9ogyw0",
+    "reason": "user",
+    "at": "2026-11-24T03:34:41.372Z"
+  },
+  "binding": {
+    "path": "/tmp/opsx-slim-e6-takeover-independent.MFvKHJ/project/.pi/opsx/bindings/4f45f7862d645c6c90cf0f8b5b183cdd3ca41441baa90865dd45b4624bd765e3.json",
+    "sha256": "ed3d293bd866846ac0e231bdc4a014bbfd2424e83057ddbdb2fe6eeef9b594e8"
+  },
+  "goalLedger": {
+    "path": "/tmp/opsx-slim-e6-takeover-independent.MFvKHJ/goals/goal_events.jsonl",
+    "sha256": "6511c620f7a3688d2ba9e56f46e51b5a0f0658477eefb9cc7b7f7b542004b89d"
+  },
+  "timing": {
+    "path": "/tmp/opsx-slim-e6-takeover-independent.MFvKHJ/evidence/case.jsonl",
+    "sha256": "15ca7196bc364f038bea5a731b353f076744feb08ded7ce6bd7ef8211f52dc74"
+  },
+  "launchLog": {
+    "path": "/tmp/opsx-slim-e6-takeover-independent.MFvKHJ/evidence/launch-rpc.jsonl",
+    "sha256": "de550d018e30d8b28ecaf45d9486110b35dd99f4c4e3bc30d07b507f1673f5f7"
+  },
+  "destinationProviderLog": {
+    "path": "/tmp/opsx-slim-e6-takeover-independent.MFvKHJ/evidence/destination/boundaries.jsonl",
+    "sha256": "227cdb05af0dd6222f98210e9eacc3789df406b106dd98881d68e1dff0683b5e"
+  },
+  "credentialsAbsent": true,
+  "noStopRequest": true,
+  "businessUnchanged": true,
+  "recordings": [
+    {
+      "cast": {
+        "path": "/tmp/pi-e2e-opsx-slim-e6-takeover-independent-MFvKHJ/recordings/run-UE1eVF/session.cast",
+        "sha256": "16e86c26ca3881caf3098954362fcf687fdfea4e089f872427bbd5b164b8a86f"
+      },
+      "playback": {
+        "path": "/tmp/opsx-slim-e6-takeover-independent.MFvKHJ/evidence/playback-opsx-slim-e6-takeover-independent-MFvKHJ.txt",
+        "sha256": "db8a6987841a609ac1c8711eb0e2cf310627368ec14d71cf3469c5c06a45b2a9"
+      },
+      "visualNeedles": [
+        {
+          "needle": "Operation aborted",
+          "seconds": 146.486045
+        },
+        {
+          "needle": "role:opsx-worker · complete",
+          "seconds": 216.928629
+        }
+      ],
+      "launch": {
+        "path": "/tmp/pi-e2e-opsx-slim-e6-takeover-independent-MFvKHJ/recordings/run-UE1eVF/launch.sh",
+        "sha256": "61f44155560f8e837eea541c4c8a425a7a2b6be87e578c6bb2ea106f22b8f86a"
+      },
+      "piExit": 0,
+      "recorderExit": 0,
+      "playbackExit": 0
+    },
+    {
+      "cast": {
+        "path": "/tmp/pi-e2e-opsx-slim-e6-takeover-independent-MFvKHJ-destination/recordings/run-I8NFSF/session.cast",
+        "sha256": "c62bd336d97d9ce3e5f084c8eaafecba3255bae0a2001eb01321c467ce61e971"
+      },
+      "playback": {
+        "path": "/tmp/opsx-slim-e6-takeover-independent.MFvKHJ/evidence/playback-opsx-slim-e6-takeover-independent-MFvKHJ-destination.txt",
+        "sha256": "d03ccf24796f0c9259f1569699b94b39bb0bd260307c751f2c3f03a99a82bf6f"
+      },
+      "visualNeedles": [
+        {
+          "needle": "Focused goal: paused",
+          "seconds": 5.433065
+        },
+        {
+          "needle": "Goal-X resumed smoke-change (agent).",
+          "seconds": 11.995531
+        },
+        {
+          "needle": "Operation aborted",
+          "seconds": 12.14887
+        }
+      ],
+      "launch": {
+        "path": "/tmp/pi-e2e-opsx-slim-e6-takeover-independent-MFvKHJ-destination/recordings/run-I8NFSF/launch.sh",
+        "sha256": "773c96e980432010e0778271daba34f0a6bababc82874498e6357e4c70fe5bc2"
+      },
+      "piExit": 0,
+      "recorderExit": 0,
+      "playbackExit": 0
+    }
+  ],
+  "baselinePeer": {
+    "commit": "fd9994d1f9fd56ca4fce1005061410d1444580e3",
+    "files": {
+      "index.ts": {
+        "path": "/tmp/opsx-slim-e1.jXMTJ6/peer/packages/pi-subagents/index.ts",
+        "sha256": "88316d1ae0618d196fb2409d88bb881d214ccdce2809e7b1d82bbe604703fda4"
+      },
+      "src/api/delegation.ts": {
+        "path": "/tmp/opsx-slim-e1.jXMTJ6/peer/packages/pi-subagents/src/api/delegation.ts",
+        "sha256": "ff515391acaecf74c92089a395b7bbf88d267acd92a63fef5067943f105c7529"
+      }
+    }
+  },
+  "driver": {
+    "path": "/tmp/opsx-e6-takeover-independent-drive.py",
+    "sha256": "e3e476516bc88402edda141e0c3bd4dada3a6f57b303525ba01fee31a87bc071"
+  }
+}

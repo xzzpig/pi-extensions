@@ -39,6 +39,12 @@ The previous mixed log placed the following fork baseline-capture notes under up
 - The auditor's tool whitelist, its `structured_output` verdict contract, the
   completion transaction, and the dashboard phase semantics are unchanged.
 
+## [0.12.7] - 2026-12-03
+
+- Expose session-bound workflow operations for logical goal snapshots, explicit focus changes, resume preparation, independent completion checks and native clearing/rollback.
+- Support confirmed replanning handoffs to a new goal that inherits the original execution baseline, preserves the old goal's history, and never rolls back by default.
+- Run workflow preparation for `/goal-resume <message>` as well as ordinary resume, without dispatching an extra autonomous turn.
+
 ## [0.12.6] - 2026-11-21
 
 ### Fork changes

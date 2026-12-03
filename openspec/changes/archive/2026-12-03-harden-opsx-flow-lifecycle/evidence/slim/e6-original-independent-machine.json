@@ -1,0 +1,123 @@
+{
+  "caseId": "e6-original-independent",
+  "runtime": "Pi 1.5.2",
+  "result": "PASS",
+  "projectRoot": "/tmp/opsx-slim-e6-original-independent.KnK0QX/project",
+  "goalId": "mwu416a0-kv2gvd",
+  "nativeResume": {
+    "type": "goal_resumed",
+    "goalId": "mwu416a0-kv2gvd",
+    "reason": "user",
+    "at": "2026-11-24T03:04:30.026Z"
+  },
+  "elapsedSecondsMonotonic": 0.9129937160000736,
+  "caseLimitSeconds": 180,
+  "session": {
+    "path": "/tmp/pi-e2e-opsx-slim-e6-original-independent-KnK0QX/sessions/2026-11-24T03-00-40-589Z_01a20b7f-9601-71b6-b2eb-e508c62cec0d.jsonl",
+    "sha256": "8f73e85ed561ab3de5763d13c30e20742f78046a76e38e790b599a60d338325a"
+  },
+  "ledger": {
+    "path": "/tmp/opsx-slim-e6-original-independent.KnK0QX/goals/goal_events.jsonl",
+    "sha256": "a16876789951421e7dbe42c4f8ba7ffe706ce2fdeb2560b3090258048001c041"
+  },
+  "observations": {
+    "path": "/tmp/opsx-slim-e6-original-independent.KnK0QX/evidence/observations.jsonl",
+    "sha256": "12f79921ebca58190e1ed9c6787887cfbefbb35530218ffa2e3256b54dd66409"
+  },
+  "timing": {
+    "path": "/tmp/opsx-slim-e6-original-independent.KnK0QX/evidence/case.jsonl",
+    "sha256": "a6ff8576cd6c3bd61f3753789db9503325ec26f80241c71d1a80a45f3cfd0a8e"
+  },
+  "credentialsAbsent": true,
+  "businessFilesUnchanged": true,
+  "baselinePeer": {
+    "commit": "fd9994d1f9fd56ca4fce1005061410d1444580e3",
+    "entries": {
+      "index.ts": {
+        "path": "/tmp/opsx-slim-e1.jXMTJ6/peer/packages/pi-subagents/index.ts",
+        "sha256": "88316d1ae0618d196fb2409d88bb881d214ccdce2809e7b1d82bbe604703fda4"
+      },
+      "src/api/delegation.ts": {
+        "path": "/tmp/opsx-slim-e1.jXMTJ6/peer/packages/pi-subagents/src/api/delegation.ts",
+        "sha256": "ff515391acaecf74c92089a395b7bbf88d267acd92a63fef5067943f105c7529"
+      }
+    },
+    "extensionArguments": {
+      "path": "/tmp/pi-e2e-opsx-slim-e6-original-independent-KnK0QX/extensions.args",
+      "sha256": "5d6dd598ff874b9ac7e62b92c5e7a468a03700be736bd9a3b6a25d82c4183af1"
+    }
+  },
+  "binding": {
+    "path": "/tmp/opsx-slim-e6-original-independent.KnK0QX/project/.pi/opsx/bindings/317161567447fb2ece7f9a5f38ae42d142dc2c053d6eb9c5f7aaec67a65aaed7.json",
+    "sha256": "e0be018c64f59d126b15ec6035f2b4a0066413b1079b7d4bb673d5dae6b4df00"
+  },
+  "coldBoundary": {
+    "path": "/tmp/opsx-slim-e6-original-independent.KnK0QX/evidence/cold-before-resume.json",
+    "sha256": "e32627a3d67962f3ce51cb3ada0a255b308882f8d6f14c9865c5657ecc0ea4a2"
+  },
+  "coldPane": {
+    "path": "/tmp/opsx-slim-e6-original-independent.KnK0QX/evidence/cold-pane.txt",
+    "sha256": "ce259394f9d5d7e1fb3ac79d767f385a8dec18d7b15e201602dc39537fd76ed4"
+  },
+  "ownedPolicyPane": {
+    "path": "/tmp/opsx-slim-e6-original-independent.KnK0QX/evidence/owned-pane.txt",
+    "sha256": "aa14387e9e4d31426330d5adee0192854e783f0c3f5b7decb8b4657785797c15"
+  },
+  "driver": {
+    "path": "/tmp/opsx-slim-original-independent-drive.py",
+    "sha256": "43082cc0ea4dcaaa7d5d73d86ca517533b040b206df9c706c7f47b0dbc1eb307"
+  },
+  "recordings": [
+    {
+      "cast": {
+        "path": "/tmp/pi-e2e-opsx-slim-e6-original-independent-KnK0QX/recordings/run-baXS0n/session.cast",
+        "sha256": "316e1287d837577f3aa8e5b2334a22b9887ce956aa3e666bea26d0acd9caa0dc"
+      },
+      "replay": {
+        "path": "/tmp/opsx-slim-e6-original-independent.KnK0QX/evidence/playback-run-baXS0n.txt",
+        "sha256": "794919dbb7c923937e1f2ea40d53b142c0d3dc2227b1eeb4024ef78f95ccb233"
+      },
+      "markers": [
+        {
+          "needle": "Task list confirmation",
+          "seconds": 165.861254
+        },
+        {
+          "needle": "goal: paused",
+          "seconds": 166.079985
+        }
+      ],
+      "piExit": 0,
+      "recorderExit": 0,
+      "replayExit": 0
+    },
+    {
+      "cast": {
+        "path": "/tmp/pi-e2e-opsx-slim-e6-original-independent-KnK0QX/recordings/run-Pvp18S/session.cast",
+        "sha256": "eb39ae7c49eba2ecfcec9f05221047da6dbd506c4c1c7b34c10dd7af0743e8f6"
+      },
+      "replay": {
+        "path": "/tmp/opsx-slim-e6-original-independent.KnK0QX/evidence/playback-run-Pvp18S.txt",
+        "sha256": "f3993b31188a2a1db84ed95601d631ae238482828c92a39c13b8ff7f8b3dd14e"
+      },
+      "markers": [
+        {
+          "needle": "goal: paused",
+          "seconds": 3.204124
+        },
+        {
+          "needle": "Goal-X resumed smoke-change (agent).",
+          "seconds": 44.212545
+        },
+        {
+          "needle": "Operation aborted",
+          "seconds": 44.457684
+        }
+      ],
+      "piExit": 0,
+      "recorderExit": 0,
+      "replayExit": 0
+    }
+  ],
+  "boundary": "Paused bound goal cold-open; no assistant or checkpoint before explicit resume. First agent_start used effective opsx-agent policy; terminal Escape paused the continuation."
+}

@@ -1,0 +1,46 @@
+{
+  "caseId": "slim-E8-direct-native-content-refusal-then-repair",
+  "fixture": "/tmp/opsx-slim-e4-rereview.BGuDKr",
+  "peerSourceEvidence": "e4-rereview-machine.json (same explicit resume entries)",
+  "mode": "direct",
+  "goalId": "mwsksci6-a2f1sj",
+  "binding": {
+    "goalId": "mwsksci6-a2f1sj",
+    "changeId": "smoke-change",
+    "mode": "direct",
+    "revisionHash": "2dda7b63a2c024579c5662c7873cecf0942cddd89676c3ed188c77d33f77813f"
+  },
+  "nativeTasksCompleteBeforeBothAudits": ["1.1", "1.2", "2.1"],
+  "rejection": {
+    "id": "1faa2100-9a2e-4259-bf9d-246c48ab6339",
+    "at": "2026-11-23T01:27:35.008Z",
+    "reviewerRunId": "e3df02df-6aab-4833-8d0b-5ea854d0e5bf",
+    "goalRetained": true
+  },
+  "approval": {
+    "id": "43ed98e7-1ec7-4ba2-b22d-22a4223931b9",
+    "at": "2026-11-23T01:30:14.106Z",
+    "reviewerRunId": "4d0c3d52-250c-4d8b-a02a-3fac26a62d8e",
+    "goalCompletedAt": "2026-11-23T01:30:14.132Z",
+    "archiveGuidanceEntry": "d756066c"
+  },
+  "preexistingAndUnchangedBusinessFilesExcluded": true,
+  "badAndRepairedVerificationExit": [1, 0],
+  "repairedVerificationResult": "f9dc99ca",
+  "credentialsAbsent": true,
+  "recording": {
+    "path": "/tmp/pi-e2e-opsx-slim-e4-rereview-BGuDKr/recordings/run-HMNfor/session.cast",
+    "sha256": "38b7c630773954b18d35915044cd4cf1f9d28022bf2b917232acc37e2f530e33",
+    "piExit": 0,
+    "recorderExit": 0,
+    "replayExit": 0,
+    "replayMarkers": [121.64532, 262.88219, 291.658324, 416.091009]
+  },
+  "timingReview": {
+    "result": "FAIL — historical case exceeded the current E2E 180-second limit",
+    "limitSeconds": 180,
+    "lowerBoundSeconds": 228.921,
+    "fromFirstAuditStarted": "2026-11-23T01:26:25.211Z",
+    "throughNativeGoalCompleted": "2026-11-23T01:30:14.132Z"
+  }
+}

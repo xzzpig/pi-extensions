@@ -1,0 +1,46 @@
+{
+  "runtime": "Pi 1.5.2 host",
+  "testCounts": {
+    "opsx": 1083,
+    "host": 108,
+    "goalUnit": 1664,
+    "goalIntegration": 35,
+    "goalSDK": 48,
+    "goalE2E": 39
+  },
+  "allExitZero": true,
+  "logs": {
+    "ordinary.log": {
+      "path": "/tmp/opsx-slim-reaudit/ordinary.log",
+      "sha256": "d0315caeb265c40ca2b7c359490b7dffa2af1b73ebde7b556c8f901ca63e46b9"
+    },
+    "host-final.log": {
+      "path": "/tmp/opsx-slim-reaudit/host-final.log",
+      "sha256": "09296a529404db0642f3429a46692b4209f25a6aae95a28d6ce090e442127be1"
+    },
+    "goal-unit.log": {
+      "path": "/tmp/opsx-slim-reaudit/goal-unit.log",
+      "sha256": "c4e3dd3c5f46bfa81f8f2d3af5dfd11653858b53610e0ff981bdd257f85977d7"
+    },
+    "goal-integration.log": {
+      "path": "/tmp/opsx-slim-reaudit/goal-integration.log",
+      "sha256": "b9fb7e4ff9f1386c843181bb9658330c928295054ffec22e6685fe7e1a57b496"
+    },
+    "goal-e2e.log": {
+      "path": "/tmp/opsx-slim-reaudit/goal-e2e.log",
+      "sha256": "aaa90e465669cb0a21acde3e8350a1fd44e94f2dda063d49e2e44d46d9a9afd8"
+    },
+    "fork-final.log": {
+      "path": "/tmp/opsx-slim-reaudit/fork-final.log",
+      "sha256": "8a103ff56623102785195317355be9ae08c66ac0745837f2f37379ce3504b4dd"
+    },
+    "identity-final.log": {
+      "path": "/tmp/opsx-slim-reaudit/identity-final.log",
+      "sha256": "bb824623c5a4e8e813c9fcb961abeee2deefb2e71d9859ea3e4d08ae87d5a1f3"
+    },
+    "pack.json": {
+      "path": "/tmp/opsx-slim-reaudit/pack.json",
+      "sha256": "711a1f218fd0660bbb275677a8db635373d8cb155d578183f36cde4a03e2b4a6"
+    }
+  }
+}

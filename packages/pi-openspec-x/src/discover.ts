@@ -34,8 +34,7 @@ export interface ResourcesDiscoverDeps
   extends Partial<EnsureOpenspecSkillsOptions> {
   /**
    * Working directory for the static-conflict check, defaulting to the
-   * event's cwd. Kept separate from the CLI child-process cwd, which stays
-   * unset (schemas/templates/version do not depend on it).
+   * event's cwd. This override does not change the CLI child-process cwd.
    */
   conflictCwd?: string;
 }
@@ -57,15 +56,15 @@ function sendCliMissingNotice(
 ): void {
   const detail = isOpenspecCliMissingError(error)
     ? error.message
-    : `pi-openspec-x could not generate the official OpenSpec skills: ${error instanceof Error ? error.message : String(error)}`;
+    : `pi-openspec-x could not generate the OpenSpec workflow skeletons: ${error instanceof Error ? error.message : String(error)}`;
   try {
     pi.sendMessage(
       {
         customType: CLI_MISSING_NOTICE_CUSTOM_TYPE,
-        content: `${detail}\n\nThe extension will register no OpenSpec skills for this session. Install the openspec CLI (or fix the error above) and reload to enable the official workflow.`,
+        content: `${detail}\n\nThe extension will register no OpenSpec skills for this session. Install the openspec CLI (or fix the error above) and reload to enable the local workflow skills.`,
         display: true,
       },
-      { deliverAs: "followUp" },
+      { triggerTurn: false },
     );
   } catch {
     // Notification is best-effort; never break discovery.
@@ -75,7 +74,7 @@ function sendCliMissingNotice(
 /**
  * Build the resources_discover handler. `pi` is used only for one-time
  * notices; skill generation goes through `ensureOpenspecSkills` with the
- * given deps (env/homeDir/agentDir/spawnImpl are injectable for tests).
+ * given deps (env/homeDir/agentDir/runImpl are injectable for tests).
  */
 export function createResourcesDiscoverHandler(
   pi: Pick<ExtensionAPI, "sendMessage">,
@@ -85,19 +84,23 @@ export function createResourcesDiscoverHandler(
     env: deps.env,
     homeDir: deps.homeDir,
     agentDir: deps.agentDir,
-    spawnImpl: deps.spawnImpl,
+    runImpl: deps.runImpl,
   };
-  return (
+  return async (
     event: ResourcesDiscoverEvent,
-    _ctx: ExtensionContext,
-  ): ResourcesDiscoverResult => {
+    ctx: ExtensionContext,
+  ): Promise<ResourcesDiscoverResult> => {
     const cwd = deps.conflictCwd ?? event.cwd;
     warnStaticSkillConflicts(pi, cwd, {
       oncePerCwd: true,
       warned: staticConflictWarned,
     });
     try {
-      const result = ensureOpenspecSkills(ensureOptions);
+      const result = await ensureOpenspecSkills({
+        ...ensureOptions,
+        cwd: deps.cwd ?? event.cwd,
+        sessionId: deps.sessionId ?? ctx.sessionManager?.getSessionId?.(),
+      });
       return { skillPaths: [result.skillsDir] };
     } catch (error) {
       if (!cliMissingNoticeSent) {

@@ -1,0 +1,126 @@
+{
+  "opsx-unit-final": {
+    "exit": 0,
+    "log": "/tmp/opsx-slim-rollback-verify.hLx99x/opsx-unit-final.log",
+    "sha256": "54533f7aa7ddbf9906bf338794d5fed9ca29ce6c469c459d60962efd542888a6"
+  },
+  "opsx-host-final": {
+    "exit": 0,
+    "log": "/tmp/opsx-slim-rollback-verify.hLx99x/opsx-host-final.log",
+    "sha256": "ecd3e501e570d4a5053069494fa0418ee73d568f6283fa3022ac1728a433e06e"
+  },
+  "types-final": {
+    "exit": 0,
+    "log": "/tmp/opsx-slim-rollback-verify.hLx99x/types-final.log",
+    "sha256": "399b00e7c2feec44202c4511b7d0380dc235746bb4c81767df975d49858a1940"
+  },
+  "goal-types-final": {
+    "exit": 0,
+    "log": "/tmp/opsx-slim-rollback-verify.hLx99x/goal-types-final.log",
+    "sha256": "e74a54d174b780b4567febd8770ba29a87b2ef2871698cbbf409f91178d4bb7b"
+  },
+  "goal-integration-final": {
+    "exit": 0,
+    "log": "/tmp/opsx-slim-rollback-verify.hLx99x/goal-integration-final.log",
+    "sha256": "4b4f9641b5189f584c5e44746f0f85c1d891b12ce7d8473dc94ca52b21bc214f"
+  },
+  "goal-e2e-final": {
+    "exit": 0,
+    "log": "/tmp/opsx-slim-rollback-verify.hLx99x/goal-e2e-final.log",
+    "sha256": "b73532e9b5f4560e0d7400ec090a2cc47aa28b958fe1f248f742de32d0be3dee"
+  },
+  "sandbox-final": {
+    "exit": 0,
+    "log": "/tmp/opsx-slim-rollback-verify.hLx99x/sandbox-final.log",
+    "sha256": "4e491071c93dfad77fff6d45a5502c0703a93b8b55fc5e8c724fbbac75fcec4b"
+  },
+  "sandbox-types-final": {
+    "exit": 0,
+    "log": "/tmp/opsx-slim-rollback-verify.hLx99x/sandbox-types-final.log",
+    "sha256": "e74a54d174b780b4567febd8770ba29a87b2ef2871698cbbf409f91178d4bb7b"
+  },
+  "audit-final": {
+    "exit": 0,
+    "log": "/tmp/opsx-slim-rollback-verify.hLx99x/audit-final.log",
+    "sha256": "c12a209f439147a838e6e95621d4915c5bdcf03f4bd324221814c4d837fff66a"
+  },
+  "validate-final": {
+    "exit": 0,
+    "log": "/tmp/opsx-slim-rollback-verify.hLx99x/validate-final.log",
+    "sha256": "a3f5a5e664d71689a1c09226230cd4d12214373eb8e162185ad231cb674b7d1b"
+  },
+  "diff-final": {
+    "exit": 0,
+    "log": "/tmp/opsx-slim-rollback-verify.hLx99x/diff-final.log",
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "staged-final": {
+    "exit": 0,
+    "log": "/tmp/opsx-slim-rollback-verify.hLx99x/staged-final.log",
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "build-types": {
+    "exit": 0,
+    "log": "/tmp/opsx-slim-rollback-verify.hLx99x/build-types.log",
+    "sha256": "f44f9b1a85d81ffcd06dfb8905979acd9526e70f7b84d61405c5dc7f34d904b9"
+  },
+  "goal-unit-group": {
+    "tests": 1664,
+    "failed": 0,
+    "log": "/tmp/opsx-slim-rollback-verify.hLx99x/goal-all-retry.log",
+    "sha256": "777cc50563e9293ba6f6b90fbd202188bb8fbe6d4eee673497f490310c8606c1",
+    "note": "Unit group completed before the combined process timed out in the later E2E group. Integration and E2E were rerun separately with exit 0."
+  },
+  "pack-dry-run": {
+    "exit": 0,
+    "entries": 46,
+    "files": [
+      "CHANGELOG.md",
+      "LICENSE",
+      "README.md",
+      "dist/public.d.ts",
+      "index.ts",
+      "package.json",
+      "src/agent-dir.ts",
+      "src/agent-prompts.ts",
+      "src/agents.ts",
+      "src/cancel-stop-picker.ts",
+      "src/cancel-subagent-inventory.ts",
+      "src/cancel-subagent-rpc.ts",
+      "src/change-paths.ts",
+      "src/cli-process.ts",
+      "src/cli-query.ts",
+      "src/cli.ts",
+      "src/command-util.ts",
+      "src/config.ts",
+      "src/dependencies.ts",
+      "src/discover.ts",
+      "src/final-gate.ts",
+      "src/flow-command-completion.ts",
+      "src/flow-command.ts",
+      "src/goal-workflow-events.ts",
+      "src/implementation-admission.ts",
+      "src/implementation-audit.ts",
+      "src/implementation-entry.ts",
+      "src/index.ts",
+      "src/lifecycle.ts",
+      "src/mode-transaction.ts",
+      "src/native-plan-review.ts",
+      "src/plan-entry.ts",
+      "src/plan-flow.ts",
+      "src/plan-review-tool.ts",
+      "src/plan-revision.ts",
+      "src/policy-display.ts",
+      "src/project-flow-cancel.ts",
+      "src/project-flow-rollback.ts",
+      "src/project-flow-status.ts",
+      "src/project-records.ts",
+      "src/sandbox-profiles.ts",
+      "src/session-role.ts",
+      "src/skills-cache.ts",
+      "src/skills.ts",
+      "src/static-conflict.ts",
+      "src/task-markdown.ts"
+    ]
+  }
+}

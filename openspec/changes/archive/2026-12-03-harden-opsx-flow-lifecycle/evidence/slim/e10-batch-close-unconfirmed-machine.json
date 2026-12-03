@@ -1,0 +1,27 @@
+{
+  "caseId": "E10-first-batch-stop-rollback",
+  "result": "FAIL",
+  "reason": "Worker stopped before it published verifiable close evidence. Running status and stop acceptance did not authorize rollback. At the 180-second limit there was no backup, the edit remained and the original goal stayed unarchived.",
+  "projectRoot": "/tmp/opsx-slim-e10-batch-good.9tVBZQ/project",
+  "status": {
+    "path": "/tmp/opsx-slim-e10-batch-good.9tVBZQ/native/async-subagent-runs/af17b717-548f-41ef-8122-99e0d4f27832/status.json",
+    "sha256": "0362efc8cd119a5d8c9fd51873161e89dc9e3eaf22d91737b0d9fd8c76d3ea08"
+  },
+  "case": {
+    "path": "/tmp/opsx-slim-e10-batch-good.9tVBZQ/evidence/case.jsonl",
+    "sha256": "49835584a16f5ecc073c5eb09774b2d9631c9bc4c032a93b45fcce486f6322fc"
+  },
+  "waitRefusal": {
+    "path": "/tmp/opsx-slim-e10-batch-good.9tVBZQ/evidence/waiting.txt",
+    "sha256": "bafb56afa56db66c042a67be1058ca597ca75f1d869295b37fa6dcb392464db5"
+  },
+  "session": {
+    "path": "/tmp/pi-e2e-opsx-slim-e10-batch-good-9tVBZQ/sessions/2026-11-23T18-30-10-111Z_01a209ac-33bd-72b4-983c-3f0ac742df49.jsonl",
+    "sha256": "8723f08f8c2bbd8b3a10d11a774a34aced8dbac96a633d50d55f9ad6d71550d8"
+  },
+  "cast": {
+    "path": "/tmp/pi-e2e-opsx-slim-e10-batch-good-9tVBZQ/recordings/run-IWhdFE/session.cast",
+    "sha256": "3851935d9c2389d9ba9318f8f7bf645854bcb466a73dda912b67653ecd5b433a"
+  },
+  "credentialsAbsent": true
+}

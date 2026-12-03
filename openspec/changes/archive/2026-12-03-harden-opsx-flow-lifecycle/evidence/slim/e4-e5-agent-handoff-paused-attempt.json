@@ -1,0 +1,22 @@
+{
+  "result": "FAIL",
+  "projectRoot": "/tmp/opsx-slim-e4-e5-agent-handoff-independent.JtdYMY/project",
+  "reason": "Native worker edited and verified, but task update was rejected because the native goal was paused. The attempt reached the driver deadline and is not used for acceptance.",
+  "session": {
+    "path": "/tmp/pi-e2e-opsx-slim-e4-e5-agent-handoff-independent-JtdYMY-impl/sessions/2026-11-24T04-53-47-662Z_01a20be7-260d-7162-aa0d-7864b9d7e165.jsonl",
+    "sha256": "df8f1291c846babcfb5e5bb4c2295ddd60b9739bbf2da140dd2b36c6cf2da1fa"
+  },
+  "caseTiming": {
+    "path": "/tmp/opsx-slim-e4-e5-agent-handoff-independent.JtdYMY/evidence/case.jsonl",
+    "sha256": "686403446b79469c20433f4f30f37b4d5deca9524f25e8b1a03cea5ffc5b3213"
+  },
+  "failurePane": {
+    "path": "/tmp/opsx-slim-e4-e5-agent-handoff-independent.JtdYMY/evidence/timeout.txt",
+    "sha256": "d57a0067e57ec979080ab3f645bdeaca030af3644ee2ec83ca217b9414f61390"
+  },
+  "cast": {
+    "path": "/tmp/pi-e2e-opsx-slim-e4-e5-agent-handoff-independent-JtdYMY-impl/recordings/run-Ds1wgu/session.cast",
+    "sha256": "c10f74ac40ec57c962a1664ea34b7e9e52e71db17be92491f3f80fcfcf05913e"
+  },
+  "credentialsAbsent": true
+}

@@ -1,4 +1,6 @@
 import { listGlobalSandboxProfiles } from "./profile-config.ts";
+import type { SandboxPolicySnapshot } from "./fork-policy-snapshot.ts";
+export type { SandboxPolicySnapshot } from "./fork-policy-snapshot.ts";
 
 /**
  * Outcome of selecting or clearing the session sandbox profile.
@@ -35,6 +37,8 @@ export interface SandboxService {
   getProfile(): string | undefined;
   /** Profile names the global configuration defines (never project-defined). */
   listProfiles(): string[];
+  /** Immutable v1 applied-policy view; throws after session unregistration. */
+  getPolicySnapshot(): SandboxPolicySnapshot;
 }
 
 const SERVICE_REGISTRY_KEY = Symbol.for("@xzzpig/pi-sandbox/session-services");

@@ -20,13 +20,7 @@ export interface OpsxConfig {
 }
 
 /** Default write allowlist for the agent subagent. */
-export const DEFAULT_AGENT_ALLOW_WRITE: string[] = [
-  "openspec/**",
-  "node_modules/**",
-  "dist/**",
-  "coverage/**",
-  ".cache/**",
-];
+export const DEFAULT_AGENT_ALLOW_WRITE: string[] = ["openspec/**"];
 
 /** Default write allowlist for the planner subagent. */
 export const DEFAULT_PLANNER_ALLOW_WRITE: string[] = ["openspec/**"];

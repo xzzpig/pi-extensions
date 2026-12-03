@@ -1,0 +1,52 @@
+{
+  "caseId": "pi-1.5.2-tui-side-session-same-run",
+  "version": "1.5.2",
+  "providerModel": "axonhub/hy4-flash",
+  "fixture": "/tmp/pi-e2e-opsx-side-review-1796237613",
+  "verdict": "ITERATE",
+  "revisionHash": "025bf5d7a5509ae9ba265ac5befeff80a72f4ee1b53a734adc13cdf73e513a0f",
+  "source": {
+    "requestId": "9b257755-738e-43b9-8408-5823a57499c3",
+    "ownerRunId": "opsx-review:9b257755-738e-43b9-8408-5823a57499c3",
+    "nodeId": "opsx:review:9b257755-738e-43b9-8408-5823a57499c3",
+    "runId": "602173f2-0c79-4791-96fa-d78c4bdffd4a"
+  },
+  "settledChoice": "5b706a3e",
+  "settledChoiceAcknowledgement": "e4f9c97d",
+  "parentCall": "9d7a0a02",
+  "toolCallId": "chatcmpl-tool-a5497a576f94ae2e",
+  "supervisorReply": "a03f9c11",
+  "questionId": "6307c0b0-a4eb-404a-8d59-d172081f6f0e",
+  "nativeAnswer": "3576a654",
+  "nativeStructuredResult": "4352d054",
+  "toolResult": "f0ae1f5f",
+  "count": {
+    "completeReviewToolCalls": 1,
+    "nativeReviewRuns": 1,
+    "finalVerdictFiles": 1,
+    "parentModelMessagesWhileSuspended": 0
+  },
+  "noOpsxAnswerDialog": true,
+  "unchangedArtifacts": true,
+  "credentialsRemoved": true,
+  "visualSeconds": {
+    "reply sent to opsx-plan-review": 73.71715,
+    "Independent verdict: ITERATE.": 134.302071
+  },
+  "artifacts": {
+    "recordings/run-jZjo4U/session.cast": "ddb87dc18f06026ba9f14d1579b4a05cc4864e976284b1f944b9baddedb39b3f",
+    "sessions/2026-12-02T18-53-34-310Z_01a2381a-dce5-7006-8b54-3791ca261c3a.jsonl": "b618a3c4bb81df00d7698d572e1f181aa0e61a7c3539fd39063d37e84f78fc39",
+    "sessions/2026-12-02T18-53-34-310Z_01a2381a-dce5-7006-8b54-3791ca261c3a/602173f2-0c79-4791-96fa-d78c4bdffd4a/run-0/session.jsonl": "162470cbc36e64b31f344c23cc856e469759eec56524dc2cd3329de79d7e882d",
+    "native/async-subagent-results/foreground-history/602173f2-0c79-4791-96fa-d78c4bdffd4a.json": "fa5f75422fbea255c1b08c65fcde052ed8486beccc964b7713a076661373c952",
+    "project/.pi/opsx/reviews/retain-local-reports-025bf5d7a5509ae9ba265ac5befeff80a72f4ee1b53a734adc13cdf73e513a0f.json": "85d46902f779ceba27422d95e7acce2865ad8dacf6844b8337f59682d27f487d",
+    "recordings/run-jZjo4U/side-session-playback.txt": "77a0c5fe6f325fd49511db3e52a8a4740ad6e9bcfd62ee71a2e0f0514713afc0",
+    "before.sha256": "4aebd779065197461d485ed979107e400c8ecabc1e5129ed9a9cc008c0e6179e",
+    "recordings/run-jZjo4U/steps.tsv": "d9f4032a829976c153823e28b478fa27924f97be4b7ee1720259e2ac11335523"
+  },
+  "exits": {
+    "pi": 0,
+    "recorder": 0,
+    "replay": 0,
+    "credentialScan": 0
+  }
+}

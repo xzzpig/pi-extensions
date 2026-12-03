@@ -1,0 +1,42 @@
+{
+  "caseId": "slim-E6-explicit-takeover-preserves-original-live-worker",
+  "fixture": "/tmp/opsx-slim-e4.6fNo1L",
+  "actualPeer": "/tmp/opsx-slim-e1.jXMTJ6/peer/packages/pi-subagents/index.ts",
+  "peerCommitCompared": "fd9994d1f9fd56ca4fce1005061410d1444580e3",
+  "oldSession": "/tmp/pi-e2e-opsx-slim-worker-partial-6fNo1L/sessions/2026-11-22T20-15-02-744Z_01a204e5-dc56-704d-b55a-b6de1554d3ec.jsonl",
+  "destinationSession": "/tmp/pi-e2e-opsx-slim-e6-parallel-6fNo1L/sessions/2026-11-23T01-42-22-234Z_01a20611-8918-71d4-a190-bcd5b1cb8176.jsonl",
+  "sameBinding": {
+    "goalId": "mwsa0qhq-kox72i",
+    "changeId": "smoke-change",
+    "mode": "agent",
+    "revisionHash": "2dda7b63a2c024579c5662c7873cecf0942cddd89676c3ed188c77d33f77813f"
+  },
+  "nativeOldRun": "fd73f159-c1b6-45ec-b49f-f336c3b3a92c",
+  "oldRunDispatch": "66617fc3",
+  "oldRunStateBeforeAndAfterTakeover": "running",
+  "oldRunTerminal": "complete/observed; runner exit 0; no stop requests",
+  "oldRunCompletionNotice": "19b4a27c",
+  "destinationPolicyBeforeProvider": true,
+  "destinationEntries": ["eb761ee7", "5bff5246", "da176b24", "5ee2f054"],
+  "businessUnchanged": true,
+  "credentialsAbsent": true,
+  "outOfCaseShutdownCleanupNotConfirmed": "78a86099",
+  "recordings": {
+    "A": {
+      "path": "/tmp/pi-e2e-opsx-slim-worker-partial-6fNo1L/recordings/run-y0V4oA/session.cast",
+      "sha256": "9041ddf0c029f03de8f13fad3b524bda01cb9cfe422bd2e211481d373eef9854",
+      "piExit": 0,
+      "recorderExit": 0,
+      "replayExit": 0,
+      "markers": [40.243921, 148.580038]
+    },
+    "B": {
+      "path": "/tmp/pi-e2e-opsx-slim-e6-parallel-6fNo1L/recordings/run-K7l8gv/session.cast",
+      "sha256": "aa9411c4a5f1c3d9b6bf1661a54d383c7bf66df93fcf59a24f06f6741d6adb78",
+      "piExit": 0,
+      "recorderExit": 0,
+      "replayExit": 0,
+      "markers": [54.622507, 88.284102, 132.031913]
+    }
+  }
+}

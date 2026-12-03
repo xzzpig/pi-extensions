@@ -6,9 +6,22 @@
 import { workerData } from "node:worker_threads";
 import { mutateSettingsLayer } from "../extensions/goal-settings.ts";
 
-const { globalFile, key, iterations } = workerData;
+const { globalFile, key, iterations, rounds, slot } = workerData;
+const peer = 1 - slot;
 
 for (let i = 0; i < iterations; i += 1) {
+	// Compete once per round without letting either worker monopolize the
+	// real lock across a burst of consecutive writes.
+	Atomics.store(rounds, slot, i + 1);
+	Atomics.notify(rounds, slot);
+	for (;;) {
+		const ready = Atomics.load(rounds, peer);
+		if (ready < 0) throw new Error("The other settings writer failed.");
+		if (ready > i) break;
+		if (Atomics.wait(rounds, peer, ready, 30_000) === "timed-out") {
+			throw new Error(`The other settings writer did not reach round ${i + 1}.`);
+		}
+	}
 	mutateSettingsLayer({
 		scope: "global",
 		cwd: process.cwd(),

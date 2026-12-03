@@ -9,7 +9,7 @@
   "upstreamCommit": "c99503aed6d6b20d2397a1767f7d60730efe3963",
   "squash": true,
   "lastSyncedAt": "2026-11-13T21:42:16+08:00",
-  "notes": "Forked from nicobailon/pi-subagents. Capability contracts live in openspec (specs fleet-native-transcript and subagent-context-injection; the changes under openspec/changes/ for the rest); fork doc chapters live in docs/fork-extensions.md.",
+  "notes": "Forked from nicobailon/pi-subagents. Capability contracts live in openspec (specs fleet-native-transcript and subagent-context-injection; the changes under openspec/changes/ for the rest); fork doc chapters live in docs/fork-extensions.md and docs/fork-native-retirement.md.",
   "knownDebt": [
     {
       "kind": "other",
@@ -178,6 +178,9 @@
     }
   ],
   "reapplyOnSync": [
+    "Retain the completion wake policy seam in notify.ts at batch dispatch and shutdown notice replay: consult the fork-only versioned event by exact result identity, preserve delivery acknowledgement and visible deferred notices, and keep unrelated notifications' normal wake decisions.",
+    "Keep the async-execution.ts direct-local observer seam at the existing startup barrier: adopt the actual runner pid, preserve its original argv/env, and read the observer's persisted proof instead of finalizing from the observer's own close. In async-spawn-preload.test.ts retain the alias assertions on the actual runner argv, after unwrapping the observer when present.",
+    "Preserve the narrow native-not-started seams in the public executor's explicit pre-launch parameter/workflow refusals and the registered subagent tool's option-lowering/result boundary; publish through fork-native-not-started.ts before Pi turns the refusal into its canonical tool error.",
     "v0.74.0 sync (2026-10-02): keep the fork's projectTrusted threading — upstream v0.74.0 added its own sessionProjectTrust(ctx)/projectTrusted fields and call sites for the same untrusted-project feature the fork already implements; on conflict keep the fork's currentProjectTrusted(input.ctx)/currentProjectTrusted(ctx) calls and trustedProjectCwd spreads, drop upstream's duplicate projectTrusted field declarations (async-execution.ts AsyncExecutionContext, child-launch.ts BuildInProcessChildLaunchInput, shared/types.ts) and duplicate object-literal properties (execution.ts, subagent-executor.ts at the executeAsyncSingle/runSync ctx sites). Preserve the upstream parentProviderRegistry field and its diagnostic helper alongside the fork trust field.",
     "v0.74.0 sync (2026-10-02): the shim fixture's dist/core/system-prompt.d.ts declares NormalizedBuildSystemPromptOptions (selectedTools + sections required) and the fixture's BeforeAgentStartEvent.systemPromptOptions uses it, mirroring real Pi 1.0.0 — upstream's 0.99-era fixture only had optional selectedTools and no sections, which fails the fork's strict typecheck on the 0.74.0 before_agent_start advertise handler",
     "v0.74.0 sync (2026-10-02): merge upstream's new fields/functions alongside the fork's: preflight runtimeSnapshotHost next to sandbox/permissionProfile/hostAvailableBuiltins, child-session selectedBuiltinMcpExtension/missingBuiltinMcpTools next to captureProcessEnv/restoreProcessEnv, child-tool-plan builtinMcpTools next to hostAvailableBuiltins, fleet.ts keeps the native-transcript imports plus upstream's runningTone/childThinkingLevel, and fleet-native-transcript reads raw records through readTranscriptRecords in the fork-only shared/fleet-transcript-reader.ts (src/tui/fleet-transcript.ts is a renderer only — do not re-add a second reader copy), index.ts imports buildAdvertisedAgentCatalog + the fork's mergeAgentsForScope (appendAdvertisedAgentPrompt is gone upstream)",
@@ -226,6 +229,9 @@
     "Keep the child-session.ts seam to fork-child-npm-extensions.ts: resolve additional source paths and attach the instance-local package collector adapter before DefaultResourceLoader.reload, then install the first-stream tool guard after extension binding and MCP readiness, so it checks after prompt preparation but before the original model stream. Verify against pinned and current Pi SDKs; retain semver and its types until Pi handles reuse and pre-initialization deduplication natively."
   ],
   "doNotReintroduce": [
+    "Do not turn a completion-only wake veto into a global session hold, skip notification delivery, or change stop/closure ownership; consult the current caller policy again when replaying persisted notices.",
+    "Never infer a direct local runner close from the observer's own exit, PID disappearance, or a terminal result; only the observer's actual ChildProcess close may feed the existing instance, writer and lease finalizer.",
+    "Do not infer native-not-started from isError, empty results, error text or a missing start notification; the proof must originate at an explicit refusal before any native launch or scheduler handoff.",
     "Do not restore upstream repository.url as the fork publishing source; npm provenance must identify the actual build repository.",
     "do not re-port the fork multi-model loop onto execution.ts or subagent-runner.ts",
     "do not re-add the streamFn option-naming divergence (upstream ships agentStreamOptions())",

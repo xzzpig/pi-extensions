@@ -1,0 +1,50 @@
+{
+  "caseId": "slim-reaudit-same-profile",
+  "runtime": "Pi 1.5.2",
+  "peerCommit": "fd9994d1f9fd56ca4fce1005061410d1444580e3",
+  "peerEntryComparedByteForByte": true,
+  "session": {
+    "path": "/tmp/pi-e2e-opsx-slim-same-profile-tPIm0l/sessions/2026-11-23T14-20-08-135Z_01a208c7-4a46-758a-b308-3fe3c1f1f1cd.jsonl",
+    "sha256": "59534eec2e55aeb89044caeaa7458b268e5342b244cd739509c67eba12f2aafb"
+  },
+  "goalEvents": {
+    "path": "/tmp/opsx-slim-same-profile.tPIm0l/goals/goal_events.jsonl",
+    "sha256": "8b7cbe99690519ce857d30560cb53b85d337413c59fe4d1ea9f4c3971e08cb39"
+  },
+  "pane": {
+    "path": "/tmp/opsx-slim-same-profile.tPIm0l/evidence/post-clear-pane.txt",
+    "sha256": "266c35469fce8edd9a1e5ef0a5c4c4405b21ed57a519b87e2de26167c88fa6ca"
+  },
+  "businessBytesUnchanged": true,
+  "credentialsAbsent": true,
+  "reappliedPolicy": {
+    "path": "/tmp/opsx-slim-same-profile.tPIm0l/evidence/reapply.jsonl",
+    "sha256": "8b1299a86ab4ced1b6bc5b84cef99cca3669820082de5c1b7d2dfc568478a2ce"
+  },
+  "fromGeneration": 9,
+  "toGeneration": 11,
+  "roleCleared": "9659d200",
+  "focusCleared": "c75acd51",
+  "archiveGoalId": "mwsjyzuo-ck266k",
+  "recording": {
+    "path": "/tmp/pi-e2e-opsx-slim-same-profile-tPIm0l/recordings/run-p2QsX1/session.cast",
+    "sha256": "010113ca791258aaac30e33336e43e2fb7f42a8356b0ce0533797404f00d1a40",
+    "piExit": 0,
+    "recorderExit": 0,
+    "replayExit": 0,
+    "markers": [
+      {
+        "needle": "SAME PROFILE REAPPLIED WITH NEW GENERATION",
+        "seconds": 212.190748
+      },
+      {
+        "needle": "released its lease without changing",
+        "seconds": 254.165496
+      },
+      {
+        "needle": "Goal cleared and archived.",
+        "seconds": 311.313587
+      }
+    ]
+  }
+}

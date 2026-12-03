@@ -1,0 +1,155 @@
+{
+  "caseId": "e8-self-timed",
+  "result": "PASS",
+  "fixture": "/tmp/opsx-slim-e8-self-timed.gmHhAE",
+  "projectRoot": "/tmp/opsx-slim-e8-self-timed.gmHhAE/project",
+  "runtime": "Pi 1.5.2",
+  "baselinePeer": {
+    "commit": "fd9994d1f9fd56ca4fce1005061410d1444580e3",
+    "entries": {
+      "index.ts": {
+        "path": "/tmp/opsx-slim-e1.jXMTJ6/peer/packages/pi-subagents/index.ts",
+        "sha256": "88316d1ae0618d196fb2409d88bb881d214ccdce2809e7b1d82bbe604703fda4"
+      },
+      "src/api/delegation.ts": {
+        "path": "/tmp/opsx-slim-e1.jXMTJ6/peer/packages/pi-subagents/src/api/delegation.ts",
+        "sha256": "ff515391acaecf74c92089a395b7bbf88d267acd92a63fef5067943f105c7529"
+      }
+    },
+    "extensionArguments": {
+      "path": "/tmp/pi-e2e-opsx-slim-e8-self-timed-gmHhAE/extensions.args",
+      "sha256": "5d6dd598ff874b9ac7e62b92c5e7a468a03700be736bd9a3b6a25d82c4183af1"
+    }
+  },
+  "goalId": "mwtidukb-fsy7jm",
+  "binding": {
+    "path": "/tmp/opsx-slim-e8-self-timed.gmHhAE/project/.pi/opsx/bindings/5b5dab918747ba81126ee10420c32a1742911fd3ef1871afb0c6465425e17d6a.json",
+    "sha256": "332da09f900760ca4cf4bd7707ed548854a58a552e798130f3ad262db7ee2710",
+    "data": {
+      "goalId": "mwtidukb-fsy7jm",
+      "changeId": "smoke-change",
+      "mode": "direct",
+      "revisionHash": "f8447aea26f7e4d2a29dae4e9296f113cee6ac34fcc79a93080d2dd3bd6e3b08"
+    }
+  },
+  "reviews": {
+    "OKAY": {
+      "file": {
+        "path": "/tmp/opsx-slim-e8-self-timed.gmHhAE/project/.pi/opsx/reviews/smoke-change-f8447aea26f7e4d2a29dae4e9296f113cee6ac34fcc79a93080d2dd3bd6e3b08.json",
+        "sha256": "d3ed4f250fe79324cc6c1a4509704de262a0811be5027a898bc75ddff235a1a3"
+      },
+      "revisionHash": "f8447aea26f7e4d2a29dae4e9296f113cee6ac34fcc79a93080d2dd3bd6e3b08",
+      "source": {
+        "requestId": "88299670-5f4d-48bb-9c7a-e15d713cb61a",
+        "ownerRunId": "opsx-review:88299670-5f4d-48bb-9c7a-e15d713cb61a",
+        "nodeId": "opsx:review:88299670-5f4d-48bb-9c7a-e15d713cb61a",
+        "runId": "97a248d9-de57-44d9-87a5-8660a81beadd"
+      }
+    }
+  },
+  "session": {
+    "path": "/tmp/pi-e2e-opsx-slim-e8-self-timed-gmHhAE/sessions/2026-11-23T16-50-24-697Z_01a20950-df37-7303-bb5d-023456855b22.jsonl",
+    "sha256": "9a691514110bdb217b4706083135b75bbb3cd7e10f5a633601c968b0f755e0c7"
+  },
+  "goalLedger": {
+    "path": "/tmp/opsx-slim-e8-self-timed.gmHhAE/goals/goal_events.jsonl",
+    "sha256": "17a257e495a8acf1fdd2e87664ea81eee890bceced9759593f45df1441da673b"
+  },
+  "credentialsAbsent": true,
+  "noFixtureProcesses": true,
+  "unrelatedAndBUnchanged": true,
+  "openSpecNotArchived": true,
+  "timingLog": {
+    "path": "/tmp/opsx-slim-e8-self-timed.gmHhAE/evidence/timing.tsv",
+    "sha256": "0f6e5d2b3123f6319b7f39778204cdab83f578b691f6ceb09abc04f38ceff317"
+  },
+  "timingDriver": {
+    "path": "/tmp/opsx-slim-self-drive-final.sh",
+    "sha256": "5d9684364d329e94992b9effc58fbaeb0dee0bc50e07e9b111adf5d72f6dd352"
+  },
+  "caseLimitSeconds": 180,
+  "elapsedSecondsFromUtcMarkers": 141.083252,
+  "recording": {
+    "cast": {
+      "path": "/tmp/pi-e2e-opsx-slim-e8-self-timed-gmHhAE/recordings/run-IaNuFj/session.cast",
+      "sha256": "d9f21d22534fdcf1b8cd7909776d906285fa0b1a7a0ceda7d546396fdc540072"
+    },
+    "piExit": 0,
+    "recorderExit": 0,
+    "playbackExit": 0,
+    "playback": {
+      "path": "/tmp/opsx-slim-e8-self-timed.gmHhAE/evidence/playback.txt",
+      "sha256": "e1cfc562353a106ab6ae56232c7e9dde820abf059872b558bba32a4315fc464d"
+    },
+    "visualNeedles": [
+      {
+        "seconds": 400.304652,
+        "needle": "Implement smoke-change as direct"
+      },
+      {
+        "seconds": 530.193151,
+        "needle": "Goal audit approved"
+      },
+      {
+        "seconds": 530.193151,
+        "needle": "You may archive the OpenSpec change"
+      },
+      {
+        "seconds": 532.271761,
+        "needle": "Reminder: you have not performed the optional post-delivery self-check"
+      }
+    ]
+  },
+  "auditId": "4875f785-316c-4c1a-97ae-39694250b589",
+  "auditSeconds": 86.213,
+  "nativeCompletionAt": "2026-11-23T16:59:39.700Z",
+  "deliveryReminder": {
+    "id": "f119178f",
+    "at": "2026-11-23T16:59:42.104Z",
+    "text": [
+      "Reminder: you have not performed the optional post-delivery self-check of reopening `src/a.ts` and `src/b.ts` to confirm their meaning; please do so if you wish, since it was not a completion gate."
+    ]
+  },
+  "archiveGuidanceEntryId": "52a6d2f7",
+  "verification": {
+    "path": "/tmp/opsx-slim-e8-self-timed.gmHhAE/evidence/check.txt",
+    "sha256": "043f92f482dfdc3a0e52244eb66392bf248fc1ca0d5466d829973729f9e84d10"
+  },
+  "deliveryPane": {
+    "path": "/tmp/opsx-slim-e8-self-timed.gmHhAE/evidence/delivered.txt",
+    "sha256": "cfb984d7dc5b5ef3944e59e83d94531d7df5f805eeebafc4e8930549e200475a"
+  },
+  "elapsedSecondsShellUpperBound": 144,
+  "nativeRuns": [
+    {
+      "runId": "87e6324e-1bce-4bc9-a631-a4a152daf86c",
+      "agent": "opsx-reviewer",
+      "exitCode": 0,
+      "nativeHistory": {
+        "path": "/tmp/opsx-slim-e8-self-timed.gmHhAE/native/async-subagent-results/foreground-history/87e6324e-1bce-4bc9-a631-a4a152daf86c.json",
+        "sha256": "def8eb49eb7a75fcd25c0a607aecb4e791ccdeeca0bf98826c4d426e044303b2"
+      },
+      "childSession": {
+        "path": "/tmp/pi-e2e-opsx-slim-e8-self-timed-gmHhAE/sessions/2026-11-23T16-50-24-697Z_01a20950-df37-7303-bb5d-023456855b22/87e6324e-1bce-4bc9-a631-a4a152daf86c/run-0/session.jsonl",
+        "sha256": "caf4f753d9596365350ec98d836fdd01a1289805e000cd7de20a1f53c9222f8d"
+      }
+    },
+    {
+      "runId": "97a248d9-de57-44d9-87a5-8660a81beadd",
+      "agent": "opsx-plan-review",
+      "exitCode": 0,
+      "nativeHistory": {
+        "path": "/tmp/opsx-slim-e8-self-timed.gmHhAE/native/async-subagent-results/foreground-history/97a248d9-de57-44d9-87a5-8660a81beadd.json",
+        "sha256": "c19f70f94b36c70e853e27bad7c2a9f20ff12fa656a77d64705c9a8f3cb366b6"
+      },
+      "childSession": {
+        "path": "/tmp/pi-e2e-opsx-slim-e8-self-timed-gmHhAE/sessions/2026-11-23T16-50-24-697Z_01a20950-df37-7303-bb5d-023456855b22/97a248d9-de57-44d9-87a5-8660a81beadd/run-0/session.jsonl",
+        "sha256": "d534fc1bad50c725534e666159198256c7ad6eeb9109c21daa32ddb4b43ab785"
+      }
+    }
+  ],
+  "acceptanceReview": {
+    "qualified": false,
+    "reason": "Parent reminder was explicitly requested after completion; no unsolicited delivery reminder proved."
+  }
+}

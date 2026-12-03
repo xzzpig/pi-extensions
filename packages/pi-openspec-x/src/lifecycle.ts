@@ -50,6 +50,7 @@ export interface OpsxLifecyclePayload {
   phase?: string;
   round?: number;
   verdict?: string;
+  revisionHash?: string;
   taskId?: string;
   message?: string;
 }

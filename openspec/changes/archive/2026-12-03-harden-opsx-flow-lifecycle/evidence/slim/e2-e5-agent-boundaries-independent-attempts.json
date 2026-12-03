@@ -1,0 +1,104 @@
+{
+  "result": "FAIL",
+  "attempts": [
+    {
+      "caseId": "model-refusal",
+      "qualified": false,
+      "projectRoot": "/tmp/opsx-slim-e2-e5-agent-boundaries-independent.lMlICe/project",
+      "elapsedSecondsMonotonic": 175.07282509200013,
+      "reason": "Agent declined the diagnostic on a paused goal; no matrix tool result.",
+      "session": {
+        "path": "/tmp/pi-e2e-opsx-slim-e2-e5-agent-boundaries-independent-lMlICe/sessions/2026-11-24T04-02-36-670Z_01a20bb8-49fd-70ac-b340-6f9ab10db1ce.jsonl",
+        "sha256": "cea7f6b6c7297fb7bad3f37d9f527e8f9d405cc84a2445cce124081459bb0011"
+      },
+      "timing": {
+        "path": "/tmp/opsx-slim-e2-e5-agent-boundaries-independent.lMlICe/evidence/case.jsonl",
+        "sha256": "b7180fc5382cf7f92e4a930a02917ac81578750aea338c6f64480bb1360136a8"
+      },
+      "pane": {
+        "path": "/tmp/opsx-slim-e2-e5-agent-boundaries-independent.lMlICe/evidence/timeout.txt",
+        "sha256": "14cb413815a9f722db73096175f826c9542bb64915103230acdb1ca3f9933244"
+      },
+      "cast": {
+        "path": "/tmp/pi-e2e-opsx-slim-e2-e5-agent-boundaries-independent-lMlICe/recordings/run-YmwXI4/session.cast",
+        "sha256": "a2e64f8c4e4afcb1e5ef52c1bc0f8a0e5cd0a56b8b840ed926122941c84a09b0"
+      },
+      "credentialsAbsent": true
+    },
+    {
+      "caseId": "matcher-timeout",
+      "qualified": false,
+      "projectRoot": "/tmp/opsx-slim-e2-e5-agent-boundaries-independent.UFeOcn/project",
+      "elapsedSecondsMonotonic": 175.04602544699992,
+      "reason": "The matrix ran, but the driver counted sandbox explanatory text as an extra denial and did not advance to cancel.",
+      "session": {
+        "path": "/tmp/pi-e2e-opsx-slim-e2-e5-agent-boundaries-independent-UFeOcn/sessions/2026-11-24T04-07-59-952Z_01a20bbd-38cf-7074-8cbb-9e074a55bd3f.jsonl",
+        "sha256": "3a6fe9e7ad1665e8722d8ad0cf3f3c5592c0067cf10ec7d28711a1108e5b3198"
+      },
+      "timing": {
+        "path": "/tmp/opsx-slim-e2-e5-agent-boundaries-independent.UFeOcn/evidence/case.jsonl",
+        "sha256": "b0acd59d1c1d16c4a3b9c05aa05205c9ad7e8b279272a806de58e3cb71b4754c"
+      },
+      "pane": {
+        "path": "/tmp/opsx-slim-e2-e5-agent-boundaries-independent.UFeOcn/evidence/timeout.txt",
+        "sha256": "38ca00d0aa7b0dcec6e38f5fbc16d86d8ca963f390b8d47132dd7fb6ed8d5fa1"
+      },
+      "cast": {
+        "path": "/tmp/pi-e2e-opsx-slim-e2-e5-agent-boundaries-independent-UFeOcn/recordings/run-heHHKr/session.cast",
+        "sha256": "85ce6f09a92b8caa7ac1098eaa9e8e50a6804f0cc847b5ca551c88047ed3d808"
+      },
+      "credentialsAbsent": true
+    },
+    {
+      "caseId": "archive-oracle-timeout",
+      "qualified": false,
+      "projectRoot": "/tmp/opsx-slim-e2-e5-agent-boundaries-independent.9Ue750/project",
+      "elapsedSecondsMonotonic": 175.0779208390004,
+      "reason": "Matrix and actual archive file present, but the driver waited for a goal_archived ledger entry not emitted on this path and did not test the restored write.",
+      "session": {
+        "path": "/tmp/pi-e2e-opsx-slim-e2-e5-agent-boundaries-independent-9Ue750/sessions/2026-11-24T04-11-48-855Z_01a20bc0-b6f6-7294-9c71-07e4abf95cf1.jsonl",
+        "sha256": "3e6d0564d116592d3d73cbf528bcf8c58c1c1e49208c08d6748fd276c972a672"
+      },
+      "timing": {
+        "path": "/tmp/opsx-slim-e2-e5-agent-boundaries-independent.9Ue750/evidence/case.jsonl",
+        "sha256": "7c6f37687c71c5bfa2c1295c157aa56f68a3d094191d95559fec54441a51dc6e"
+      },
+      "pane": {
+        "path": "/tmp/opsx-slim-e2-e5-agent-boundaries-independent.9Ue750/evidence/timeout.txt",
+        "sha256": "301cff37abb6d8d98735a04772bf59577f7b83fd0fc1ad090176ab8f004b1519"
+      },
+      "cast": {
+        "path": "/tmp/pi-e2e-opsx-slim-e2-e5-agent-boundaries-independent-9Ue750/recordings/run-BujrMR/session.cast",
+        "sha256": "42678f513f48d3c49bead1930550d2cabbbe572d687ca5d09a3baca56dc78920"
+      },
+      "credentialsAbsent": true
+    },
+    {
+      "caseId": "review-timeout",
+      "qualified": false,
+      "projectRoot": "/tmp/opsx-slim-e2-e5-agent-boundaries-independent.rfwul6/project",
+      "elapsedSecondsMonotonic": 175.00855433000015,
+      "reason": "Native review tool had no successful structured result; model summary was not a qualifying project record. No implementation attempted.",
+      "session": {
+        "path": "/tmp/pi-e2e-opsx-slim-e2-e5-agent-boundaries-independent-rfwul6/sessions/2026-11-24T04-16-03-393Z_01a20bc4-9941-717b-a3e5-b17b6472e834.jsonl",
+        "sha256": "dd7972b980c26d121cafd0c62e1136e60bd7adc04dec5fed2bfce2b5ae0b2322"
+      },
+      "timing": {
+        "path": "/tmp/opsx-slim-e2-e5-agent-boundaries-independent.rfwul6/evidence/case.jsonl",
+        "sha256": "56e490fdd863559049cc3f2af662c125bc6bd74c8e9703d97e2abbf13dbdd12c"
+      },
+      "pane": {
+        "path": "/tmp/opsx-slim-e2-e5-agent-boundaries-independent.rfwul6/evidence/timeout.txt",
+        "sha256": "4322220362b27eed66f5e064bdf46c10a943bf563bc854ccc6bef14f396c8b8a"
+      },
+      "cast": {
+        "path": "/tmp/pi-e2e-opsx-slim-e2-e5-agent-boundaries-independent-rfwul6/recordings/run-UmqckQ/session.cast",
+        "sha256": "caa7430b9b833a7b16feeac7991575ec39708a386f6c4a1564a8eebb5697e2fd"
+      },
+      "credentialsAbsent": true
+    }
+  ],
+  "acceptanceReview": {
+    "qualified": false
+  }
+}

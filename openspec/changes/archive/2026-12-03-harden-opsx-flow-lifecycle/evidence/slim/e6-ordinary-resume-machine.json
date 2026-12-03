@@ -1,0 +1,26 @@
+{
+  "caseId": "slim-E6-ordinary-goal-uses-native-resume-without-opsx",
+  "ordinaryGoalId": "mwsrpg8d-7blule",
+  "peerEntry": "/tmp/opsx-slim-e1.jXMTJ6/peer/packages/pi-subagents/index.ts",
+  "peerCommitCompared": "fd9994d1f9fd56ca4fce1005061410d1444580e3",
+  "session": "/tmp/pi-e2e-opsx-slim-ordinary-zXFB1m/sessions/2026-11-23T04-30-31-392Z_01a206ab-7bdf-74ec-b758-4be2b25a9d9a.jsonl",
+  "nativeEvents": [
+    "goal_created",
+    "goal_paused",
+    "goal_resumed",
+    "goal_paused"
+  ],
+  "checkpointAfterNativeResume": "90215535",
+  "oneReplyAfterResume": "5c2ee750",
+  "noOpsxRoleBindingOrPolicyChange": true,
+  "businessBytesAndFixtureSettingsPreserved": true,
+  "credentialsAbsent": true,
+  "recording": {
+    "path": "/tmp/pi-e2e-opsx-slim-ordinary-zXFB1m/recordings/run-6yNUui/session.cast",
+    "sha256": "ca5d88be89066a17452b6d6393ae5bd7798473118c669b02d2f12f146db5b867",
+    "piExit": 0,
+    "recorderExit": 0,
+    "replayExit": 0,
+    "replayMarkers": [50.151599, 63.798875, 65.598804]
+  }
+}

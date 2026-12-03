@@ -6,6 +6,11 @@ Current upstream baseline (not a claim about older releases): [0.8.1 / f22dcd672
 
 Historical entries below were migrated from the repository's existing changelogs; missing dates and historical baselines have not been invented.
 
+## [0.9.4] - 2026-12-03
+
+- Expose a versioned, read-only snapshot of the effective filesystem policy, active isolation, selected profile and policy generation for cooperating extensions.
+- Keep shutdown cleanup independent from initialization status so a failed policy refresh does not leave resources behind.
+
 ## 0.9.3
 
 ### 修复

@@ -1,0 +1,26 @@
+{
+  "caseId": "slim-E9-actual-query-timeout-and-retry",
+  "fixture": "/tmp/opsx-slim-e9-slow.Ric0rf",
+  "peerEntry": "/tmp/opsx-slim-e1.jXMTJ6/peer/packages/pi-subagents/index.ts",
+  "peerCommitCompared": "fd9994d1f9fd56ca4fce1005061410d1444580e3",
+  "cli": "/etc/profiles/per-user/xzzpig/bin/openspec",
+  "slowProcessPid": 1843677,
+  "slowStatusSigtermMs": 31178.17,
+  "duringSlowStatus": {
+    "tabInsertionCapturedMsAfterQueryStart": 439.65,
+    "readOnlyStatusCapturedMsAfterQueryStart": 2092.05
+  },
+  "retryRealCliExit": 0,
+  "instructionsMatchedFields": ["context", "instruction", "rules", "template"],
+  "withoutModelCallsOrActiveGoal": true,
+  "businessUnchanged": true,
+  "noCredentials": true,
+  "recording": {
+    "path": "/tmp/pi-e2e-opsx-slim-e9-slow-Ric0rf/recordings/run-jMnFtL/session.cast",
+    "sha256": "0869941a382a228ab7025ad89c76a64d490199978b6a51d00aecf09e3b583601",
+    "piExit": 0,
+    "recorderExit": 0,
+    "replayExit": 0,
+    "replayMarkers": [117.108998, 117.156694, 146.634606, 158.495165]
+  }
+}

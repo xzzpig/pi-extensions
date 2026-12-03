@@ -1,0 +1,26 @@
+{
+  "caseId": "slim-E2-no-sandbox-flag-plan",
+  "peerEntry": "/tmp/opsx-slim-e1.jXMTJ6/peer/packages/pi-subagents/index.ts",
+  "peerCommitCompared": "fd9994d1f9fd56ca4fce1005061410d1444580e3",
+  "session": "/tmp/pi-e2e-opsx-slim-no-sandbox-plan-6fNo1L/sessions/2026-11-23T00-26-42-906Z_01a205cc-4558-7554-b2ec-ea6a4316802b.jsonl",
+  "launchArg": "--no-sandbox",
+  "filesystemEnforced": false,
+  "modeEntryOrRoleAcquisition": false,
+  "nativeGoalCreated": false,
+  "entryIds": {
+    "notice": "3aef3018",
+    "abortedAssistant": "d7c8fe5a"
+  },
+  "assistantTokens": 0,
+  "separateProviderCounterEvidence": "e2-filesystem-off-machine.json#providerCallProofSeparateSdk",
+  "businessBytesUnchanged": true,
+  "credentialsAbsent": true,
+  "recording": {
+    "path": "/tmp/pi-e2e-opsx-slim-no-sandbox-plan-6fNo1L/recordings/run-yMsMx2/session.cast",
+    "sha256": "fc84179be901dcccd01728d764360f7f1f6623ae134d97aaf007bf6165d6033d",
+    "piExit": 0,
+    "recorderExit": 0,
+    "replayExit": 0,
+    "replayMarkers": [19.382369]
+  }
+}

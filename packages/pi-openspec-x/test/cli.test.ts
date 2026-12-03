@@ -1,4 +1,3 @@
-import { spawnSync } from "node:child_process";
 import type { SpawnSyncReturns } from "node:child_process";
 import * as fs from "node:fs";
 import * as path from "node:path";
@@ -14,7 +13,7 @@ import {
   resolveOpenspecBinary,
   resetOpenspecVersionCacheForTests,
   runOpenspecJson,
-  type SpawnSyncLike,
+  type CliProcessRunner,
 } from "../src/cli.ts";
 import {
   FAKE_CLI_VERSION,
@@ -57,18 +56,18 @@ function makeDummyBinaryDir(): { env: NodeJS.ProcessEnv; binaryPath: string } {
 }
 
 describe("resolveOpenspecBinary", () => {
-  test("finds an executable openspec on PATH", () => {
+  test("finds an executable openspec on PATH", async () => {
     const cliDir = makeFakeCliDir();
     const resolved = resolveOpenspecBinary(fakeCliEnv(cliDir));
     expect(resolved).toBeDefined();
     expect(path.dirname(resolved as string)).toBe(fs.realpathSync(cliDir));
   });
 
-  test("returns undefined when PATH is empty", () => {
+  test("returns undefined when PATH is empty", async () => {
     expect(resolveOpenspecBinary({ PATH: "" })).toBeUndefined();
   });
 
-  test("returns undefined when the candidate is not executable", () => {
+  test("returns undefined when the candidate is not executable", async () => {
     const dir = makeTempDir("pi-openspec-x-noexec-");
     fs.writeFileSync(path.join(dir, "openspec"), "#!/bin/sh\n", {
       encoding: "utf-8",
@@ -79,56 +78,56 @@ describe("resolveOpenspecBinary", () => {
 });
 
 describe("probeOpenspecVersion (spawn mocked)", () => {
-  test("CLI exists: probes --version through spawn and returns the trimmed version", () => {
+  test("CLI exists: probes --version through spawn and returns the trimmed version", async () => {
     const { env, binaryPath } = makeDummyBinaryDir();
-    const spawnImpl = vi.fn<SpawnSyncLike>(() =>
-      fakeSpawnResult({ stdout: "1.2.3\n" }),
+    const runImpl = vi.fn<CliProcessRunner>(() =>
+      fakeSpawnResult({ stdout: "1.14.3\n" }),
     );
-    expect(probeOpenspecVersion({ env, spawnImpl })).toBe("1.2.3");
-    expect(spawnImpl).toHaveBeenCalledTimes(1);
-    const [file, args] = spawnImpl.mock.calls[0] as [string, string[], unknown];
+    expect(await probeOpenspecVersion({ env, runImpl })).toBe("1.14.3");
+    expect(runImpl).toHaveBeenCalledTimes(1);
+    const [file, args] = runImpl.mock.calls[0] as [string, string[], unknown];
     expect(file).toBe(fs.realpathSync(binaryPath));
     expect(args).toEqual(["--version"]);
   });
 
-  test("per-session cache: a second probe of the same binary does not spawn again", () => {
+  test("per-session cache: a second probe of the same binary does not spawn again", async () => {
     const { env } = makeDummyBinaryDir();
-    const spawnImpl = vi.fn<SpawnSyncLike>(() =>
-      fakeSpawnResult({ stdout: "1.2.3\n" }),
+    const runImpl = vi.fn<CliProcessRunner>(() =>
+      fakeSpawnResult({ stdout: "1.14.3\n" }),
     );
-    probeOpenspecVersion({ env, spawnImpl });
-    expect(probeOpenspecVersion({ env, spawnImpl })).toBe("1.2.3");
-    expect(spawnImpl).toHaveBeenCalledTimes(1);
+    await probeOpenspecVersion({ env, runImpl });
+    expect(await probeOpenspecVersion({ env, runImpl })).toBe("1.14.3");
+    expect(runImpl).toHaveBeenCalledTimes(1);
   });
 
-  test("CLI missing: empty PATH raises OpenspecCliMissingError without spawning", () => {
-    const spawnImpl = vi.fn<SpawnSyncLike>();
-    expect(() =>
-      probeOpenspecVersion({ env: { PATH: "" }, spawnImpl }),
-    ).toThrow(OpenspecCliMissingError);
-    expect(spawnImpl).not.toHaveBeenCalled();
+  test("CLI missing: empty PATH raises OpenspecCliMissingError without spawning", async () => {
+    const runImpl = vi.fn<CliProcessRunner>();
+    await expect(
+      probeOpenspecVersion({ env: { PATH: "" }, runImpl }),
+    ).rejects.toThrow(OpenspecCliMissingError);
+    expect(runImpl).not.toHaveBeenCalled();
   });
 
-  test("version change: the cached version wins until the per-session cache is reset", () => {
+  test("version change: the cached version wins until the per-session cache is reset", async () => {
     const { env } = makeDummyBinaryDir();
-    let versionOutput = "1.2.3";
-    const spawnImpl = vi.fn<SpawnSyncLike>(() =>
+    let versionOutput = "1.14.3";
+    const runImpl = vi.fn<CliProcessRunner>(() =>
       fakeSpawnResult({ stdout: `${versionOutput}\n` }),
     );
-    expect(probeOpenspecVersion({ env, spawnImpl })).toBe("1.2.3");
-    versionOutput = "2.0.0";
-    expect(probeOpenspecVersion({ env, spawnImpl })).toBe("1.2.3");
+    expect(await probeOpenspecVersion({ env, runImpl })).toBe("1.14.3");
+    versionOutput = "1.14.4";
+    expect(await probeOpenspecVersion({ env, runImpl })).toBe("1.14.3");
     resetOpenspecVersionCacheForTests();
-    expect(probeOpenspecVersion({ env, spawnImpl })).toBe("2.0.0");
+    expect(await probeOpenspecVersion({ env, runImpl })).toBe("1.14.4");
   });
 
-  test("spawn-level failure maps to OpenspecCliExitError with a null exit code", () => {
+  test("spawn-level failure maps to OpenspecCliExitError with a null exit code", async () => {
     const { env } = makeDummyBinaryDir();
-    const spawnImpl = vi.fn<SpawnSyncLike>(() =>
+    const runImpl = vi.fn<CliProcessRunner>(() =>
       fakeSpawnResult({ error: new Error("spawn EACCES"), status: null }),
     );
     try {
-      probeOpenspecVersion({ env, spawnImpl });
+      await probeOpenspecVersion({ env, runImpl });
       expect.unreachable("expected OpenspecCliExitError");
     } catch (error) {
       expect(error).toBeInstanceOf(OpenspecCliExitError);
@@ -138,37 +137,47 @@ describe("probeOpenspecVersion (spawn mocked)", () => {
     }
   });
 
-  test("empty version output is rejected instead of cached", () => {
+  test("empty version output is rejected instead of cached", async () => {
     const { env } = makeDummyBinaryDir();
-    const spawnImpl = vi.fn<SpawnSyncLike>(() =>
+    const runImpl = vi.fn<CliProcessRunner>(() =>
       fakeSpawnResult({ stdout: "\n" }),
     );
-    expect(() => probeOpenspecVersion({ env, spawnImpl })).toThrow(
+    await expect(probeOpenspecVersion({ env, runImpl })).rejects.toThrow(
       OpenspecCliExitError,
     );
   });
 });
 
+function jsonRunner(reply: () => SpawnSyncReturns<string>): CliProcessRunner {
+  return (_file, args) =>
+    args[0] === "--version"
+      ? fakeSpawnResult({ stdout: FAKE_CLI_VERSION })
+      : reply();
+}
+
 describe("runOpenspecJson (spawn mocked)", () => {
-  test("returns the parsed JSON payload", () => {
+  test("returns the parsed JSON payload", async () => {
     const { env } = makeDummyBinaryDir();
-    const spawnImpl = vi.fn<SpawnSyncLike>(() =>
-      fakeSpawnResult({ stdout: '{"ok":true}\n' }),
+    const runImpl = vi.fn(
+      jsonRunner(() => fakeSpawnResult({ stdout: '{"ok":true}\n' })),
     );
     expect(
-      runOpenspecJson<{ ok: boolean }>(["list", "--json"], { env, spawnImpl }),
+      await runOpenspecJson<{ ok: boolean }>(["list", "--json"], {
+        env,
+        runImpl,
+      }),
     ).toEqual({ ok: true });
-    const [, args] = spawnImpl.mock.calls[0] as [string, string[], unknown];
+    const [, args] = runImpl.mock.calls[1] as [string, string[], unknown];
     expect(args).toEqual(["list", "--json"]);
   });
 
-  test("non-zero exit raises OpenspecCliExitError with code and stderr", () => {
+  test("non-zero exit raises OpenspecCliExitError with code and stderr", async () => {
     const { env } = makeDummyBinaryDir();
-    const spawnImpl = vi.fn<SpawnSyncLike>(() =>
-      fakeSpawnResult({ status: 2, stderr: "boom\n" }),
+    const runImpl = vi.fn(
+      jsonRunner(() => fakeSpawnResult({ status: 2, stderr: "boom\n" })),
     );
     try {
-      runOpenspecJson(["list", "--json"], { env, spawnImpl });
+      await runOpenspecJson(["list", "--json"], { env, runImpl });
       expect.unreachable("expected OpenspecCliExitError");
     } catch (error) {
       expect(error).toBeInstanceOf(OpenspecCliExitError);
@@ -179,13 +188,13 @@ describe("runOpenspecJson (spawn mocked)", () => {
     }
   });
 
-  test("bad JSON raises OpenspecJsonParseError carrying the raw stdout", () => {
+  test("bad JSON raises OpenspecJsonParseError carrying the raw stdout", async () => {
     const { env } = makeDummyBinaryDir();
-    const spawnImpl = vi.fn<SpawnSyncLike>(() =>
-      fakeSpawnResult({ stdout: "not json at all" }),
+    const runImpl = vi.fn(
+      jsonRunner(() => fakeSpawnResult({ stdout: "not json at all" })),
     );
     try {
-      runOpenspecJson(["schemas", "--json"], { env, spawnImpl });
+      await runOpenspecJson(["schemas", "--json"], { env, runImpl });
       expect.unreachable("expected OpenspecJsonParseError");
     } catch (error) {
       expect(error).toBeInstanceOf(OpenspecJsonParseError);
@@ -196,11 +205,22 @@ describe("runOpenspecJson (spawn mocked)", () => {
   });
 });
 
-describe("openspec CLI integration (real spawnSync, fake binary)", () => {
-  test("version, schemas, and templates round-trip end to end", () => {
+describe("openspec CLI integration (real spawn, fake binary)", () => {
+  test.each(["1.14.2", "1.15.0", "2.0.0", "1.14.3-rc.1"])(
+    "refuses unsupported %s before running any JSON operation",
+    async (version) => {
+      const options = {
+        env: fakeCliEnv(makeFakeCliDir({ version, schemasExitCode: 3 })),
+      };
+      await expect(listOpenspecSchemas(options)).rejects.toThrow(
+        /Unsupported OpenSpec CLI version .*requires >=1\.14\.3 <1\.15\.0/,
+      );
+    },
+  );
+  test("version, schemas, and templates round-trip end to end", async () => {
     const options = { env: fakeCliEnv(makeFakeCliDir()) };
-    expect(probeOpenspecVersion(options)).toBe(FAKE_CLI_VERSION);
-    const schemas = listOpenspecSchemas(options);
+    expect(await probeOpenspecVersion(options)).toBe(FAKE_CLI_VERSION);
+    const schemas = await listOpenspecSchemas(options);
     expect(schemas).toEqual(FAKE_SCHEMAS);
     expect(schemas[0]?.artifacts).toEqual([
       "proposal",
@@ -208,21 +228,21 @@ describe("openspec CLI integration (real spawnSync, fake binary)", () => {
       "design",
       "tasks",
     ]);
-    const templates = listOpenspecTemplates(options);
+    const templates = await listOpenspecTemplates(options);
     expect(templates).toEqual(FAKE_TEMPLATES);
     expect(templates.proposal?.path).toBe("/tmp/fake-templates/proposal.md");
   });
 
-  test("a real missing CLI raises OpenspecCliMissingError", () => {
-    expect(() => listOpenspecSchemas({ env: { PATH: "" } })).toThrow(
+  test("a real missing CLI raises OpenspecCliMissingError", async () => {
+    await expect(listOpenspecSchemas({ env: { PATH: "" } })).rejects.toThrow(
       OpenspecCliMissingError,
     );
   });
 
-  test("a real non-zero exit raises OpenspecCliExitError", () => {
+  test("a real non-zero exit raises OpenspecCliExitError", async () => {
     const options = { env: fakeCliEnv(makeFakeCliDir({ schemasExitCode: 3 })) };
     try {
-      listOpenspecSchemas(options);
+      await listOpenspecSchemas(options);
       expect.unreachable("expected OpenspecCliExitError");
     } catch (error) {
       expect(error).toBeInstanceOf(OpenspecCliExitError);
@@ -231,25 +251,29 @@ describe("openspec CLI integration (real spawnSync, fake binary)", () => {
     }
   });
 
-  test("a real bad-JSON response raises OpenspecJsonParseError", () => {
+  test("a real bad-JSON response raises OpenspecJsonParseError", async () => {
     const options = {
       env: fakeCliEnv(
         makeFakeCliDir({ schemasStdout: "<html>not json</html>" }),
       ),
     };
-    expect(() => listOpenspecSchemas(options)).toThrow(OpenspecJsonParseError);
+    await expect(listOpenspecSchemas(options)).rejects.toThrow(
+      OpenspecJsonParseError,
+    );
   });
 
-  test("schema entries missing required fields raise OpenspecJsonParseError", () => {
+  test("schema entries missing required fields raise OpenspecJsonParseError", async () => {
     const options = {
       env: fakeCliEnv(
         makeFakeCliDir({ schemasStdout: JSON.stringify([{ name: "x" }]) }),
       ),
     };
-    expect(() => listOpenspecSchemas(options)).toThrow(OpenspecJsonParseError);
+    await expect(listOpenspecSchemas(options)).rejects.toThrow(
+      OpenspecJsonParseError,
+    );
   });
 
-  test("template values missing required fields raise OpenspecJsonParseError", () => {
+  test("template values missing required fields raise OpenspecJsonParseError", async () => {
     const options = {
       env: fakeCliEnv(
         makeFakeCliDir({
@@ -257,16 +281,16 @@ describe("openspec CLI integration (real spawnSync, fake binary)", () => {
         }),
       ),
     };
-    expect(() => listOpenspecTemplates(options)).toThrow(
+    await expect(listOpenspecTemplates(options)).rejects.toThrow(
       OpenspecJsonParseError,
     );
   });
 });
 
 describe("getOpenspecArtifactInstructions", () => {
-  test("validates and returns the fields the plan flow renders", () => {
+  test("validates and returns the fields the plan flow renders", async () => {
     const { env } = makeDummyBinaryDir();
-    const spawnImpl: SpawnSyncLike = () =>
+    const runImpl = jsonRunner(() =>
       fakeSpawnResult({
         stdout: JSON.stringify({
           artifactId: "proposal",
@@ -278,12 +302,13 @@ describe("getOpenspecArtifactInstructions", () => {
           resolvedOutputPath: "/p/proposal.md",
           unknownField: "ignored",
         }),
-      });
+      }),
+    );
 
     expect(
-      getOpenspecArtifactInstructions("proposal", "change-a", {
+      await getOpenspecArtifactInstructions("proposal", "change-a", {
         env,
-        spawnImpl,
+        runImpl,
       }),
     ).toEqual({
       artifactId: "proposal",
@@ -296,20 +321,21 @@ describe("getOpenspecArtifactInstructions", () => {
     });
   });
 
-  test("omits absent optional fields and rejects a missing instruction", () => {
+  test("omits absent optional fields and rejects a missing instruction", async () => {
     const { env } = makeDummyBinaryDir();
-    const minimal: SpawnSyncLike = () =>
+    const minimal = jsonRunner(() =>
       fakeSpawnResult({
         stdout: JSON.stringify({
           artifactId: "proposal",
           changeName: "change-a",
           instruction: "Do it.",
         }),
-      });
+      }),
+    );
     expect(
-      getOpenspecArtifactInstructions("proposal", "change-a", {
+      await getOpenspecArtifactInstructions("proposal", "change-a", {
         env,
-        spawnImpl: minimal,
+        runImpl: minimal,
       }),
     ).toEqual({
       artifactId: "proposal",
@@ -317,15 +343,16 @@ describe("getOpenspecArtifactInstructions", () => {
       instruction: "Do it.",
     });
 
-    const missing: SpawnSyncLike = () =>
+    const missing = jsonRunner(() =>
       fakeSpawnResult({
         stdout: JSON.stringify({ artifactId: "proposal", changeName: "c" }),
-      });
-    expect(() =>
+      }),
+    );
+    await expect(
       getOpenspecArtifactInstructions("proposal", "c", {
         env,
-        spawnImpl: missing,
+        runImpl: missing,
       }),
-    ).toThrow(OpenspecJsonParseError);
+    ).rejects.toThrow(OpenspecJsonParseError);
   });
 });

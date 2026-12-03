@@ -1,0 +1,50 @@
+{
+  "caseId": "slim-reaudit-foreign-clear",
+  "runtime": "Pi 1.5.2",
+  "peerCommit": "fd9994d1f9fd56ca4fce1005061410d1444580e3",
+  "peerEntryComparedByteForByte": true,
+  "session": {
+    "path": "/tmp/pi-e2e-opsx-slim-foreign-clear-HSCDPJ/sessions/2026-11-23T14-26-50-758Z_01a208cd-6f05-70da-8e82-a6023833eca3.jsonl",
+    "sha256": "9072e55d6941a8163625e61a4974a943b18be477d69ca7b3d7751228c7467873"
+  },
+  "goalEvents": {
+    "path": "/tmp/opsx-slim-foreign-clear.HSCDPJ/goals/goal_events.jsonl",
+    "sha256": "87ae72f635927c5a4133649e2c02e66146746d7b29db07fe5b0a944a31f3215d"
+  },
+  "pane": {
+    "path": "/tmp/opsx-slim-foreign-clear.HSCDPJ/evidence/after-clear-pane.txt",
+    "sha256": "b6b3abe77a689200427e0dbdabc5eba04ebe04e643263021dceffdd94d35b00b"
+  },
+  "businessBytesUnchanged": true,
+  "credentialsAbsent": true,
+  "ownedGoalId": "mwsjyzuo-ck266k",
+  "otherGoalId": "mwsa0qhq-kox72i",
+  "otherGoalFocus": "f0308428",
+  "noStopNoBackupNoArchive": true,
+  "bothGoalsRetained": true,
+  "recording": {
+    "path": "/tmp/pi-e2e-opsx-slim-foreign-clear-HSCDPJ/recordings/run-xihW9t/session.cast",
+    "sha256": "5ee67ec10d46d48943e66a75bd14888ecf4e4a1225792a74e042794809ead15a",
+    "piExit": 0,
+    "recorderExit": 0,
+    "replayExit": 0,
+    "markers": [
+      {
+        "needle": "Focused goal: blocked",
+        "seconds": 98.94625
+      },
+      {
+        "needle": "OpenSpec flow command refused: Another OpenSpec implementation",
+        "seconds": 99.718528
+      },
+      {
+        "needle": "Clear goal?",
+        "seconds": 100.655998
+      },
+      {
+        "needle": "Warning: Another OpenSpec implementation",
+        "seconds": 101.877946
+      }
+    ]
+  }
+}

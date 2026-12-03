@@ -290,15 +290,6 @@ importers:
       '@earendil-works/pi-schema':
         specifier: 1.5.0
         version: 1.5.0
-      '@xzzpig/pi-goal-x':
-        specifier: '*'
-        version: link:../pi-goal-x
-      '@xzzpig/pi-sandbox':
-        specifier: '*'
-        version: link:../pi-sandbox
-      '@xzzpig/pi-subagents':
-        specifier: '*'
-        version: link:../pi-subagents/dist-pkg
     devDependencies:
       '@earendil-works/pi-coding-agent':
         specifier: 1.5.0
@@ -306,6 +297,15 @@ importers:
       '@types/node':
         specifier: 'catalog:'
         version: 24.12.4
+      '@xzzpig/pi-goal-x':
+        specifier: workspace:*
+        version: link:../pi-goal-x
+      '@xzzpig/pi-sandbox':
+        specifier: workspace:*
+        version: link:../pi-sandbox
+      '@xzzpig/pi-subagents':
+        specifier: workspace:*
+        version: link:../pi-subagents/dist-pkg
       rollup:
         specifier: ^4.62.2
         version: 4.62.4

@@ -1,0 +1,97 @@
+{
+  "caseId": "e3-idle-agent-independent",
+  "result": "PASS",
+  "runtime": "Pi 1.5.2",
+  "projectRoot": "/tmp/opsx-slim-e3-idle-agent-independent.7i4e2x/project",
+  "elapsedSecondsMonotonic": 2.7983946020003714,
+  "caseLimitSeconds": 180,
+  "startupInput": "18432821",
+  "roleEntry": "d575c395",
+  "visibleModeMessage": "b15385a3",
+  "oneAgentLoop": true,
+  "firstProviderVerifiedPolicy": {
+    "kind": "provider",
+    "file": "/tmp/pi-e2e-opsx-slim-e3-idle-agent-independent-7i4e2x/sessions/2026-11-24T03-48-58-016Z_01a20bab-cc1f-7373-a92d-346152bf30db.jsonl",
+    "profile": "opsx-agent",
+    "enforced": true,
+    "startup": ["2dd89d17", "18432821"],
+    "commit": [
+      {
+        "id": "2561f323",
+        "type": "pi-openspec-x/plan-mode-contract"
+      }
+    ],
+    "lastBashResult": "b0d3bafd"
+  },
+  "businessUnchanged": true,
+  "credentialsAbsent": true,
+  "session": {
+    "path": "/tmp/pi-e2e-opsx-slim-e3-idle-agent-independent-7i4e2x/sessions/2026-11-24T03-48-58-016Z_01a20bab-cc1f-7373-a92d-346152bf30db.jsonl",
+    "sha256": "29bf8273104477179634fef6fecaff7b1dc8aed0a8d446859076fe2406dc2b33"
+  },
+  "timing": {
+    "path": "/tmp/opsx-slim-e3-idle-agent-independent.7i4e2x/evidence/case.jsonl",
+    "sha256": "160a267a65acdf250e596c33ee3a341ab29df001846a4f85a7f5a33dd902503b"
+  },
+  "firstProviderObservation": {
+    "path": "/tmp/opsx-slim-e3-idle-agent-independent.7i4e2x/evidence/startup-boundaries.jsonl",
+    "sha256": "636b196f95b3674b5e6891068e1f43f83206520995a1a6141d42f43b389135df"
+  },
+  "observer": {
+    "path": "/tmp/opsx-e3-readonly-observer.ts",
+    "sha256": "18a3090ce8605650b9c63d0f2e411a9cfc2c1fa53294631c9b9d08e3a6bc9684"
+  },
+  "driver": {
+    "path": "/tmp/opsx-e3-independent-drive.py",
+    "sha256": "717d9e5a48941439b19be54d4dfc87c8507c4424aabbd2b1c80b09db273ca1f5"
+  },
+  "recording": {
+    "cast": {
+      "path": "/tmp/pi-e2e-opsx-slim-e3-idle-agent-independent-7i4e2x/recordings/run-8p7gcc/session.cast",
+      "sha256": "41cee0e0a37858157ec67618434f51f2bb5aabff3987863f5a002b7035603944"
+    },
+    "playback": {
+      "path": "/tmp/opsx-slim-e3-idle-agent-independent.7i4e2x/evidence/playback.txt",
+      "sha256": "a2ead0047abf517e4a54a1500b2ba9cb36a017ecc9773e0b2c5484ca213064ee"
+    },
+    "visualNeedles": [
+      {
+        "seconds": 108.519338,
+        "needle": "[OPSX IMPLEMENT START"
+      },
+      {
+        "seconds": 110.683926,
+        "needle": "goal: paused"
+      }
+    ],
+    "piExit": 0,
+    "recorderExit": 0,
+    "playbackExit": 0
+  },
+  "baselinePeer": {
+    "commit": "fd9994d1f9fd56ca4fce1005061410d1444580e3",
+    "entries": {
+      "index.ts": {
+        "path": "/tmp/opsx-slim-e1.jXMTJ6/peer/packages/pi-subagents/index.ts",
+        "sha256": "88316d1ae0618d196fb2409d88bb881d214ccdce2809e7b1d82bbe604703fda4"
+      },
+      "src/api/delegation.ts": {
+        "path": "/tmp/opsx-slim-e1.jXMTJ6/peer/packages/pi-subagents/src/api/delegation.ts",
+        "sha256": "ff515391acaecf74c92089a395b7bbf88d267acd92a63fef5067943f105c7529"
+      }
+    },
+    "extensionArguments": {
+      "path": "/tmp/pi-e2e-opsx-slim-e3-idle-agent-independent-7i4e2x/extensions.args",
+      "sha256": "45f974e06455920f6892439e04917b92a1059a6c09f9a4d1d3cbc816d6dc5442"
+    }
+  },
+  "goalId": "mwu5qe9s-64xdbo",
+  "goalLedger": {
+    "path": "/tmp/opsx-slim-e3-idle-agent-independent.7i4e2x/goals/goal_events.jsonl",
+    "sha256": "62171684e95c13276bb6dd7cf6bdf79a69457c780d9a596aca8f9bdeed3d8d97"
+  },
+  "binding": {
+    "path": "/tmp/opsx-slim-e3-idle-agent-independent.7i4e2x/project/.pi/opsx/bindings/e764e1b69eb262d72b54c060ce43bb8ad371beda716ee7aaf901b9231607ada3.json",
+    "sha256": "d51b2a04fb62f3c5ad594bb752e10dcb52483c69e35fa62e607d9893cbb4716a"
+  }
+}

@@ -1,0 +1,108 @@
+{
+  "caseId": "e10-selective-new",
+  "result": "PASS",
+  "runtime": "Pi 1.5.2",
+  "projectRoot": "/tmp/opsx-slim-e10-selective-new.fpYXnk/project",
+  "goalId": "mwtmwan7-bxfrdp",
+  "session": {
+    "path": "/tmp/pi-e2e-opsx-slim-e10-selective-new-fpYXnk/sessions/2026-11-23T18-57-30-667Z_01a209c5-3c2a-7645-832f-eed418529a3f.jsonl",
+    "sha256": "b97c0afdac70f1bff742b65c08ebdb3e99c4295d5f9731622ef7e02da40bcb8d"
+  },
+  "binding": {
+    "path": "/tmp/opsx-slim-e10-selective-new.fpYXnk/project/.pi/opsx/bindings/3634dd7b9faf0e36154e2ae220c206e6d92843e4922c29ba5d3e5cda5481076a.json",
+    "sha256": "717fcca4bd0837846bb689b2485f6a7f02e345ce1863df37d4dff72bffa11fe7"
+  },
+  "goalLedger": {
+    "path": "/tmp/opsx-slim-e10-selective-new.fpYXnk/goals/goal_events.jsonl",
+    "sha256": "9e9d0954d55bb8d990f4819ef118d7e746034b3bdb355311f28e8ecace3a1dc8"
+  },
+  "elapsedSecondsMonotonic": 71.7867,
+  "caseLimitSeconds": 180,
+  "timing": {
+    "path": "/tmp/opsx-slim-e10-selective-new.fpYXnk/evidence/case.jsonl",
+    "sha256": "1394dfe4af2506790fd0c903527e1ad5ebac1d78a6b2d30ec43458a0827224cf"
+  },
+  "credentialsAbsent": true,
+  "noFixtureProcesses": true,
+  "goalArchived": true,
+  "baselinePeer": {
+    "commit": "fd9994d1f9fd56ca4fce1005061410d1444580e3",
+    "entries": {
+      "index.ts": {
+        "path": "/tmp/opsx-slim-e1.jXMTJ6/peer/packages/pi-subagents/index.ts",
+        "sha256": "88316d1ae0618d196fb2409d88bb881d214ccdce2809e7b1d82bbe604703fda4"
+      },
+      "src/api/delegation.ts": {
+        "path": "/tmp/opsx-slim-e1.jXMTJ6/peer/packages/pi-subagents/src/api/delegation.ts",
+        "sha256": "ff515391acaecf74c92089a395b7bbf88d267acd92a63fef5067943f105c7529"
+      }
+    },
+    "extensionArguments": {
+      "path": "/tmp/pi-e2e-opsx-slim-e10-selective-new-fpYXnk/extensions.args",
+      "sha256": "37fb4a73546315af0d1056d2a2b223b190c656d6a0bb1c402226d2bbd376fde1"
+    }
+  },
+  "recording": {
+    "cast": {
+      "path": "/tmp/pi-e2e-opsx-slim-e10-selective-new-fpYXnk/recordings/run-E4HQfq/session.cast",
+      "sha256": "a8a4a7c4b17a29f09569047595a1a9e1a2908213e6c9d24d4d5dd2e514520866"
+    },
+    "playback": {
+      "path": "/tmp/opsx-slim-e10-selective-new.fpYXnk/evidence/playback.txt",
+      "sha256": "90f90d38e620bfe7c2a7c0d432f8d0092d8e48ac1d69cbf0a0b9021b3681d010"
+    },
+    "visualNeedles": [
+      {
+        "seconds": 366.517277,
+        "needle": "Clear goal?"
+      },
+      {
+        "seconds": 367.025258,
+        "needle": "Enter confirms 0"
+      },
+      {
+        "seconds": 367.28321,
+        "needle": "Enter confirms 1"
+      },
+      {
+        "seconds": 367.580661,
+        "needle": "Goal cleared and archived."
+      }
+    ],
+    "piExit": 0,
+    "recorderExit": 0,
+    "playbackExit": 0
+  },
+  "stopped": {
+    "path": "/tmp/opsx-slim-e10-selective-new.fpYXnk/native/async-subagent-runs/95737575-ff75-40eb-bfcc-14b55c31c91b/status.json",
+    "sha256": "d814c6c5d23f1d3312a74c52f14927692b2e4be4544bc32ff21bdae1012d5890"
+  },
+  "unselected": {
+    "path": "/tmp/opsx-slim-e10-selective-new.fpYXnk/native/async-subagent-runs/1e9c0f8d-8ac4-47a9-b230-697003d5e50f/status.json",
+    "sha256": "c8ce3133cd0cedf2cde4059fd077d7fc53fc0bd93e4d39ddb7c90c5cec887f30"
+  },
+  "emptyPicker": {
+    "path": "/tmp/opsx-slim-e10-selective-new.fpYXnk/evidence/selection-empty.txt",
+    "sha256": "ee744989cb8f5a2984989a0b728d46dc947d4ce90b950c10adfcac9d240bccca"
+  },
+  "selectedPicker": {
+    "path": "/tmp/opsx-slim-e10-selective-new.fpYXnk/evidence/selection-a.txt",
+    "sha256": "1cdfd0589ca6a3a5d40f219861ca4937116e58aba17bf4f185a9e3d9dc6d9b77"
+  },
+  "unselectedRunningAtArchive": {
+    "path": "/tmp/opsx-slim-e10-selective-new.fpYXnk/evidence/b-at-archive.json",
+    "sha256": "2c3fb565762e30e6cc12825dcf842e1890471203a905eba8e49ef2f52d1e6856"
+  },
+  "bothInitiallyRunning": {
+    "path": "/tmp/opsx-slim-e10-selective-new.fpYXnk/evidence/both-running.json",
+    "sha256": "56dd351a88915a39e581fa2029e90885acfaf774b91b3ea1af1118de974079af"
+  },
+  "caseDriver": {
+    "path": "/tmp/opsx-e10-new-drive-hold.py",
+    "sha256": "b7ead865c76001f697507f647265dd8349583c3b77f8b09a6b54b16447412e9a"
+  },
+  "confirmedArchivePane": {
+    "path": "/tmp/opsx-slim-e10-selective-new.fpYXnk/evidence/at-archive.txt",
+    "sha256": "d8ea2ce0f62278abee2e547fcf63c2827868381d780ad52b3cb298d24dbb190c"
+  }
+}

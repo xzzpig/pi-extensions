@@ -1,0 +1,88 @@
+{
+  "caseId": "e6-ordinary-independent",
+  "runtime": "Pi 1.5.2",
+  "result": "PASS",
+  "projectRoot": "/tmp/opsx-slim-e6-ordinary-independent.eDv1Tv/project",
+  "goalId": "mwu3yldm-1smyuf",
+  "nativeResume": {
+    "type": "goal_resumed",
+    "goalId": "mwu3yldm-1smyuf",
+    "reason": "user",
+    "at": "2026-11-24T03:02:13.717Z"
+  },
+  "elapsedSecondsMonotonic": 5.900730795000072,
+  "caseLimitSeconds": 180,
+  "session": {
+    "path": "/tmp/pi-e2e-opsx-slim-e6-ordinary-independent-eDv1Tv/sessions/2026-11-24T03-00-39-138Z_01a20b7f-9061-7071-af50-f1c63988a829.jsonl",
+    "sha256": "764f4e6cc32bdf27d202a6dd8ea285932b294258f726327ea91afe1b1b1a94ad"
+  },
+  "ledger": {
+    "path": "/tmp/opsx-slim-e6-ordinary-independent.eDv1Tv/goals/goal_events.jsonl",
+    "sha256": "e9ce44f4debfae5d617a1ab72ca57cdd51981fcc0432c83c946fc6ff67e9af0c"
+  },
+  "observations": {
+    "path": "/tmp/opsx-slim-e6-ordinary-independent.eDv1Tv/evidence/observations.jsonl",
+    "sha256": "f8b145c1296f9a77ef811a72a3bf3238c782d0d8f52a35b9173eef923a759440"
+  },
+  "timing": {
+    "path": "/tmp/opsx-slim-e6-ordinary-independent.eDv1Tv/evidence/case.jsonl",
+    "sha256": "b3bcc62067da41582870daa64350cd6b4f04c1070b56c5bbadaabcc9bafcebcd"
+  },
+  "credentialsAbsent": true,
+  "businessFilesUnchanged": true,
+  "baselinePeer": {
+    "commit": "fd9994d1f9fd56ca4fce1005061410d1444580e3",
+    "entries": {
+      "index.ts": {
+        "path": "/tmp/opsx-slim-e1.jXMTJ6/peer/packages/pi-subagents/index.ts",
+        "sha256": "88316d1ae0618d196fb2409d88bb881d214ccdce2809e7b1d82bbe604703fda4"
+      },
+      "src/api/delegation.ts": {
+        "path": "/tmp/opsx-slim-e1.jXMTJ6/peer/packages/pi-subagents/src/api/delegation.ts",
+        "sha256": "ff515391acaecf74c92089a395b7bbf88d267acd92a63fef5067943f105c7529"
+      }
+    },
+    "extensionArguments": {
+      "path": "/tmp/pi-e2e-opsx-slim-e6-ordinary-independent-eDv1Tv/extensions.args",
+      "sha256": "5d6dd598ff874b9ac7e62b92c5e7a468a03700be736bd9a3b6a25d82c4183af1"
+    }
+  },
+  "nativeReply": "ff702603",
+  "before": {
+    "path": "/tmp/opsx-slim-e6-ordinary-independent.eDv1Tv/evidence/before-resume.txt",
+    "sha256": "7ec9a639fd0b5c01ff30e062e09408a77d202e6861f2444858ee077d87f958ea"
+  },
+  "after": {
+    "path": "/tmp/opsx-slim-e6-ordinary-independent.eDv1Tv/evidence/after-resume.txt",
+    "sha256": "b7a3602c4fd48cf5c15f51b65ed043d935f923fce774b94ef02cad9f4a595bb1"
+  },
+  "driver": {
+    "path": "/tmp/opsx-slim-ordinary-resume-independent.py",
+    "sha256": "88eddff18ab77ae092fd218bd91a61d6e8298b33ee242c8fc3535e1238766cda"
+  },
+  "recordings": [
+    {
+      "cast": {
+        "path": "/tmp/pi-e2e-opsx-slim-e6-ordinary-independent-eDv1Tv/recordings/run-dRIl41/session.cast",
+        "sha256": "87c695298a6ffbc0162e4eaf19a763458c3936dccab8b8cbec45a2ce083369ca"
+      },
+      "replay": {
+        "path": "/tmp/opsx-slim-e6-ordinary-independent.eDv1Tv/evidence/playback.txt",
+        "sha256": "6650f260d747349ca0fab4a202ab7b0e2b435f9c9b839f4ed84f9d91300eba42"
+      },
+      "markers": [
+        {
+          "needle": "Goal resumed; autonomous allowance renewed.",
+          "seconds": 89.909399
+        },
+        {
+          "needle": "ORDINARY RESUME OBSERVED",
+          "seconds": 94.590745
+        }
+      ],
+      "piExit": 0,
+      "recorderExit": 0,
+      "replayExit": 0
+    }
+  ]
+}

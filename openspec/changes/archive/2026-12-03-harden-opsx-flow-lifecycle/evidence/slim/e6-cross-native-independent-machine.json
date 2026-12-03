@@ -1,0 +1,110 @@
+{
+  "caseId": "e6-cross-native-independent",
+  "result": "PASS",
+  "runtime": "Pi 1.5.2",
+  "elapsedSecondsMonotonic": 5.59292674199969,
+  "caseLimitSeconds": 180,
+  "projectRoot": "/tmp/opsx-slim-e6-cross-native-independent.ZiR3Sb/project",
+  "goalId": "mwu5iamm-wilkv0",
+  "sourceSessionTemporarilyAbsentAndRestored": {
+    "path": "/tmp/pi-e2e-opsx-slim-e6-cross-native-independent-ZiR3Sb/sessions/2026-11-24T03-42-55-572Z_01a20ba6-4453-7733-9655-37692c744c7d.jsonl",
+    "sha256": "8d13faba8e346167cc09869d6f45e63f265da1801e11c0376e437c12d083926a"
+  },
+  "destinationSession": {
+    "path": "/tmp/pi-e2e-opsx-slim-e6-cross-native-independent-ZiR3Sb/sessions/2026-11-24T03-45-18-053Z_01a20ba8-70e4-7733-9655-376af305eebd.jsonl",
+    "sha256": "30d8d08ff0b33bace5a5e9099d45e50adaa317b31dbf032fb342be974ed7da9c"
+  },
+  "binding": {
+    "path": "/tmp/opsx-slim-e6-cross-native-independent.ZiR3Sb/project/.pi/opsx/bindings/d7940ca23e0af24a65d406443e22b9c28a7a613406d7b4c2575d99f81e127a9d.json",
+    "sha256": "3617a692ef08059740d0f3bcc892dcf88ca06c112feacf57408573c7935bf92e"
+  },
+  "goalLedger": {
+    "path": "/tmp/opsx-slim-e6-cross-native-independent.ZiR3Sb/goals/goal_events.jsonl",
+    "sha256": "0e5a990c72d606b4f5c0d71d4c0876d39f2124b1cd922e77efc6faf93f7b9ff3"
+  },
+  "noNewGoalAndNoTaskCompletion": true,
+  "destinationRole": "21f12a35",
+  "destinationCheckpoint": "acfcd1f6",
+  "firstProvider": {
+    "kind": "provider",
+    "at": 1795491923018,
+    "id": "01a20ba8-70e4-7733-9655-376af305eebd",
+    "profile": "opsx-agent",
+    "enforced": true
+  },
+  "providerBoundaries": {
+    "path": "/tmp/opsx-slim-e6-cross-native-independent.ZiR3Sb/evidence/boundaries.jsonl",
+    "sha256": "0dcfef67741c411f6b15e0664d2a907d9f9ce42f80c49335c852de5c525e010b"
+  },
+  "nativeConfirmation": {
+    "path": "/tmp/opsx-slim-e6-cross-native-independent.ZiR3Sb/evidence/native-confirm.txt",
+    "sha256": "8874e42f306cef74ab1058637ca75f1f81c3575646cdc1b9556b33965770937e"
+  },
+  "afterResumePane": {
+    "path": "/tmp/opsx-slim-e6-cross-native-independent.ZiR3Sb/evidence/after-native-resume.txt",
+    "sha256": "abfb4237cde6a782762a03dbd101b6e0e13f48d1fa2fbd765699225c85ba73cd"
+  },
+  "confirmedOnce": true,
+  "sameWorktreeBytes": true,
+  "credentialsAbsent": true,
+  "timing": {
+    "path": "/tmp/opsx-slim-e6-cross-native-independent.ZiR3Sb/evidence/case.jsonl",
+    "sha256": "6e388e5e78898f9af2ce298e95cb95f8a4211aa36ee4d457031b2f1146555cf7"
+  },
+  "recording": {
+    "cast": {
+      "path": "/tmp/pi-e2e-opsx-slim-e6-cross-native-independent-ZiR3Sb/recordings/run-ob3YBA/session.cast",
+      "sha256": "b5932d55876e37a2af62c11e17fc1faa1d200b764618e91930c01301a6fdfa06"
+    },
+    "playback": {
+      "path": "/tmp/opsx-slim-e6-cross-native-independent.ZiR3Sb/evidence/playback.txt",
+      "sha256": "852299543df6219f1860efc444f6778c6ba3769b071df7db346501ab264c5850"
+    },
+    "visualNeedles": [
+      {
+        "needle": "NATIVE-RESUME-DESTINATION",
+        "seconds": 131.460281
+      },
+      {
+        "needle": "Focused goal: paused",
+        "seconds": 134.518853
+      },
+      {
+        "needle": "Resume Session",
+        "seconds": 135.789886
+      },
+      {
+        "needle": "Resume paused goal?",
+        "seconds": 135.969925
+      },
+      {
+        "needle": "Operation aborted",
+        "seconds": 136.235001
+      }
+    ],
+    "piExit": 0,
+    "recorderExit": 0,
+    "playbackExit": 0
+  },
+  "baselinePeer": {
+    "commit": "fd9994d1f9fd56ca4fce1005061410d1444580e3",
+    "entries": {
+      "index.ts": {
+        "path": "/tmp/opsx-slim-e1.jXMTJ6/peer/packages/pi-subagents/index.ts",
+        "sha256": "88316d1ae0618d196fb2409d88bb881d214ccdce2809e7b1d82bbe604703fda4"
+      },
+      "src/api/delegation.ts": {
+        "path": "/tmp/opsx-slim-e1.jXMTJ6/peer/packages/pi-subagents/src/api/delegation.ts",
+        "sha256": "ff515391acaecf74c92089a395b7bbf88d267acd92a63fef5067943f105c7529"
+      }
+    },
+    "launch": {
+      "path": "/tmp/pi-e2e-opsx-slim-e6-cross-native-independent-ZiR3Sb/extensions.args",
+      "sha256": "702465d2709f9a7df5e796b8ae1c5281415edd5e7eb353ff6b2bab15bbfed95c"
+    }
+  },
+  "driver": {
+    "path": "/tmp/opsx-e6-native-cross-independent-drive.py",
+    "sha256": "6bbf56e40f9506d5a8013691b834cc1ef2aae4914ead1470ab5033e6fe79ecfc"
+  }
+}

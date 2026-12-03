@@ -1,0 +1,20 @@
+{
+  "caseId": "slim-E10-native-stop-error-abort",
+  "goalId": "mws8vawi-lwx9i3",
+  "nativeFocusEvent": "69fcd74a",
+  "session": "/tmp/pi-e2e-opsx-slim-cancel-abort-6fNo1L/sessions/2026-11-22T19-43-07-177Z_01a204c8-a1a8-72ea-82bd-e796d243f581.jsonl",
+  "selectedA": "94983a97-e991-4c29-8841-7bf3e456dccf",
+  "unselectedB": "ec550918-58a0-4f13-b356-2382847db29a",
+  "nativeError": "EEXIST when persisting stop request to fixture A inbox",
+  "afterAbort": "Both running/pending, same bound goal paused and unarchived, worktree unchanged",
+  "final": "Both completed/observed naturally without stop",
+  "credentialsAbsent": true,
+  "recording": {
+    "path": "/tmp/pi-e2e-opsx-slim-cancel-abort-6fNo1L/recordings/run-n5rKBw/session.cast",
+    "sha256": "9c089a76a493495e32e319839d500582912a90875465fd7a50564f7ff1d01544",
+    "piExit": 0,
+    "recorderExit": 0,
+    "replayExit": 0,
+    "replayMarkers": [65.934527, 67.917469, 69.55555]
+  }
+}

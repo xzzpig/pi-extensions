@@ -1,0 +1,65 @@
+{
+  "caseId": "slim-E4-versioned-native-rereview-and-picker-race",
+  "fixture": "/tmp/opsx-slim-e4-rereview.BGuDKr",
+  "peerEntry": "/tmp/opsx-slim-e1.jXMTJ6/peer/packages/pi-subagents/index.ts",
+  "peerCommitCompared": "fd9994d1f9fd56ca4fce1005061410d1444580e3",
+  "caseSequence": [
+    "41b82a7d",
+    "b40bd9c8",
+    "9dee3d5c",
+    "3e18ae86",
+    "fd2330cf",
+    "c0a4662f",
+    "7baf3e09"
+  ],
+  "nativeRuns": [
+    {
+      "runId": "2e98d9ba-0f7e-4a79-a311-1a4e13cb6299",
+      "parentResultEntry": "41b82a7d",
+      "role": "opsx-gap-analysis",
+      "peerStatus": "completed",
+      "exitCode": 0
+    },
+    {
+      "runId": "4f86e839-6964-47db-94ae-703a46ca47ad",
+      "parentResultEntry": "b40bd9c8",
+      "role": "opsx-plan-review",
+      "peerStatus": "completed",
+      "exitCode": 0
+    },
+    {
+      "runId": "20b36645-63cb-4742-87b6-1013cc2f091d",
+      "parentResultEntry": "3e18ae86",
+      "role": "opsx-plan-review",
+      "peerStatus": "completed",
+      "exitCode": 0
+    }
+  ],
+  "rejectedVersion": "306e5d03bbc4e96365f2df193f4dc60b84b0c6157f3382a665a5083e2a30dc5e",
+  "acceptedVersion": "2dda7b63a2c024579c5662c7873cecf0942cddd89676c3ed188c77d33f77813f",
+  "binding": {
+    "goalId": "mwsksci6-a2f1sj",
+    "changeId": "smoke-change",
+    "mode": "direct",
+    "revisionHash": "2dda7b63a2c024579c5662c7873cecf0942cddd89676c3ed188c77d33f77813f"
+  },
+  "stalePickerRefused": true,
+  "checkboxOnlyChangeKeptVersion": true,
+  "legacyReviewsAndBusinessFilesByteIdentical": true,
+  "credentialsAbsent": true,
+  "recording": {
+    "path": "/tmp/pi-e2e-opsx-slim-e4-rereview-BGuDKr/recordings/run-u7Time/session.cast",
+    "sha256": "892cddd6af4d67f24e6ed2c1eb8c5e62ae44f9abb2bf47ceb0a1ad5ee07afe86",
+    "piExit": 0,
+    "recorderExit": 0,
+    "replayExit": 0,
+    "replayMarkers": [
+      123.614662, 142.477904, 191.158714, 206.129053, 226.612901, 231.448445
+    ]
+  },
+  "acceptanceReview": {
+    "qualified": false,
+    "reason": "180-second case exceeded from plan start to binding",
+    "lowerBoundOrIntervalSeconds": 211.175
+  }
+}

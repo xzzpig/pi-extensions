@@ -1,0 +1,167 @@
+{
+  "caseId": "e10-other-session",
+  "result": "PASS",
+  "runtime": "Pi 1.5.2",
+  "projectRoot": "/tmp/opsx-slim-e10-other-session.uCnQRw/project",
+  "baselinePeer": {
+    "commit": "fd9994d1f9fd56ca4fce1005061410d1444580e3",
+    "files": {
+      "index.ts": {
+        "path": "/tmp/opsx-slim-e1.jXMTJ6/peer/packages/pi-subagents/index.ts",
+        "sha256": "88316d1ae0618d196fb2409d88bb881d214ccdce2809e7b1d82bbe604703fda4"
+      },
+      "src/api/delegation.ts": {
+        "path": "/tmp/opsx-slim-e1.jXMTJ6/peer/packages/pi-subagents/src/api/delegation.ts",
+        "sha256": "ff515391acaecf74c92089a395b7bbf88d267acd92a63fef5067943f105c7529"
+      },
+      "src/runs/background/control-channel.ts": {
+        "path": "/tmp/opsx-slim-e1.jXMTJ6/peer/packages/pi-subagents/src/runs/background/control-channel.ts",
+        "sha256": "bc565c40eda63cde37d367439db867ef45ddf8c8d535004fe8e38d98ab122586"
+      }
+    }
+  },
+  "credentialsAbsent": true,
+  "noFixtureProcesses": true,
+  "elapsedSecondsMonotonic": 73.46597788600047,
+  "elapsedSecondsFromUtcMarkers": 79.327005,
+  "caseLimitSeconds": 180,
+  "caseTiming": {
+    "path": "/tmp/opsx-slim-e10-other-session.uCnQRw/evidence/case.jsonl",
+    "sha256": "97f442c1cc300d6b042286475848fa053f3a28bb57f41310731802f587278936"
+  },
+  "session": {
+    "path": "/tmp/pi-e2e-opsx-slim-e10-other-session-uCnQRw/sessions/2026-11-24T05-34-37-947Z_01a20c0c-897a-71bf-a33d-a239d8ad9f7a.jsonl",
+    "sha256": "00a055bbc0ac371b590b664504d53260e58f9bbc867dd1456c5eb6541341e9a3"
+  },
+  "otherSession": {
+    "path": "/tmp/pi-e2e-opsx-slim-e10-other-session-uCnQRw-other/sessions/2026-11-24T05-39-21-041Z_01a20c10-db50-760c-ac94-4eadf481bf27.jsonl",
+    "sha256": "d9de1c76bffb97b2be0dd5559a6b8ee2bb96d5b8019317d7d5db8b7a497bfc40"
+  },
+  "recordings": [
+    {
+      "cast": {
+        "path": "/tmp/pi-e2e-opsx-slim-e10-other-session-uCnQRw/recordings/run-0MJlPF/session.cast",
+        "sha256": "45f75c1b27fbdbb6fcd2f7ad6abbdb9e151a1329de23b39b2c9c91b5aa31b931"
+      },
+      "playback": {
+        "path": "/tmp/opsx-slim-e10-other-session.uCnQRw/evidence/playback-opsx-slim-e10-other-session-uCnQRw.txt",
+        "sha256": "5f2834a764901ab8c628d7d57582d49cb196010583b04be7ff7000527c333197"
+      },
+      "extensions": {
+        "path": "/tmp/pi-e2e-opsx-slim-e10-other-session-uCnQRw/extensions.args",
+        "sha256": "9646cf743181c0c915c590f4fda6b9375f2af965ef73ee40fa68f432a8dc3e35"
+      },
+      "visualNeedles": [
+        {
+          "needle": "Stop current-session runs for rollback?",
+          "seconds": 278.846412
+        },
+        {
+          "needle": "opsx-worker stopped",
+          "seconds": 279.079998
+        },
+        {
+          "needle": "Goal cleared and archived.",
+          "seconds": 279.309823
+        }
+      ],
+      "piExit": 0,
+      "recorderExit": 0,
+      "playbackExit": 0
+    },
+    {
+      "cast": {
+        "path": "/tmp/pi-e2e-opsx-slim-e10-other-session-uCnQRw-other/recordings/run-y5zhyx/session.cast",
+        "sha256": "1364207f38297d6a10aadbea95765de6a720dcab2073322a957189b66ae2fd46"
+      },
+      "playback": {
+        "path": "/tmp/opsx-slim-e10-other-session.uCnQRw/evidence/playback-opsx-slim-e10-other-session-uCnQRw-other.txt",
+        "sha256": "00857ebe420cc1189e2f338188d3ecdfdad20d70f683fc15c79dc26939dcf90c"
+      },
+      "extensions": {
+        "path": "/tmp/pi-e2e-opsx-slim-e10-other-session-uCnQRw-other/extensions.args",
+        "sha256": "fd85639c1913547480a69ce09771594da166ea2e0f94efe73ae844a71927fa01"
+      },
+      "visualNeedles": [
+        {
+          "needle": "running (axonhub",
+          "seconds": 9.182068
+        },
+        {
+          "needle": "complete (axonhub",
+          "seconds": 79.841528
+        }
+      ],
+      "piExit": 0,
+      "recorderExit": 0,
+      "playbackExit": 0
+    }
+  ],
+  "ownedRunId": "1197084f-162b-4260-b18f-1ec4d0a22da9",
+  "otherRunId": "7c66566a-0ff2-48ec-a21f-7ca03989389f",
+  "ownedNativeTerminal": {
+    "path": "/tmp/opsx-slim-e10-other-session.uCnQRw/native/async-subagent-runs/1197084f-162b-4260-b18f-1ec4d0a22da9/status.json",
+    "sha256": "fe31f93f79485c260ffdb552262994c87aafb1fe2935d97a3754b97d0736fb3f"
+  },
+  "otherNativeTerminal": {
+    "path": "/tmp/opsx-slim-e10-other-session.uCnQRw/native/async-subagent-runs/7c66566a-0ff2-48ec-a21f-7ca03989389f/status.json",
+    "sha256": "a8bfb2e6d5963e105a363aa258c05d8e7b14e48669349720accfed854a0fa1ff"
+  },
+  "beforeStop": {
+    "path": "/tmp/opsx-slim-e10-other-session.uCnQRw/evidence/both-running.json",
+    "sha256": "a497e48bb40120159fc2866f6c50605e9c01c73fef72df99849021eaac9a7e85"
+  },
+  "whenArchived": {
+    "path": "/tmp/opsx-slim-e10-other-session.uCnQRw/evidence/at-archive.json",
+    "sha256": "65ac60bfe20d4934da1ebb2e6492f53a767f426a88a250da2ec2541ff5c2ff1b"
+  },
+  "stopDialog": {
+    "path": "/tmp/opsx-slim-e10-other-session.uCnQRw/evidence/local-stop-dialog.txt",
+    "sha256": "20a813dd902a6c97094b67bfefb440c854daa9b039bab783ca59c94e3017f5fd"
+  },
+  "otherSessionCompletedPane": {
+    "path": "/tmp/opsx-slim-e10-other-session.uCnQRw/evidence/other-completed.txt",
+    "sha256": "75696328edb8ca3a99a1c687ab606ecbcc1f863ef1e5f59fe7025eb4d406f800"
+  },
+  "childTranscript": {
+    "path": "/tmp/pi-e2e-opsx-slim-e10-other-session-uCnQRw-other/sessions/2026-11-24T05-39-21-041Z_01a20c10-db50-760c-ac94-4eadf481bf27/7c66566a-0ff2-48ec-a21f-7ca03989389f/run-0/session.jsonl",
+    "sha256": "804da04df79b8c747f48692c4ecdae743040972ca6a7ea43f256d7c3e53e9262"
+  },
+  "nativeBaselineCaptured": "mwu9jrgz-d8qj8r.baseline.json",
+  "backupManifest": {
+    "path": "/tmp/opsx-slim-e10-other-session.uCnQRw/goals/archived/rollback_2026112413394250_mwu9jrgz-d8qj8r/manifest.json",
+    "sha256": "19105584f68f3d91c5535cd25ab6f83603843bca0581dfde3f0200c563cd5e3b"
+  },
+  "backupPatch": {
+    "path": "/tmp/opsx-slim-e10-other-session.uCnQRw/goals/archived/rollback_2026112413394250_mwu9jrgz-d8qj8r/1-project.patch",
+    "sha256": "08b0807d0310ef785dde8400470966824d954de07a0e05bad39a2de3e5419e1a"
+  },
+  "backupNewFile": {
+    "path": "/tmp/opsx-slim-e10-other-session.uCnQRw/goals/archived/rollback_2026112413394250_mwu9jrgz-d8qj8r/files/1-project/new-file.txt",
+    "sha256": "af436c1aa7417f258c0f6828da2caafe1ea12645d3553b75c157731605e11a72"
+  },
+  "archive": {
+    "path": "/tmp/opsx-slim-e10-other-session.uCnQRw/goals/archived/goal_2026112413391875_mwu9jrgz-d8qj8r.md",
+    "sha256": "508c0f5a9f20aeafaddda2903eb806e129af7e94d6a8cd1592d3121326d5e738"
+  },
+  "gitBefore": {
+    "path": "/tmp/opsx-slim-e10-other-session.uCnQRw/evidence/git-before.json",
+    "sha256": "01eb8eb9ee748a9c3d0a9cc8dd431bbd8a7ec238dabc77178a481c3ef2a4180c"
+  },
+  "gitHeadAndIndexUnchanged": true,
+  "foreignStopRequestsAbsent": true,
+  "driver": {
+    "path": "/tmp/opsx-e10-other-drive.py",
+    "sha256": "e0e591f3e90aa84a4cf58c3b53a5782e1ed6a35a2586a8c7768a70283ae65074"
+  },
+  "fixtures": [
+    {
+      "path": "/tmp/opsx-slim-e10-other-session.uCnQRw/fixture-worker.ts",
+      "sha256": "7741b1bc2fdeb9b4f10286bac15faea481f50b4637586d1ab04b51df5bc55d34"
+    },
+    {
+      "path": "/tmp/opsx-slim-e10-other-session.uCnQRw/other-worker.ts",
+      "sha256": "885a932dcde8fe23a69ae967fe52ecec952424377604258a87af22712df39dca"
+    }
+  ]
+}

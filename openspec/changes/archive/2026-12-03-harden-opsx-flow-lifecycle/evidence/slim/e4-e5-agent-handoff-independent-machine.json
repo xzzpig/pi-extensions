@@ -1,0 +1,171 @@
+{
+  "caseId": "e4-e5-agent-handoff-independent",
+  "result": "PASS",
+  "runtime": "Pi 1.5.2",
+  "projectRoot": "/tmp/opsx-slim-e4-e5-agent-handoff-independent.bH7vEX/project",
+  "elapsedSecondsMonotonic": 92.77827615599927,
+  "elapsedSecondsFromUtcMarkers": 101.578463,
+  "caseLimitSeconds": 180,
+  "goalId": "mwu85eha-42ka90",
+  "review": {
+    "path": "/tmp/opsx-slim-e4-e5-agent-handoff-independent.bH7vEX/project/.pi/opsx/reviews/smoke-change-95b6699bdca731d3fa870c2c3a41bc3ec8d7ca8973bbec6ca5a27b9a51300e0a.json",
+    "sha256": "fbb9f29ec8d5d099dda9256e5e6c125fbe15c5a1d397e08d30dccc2249b3f226"
+  },
+  "binding": {
+    "path": "/tmp/opsx-slim-e4-e5-agent-handoff-independent.bH7vEX/project/.pi/opsx/bindings/eabfb540f14888b9e38512046fcd6c3cbcd7d022fc856393c5d6bfc2fa229bb0.json",
+    "sha256": "865a6ee553ba20e6209a1dafcc416ae5ad55ecab85c48eb824c53369bda05b8f"
+  },
+  "goalLedger": {
+    "path": "/tmp/opsx-slim-e4-e5-agent-handoff-independent.bH7vEX/goals/goal_events.jsonl",
+    "sha256": "b0ee08c5c7ceb248a1e3f253f6ba1207c389f0bcd8c726f2b20c9c2ae64be7b1"
+  },
+  "nativeGoal": {
+    "path": "/tmp/opsx-slim-e4-e5-agent-handoff-independent.bH7vEX/goals/active_goal_2026112412583911_mwu85eha-42ka90.md",
+    "sha256": "3cc4ac4512d9eb5ea9e8a6edd27a21ec3b444819b8e444ad6c86570d3e175431"
+  },
+  "oldSessionTemporarilyUnavailableAndRestored": true,
+  "sameReviewBytesWithoutNewReview": true,
+  "nativeReview": {
+    "history": {
+      "path": "/tmp/opsx-slim-e4-e5-agent-handoff-independent.bH7vEX/native/async-subagent-results/foreground-history/d4e46cf1-6181-4122-b21d-f36e3c6cf230.json",
+      "sha256": "3ce867be96fe7a8ad85ddfcee2dcaf51d2b551ff97f7ce254b2faf7327461894"
+    },
+    "childSession": {
+      "path": "/tmp/pi-e2e-opsx-slim-e4-e5-agent-handoff-independent-bH7vEX/sessions/2026-11-24T04-57-22-440Z_01a20bea-6d07-7041-912a-01155a64d81f/d4e46cf1-6181-4122-b21d-f36e3c6cf230/run-0/session.jsonl",
+      "sha256": "8cdd054c5cef2bee2d2c766a4ac291e9cce3b72fae3c8f23c2446e8852d1a903"
+    }
+  },
+  "nativeWorker": {
+    "history": {
+      "path": "/tmp/opsx-slim-e4-e5-agent-handoff-independent.bH7vEX/native/async-subagent-results/foreground-history/838ebd51-1470-4325-95fc-1f1980b4cc2e.json",
+      "sha256": "6b01a20c5d1f728c549b44b9c8a01c18cdb2eb28dc0ed179431f4a4e824e5451"
+    },
+    "childSession": {
+      "path": "/tmp/pi-e2e-opsx-slim-e4-e5-agent-handoff-independent-bH7vEX-impl/sessions/2026-11-24T04-58-35-434Z_01a20beb-8a29-70c1-94d5-63f2a970f7a6/838ebd51-1470-4325-95fc-1f1980b4cc2e/run-0/session.jsonl",
+      "sha256": "26185975f8d56d681732a5e85abb0fba990ef0a150d81ade70d0dcfcd5631637"
+    },
+    "editEntry": "7cb5ef8b",
+    "checkEntry": "5586cd03",
+    "nativeResultInParent": "6b48bd3f"
+  },
+  "parentRead": "981f5ccb",
+  "parentDiffAndCheck": "673a6510",
+  "parentTaskUpdate": "2cbaccf9",
+  "firstImplementationProvider": {
+    "kind": "provider",
+    "file": "/tmp/pi-e2e-opsx-slim-e4-e5-agent-handoff-independent-bH7vEX-impl/sessions/2026-11-24T04-58-35-434Z_01a20beb-8a29-70c1-94d5-63f2a970f7a6.jsonl",
+    "profile": "opsx-agent",
+    "enforced": true,
+    "startup": ["9ca9e19d"],
+    "commit": []
+  },
+  "wholeGoalCompletionNotAttempted": true,
+  "unrelatedBusinessUnchanged": true,
+  "credentialsAbsent": true,
+  "noFixtureProcesses": true,
+  "caseTiming": {
+    "path": "/tmp/opsx-slim-e4-e5-agent-handoff-independent.bH7vEX/evidence/case.jsonl",
+    "sha256": "e89b6d4a702d85c5f7522016f7dbe0b7ac95955aff28e6a1a776444b28128f19"
+  },
+  "observations": {
+    "path": "/tmp/opsx-slim-e4-e5-agent-handoff-independent.bH7vEX/evidence/observations.jsonl",
+    "sha256": "9b63c746a3f5dca4f1296f15e0b37d6706505917ef16c18dcae66fdc3392a463"
+  },
+  "providerBoundaries": {
+    "path": "/tmp/opsx-slim-e4-e5-agent-handoff-independent.bH7vEX/evidence/startup-boundaries.jsonl",
+    "sha256": "c5e43bf3d2824acbe834b854604ae51544c6d9d2cf0e36237ff9676e000fa771"
+  },
+  "bindingPane": {
+    "path": "/tmp/opsx-slim-e4-e5-agent-handoff-independent.bH7vEX/evidence/bound.txt",
+    "sha256": "a90026a8710418aaedfc8de64a2c5159d38ca6de61eb66bec23001173e8ae2d6"
+  },
+  "completionPane": {
+    "path": "/tmp/opsx-slim-e4-e5-agent-handoff-independent.bH7vEX/evidence/native-task-recorded.txt",
+    "sha256": "23f11a90e7d7ae9770b7858ff30a99d4e6d78b468d4b9f15ced83a7e38924967"
+  },
+  "driver": {
+    "path": "/tmp/opsx-e4-e5-agent-handoff-drive.py",
+    "sha256": "a7ee7724872c0a685e5adef23415fa655045f6e039b6f618c37e916199926002"
+  },
+  "recordings": [
+    {
+      "session": {
+        "path": "/tmp/pi-e2e-opsx-slim-e4-e5-agent-handoff-independent-bH7vEX/sessions/2026-11-24T04-57-22-440Z_01a20bea-6d07-7041-912a-01155a64d81f.jsonl",
+        "sha256": "0fac1d85f8e320e8a957051cae62b2498643578f5d006e7e9b10771e4750482e"
+      },
+      "cast": {
+        "path": "/tmp/pi-e2e-opsx-slim-e4-e5-agent-handoff-independent-bH7vEX/recordings/run-nMJuWm/session.cast",
+        "sha256": "c23f87e65583eb1241455755532602f59da35aadad076c41339c44224556d433"
+      },
+      "playback": {
+        "path": "/tmp/opsx-slim-e4-e5-agent-handoff-independent.bH7vEX/evidence/playback-opsx-slim-e4-e5-agent-handoff-independent-bH7vEX.txt",
+        "sha256": "7b7fffa2a9cd51f6b1ac9300d64bc5f90842387044b63199ea7a23e2822949df"
+      },
+      "piExit": 0,
+      "recorderExit": 0,
+      "playbackExit": 0,
+      "visualNeedles": [
+        {
+          "needle": "Independent verdict: OKAY",
+          "seconds": 62.997092
+        }
+      ],
+      "extensions": {
+        "path": "/tmp/pi-e2e-opsx-slim-e4-e5-agent-handoff-independent-bH7vEX/extensions.args",
+        "sha256": "45f974e06455920f6892439e04917b92a1059a6c09f9a4d1d3cbc816d6dc5442"
+      }
+    },
+    {
+      "session": {
+        "path": "/tmp/pi-e2e-opsx-slim-e4-e5-agent-handoff-independent-bH7vEX-impl/sessions/2026-11-24T04-58-35-434Z_01a20beb-8a29-70c1-94d5-63f2a970f7a6.jsonl",
+        "sha256": "6168aa79bb176ef24139b92e72de066e0629e7a329c53cd19f76d64f0ea5c8c0"
+      },
+      "cast": {
+        "path": "/tmp/pi-e2e-opsx-slim-e4-e5-agent-handoff-independent-bH7vEX-impl/recordings/run-Vc9x6p/session.cast",
+        "sha256": "3812330733e78b096471348c0a2b9edeb3345dc9aa87ca8d755c8200c903d841"
+      },
+      "playback": {
+        "path": "/tmp/opsx-slim-e4-e5-agent-handoff-independent.bH7vEX/evidence/playback-opsx-slim-e4-e5-agent-handoff-independent-bH7vEX-impl.txt",
+        "sha256": "4e8ae5845979fc306bcad5a56782a514858daf57ef3e4aac8934f39685d940c4"
+      },
+      "piExit": 0,
+      "recorderExit": 0,
+      "playbackExit": 0,
+      "visualNeedles": [
+        {
+          "needle": "Implement smoke-change as agent",
+          "seconds": 4.072385
+        },
+        {
+          "needle": "Goal-X resumed smoke-change (agent).",
+          "seconds": 15.77759
+        },
+        {
+          "needle": "Verified a=2 and b unchanged.",
+          "seconds": 38.293477
+        },
+        {
+          "needle": "All tasks complete",
+          "seconds": 39.88355
+        }
+      ],
+      "extensions": {
+        "path": "/tmp/pi-e2e-opsx-slim-e4-e5-agent-handoff-independent-bH7vEX-impl/extensions.args",
+        "sha256": "45f974e06455920f6892439e04917b92a1059a6c09f9a4d1d3cbc816d6dc5442"
+      }
+    }
+  ],
+  "baselinePeer": {
+    "commit": "fd9994d1f9fd56ca4fce1005061410d1444580e3",
+    "files": {
+      "index.ts": {
+        "path": "/tmp/opsx-slim-e1.jXMTJ6/peer/packages/pi-subagents/index.ts",
+        "sha256": "88316d1ae0618d196fb2409d88bb881d214ccdce2809e7b1d82bbe604703fda4"
+      },
+      "src/api/delegation.ts": {
+        "path": "/tmp/opsx-slim-e1.jXMTJ6/peer/packages/pi-subagents/src/api/delegation.ts",
+        "sha256": "ff515391acaecf74c92089a395b7bbf88d267acd92a63fef5067943f105c7529"
+      }
+    }
+  }
+}

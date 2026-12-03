@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import fs from "node:fs";
 import path from "node:path";
+import os from "node:os";
 import { fileURLToPath } from "node:url";
 import { execFileSync } from "node:child_process";
 import {
@@ -17,7 +18,10 @@ import {
   integrity,
   publishArtifacts,
 } from "./release-core.mjs";
-import { runPackageStartupE2E } from "./package-startup-e2e.mjs";
+import {
+  OPSX_HOST_SDK_PACKAGES,
+  runPackageStartupE2E,
+} from "./package-startup-e2e.mjs";
 import {
   publicationSource,
   reportPublications,
@@ -87,10 +91,54 @@ export function gates(all, candidates) {
   run("pnpm", ["run", "audit:fork-divergence"]);
   for (const p of gatePackages(all, candidates)) {
     console.log(`Checking ${p.dir}`);
-    const cwd = path.join(root, "packages", p.dir);
-    for (const check of checkScripts(p)) run("pnpm", ["run", check], cwd);
+    if (p.dir === "pi-openspec-x" && !process.env.OPSX_TEST_SDK_ENTRY) {
+      checkOpsxAgainstPinnedHost(p);
+    } else {
+      runPackageChecks(p);
+    }
   }
 }
+
+function runPackageChecks(p, options) {
+  const cwd = path.join(root, "packages", p.dir);
+  for (const check of checkScripts(p))
+    run("pnpm", ["run", check], cwd, options);
+}
+
+function checkOpsxAgainstPinnedHost(pkg) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "pi-opsx-release-sdk-"));
+  try {
+    run(
+      "npm",
+      [
+        "install",
+        "--prefix",
+        dir,
+        "--no-save",
+        "--package-lock=false",
+        "--ignore-scripts",
+        "--no-audit",
+        "--no-fund",
+        "--registry",
+        "https://registry.npmjs.org",
+        ...OPSX_HOST_SDK_PACKAGES,
+      ],
+      dir,
+    );
+    runPackageChecks(pkg, {
+      env: {
+        ...process.env,
+        OPSX_TEST_SDK_ENTRY: path.join(
+          dir,
+          "node_modules/@earendil-works/pi-coding-agent",
+        ),
+      },
+    });
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+}
+
 export function pack(p, destination) {
   const forkLog = checkForkPackage(root, p.dir);
   fs.mkdirSync(destination, { recursive: true });

@@ -1,0 +1,29 @@
+{
+  "recordedAtUtc": "2026-11-23T14:40:17.570283+00:00",
+  "runtime": "Pi 1.5.2",
+  "ordinaryPassed": 1083,
+  "hostPassed": 112,
+  "packEntries": 46,
+  "logs": {
+    "ordinary": {
+      "path": "/tmp/opsx-slim-ownership-ordinary.log",
+      "sha256": "2e5469c8cc333cbcc9e82494c57732a71abecbf2e459e92ecdbb170a53473a17",
+      "exit": 0
+    },
+    "host": {
+      "path": "/tmp/opsx-slim-ownership-host.log",
+      "sha256": "a692d5fc2906956eb3a25b6cf9705341478ba0e0c637c68aa592f2ce60158965",
+      "exit": 0
+    },
+    "typecheck": {
+      "path": "/tmp/opsx-slim-ownership-typecheck.log",
+      "sha256": "399b00e7c2feec44202c4511b7d0380dc235746bb4c81767df975d49858a1940",
+      "exit": 0
+    },
+    "static": {
+      "path": "/tmp/opsx-slim-ownership-static.log",
+      "sha256": "b07c2f3006c90cbdae00f4e25715c3b39bb416212029e1ad646a2d8ae440ba01",
+      "exit": 0
+    }
+  }
+}

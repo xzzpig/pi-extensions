@@ -1,0 +1,364 @@
+import { randomUUID } from "node:crypto";
+import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import type {
+  SubagentDelegationRequest,
+  SubagentDelegationStatus,
+} from "@xzzpig/pi-subagents/delegation";
+import { resolveChangePaths } from "./change-paths.ts";
+import { readPlanRevision } from "./plan-revision.ts";
+import {
+  loadReviewResponder,
+  describeReviewSubmission,
+  makeReviewResponder,
+  trackReviewQuestions,
+  type PlanReviewSupervisor,
+} from "./plan-review-supervisor.ts";
+import {
+  projectRecords,
+  type ProjectReviewDecision,
+} from "./project-records.ts";
+
+export const PLAN_REVIEW_DEADLINE_MS = 4 * 60 * 1000;
+const terminalStatuses: ReadonlySet<string> = new Set([
+  "completed",
+  "failed",
+  "timed_out",
+  "cancelled",
+  "interrupted",
+  "tool_budget_exhausted",
+  "structured_output_failed",
+  "acceptance_failed",
+  "invalid_request",
+  "unavailable_context",
+  "duplicate_node",
+] satisfies SubagentDelegationStatus[]);
+
+function matchesReviewTerminal(row: Record<string, unknown>, runId?: string) {
+  if (typeof row.status !== "string" || !terminalStatuses.has(row.status))
+    return false;
+  if (!runId) return true;
+  // Early native failures need not carry a run ID; a successful result must.
+  return (
+    row.runId === runId ||
+    (row.runId === undefined && row.status !== "completed")
+  );
+}
+const LIST_LIMIT = 32;
+const TEXT_LIMIT = 4000;
+const text = { type: "string", minLength: 1, maxLength: TEXT_LIMIT };
+const list = { type: "array", maxItems: LIST_LIMIT, items: text };
+const schemas = {
+  gap: {
+    type: "object",
+    additionalProperties: false,
+    required: ["summary", "findings"],
+    properties: { summary: text, findings: list },
+  },
+  review: {
+    type: "object",
+    additionalProperties: false,
+    required: ["verdict", "summary", "issues"],
+    properties: {
+      verdict: { enum: ["OKAY", "REJECT", "ITERATE"] },
+      summary: text,
+      issues: list,
+    },
+  },
+};
+const agents = {
+  gap: "opsx-gap-analysis",
+  review: "opsx-plan-review",
+} as const;
+type ReviewKind = keyof typeof agents;
+export interface NativePlanReviewInput {
+  kind: ReviewKind;
+  project: string;
+  changeId: string;
+  /** Must cover the same session, branch and live planning policy. */
+  assertCurrent(): void;
+  signal?: AbortSignal;
+  supervisor?: PlanReviewSupervisor;
+  agentPlanning?: boolean;
+  replanId?: string;
+}
+
+function record(value: unknown): Record<string, unknown> | undefined {
+  if (value && typeof value === "object" && !Array.isArray(value))
+    return value as Record<string, unknown>;
+}
+
+function validatedText(value: unknown): string {
+  if (typeof value === "string" && value.trim() && value.length <= TEXT_LIMIT)
+    return value;
+  throw new Error("Invalid text in native plan result.");
+}
+
+function validatedList(value: unknown): string[] {
+  if (!Array.isArray(value) || value.length > LIST_LIMIT)
+    throw new Error("Invalid findings in native plan result.");
+  return value.map(validatedText);
+}
+
+function decodeTerminal(kind: ReviewKind, agent: string, value: unknown) {
+  const row = record(value),
+    result = record(row?.result),
+    payload = record(result?.value);
+  if (kind === "review" && row?.status === "timed_out")
+    throw new Error("Native plan review timed out without a verdict.");
+  if (kind === "review" && row?.status === "cancelled")
+    throw new Error("Native plan review was cancelled without a verdict.");
+  if (
+    row?.status !== "completed" ||
+    row.exitCode !== 0 ||
+    row.agent !== agent ||
+    typeof row.runId !== "string" ||
+    !row.runId ||
+    result?.kind !== "structured" ||
+    !payload
+  )
+    throw new Error(
+      "No successful structured result from the requested native plan reviewer.",
+    );
+  const summary = validatedText(payload.summary);
+  if (kind === "gap")
+    return {
+      kind,
+      runId: row.runId,
+      summary,
+      findings: validatedList(payload.findings),
+    } as const;
+  const verdict = payload.verdict;
+  if (verdict !== "OKAY" && verdict !== "REJECT" && verdict !== "ITERATE")
+    throw new Error("Invalid native plan verdict.");
+  const issues = validatedList(payload.issues);
+  if ((verdict === "OKAY") !== (issues.length === 0))
+    throw new Error("Native plan verdict does not agree with its blockers.");
+  return { kind, runId: row.runId, summary, verdict, issues } as const;
+}
+
+async function awaitTerminal(
+  events: ExtensionAPI["events"],
+  request: SubagentDelegationRequest,
+  assertCurrent: () => void,
+  signal?: AbortSignal,
+  supervision?: {
+    supervisor: PlanReviewSupervisor;
+    changeId: string;
+    revisionHash: string;
+    artifactPaths: readonly string[];
+    delegationReview: boolean;
+  },
+) {
+  const peer = await import("@xzzpig/pi-subagents/delegation");
+  const register = supervision ? await loadReviewResponder(events) : undefined;
+  assertCurrent();
+  if (signal?.aborted)
+    throw new Error("Native plan review was cancelled before dispatch.");
+  const { requestId, ownerRunId, nodeId } = request;
+  const identity = { requestId, ownerRunId, nodeId };
+  return new Promise<unknown>((resolve, reject) => {
+    const waiting = new AbortController();
+    const questions = supervision
+      ? trackReviewQuestions(supervision.supervisor)
+      : undefined;
+    let settled = false;
+    let dispatched = false;
+    let disposeResponder: (() => void) | undefined;
+    let reviewingRun: string | undefined;
+    function observeRun(runId: string) {
+      reviewingRun ??= runId;
+      return reviewingRun === runId;
+    }
+    const stop = events.on(peer.SUBAGENT_DELEGATION_RESPONSE_EVENT, (value) => {
+      const row = record(value);
+      if (
+        !dispatched ||
+        row?.requestId !== requestId ||
+        row.ownerRunId !== ownerRunId ||
+        row.nodeId !== nodeId ||
+        (supervision && !matchesReviewTerminal(row, reviewingRun))
+      )
+        return;
+      if (row.status === "completed" && questions && !questions.complete()) {
+        cancel(
+          "Native plan review ended before its supervisor reply was confirmed delivered; no verdict was recorded.",
+        );
+        return;
+      }
+      if (cleanup()) resolve(value);
+    });
+    const deadline = setTimeout(
+      () => cancel("Native plan review did not return a terminal result."),
+      PLAN_REVIEW_DEADLINE_MS,
+    );
+    function cleanup() {
+      if (settled) return false;
+      settled = true;
+      clearTimeout(deadline);
+      signal?.removeEventListener("abort", onAbort);
+      stop();
+      waiting.abort();
+      disposeResponder?.();
+      return true;
+    }
+    function cancel(reason: string) {
+      if (!cleanup()) return;
+      try {
+        if (dispatched)
+          events.emit(peer.SUBAGENT_DELEGATION_CANCEL_EVENT, identity);
+      } catch (error) {
+        reject(
+          new Error(`${reason} Native cancellation could not be requested.`, {
+            cause: error,
+          }),
+        );
+        return;
+      }
+      reject(new Error(reason));
+    }
+    function onAbort() {
+      cancel("Native plan review was cancelled.");
+    }
+    signal?.addEventListener("abort", onAbort, { once: true });
+    try {
+      if (register && supervision && questions) {
+        const respond = makeReviewResponder({
+          ...supervision,
+          signal: waiting.signal,
+          assertCurrent,
+          agent: request.agent,
+          observeRun,
+        });
+        const registration = register({
+          scope: {
+            ...identity,
+            sessionId: supervision.supervisor.sessionId,
+            agent: request.agent,
+          },
+          respond: (ask) => questions.respond(ask, respond),
+          onFailure: (error) =>
+            cancel(
+              `Native plan review could not resolve a supervisor question: ${error.message}`,
+            ),
+        });
+        disposeResponder = () => registration.dispose();
+        if (settled) {
+          disposeResponder();
+          return;
+        }
+      }
+      assertCurrent();
+      dispatched = true;
+      events.emit(peer.SUBAGENT_DELEGATION_REQUEST_EVENT, request);
+    } catch (error) {
+      if (dispatched) {
+        cancel("Native plan review could not be dispatched.");
+      } else if (cleanup()) reject(error);
+    }
+  });
+}
+
+/** The caller supplies only a review request. It never submits the verdict. */
+export async function runNativePlanReview(
+  events: ExtensionAPI["events"],
+  input: NativePlanReviewInput,
+) {
+  input.assertCurrent();
+  const { projectRoot, changeId } = resolveChangePaths(
+    input.project,
+    input.changeId,
+  );
+  const version =
+    input.kind === "review"
+      ? readPlanRevision(projectRoot, changeId)
+      : undefined;
+  if (version && !input.supervisor)
+    throw new Error(
+      "Complete plan review requires an exact supervisor session.",
+    );
+  const delegationReview =
+    input.kind === "review" && input.agentPlanning === true;
+  const submission = version
+    ? {
+        changeId,
+        revisionHash: version.revisionHash,
+        artifactPaths: version.files.map(({ path }) => path),
+        delegationReview,
+      }
+    : undefined;
+  const supervision =
+    submission && input.supervisor
+      ? { ...submission, supervisor: input.supervisor }
+      : undefined;
+  const orchestrationCheck = delegationReview
+    ? " Required review item: confirm that design.md has actual, actionable 委托编排, not an example or placeholder. Check task IDs against tasks.md, that prerequisite outputs and order are attainable, that context reuse is justified, and that parallel tasks have no dependency, shared writes or mutable-resource conflict. If no work safely overlaps, serial execution is valid. Missing or invalid orchestration is a blocker; return ITERATE or REJECT with specific issues, not OKAY."
+    : "";
+  const requestId = randomUUID();
+  const request = {
+    requestId,
+    ownerRunId: `opsx-review:${requestId}`,
+    nodeId: `opsx:${input.kind}:${requestId}`,
+    agent: agents[input.kind],
+    task: submission
+      ? `${describeReviewSubmission(submission)} Check requirement clarity, executable tasks and verifiable acceptance.${orchestrationCheck} Do not write any files. Return OKAY only if there are no blockers; use issues for blockers otherwise.`
+      : `Read the available OpenSpec artifacts in openspec/changes/${changeId}/. Identify what is missing. Do not write any files. Return advisory findings only.`,
+    context: "fresh",
+    cwd: projectRoot,
+    timeoutMs: PLAN_REVIEW_DEADLINE_MS - 1000,
+    artifacts: false,
+    result: { kind: "structured", schema: schemas[input.kind] },
+  } satisfies SubagentDelegationRequest;
+  function assertSubmittedVersion() {
+    input.assertCurrent();
+    if (
+      version &&
+      readPlanRevision(projectRoot, changeId).revisionHash !==
+        version.revisionHash
+    )
+      throw new Error(
+        "Plan changed during the native review; request a new review.",
+      );
+  }
+  const result = decodeTerminal(
+    input.kind,
+    request.agent,
+    await awaitTerminal(
+      events,
+      request,
+      assertSubmittedVersion,
+      input.signal,
+      supervision,
+    ),
+  );
+  input.assertCurrent();
+  if (input.signal?.aborted)
+    throw new Error("Native plan review was cancelled.");
+  const source = {
+    requestId,
+    ownerRunId: request.ownerRunId,
+    nodeId: request.nodeId,
+    runId: result.runId,
+  };
+  const records = projectRecords(projectRoot);
+  if (result.kind === "gap") {
+    records.writeAdvisory({
+      changeId,
+      summary: result.summary,
+      findings: result.findings,
+      source,
+    });
+    return { result };
+  }
+  if (!version) throw new Error("Cannot determine the reviewed plan version.");
+  assertSubmittedVersion();
+  const decision: ProjectReviewDecision = {
+    changeId,
+    revisionHash: version.revisionHash,
+    verdict: result.verdict,
+    source,
+    ...(delegationReview ? { scope: "delegation" } : {}),
+    ...(input.replanId ? { replanId: input.replanId } : {}),
+  };
+  records.writeReview(decision);
+  return { result, decision };
+}

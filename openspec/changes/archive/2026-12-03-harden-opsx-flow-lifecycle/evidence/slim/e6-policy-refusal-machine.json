@@ -1,0 +1,26 @@
+{
+  "caseId": "slim-E6-both-resume-entries-deny-unavailable-policy",
+  "session": "/tmp/pi-e2e-opsx-slim-e6-native-cross-6fNo1L/sessions/2026-11-23T00-38-35-928Z_01a205d7-2697-72e8-8d29-de502178490e.jsonl",
+  "goalId": "mwsa0qhq-kox72i",
+  "flag": "--no-sandbox",
+  "binding": {
+    "goalId": "mwsa0qhq-kox72i",
+    "changeId": "smoke-change",
+    "mode": "agent",
+    "revisionHash": "2dda7b63a2c024579c5662c7873cecf0942cddd89676c3ed188c77d33f77813f"
+  },
+  "specxRefusalEntry": "1a006a0e",
+  "nativeConfirmationWarning": "Selected profile has no confirmed filesystem isolation.",
+  "sameGoalAndTasksRemainPaused": true,
+  "noNewAssistantCheckpointBindingOrRoleAcquisition": true,
+  "businessUnchanged": true,
+  "credentialsAbsent": true,
+  "recording": {
+    "path": "/tmp/pi-e2e-opsx-slim-e6-native-cross-6fNo1L/recordings/run-dSuVvD/session.cast",
+    "sha256": "97f0cd0cfb37d3ffa769625568904a491ce07e0cd8cb9eef07fa3b00d9edf6c5",
+    "piExit": 0,
+    "recorderExit": 0,
+    "replayExit": 0,
+    "replayMarkers": [33.556113, 54.072336, 55.449032]
+  }
+}

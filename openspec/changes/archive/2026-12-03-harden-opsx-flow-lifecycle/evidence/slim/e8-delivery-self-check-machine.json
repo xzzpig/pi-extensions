@@ -1,0 +1,36 @@
+{
+  "caseId": "slim-E8-post-delivery-user-self-check-not-a-gate",
+  "fixture": "/tmp/opsx-slim-e8-self-check.xuPsas",
+  "peerEntry": "/tmp/opsx-slim-e1.jXMTJ6/peer/packages/pi-subagents/index.ts",
+  "peerCommitCompared": "fd9994d1f9fd56ca4fce1005061410d1444580e3",
+  "binding": {
+    "goalId": "mwsm6wfi-gl48h1",
+    "changeId": "smoke-change",
+    "mode": "direct",
+    "revisionHash": "889713aeacba7723a236cce575ab612dfe04e8e43d55e8145af500abb695c69b"
+  },
+  "nativeReviewResult": "dc434993",
+  "nativeAuditorRunId": "fcaa543d-fee1-4fa3-af12-35f5118a884e",
+  "nativeAuditId": "af9be796-4980-41e9-9f82-692c8f1d5cdd",
+  "nativeApprovedAt": "2026-11-23T02:00:40.907Z",
+  "nativeGoalCompletedAt": "2026-11-23T02:00:40.928Z",
+  "archivePromptEntry": "b6e26f86",
+  "userRequestedDeliverySummaryAfterCompletion": "ad313a62",
+  "modelDeliveryReminder": "229a6b56",
+  "selfCheckStillNotPerformed": true,
+  "userConfirmationNotClaimed": true,
+  "credentialsAbsent": true,
+  "recording": {
+    "path": "/tmp/pi-e2e-opsx-slim-e8-self-check-xuPsas/recordings/run-QH6cK2/session.cast",
+    "sha256": "6f641f3e638f321d10982f8e9d9a9aa52c2ae83cada1a33f4377fd45e1764499",
+    "piExit": 0,
+    "recorderExit": 0,
+    "replayExit": 0,
+    "replayMarkers": [96.947572, 419.159067, 469.811259]
+  },
+  "acceptanceReview": {
+    "qualified": false,
+    "reason": "180-second case exceeded even from operator repair to delivery",
+    "lowerBoundOrIntervalSeconds": 220.147
+  }
+}

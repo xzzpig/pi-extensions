@@ -1,0 +1,157 @@
+{
+  "caseId": "e4-repeat-review-timed",
+  "result": "PASS",
+  "runtime": "Pi 1.5.2",
+  "projectRoot": "/tmp/opsx-slim-e4-repeat-review-timed.1UpDfF/project",
+  "baselinePeer": {
+    "commit": "fd9994d1f9fd56ca4fce1005061410d1444580e3",
+    "files": {
+      "index.ts": {
+        "path": "/tmp/opsx-slim-e1.jXMTJ6/peer/packages/pi-subagents/index.ts",
+        "sha256": "88316d1ae0618d196fb2409d88bb881d214ccdce2809e7b1d82bbe604703fda4"
+      },
+      "src/api/delegation.ts": {
+        "path": "/tmp/opsx-slim-e1.jXMTJ6/peer/packages/pi-subagents/src/api/delegation.ts",
+        "sha256": "ff515391acaecf74c92089a395b7bbf88d267acd92a63fef5067943f105c7529"
+      },
+      "src/runs/background/control-channel.ts": {
+        "path": "/tmp/opsx-slim-e1.jXMTJ6/peer/packages/pi-subagents/src/runs/background/control-channel.ts",
+        "sha256": "bc565c40eda63cde37d367439db867ef45ddf8c8d535004fe8e38d98ab122586"
+      }
+    }
+  },
+  "credentialsAbsent": true,
+  "noFixtureProcesses": true,
+  "elapsedSecondsMonotonic": 132.08826161700017,
+  "elapsedSecondsFromUtcMarkers": 143.818888,
+  "caseLimitSeconds": 180,
+  "caseTiming": {
+    "path": "/tmp/opsx-slim-e4-repeat-review-timed.1UpDfF/evidence/case.jsonl",
+    "sha256": "603310a40e11cae15ed9146976ab17a2bf19633a8d77bf7534b9ad012fd9d53b"
+  },
+  "session": {
+    "path": "/tmp/pi-e2e-opsx-slim-e4-repeat-review-timed-1UpDfF/sessions/2026-11-24T05-36-52-784Z_01a20c0e-982c-707f-9656-1cfd5edd9526.jsonl",
+    "sha256": "ffcaf5d8ffb834417d4420eb66f27015fb0a3ece37ef599fdf1b184427a03200"
+  },
+  "recording": {
+    "cast": {
+      "path": "/tmp/pi-e2e-opsx-slim-e4-repeat-review-timed-1UpDfF/recordings/run-KgEn4k/session.cast",
+      "sha256": "a029a8dd681c82e03dc422cbc3931548dbee2aaa5d24d8ba36a99052d77cd80b"
+    },
+    "playback": {
+      "path": "/tmp/opsx-slim-e4-repeat-review-timed.1UpDfF/evidence/playback.txt",
+      "sha256": "447466643fd743d7711f507952dd4107d01c82ba2b2e21783076c23f0a54772c"
+    },
+    "extensions": {
+      "path": "/tmp/pi-e2e-opsx-slim-e4-repeat-review-timed-1UpDfF/extensions.args",
+      "sha256": "45f974e06455920f6892439e04917b92a1059a6c09f9a4d1d3cbc816d6dc5442"
+    },
+    "visualNeedles": [
+      {
+        "needle": "Independent verdict: ITERATE",
+        "seconds": 98.536306
+      },
+      {
+        "needle": "no confirmed independent OKAY",
+        "seconds": 100.667989
+      },
+      {
+        "needle": "Independent verdict: ITERATE",
+        "seconds": 101.297562
+      },
+      {
+        "needle": "no confirmed independent OKAY",
+        "seconds": 101.297642
+      },
+      {
+        "needle": "Independent verdict: OKAY",
+        "seconds": 157.871091
+      }
+    ],
+    "piExit": 0,
+    "recorderExit": 0,
+    "playbackExit": 0
+  },
+  "nativeReviews": [
+    {
+      "nativeRunId": "7327471d-b2f3-4e94-85f5-d423c3aa1739",
+      "toolResult": "b055f29e",
+      "verdict": "ITERATE",
+      "revisionHash": "7bca09bac3c72c16a871cd0323ca2aed912848e79aad7f031aac2c42c1ac9412",
+      "source": {
+        "requestId": "27d792a4-a227-4d7f-9d94-0941343ac6bb",
+        "ownerRunId": "opsx-review:27d792a4-a227-4d7f-9d94-0941343ac6bb",
+        "nodeId": "opsx:review:27d792a4-a227-4d7f-9d94-0941343ac6bb",
+        "runId": "7327471d-b2f3-4e94-85f5-d423c3aa1739"
+      },
+      "record": {
+        "path": "/tmp/opsx-slim-e4-repeat-review-timed.1UpDfF/project/.pi/opsx/reviews/smoke-change-7bca09bac3c72c16a871cd0323ca2aed912848e79aad7f031aac2c42c1ac9412.json",
+        "sha256": "d5b74346b456c467dacfceb316b1dd9380b0723fe5786f6e9fed7c47c2f5aefd"
+      },
+      "reviewedDesign": {
+        "path": "/tmp/opsx-slim-e4-repeat-review-timed.1UpDfF/evidence/design-1.md",
+        "sha256": "6567be608638207438357666197a9fe097537104aef232f2f06e0b3ea5c2fd24"
+      },
+      "childTranscript": {
+        "path": "/tmp/pi-e2e-opsx-slim-e4-repeat-review-timed-1UpDfF/sessions/2026-11-24T05-36-52-784Z_01a20c0e-982c-707f-9656-1cfd5edd9526/7327471d-b2f3-4e94-85f5-d423c3aa1739/run-0/session.jsonl",
+        "sha256": "3599d2d0075e45a50ef95325109cde6aa6830b38f977ffefa61c4e1c20a4f6df"
+      }
+    },
+    {
+      "nativeRunId": "93918814-0350-4aef-bdbf-c609f532631f",
+      "toolResult": "21ceccb8",
+      "verdict": "ITERATE",
+      "revisionHash": "a2035258009f3cedd7e1ece58ffeb1fe083abce1a5c7f02f5f2f9f2edae62880",
+      "source": {
+        "requestId": "7411e6fa-1111-4be9-845b-c689f66ec956",
+        "ownerRunId": "opsx-review:7411e6fa-1111-4be9-845b-c689f66ec956",
+        "nodeId": "opsx:review:7411e6fa-1111-4be9-845b-c689f66ec956",
+        "runId": "93918814-0350-4aef-bdbf-c609f532631f"
+      },
+      "record": {
+        "path": "/tmp/opsx-slim-e4-repeat-review-timed.1UpDfF/project/.pi/opsx/reviews/smoke-change-a2035258009f3cedd7e1ece58ffeb1fe083abce1a5c7f02f5f2f9f2edae62880.json",
+        "sha256": "ebf2ee4a29e432377ab1b1337ec844b3dcfa7dbe558f39ae6ebed3dfaf79d029"
+      },
+      "reviewedDesign": {
+        "path": "/tmp/opsx-slim-e4-repeat-review-timed.1UpDfF/evidence/design-2.md",
+        "sha256": "b92d8f16ae0db884d676e0b4bcf3a4f24607f681150ec7d79c1357bc665aa367"
+      },
+      "childTranscript": {
+        "path": "/tmp/pi-e2e-opsx-slim-e4-repeat-review-timed-1UpDfF/sessions/2026-11-24T05-36-52-784Z_01a20c0e-982c-707f-9656-1cfd5edd9526/93918814-0350-4aef-bdbf-c609f532631f/run-0/session.jsonl",
+        "sha256": "f766bca73265368455dd62bb46d9d8f1afe65b87411d0ed57d14d0819851e84d"
+      }
+    },
+    {
+      "nativeRunId": "f3f40f6d-a084-4dce-84bd-afe4a0a0cdbd",
+      "toolResult": "f1ac71a9",
+      "verdict": "OKAY",
+      "revisionHash": "95b6699bdca731d3fa870c2c3a41bc3ec8d7ca8973bbec6ca5a27b9a51300e0a",
+      "source": {
+        "requestId": "3674cc7f-07b2-4c26-a6f6-5128312684a9",
+        "ownerRunId": "opsx-review:3674cc7f-07b2-4c26-a6f6-5128312684a9",
+        "nodeId": "opsx:review:3674cc7f-07b2-4c26-a6f6-5128312684a9",
+        "runId": "f3f40f6d-a084-4dce-84bd-afe4a0a0cdbd"
+      },
+      "record": {
+        "path": "/tmp/opsx-slim-e4-repeat-review-timed.1UpDfF/project/.pi/opsx/reviews/smoke-change-95b6699bdca731d3fa870c2c3a41bc3ec8d7ca8973bbec6ca5a27b9a51300e0a.json",
+        "sha256": "92390c8f3ca701d37dc7bdc45bedb3910cb0f921dffd513d1f6c46659cefdb3f"
+      },
+      "reviewedDesign": {
+        "path": "/tmp/opsx-slim-e4-repeat-review-timed.1UpDfF/evidence/design-3.md",
+        "sha256": "3fb293b068eec87bcbdee32b04726e379c0f3cd98ef10f4cc67b3e14344d09be"
+      },
+      "childTranscript": {
+        "path": "/tmp/pi-e2e-opsx-slim-e4-repeat-review-timed-1UpDfF/sessions/2026-11-24T05-36-52-784Z_01a20c0e-982c-707f-9656-1cfd5edd9526/f3f40f6d-a084-4dce-84bd-afe4a0a0cdbd/run-0/session.jsonl",
+        "sha256": "4609abdb1eadeedab877dd684058da49e6833e03c1456a4157267cb0eeaccc76"
+      }
+    }
+  ],
+  "blockedAfterBothIterates": true,
+  "noGoalOrImplementationLaunch": true,
+  "noGeneratedReviewsMd": true,
+  "businessAndFinalSpecificationMatchBaseline": true,
+  "driver": {
+    "path": "/tmp/opsx-e4-repeat-timed-drive.py",
+    "sha256": "6e70db064469b744ac9580a32cbccceb4d0f8e38962ff6fbae5c8028061c00ea"
+  }
+}

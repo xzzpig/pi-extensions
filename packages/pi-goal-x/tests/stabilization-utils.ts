@@ -1,6 +1,7 @@
 import {mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync} from "node:fs";
 import {tmpdir} from "node:os";
 import path from "node:path";
+import {EventEmitter} from "node:events";
 import goalExtension from "../extensions/goal.ts";
 import {createGoal, goalFocusDetails} from "../extensions/goal-record.ts";
 import {writeActiveGoalFile} from "../extensions/storage/goal-files.ts";
@@ -25,9 +26,17 @@ export function stabilizationHarness(auditor?: (...args: any[]) => Promise<any>)
  const notices: string[] = [], sent: unknown[] = [];
  let activeTools = ["read", "bash", "edit", "write"], toolInstalls = 0;
  let listener: ((data: string) => unknown) | undefined;
+ const events = new EventEmitter();
  const pi: any = {
   registerTool: (t: any) => tools.set(t.name, t), registerCommand: (name: string, command: any) => commands.set(name, command),
   on: (name: string, handler: any) => handlers.set(name, handler), appendEntry() {}, registerMessageRenderer() {},
+  events: {
+   emit: (channel: string, payload: unknown) => { events.emit(channel, payload); },
+   on(channel: string, listener: (payload: unknown) => void) {
+    events.on(channel, listener);
+    return () => { events.off(channel, listener); };
+   },
+  },
   sendMessage: (m: unknown) => sent.push(m), sendUserMessage: (m: unknown) => sent.push(m),
   getActiveTools: () => activeTools, setActiveTools: (names: string[]) => { activeTools = names; toolInstalls++; },
  };

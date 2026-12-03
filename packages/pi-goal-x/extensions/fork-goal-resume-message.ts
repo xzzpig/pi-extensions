@@ -20,7 +20,7 @@ function watchGoalResumeIdle(core: GoalCore, ctx: GoalResumeContext): ResumeIdle
 }
 
 async function resumeWhenReady(
-	core: GoalCore, ctx: GoalResumeContext, goalId: string, idle: ResumeIdleWatch | undefined, resume: () => void,
+	core: GoalCore, ctx: GoalResumeContext, goalId: string, idle: ResumeIdleWatch | undefined, resume: () => Promise<void>,
 ): Promise<void> {
 	if (!ctx.waitForIdle) {
 		ctx.ui.notify("Resuming with a message requires a Pi command context.", "warning");
@@ -36,7 +36,7 @@ async function resumeWhenReady(
 		if (!core.isFocusedOperationCurrent(focus) || core.state.goal?.id !== goalId) break;
 		// Pi marks a new run busy before we receive before_agent_start.
 		if (observed !== idle?.current() || !ctx.isIdle()) continue;
-		resume();
+		await resume();
 		return;
 	}
 	ctx.ui.notify("Goal or session changed while waiting; nothing was resumed or sent.", "warning");
@@ -47,10 +47,10 @@ export async function resumeGoalWithMessage(
 	ctx: GoalResumeContext,
 	message: string,
 	chooseGoal: (onSelected: (goalId: string) => void) => Promise<unknown>,
-	resume: () => boolean,
+	resume: () => boolean | Promise<boolean>,
 ): Promise<void> {
-	const resumeAndSend = () => {
-		if (resume()) core.pi.sendUserMessage(message);
+	const resumeAndSend = async () => {
+		if (await resume()) core.pi.sendUserMessage(message);
 	};
 	const goal = core.state.goal;
 	if (goal) return resumeWhenReady(core, ctx, goal.id, undefined, resumeAndSend);

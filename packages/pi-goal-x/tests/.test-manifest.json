@@ -23,6 +23,7 @@
     ".tests/fork-goal-confirmation-mouse.test.ts",
     ".tests/fork-goal-resume-message.test.ts",
     ".tests/fork-goal-semantic-diff.test.ts",
+    ".tests/fork-goal-successor-baseline.test.ts",
     ".tests/fork-last-audit-dashboard.test.ts",
     ".tests/fork-last-audit-outcome.test.ts",
     ".tests/fork-local-auditor.test.ts",
@@ -163,6 +164,8 @@
   ],
   "integrationFiles": [
     ".tests/integration/extension.test.ts",
+    ".tests/integration/fork-goal-workflow-control.test.ts",
+    ".tests/integration/fork-goal-workflow-guard.test.ts",
     ".tests/integration/goal-audit-sidechannel-sdk.test.ts",
     ".tests/integration/goal-auto-continue-gate-sdk.test.ts",
     ".tests/integration/goal-change-manifest.test.ts"

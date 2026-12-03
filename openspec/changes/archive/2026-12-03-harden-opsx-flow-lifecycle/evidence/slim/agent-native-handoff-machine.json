@@ -1,0 +1,52 @@
+{
+  "caseId": "slim-E2-E4-E5-E8-agent-native-handoff",
+  "scope": "Agent isolation disabled, preserved review reused in a fresh session, worker handoff and genuine approved audit; not all E2/E4/E5/E8 permutations.",
+  "subagentsBaseline": "fd9994d1f9fd56ca4fce1005061410d1444580e3",
+  "subagentsEntry": "/tmp/opsx-slim-e1.jXMTJ6/peer/packages/pi-subagents/index.ts",
+  "disabled": {
+    "session": "/tmp/pi-e2e-opsx-slim-agent-off-retry-6fNo1L/sessions/2026-11-22T18-46-23-128Z_01a20494-b095-7355-a0c1-cf033428df62.jsonl",
+    "notice": "b987853d",
+    "assistantTokens": 0,
+    "recording": {
+      "path": "/tmp/pi-e2e-opsx-slim-agent-off-retry-6fNo1L/recordings/run-D71AYF/session.cast",
+      "sha256": "a04fb0efe890fe158f234821d381e34a09aca10bd9f28fd20a251310c7fa8ec9",
+      "piExit": 0,
+      "recorderExit": 0
+    },
+    "visual": {
+      "exit": 0,
+      "markers": [53.639397],
+      "captures": [
+        "/tmp/opsx-slim-e4.6fNo1L/evidence/e2-agent-off-replay-1.txt"
+      ]
+    }
+  },
+  "agent": {
+    "session": "/tmp/pi-e2e-opsx-slim-agent-6fNo1L/sessions/2026-11-22T18-47-46-463Z_01a20495-f61d-76dc-8bdf-61be86dbf5bc.jsonl",
+    "goalId": "mws6whny-v6set6",
+    "revisionHash": "2dda7b63a2c024579c5662c7873cecf0942cddd89676c3ed188c77d33f77813f",
+    "nativeRunIds": [
+      "1a0100ff-00d8-4e38-a6bb-3292227179c5",
+      "1f04cc92-0e98-4eb3-b241-1a1f29c37b92"
+    ],
+    "completionNotices": ["33598468", "d455d06f"],
+    "auditApprovalId": "13b698f4-615b-4b65-a628-25bde95ce760",
+    "recording": {
+      "path": "/tmp/pi-e2e-opsx-slim-agent-6fNo1L/recordings/run-40XtoS/session.cast",
+      "sha256": "ee2f2ebaaf00e6b33064a51574d33654cae52be8d966fd9e64867993b7abe024",
+      "piExit": 0,
+      "recorderExit": 0
+    },
+    "visual": {
+      "exit": 0,
+      "markers": [22.971763, 87.660943, 245.82596, 342.634534],
+      "captures": [
+        "/tmp/opsx-slim-e4.6fNo1L/evidence/agent-replay-1.txt",
+        "/tmp/opsx-slim-e4.6fNo1L/evidence/agent-replay-2.txt",
+        "/tmp/opsx-slim-e4.6fNo1L/evidence/agent-replay-3.txt",
+        "/tmp/opsx-slim-e4.6fNo1L/evidence/agent-replay-4.txt"
+      ]
+    }
+  },
+  "credentialFilesAbsent": true
+}

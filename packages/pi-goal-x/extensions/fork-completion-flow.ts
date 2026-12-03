@@ -1,3 +1,4 @@
+import { checkGoalWorkflowGuards, workflowGuardRejection } from "./goal-workflow-guard.ts";
 import { randomUUID } from "node:crypto";
 import { createAuditLifecycle } from "./fork-audit-lifecycle.ts";
 import { commitGoalCompletion } from "./goal-completion.ts";
@@ -9,7 +10,7 @@ import { taskCompletionBlockWarning, validateGoalCompletion } from "./goal-polic
 import { loadGoalSettings } from "./goal-settings.ts";
 import { runGoalCompletionAuditor, appendAuditUsageEntry, type GoalAuditorResult } from "./goal-auditor.ts";
 import { withAuditSupervisorHandoff } from "./goal-audit-supervisor-handoff.ts";
-import { appendAuditSupervisorUsageEntry, type GoalAuditorSessionHandle, type GoalAuditorSupervisorHandoff } from "./goal-auditor-delegation.ts";
+import { resolveAuditorAgent, appendAuditSupervisorUsageEntry, type GoalAuditorSessionHandle, type GoalAuditorSupervisorHandoff } from "./goal-auditor-delegation.ts";
 import { loadGoalSettingsWithAuditorOverride } from "./goal-auditor-override.ts"; // [fork] S1: per-goal completion-auditor override
 import { nowIso, type GoalRecord } from "./goal-record.ts";
 import { latestEventsForGoal, latestSettledAuditorResultForGoal, goalRuntimeEvents, type GoalLedgerEvent } from "./goal-ledger.ts";
@@ -92,6 +93,12 @@ async function runGoalCompletionFlowInner(
 
 	const auditTarget = mergeGoalPromptFromDisk(ctx, core.state.goal);
 	const completionFocus = core.focusedOperationToken(auditTarget.id);
+	const workflowCheck = checkGoalWorkflowGuards(core, ctx, auditTarget.id, "before-audit");
+	const decision = workflowCheck ? await workflowCheck : undefined;
+	if (decision) {
+		if (!decision.ok) return workflowGuardRejection(core, decision);
+		if (!decision.stillCurrent()) return workflowGuardRejection(core, { ok: false, reason: "Workflow context changed before audit." });
+	}
 	const storage = goalStorageContext(ctx);
 	const auditId = randomUUID();
 	const append = (event: GoalLedgerEvent) => core.goalService.appendEvents(storage, [event], { immediate: true });
@@ -113,17 +120,20 @@ async function runGoalCompletionFlowInner(
 // task dialog creates new per-goal bypass state).
 if (auditTarget.skipAuditor) {
 	if (!append({ type: "audit_skipped", auditId, goalId: auditTarget.id, reason: "disabled", provider: auditorSettings?.provider, model: auditorSettings?.model, thinkingLevel: auditorSettings?.thinkingLevel, at: nowIso() })) return persistenceError();
-	core.auditMessages.enqueue(ctx, {
-		customType: GOAL_AUDIT_ENTRY,
-		content: `Goal completed — per-goal auditor disabled.`,
-		display: true,
-		details: { phase: "skipped", goalId: auditTarget.id, auditor: auditorLabel },
-	});
-	return commitGoalCompletion(core, ctx, {
+	const committed = await commitGoalCompletion(core, ctx, {
 		goal: auditTarget,
 		completionFocus,
 		auditSkippedReason: "per-goal auditor disabled",
 	});
+	if (committed.ok) {
+		core.auditMessages.enqueue(ctx, {
+			customType: GOAL_AUDIT_ENTRY,
+			content: `Goal completed — per-goal auditor disabled.`,
+			display: true,
+			details: { phase: "skipped", goalId: auditTarget.id, auditor: auditorLabel },
+		});
+	}
+	return committed;
 }
 
 // settings.auditor.disabled is an explicit user-owned setting: completion skips
@@ -131,17 +141,20 @@ if (auditTarget.skipAuditor) {
 // deferred-completion path. No model-side bypass flag is required.
 if (auditorSettings?.disabled === true) {
 	if (!append({ type: "audit_skipped", auditId, goalId: auditTarget.id, reason: "disabled", provider: auditorSettings?.provider, model: auditorSettings?.model, thinkingLevel: auditorSettings?.thinkingLevel, at: nowIso() })) return persistenceError();
-	core.auditMessages.enqueue(ctx, {
-		customType: GOAL_AUDIT_ENTRY,
-		content: `Goal completed — auditor disabled in settings.`,
-		display: true,
-		details: { phase: "skipped", goalId: auditTarget.id, auditor: auditorLabel },
-	});
-	return commitGoalCompletion(core, ctx, {
+	const committed = await commitGoalCompletion(core, ctx, {
 		goal: auditTarget,
 		completionFocus,
 		auditSkippedReason: "auditor disabled in settings",
 	});
+	if (committed.ok) {
+		core.auditMessages.enqueue(ctx, {
+			customType: GOAL_AUDIT_ENTRY,
+			content: `Goal completed — auditor disabled in settings.`,
+			display: true,
+			details: { phase: "skipped", goalId: auditTarget.id, auditor: auditorLabel },
+		});
+	}
+	return committed;
 }
 
 	// Auditor is enabled — one owner-bound attempt and one terminal ledger event.
@@ -249,6 +262,7 @@ if (auditorSettings?.disabled === true) {
 			// parked and the SAME delegated subagent resumes when the user chooses
 			// to continue it (see the interrupted branch below).
 			parkOnAbort: true,
+			...(decision?.admitAudit ? { beforeAuditLaunch: (request) => current() && decision.admitAudit?.(request) === true } : {}),
 			onProgress: (progress) => {
 				if (!current() || run.phase !== "running") return;
 				core.auditProgress = {
@@ -325,22 +339,25 @@ if (auditorSettings?.disabled === true) {
 			// The one canonical ledger outcome must be durable before reporting completion.
 			if (!settle({ type: "audit_skipped", auditId, goalId: auditTarget.id, reason: "user_aborted", provider: auditorSettings?.provider, model: auditorSettings?.model, thinkingLevel: auditorSettings?.thinkingLevel, at: nowIso() })) return withAuditorUsage(persistenceError(), cancelled.usage);
 			// ── Mark complete without audit ────────────────────────────
-			core.auditMessages.enqueue(ctx, {
-				customType: GOAL_AUDIT_ENTRY,
-				content: `Goal completed — user bypassed audit via Escape.`,
-				display: true,
-				details: { phase: "skipped", goalId: auditTarget.id, auditor: auditorLabel },
-			});
 			// Deferred archival: set goal complete in memory + write the active file
 			// WITHOUT archiving; archival happens at turn_end so the agent can
 			// recognise the skipped audit before the goal is archived.
-			return withAuditorUsage(commitGoalCompletion(core, ctx, {
+			const committed = await commitGoalCompletion(core, ctx, {
 				goal: auditTarget,
 				completionFocus,
 				auditSkippedReason: "auditor bypassed (user pressed Escape during audit)",
 				terminate: false,
 				trailing: ["The goal is complete. Provide a final summary of what was accomplished."],
-			}), cancelled.usage);
+			});
+			if (committed.ok) {
+				core.auditMessages.enqueue(ctx, {
+					customType: GOAL_AUDIT_ENTRY,
+					content: `Goal completed — user bypassed audit via Escape.`,
+					display: true,
+					details: { phase: "skipped", goalId: auditTarget.id, auditor: auditorLabel },
+				});
+			}
+			return withAuditorUsage(committed, cancelled.usage);
 		}
 
 		// ── Continue audit with the SAME delegated subagent ─────────────
@@ -410,22 +427,25 @@ if (auditorSettings?.disabled === true) {
 			// The one canonical ledger outcome must be durable before reporting completion.
 			if (!settle({ type: "audit_skipped", auditId, goalId: auditTarget.id, reason: "user_aborted", provider: auditorSettings?.provider, model: auditorSettings?.model, thinkingLevel: auditorSettings?.thinkingLevel, at: nowIso() })) return withAuditorUsage(persistenceError(), auditor.usage);
 			// ── Mark complete without audit ────────────────────────────
-			core.auditMessages.enqueue(ctx, {
-				customType: GOAL_AUDIT_ENTRY,
-				content: `Goal completed — user bypassed audit via Escape.`,
-				display: true,
-				details: { phase: "skipped", goalId: auditTarget.id, auditor: auditorLabel },
-			});
 			// Deferred archival: set goal complete in memory + write the active file
 			// WITHOUT archiving; archival happens at turn_end so the agent can
 			// recognise the skipped audit before the goal is archived.
-			return withAuditorUsage(commitGoalCompletion(core, ctx, {
+			const committed = await commitGoalCompletion(core, ctx, {
 				goal: auditTarget,
 				completionFocus,
 				auditSkippedReason: "auditor bypassed (user pressed Escape during audit)",
 				terminate: false,
 				trailing: ["The goal is complete. Provide a final summary of what was accomplished."],
-			}), auditor.usage);
+			});
+			if (committed.ok) {
+				core.auditMessages.enqueue(ctx, {
+					customType: GOAL_AUDIT_ENTRY,
+					content: `Goal completed — user bypassed audit via Escape.`,
+					display: true,
+					details: { phase: "skipped", goalId: auditTarget.id, auditor: auditorLabel },
+				});
+			}
+			return withAuditorUsage(committed, auditor.usage);
 		}
 		if (!settle({ type: "audit_result", auditId, goalId: auditTarget.id, verdict: "error", report: "Audit aborted — the goal remains active and work continues.", at: nowIso() })) return withAuditorUsage(persistenceError(), auditor.usage);
 		// ── Continue working ────────────────────────────────────────
@@ -502,10 +522,11 @@ if (auditorSettings?.disabled === true) {
 	// Deferred archival happens inside commitGoalCompletion; archival occurs at
 	// turn_end so the agent can see the auditor approval before the goal is
 	// archived.
-	return withAuditorUsage(commitGoalCompletion(core, ctx, {
+	return withAuditorUsage(await commitGoalCompletion(core, ctx, {
 		goal: auditTarget,
 		completionFocus,
 		auditorReport: auditor.output,
+		auditApproval: { auditId, agent: resolveAuditorAgent(settings) },
 	}), auditor.usage);
 	} finally {
 		if (run.phase !== "settled") run.cancel("Completion audit ended without a terminal result.");

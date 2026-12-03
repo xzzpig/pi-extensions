@@ -4,6 +4,7 @@ import type { TestContext } from "node:test";
 import type { ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
 import { registerGoalCommands } from "../extensions/goal-commands.ts";
 import type { GoalCore } from "../extensions/goal-state.ts";
+import { GOAL_WORKFLOW_BEFORE_RESUME_EVENT, type GoalWorkflowResumeEvent } from "../extensions/goal-workflow-resume.ts";
 
 function fixture(t: TestContext, admission = true) {
 	const calls: unknown[] = [];
@@ -12,8 +13,12 @@ function fixture(t: TestContext, admission = true) {
 	const state: { goal: { id: string } | null } = { goal: { id: "target" } };
 	const focus = (id: string) => { state.goal = { id }; focusRevision++; };
 	const commands = new Map<string, (args: string, ctx: ExtensionCommandContext) => Promise<void>>();
+	let prepareResume: ((event: GoalWorkflowResumeEvent) => void) | undefined;
 	const core = {
 		pi: {
+			events: { emit: (channel: string, event: GoalWorkflowResumeEvent) => {
+				if (channel === GOAL_WORKFLOW_BEFORE_RESUME_EVENT) prepareResume?.(event);
+			} },
 			on: () => () => {},
 			registerCommand: (name: string, def: { handler: (args: string, ctx: ExtensionCommandContext) => Promise<void> }) => commands.set(name, def.handler),
 			sendUserMessage: (message: string) => calls.push(["user", message]),
@@ -33,13 +38,15 @@ function fixture(t: TestContext, admission = true) {
 	} satisfies Pick<GoalCore, "reconcileFocusedGoalFromDisk" | "focusedOperationToken" | "isFocusedOperationCurrent" | "enterGoalModal" | "exitGoalModal" | "sessionOwner"> & Record<string, unknown>;
 	const ctx = {
 		hasUI: true,
+		sessionManager: { getSessionId: () => "resume-fixture", getBranch: () => [] },
 		isIdle: () => true,
 		ui: { notify: (text: string) => notices.push(text), select: async (_title: string, options: string[]) => options[0] },
 		waitForIdle: t.mock.fn(async () => { calls.push("idle"); }),
 	};
 	registerGoalCommands(core as unknown as GoalCore);
 	const resume = (args: string) => commands.get("goal-resume")!(args, ctx as unknown as ExtensionCommandContext);
-	return { core, ctx, resume, calls, notices, focus, changeFocus: () => focus("replacement") };
+	return { core, ctx, resume, calls, notices, focus, changeFocus: () => focus("replacement"),
+		onPrepareResume: (callback: (event: GoalWorkflowResumeEvent) => void) => { prepareResume = callback; } };
 }
 
 test("an idle resume waits and sends just the message after successful resume", async t => {
@@ -58,6 +65,23 @@ test("rejected resume never sends a user message", async t => {
 	const f = fixture(t, false);
 	await f.resume("do not send");
 	assert.deepEqual(f.calls, ["idle", ["resume", "user-message"]]);
+});
+
+test("resume with a message waits for workflow policy and does not send on refusal", async t => {
+	const f = fixture(t);
+	const requested = Promise.withResolvers<void>();
+	const refusal = Promise.withResolvers<{ ok: false; reason: string }>();
+	f.onPrepareResume(event => {
+		assert.equal(event.goalId, "target");
+		event.prepare(() => { requested.resolve(); return refusal.promise; });
+	});
+	const resuming = f.resume("do not send");
+	await requested.promise;
+	assert.deepEqual(f.calls, ["idle"]);
+	refusal.resolve({ ok: false, reason: "Workflow policy refused" });
+	await resuming;
+	assert.deepEqual(f.calls, ["idle"]);
+	assert.match(f.notices.at(-1)!, /Workflow policy refused/);
 });
 
 for (const change of ["focus", "session"]) test(`resume does not follow a changed ${change}`, async t => {

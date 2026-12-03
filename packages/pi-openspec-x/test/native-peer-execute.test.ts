@@ -1,0 +1,1075 @@
+/** Actual peer executor and default SDK child factory, using a deterministic local provider. */
+import mutableFs, * as fs from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
+import * as os from "node:os";
+import * as path from "node:path";
+import { randomUUID } from "node:crypto";
+import { expect, test, vi } from "vitest";
+import {
+  createAssistantMessageEventStream,
+  type AssistantMessage,
+  type JsonObject,
+  type Context,
+} from "@earendil-works/pi-ai";
+import * as peerSdk from "@earendil-works/pi-coding-agent";
+import { buildOpsxAuditorOverride } from "../src/final-gate.ts";
+import {
+  registerNativePlanReviewTool,
+  OPSX_REVIEW_SPEC_TOOL,
+} from "../src/plan-review-tool.ts";
+import { OPSX_LIFECYCLE_CHANNEL } from "../src/lifecycle.ts";
+import { readPlanRevision } from "../src/plan-revision.ts";
+import { OPSX_AGENT_DEFINITIONS } from "../src/agents.ts";
+import { runNativePlanReview } from "../src/native-plan-review.ts";
+import { projectRecords } from "../src/project-records.ts";
+import { createNativeSupervisorChannel } from "../../pi-subagents/src/intercom/native-supervisor-channel.ts";
+import {
+  createSupervisorDispatcher,
+  createSupervisorLaunchHooks,
+  registerSupervisorResponderEventListener,
+} from "../../pi-subagents/src/intercom/fork-supervisor-routing.ts";
+import { registerPromptTemplateDelegationBridge } from "../../pi-subagents/src/slash/prompt-template-bridge.ts";
+import {
+  SUBAGENT_DELEGATION_CANCEL_EVENT,
+  SUBAGENT_DELEGATION_REQUEST_EVENT,
+} from "../../pi-subagents/src/api/delegation.ts";
+import { runGoalCompletionAuditor } from "../../pi-goal-x/extensions/goal-auditor-delegation.ts";
+import { createGoal } from "../../pi-goal-x/extensions/goal-record.ts";
+import type { AgentConfig } from "../../pi-subagents/src/agents/agents.ts";
+import { createSubagentExecutor } from "../../pi-subagents/src/runs/foreground/subagent-executor.ts";
+import {
+  createDefaultChildSessionFactory,
+  childSessionFactory,
+  setChildSessionFactory,
+  type ChildSessionFactory,
+} from "../../pi-subagents/src/runs/shared/child-session.ts";
+import {
+  TEMP_ROOT_DIR,
+  INTERCOM_DETACH_REQUEST_EVENT,
+  type SubagentState,
+} from "../../pi-subagents/src/shared/types.ts";
+const {
+  createAgentSession,
+  DefaultResourceLoader,
+  ModelRuntime,
+  SessionManager,
+  SettingsManager,
+} = peerSdk;
+
+/** Observe the actual atomic publication, including overwrites of the same revision. */
+async function observeVerdictPublications(
+  root: string,
+  run: () => Promise<void>,
+) {
+  const dir = path.join(root, ".pi", "opsx", "reviews");
+  const writes: unknown[] = [];
+  const rename = fs.renameSync;
+  const spy = vi
+    .spyOn(mutableFs, "renameSync")
+    .mockImplementation((from, to) => {
+      rename(from, to);
+      if (
+        typeof to === "string" &&
+        to.endsWith(".json") &&
+        fs.realpathSync(path.dirname(to)) === dir
+      )
+        writes.push(JSON.parse(fs.readFileSync(to, "utf8")).data);
+    });
+  syncBuiltinESMExports();
+  try {
+    await run();
+    return writes;
+  } finally {
+    spy.mockRestore();
+    syncBuiltinESMExports();
+  }
+}
+
+type Scenario =
+  | { kind: "gap" | "review" }
+  | {
+      kind: "supervised";
+      outcomes:
+        | "OKAY"
+        | "ITERATE"
+        | "unresolved"
+        | "changed"
+        | "no-ask"
+        | "cancel";
+    }
+  | { kind: "audit"; verdict: "approved" | "disapproved" }
+  | { kind: "worker"; fail: boolean };
+const scenarios: Scenario[] = [
+  { kind: "gap" },
+  { kind: "review" },
+  ...(
+    ["OKAY", "ITERATE", "unresolved", "changed", "no-ask", "cancel"] as const
+  ).map((outcomes) => ({
+    kind: "supervised" as const,
+    outcomes,
+  })),
+  { kind: "audit", verdict: "disapproved" },
+  { kind: "audit", verdict: "approved" },
+  { kind: "worker", fail: false },
+  { kind: "worker", fail: true },
+];
+for (const scenario of scenarios) {
+  const { kind } = scenario;
+  const supervised =
+    scenario.kind === "supervised" ? scenario.outcomes : undefined;
+  const leanPlan =
+    kind === "gap" || kind === "review"
+      ? kind
+      : supervised
+        ? "review"
+        : undefined;
+  const leanAudit = kind === "audit" ? scenario.verdict : undefined;
+  const workerFails = kind === "worker" && scenario.fail;
+  test(
+    `native SDK ${kind} ${supervised ?? leanAudit ?? (workerFails ? "failed" : "")}`.trim(),
+    async () => {
+      let agentName = leanAudit ? "opsx-reviewer" : "opsx-worker";
+      const leanAgent =
+        leanPlan === "gap" ? "opsx-gap-analysis" : "opsx-plan-review";
+      if (leanPlan) agentName = leanAgent;
+      const structuredValue: JsonObject =
+        leanPlan === "gap"
+          ? { summary: "Missing work", findings: ["Document verification"] }
+          : leanPlan === "review"
+            ? {
+                verdict: supervised === "ITERATE" ? "ITERATE" : "OKAY",
+                summary: "Fixture reviewed",
+                issues: supervised === "ITERATE" ? ["Clarify delivery"] : [],
+              }
+            : leanAudit
+              ? {
+                  verdict: leanAudit,
+                  report:
+                    "Independent result from the execution window fixture",
+                  findings:
+                    leanAudit === "disapproved"
+                      ? ["Fixture task verification is absent"]
+                      : [],
+                }
+              : { approved: true };
+      // A workspace SDK shim must fail rather than silently substituting for Pi.
+      expect("__piSubagentsTestShim" in peerSdk).toBe(false);
+      expect(peerSdk.ModelRuntime).toBe(ModelRuntime);
+      expect(TEMP_ROOT_DIR).toBe(path.join(os.tmpdir(), "native"));
+      expect(peerSdk.getAgentDir()).toBe(process.env.PI_CODING_AGENT_DIR);
+      const root = fs.mkdtempSync(
+        path.join(os.tmpdir(), "opsx-native-execute-"),
+      );
+      const planDir = path.join(root, "openspec/changes/fixture-d1");
+      if (leanPlan) {
+        fs.mkdirSync(path.join(planDir, "specs/boundary"), { recursive: true });
+        for (const [file, text] of Object.entries({
+          "proposal.md": "Proposal",
+          "design.md": "Design",
+          "tasks.md": "- [ ] 1.1 Fixture",
+          "specs/boundary/spec.md": "Specification",
+        }))
+          fs.writeFileSync(path.join(planDir, file), text);
+      }
+      const prior = childSessionFactory();
+      const oldAgentDir = process.env.PI_CODING_AGENT_DIR;
+      process.env.PI_CODING_AGENT_DIR = path.join(root, "agent");
+      let activeFactory: ChildSessionFactory | undefined;
+      const liveSessions = new Set<
+        Awaited<ReturnType<typeof createAgentSession>>["session"]
+      >();
+      let childShutdowns = 0,
+        childRequests = 0;
+      let created = 0,
+        disposed = 0;
+      try {
+        const agentDir = path.join(root, "agent");
+        fs.mkdirSync(agentDir);
+        fs.writeFileSync(
+          path.join(agentDir, "settings.json"),
+          JSON.stringify({
+            retry: { enabled: false },
+            compaction: { enabled: false },
+          }),
+        );
+        activeFactory = createDefaultChildSessionFactory({
+          loadPiCodingAgent: async () => ({
+            ...peerSdk,
+            ModelRuntime: new Proxy(ModelRuntime, {
+              get(target, key) {
+                if (key === "create")
+                  return (options: Parameters<typeof ModelRuntime.create>[0]) =>
+                    ModelRuntime.create({
+                      ...options,
+                      refreshOnCreate: false,
+                      allowModelNetwork: false,
+                      authPath: path.join(agentDir, "child-auth.json"),
+                      modelsPath: null,
+                      modelsStorePath: path.join(agentDir, "child-models.json"),
+                    });
+                return Reflect.get(target, key);
+              },
+            }),
+            async createAgentSession(options) {
+              const createdSession = await createAgentSession(options);
+              const child = createdSession.session;
+              created++;
+              liveSessions.add(child);
+              const dispose = child.dispose.bind(child);
+              child.dispose = () => {
+                dispose();
+                expect(childShutdowns).toBe(created);
+                disposed++;
+                liveSessions.delete(child);
+              };
+              return createdSession;
+            },
+          }),
+        });
+        const realFactory = activeFactory;
+        activeFactory = {
+          ...realFactory,
+          create: (launch) =>
+            realFactory.create({
+              ...launch,
+              hooks: [
+                ...launch.hooks,
+                {
+                  name: "fixture-shutdown",
+                  factory(api) {
+                    api.on("session_shutdown", async () => {
+                      await new Promise<void>((resolve) =>
+                        setImmediate(resolve),
+                      );
+                      childShutdowns++;
+                    });
+                  },
+                },
+              ],
+            }),
+        };
+        setChildSessionFactory(activeFactory);
+        const modelRuntime = await ModelRuntime.create({
+          refreshOnCreate: false,
+          allowModelNetwork: false,
+          authPath: path.join(agentDir, "auth.json"),
+          modelsPath: null,
+          modelsStorePath: path.join(agentDir, "models.json"),
+        });
+        let parentCalls = 0,
+          reviewCalls = 0,
+          answerCalls = 0;
+        const verdictEvents: unknown[] = [];
+        const wakes: unknown[] = [],
+          detaches: unknown[] = [];
+        let askedRunId: string | undefined;
+        let childSawReply = false;
+        let readWasDenied = false;
+        const outsideName = `unsubmitted-${randomUUID()}.txt`;
+        const outsideSecret = randomUUID();
+        if (supervised === "OKAY")
+          fs.writeFileSync(path.join(root, outsideName), outsideSecret);
+        let reservationsCancelled = 0;
+        let abortParent: (() => void) | undefined;
+        const reviewInput = "OPSX_HOST_REVIEW";
+        const settledChoice =
+          "The operator selected a 30-day retention period.";
+        const submitReply = "submit_plan_supervisor_reply";
+        modelRuntime.registerProvider("boundary", {
+          api: "boundary",
+          apiKey: "local-test-only",
+          baseUrl: "http://127.0.0.1:1/not-used",
+          models: [
+            {
+              id: "local",
+              name: "Local boundary",
+              api: "boundary",
+              input: ["text"],
+              output: ["text"],
+              cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+              contextWindow: 64000,
+              maxTokens: 128,
+            },
+          ],
+          streamSimple(
+            model: { api: string; provider: string; id: string },
+            context: Context,
+          ) {
+            const declaredTools = context.messages.flatMap((message) =>
+              message.role === "system" ? (message.toolsAdded ?? []) : [],
+            );
+            const side = declaredTools.some(
+              (tool) => tool.name === submitReply,
+            );
+            const parent =
+              !side &&
+              supervised &&
+              context.messages.some(
+                (m) =>
+                  m.role === "user" &&
+                  (typeof m.content === "string"
+                    ? m.content === reviewInput
+                    : m.content.some(
+                        (c) => c.type === "text" && c.text === reviewInput,
+                      )),
+              );
+            if (!parent && !side) childRequests++;
+            if (side) {
+              expect(JSON.stringify(context.messages)).toContain(settledChoice);
+              expect(JSON.stringify(context.messages)).not.toContain(
+                "opsx-host-review-call",
+              );
+              expect(declaredTools.map((tool) => tool.name)).toEqual([
+                submitReply,
+              ]);
+              expect(JSON.stringify(context.messages)).not.toContain(
+                outsideSecret,
+              );
+            }
+            const message: AssistantMessage = {
+              role: "assistant",
+              api: model.api,
+              provider: model.provider,
+              model: model.id,
+              content: [
+                {
+                  type: "text",
+                  text:
+                    "actual SDK local provider" +
+                    "\n```acceptance-report\n" +
+                    JSON.stringify({
+                      criteriaSatisfied: [
+                        {
+                          id: "criterion-1",
+                          status: "satisfied",
+                          evidence: "Local deterministic boundary response.",
+                        },
+                      ],
+                      changedFiles: [],
+                      testsAddedOrUpdated: [],
+                      commandsRun:
+                        kind === "worker"
+                          ? [
+                              {
+                                command:
+                                  "Not applicable (native result-only fixture)",
+                                result: "not-run",
+                                summary:
+                                  "Fixture requested no edits or checks.",
+                              },
+                            ]
+                          : [],
+                      validationOutput: [],
+                      residualRisks: ["Not live model or OS validation."],
+                      ...(kind === "worker" ? { noStagedFiles: true } : {}),
+                      manualNotes: "SDK boundary only.",
+                    }) +
+                    "\n```",
+                },
+              ],
+              stopReason: workerFails ? "error" : "stop",
+              ...(workerFails
+                ? { errorMessage: "deterministic child failure" }
+                : {}),
+              timestamp: Date.now(),
+              usage: {
+                input: 1,
+                output: 1,
+                cacheRead: 0,
+                cacheWrite: 0,
+                totalTokens: 2,
+                cost: {
+                  input: 0,
+                  output: 0,
+                  cacheRead: 0,
+                  cacheWrite: 0,
+                  total: 0,
+                },
+              },
+            };
+            const toolResults = context.messages.filter(
+              (m) => m.role === "toolResult",
+            );
+            const askResult = toolResults.find(
+              (m) => m.toolName === "contact_supervisor",
+            );
+            if (askResult && !askResult.isError) {
+              expect(JSON.stringify(askResult.content)).toContain(
+                settledChoice,
+              );
+              childSawReply = true;
+            }
+            type ToolCall = Extract<
+              AssistantMessage["content"][number],
+              { type: "toolCall" }
+            >;
+            let toolCall: ToolCall | undefined;
+            if (side) {
+              const readProbe = toolResults.find(
+                (m) => m.toolCallId === "side-read-probe",
+              );
+              if (supervised === "OKAY" && !readProbe) {
+                toolCall = {
+                  type: "toolCall",
+                  id: "side-read-probe",
+                  name: "read",
+                  arguments: { path: outsideName },
+                };
+              } else if (!toolResults.some((m) => m.toolName === submitReply)) {
+                if (readProbe) {
+                  expect(readProbe.isError).toBe(true);
+                  readWasDenied = true;
+                }
+                const args: ToolCall["arguments"] =
+                  supervised === "unresolved"
+                    ? {
+                        kind: "unresolved",
+                        reason:
+                          "The new release region requires a user decision.",
+                      }
+                    : { kind: "reply", message: settledChoice };
+                toolCall = {
+                  type: "toolCall",
+                  id: "side-reply",
+                  name: submitReply,
+                  arguments: args,
+                };
+              }
+            } else if (parent) {
+              if (
+                !toolResults.some((m) => m.toolName === OPSX_REVIEW_SPEC_TOOL)
+              )
+                toolCall = {
+                  type: "toolCall",
+                  id: "opsx-host-review-call",
+                  name: OPSX_REVIEW_SPEC_TOOL,
+                  arguments: { kind: "review" },
+                };
+            } else if (supervised && supervised !== "no-ask" && !askResult) {
+              toolCall = {
+                type: "toolCall",
+                id: "ask-operator",
+                name: "contact_supervisor",
+                arguments: {
+                  reason: "need_decision",
+                  message:
+                    supervised === "unresolved"
+                      ? "Which new region should this release target?"
+                      : "What release retention period did the operator choose?",
+                },
+              };
+            } else if (leanPlan || leanAudit) {
+              toolCall = {
+                type: "toolCall",
+                id: "native-structured-audit",
+                name: "structured_output",
+                arguments: { value: structuredValue },
+              };
+            }
+            if (side && toolCall?.name === submitReply) {
+              answerCalls++;
+              if (supervised === "cancel")
+                queueMicrotask(() => abortParent?.());
+              if (supervised === "changed")
+                fs.appendFileSync(path.join(planDir, "design.md"), "changed");
+            }
+            if (toolCall) {
+              message.content = [toolCall];
+              message.stopReason = "toolUse";
+            }
+            const stream = createAssistantMessageEventStream();
+            queueMicrotask(() => {
+              stream.push({ type: "start", partial: message });
+              if (toolCall) {
+                stream.push({
+                  type: "toolcall_end",
+                  contentIndex: 0,
+                  toolCall,
+                  partial: message,
+                });
+                setTimeout(() => {
+                  stream.push({ type: "done", reason: "toolUse", message });
+                  stream.end(message);
+                }, 200);
+                return;
+              }
+              if (
+                message.stopReason === "error" ||
+                message.stopReason === "aborted"
+              )
+                stream.push({
+                  type: "error",
+                  reason: message.stopReason,
+                  error: message,
+                });
+              else stream.push({ type: "done", reason: "stop", message });
+              stream.end(message);
+            });
+            return stream;
+          },
+        } as never);
+        const errors: string[] = [];
+        const manager = SessionManager.create(
+          root,
+          path.join(root, "sessions"),
+        );
+        const state: SubagentState = {
+          baseCwd: root,
+          foregroundControls: new Map(),
+          lastForegroundControlId: null,
+          currentSessionId: "parent",
+          completionOwnerId: randomUUID(),
+          asyncJobs: new Map(),
+          cleanupTimers: new Map(),
+          lastUiContext: null,
+          poller: null,
+          completionSeen: new Map(),
+          watcher: null,
+          watcherRestartTimer: null,
+          resultFileCoalescer: { schedule: () => false, clear() {} },
+        };
+        let result:
+          | Awaited<
+              ReturnType<ReturnType<typeof createSubagentExecutor>["execute"]>
+            >
+          | undefined;
+        const loader = new DefaultResourceLoader({
+          cwd: root,
+          agentDir,
+          noExtensions: true,
+          noSkills: true,
+          noContextFiles: true,
+          noPromptTemplates: true,
+          noThemes: true,
+          extensionFactories: [
+            (pi) => {
+              const executePeer = async (
+                ctx: Parameters<
+                  ReturnType<typeof createSubagentExecutor>["executePublic"]
+                >[4],
+                id: string,
+                params: Parameters<
+                  ReturnType<typeof createSubagentExecutor>["executePublic"]
+                >[1],
+                signal: AbortSignal,
+                progress?: Parameters<
+                  ReturnType<typeof createSubagentExecutor>["executeDelegated"]
+                >[3],
+                supervisorHooks?: ReturnType<
+                  typeof createSupervisorLaunchHooks
+                >,
+              ) => {
+                state.currentSessionId =
+                  ctx.sessionManager.getSessionFile() ??
+                  ctx.sessionManager.getSessionId();
+                const executor = createSubagentExecutor({
+                  pi,
+                  state,
+                  config: {
+                    ...(supervised
+                      ? { intercomBridge: { mode: "always" as const } }
+                      : {}),
+                    missions: {
+                      directory: path.join(root, "missions"),
+                      globalIndex: false,
+                      globalIndexDir: path.join(root, "index"),
+                    },
+                  },
+                  asyncByDefault: false,
+                  waitToolEnabled: false,
+                  tempArtifactsDir: root,
+                  getSubagentSessionRoot: () => root,
+                  expandTilde: (value: string) => value,
+                  discoverAgents: () => ({
+                    agents: [
+                      {
+                        name: agentName,
+                        systemPromptMode: "replace",
+                        systemPrompt: "Local SDK worker fixture.",
+                        source: "runtime",
+                        filePath: path.join(root, "fixture-worker.md"),
+                        description: "Peer boundary",
+                        model: "boundary/local",
+                        inheritProjectContext: false,
+                        inheritGlobalContext: false,
+                        inheritSkills: false,
+                        ...(kind === "worker"
+                          ? {
+                              tools: [
+                                ...(OPSX_AGENT_DEFINITIONS["opsx-worker"]
+                                  .tools ?? []),
+                              ],
+                              systemPrompt:
+                                OPSX_AGENT_DEFINITIONS["opsx-worker"]
+                                  .systemPrompt,
+                              acceptanceRole: "writer" as const,
+                            }
+                          : {}),
+                        ...(leanAudit
+                          ? {
+                              tools: [
+                                ...(OPSX_AGENT_DEFINITIONS["opsx-reviewer"]
+                                  .tools ?? []),
+                              ],
+                              subagentOnlyExtensions: [
+                                ...(OPSX_AGENT_DEFINITIONS["opsx-reviewer"]
+                                  .subagentOnlyExtensions ?? []),
+                              ],
+                              systemPrompt:
+                                OPSX_AGENT_DEFINITIONS["opsx-reviewer"]
+                                  .systemPrompt,
+                              acceptanceRole: "read-only" as const,
+                            }
+                          : {}),
+                        ...(leanPlan
+                          ? {
+                              tools: [
+                                ...(OPSX_AGENT_DEFINITIONS[leanAgent].tools ??
+                                  []),
+                              ],
+                              systemPrompt:
+                                OPSX_AGENT_DEFINITIONS[leanAgent].systemPrompt,
+                              acceptanceRole: "read-only" as const,
+                              model: "boundary/local",
+                              inheritProjectContext: false,
+                            }
+                          : {}),
+                      },
+                    ] satisfies AgentConfig[],
+                  }),
+                } as unknown as Parameters<typeof createSubagentExecutor>[0]);
+                result =
+                  leanPlan || leanAudit
+                    ? await executor.executeDelegated(
+                        id,
+                        params,
+                        signal,
+                        progress,
+                        ctx,
+                        supervisorHooks,
+                      )
+                    : await executor.executePublic(
+                        id,
+                        params,
+                        signal,
+                        undefined,
+                        ctx,
+                      );
+                return result;
+              };
+              if (supervised) {
+                const getOwner = () => state.supervisorOwnerSessionId ?? null;
+                const disposeResponder =
+                  registerSupervisorResponderEventListener(pi, getOwner);
+                const channel = createNativeSupervisorChannel(pi, state, {
+                  supervisorDispatcher: createSupervisorDispatcher(
+                    pi,
+                    getOwner,
+                  ),
+                  parentWake: {
+                    sendMessage(message: unknown) {
+                      wakes.push(message);
+                    },
+                  } as never,
+                });
+                let context: peerSdk.ExtensionContext | null = null;
+                const bridge = registerPromptTemplateDelegationBridge({
+                  events: pi.events,
+                  getContext: () => context,
+                  execute: () => {
+                    throw new Error("Legacy review is not expected");
+                  },
+                  executeStructured(id, params, signal, ctx, update, request) {
+                    if (!request)
+                      throw new Error("Missing native delegation identity");
+                    const hooks = createSupervisorLaunchHooks(
+                      pi,
+                      request,
+                      getOwner,
+                    );
+                    expect(hooks).toBeDefined();
+                    return executePeer(ctx, id, params, signal, update, {
+                      beforeNativeChildLaunch(route) {
+                        expect(route.bridgeActive).toBe(true);
+                        hooks!.beforeNativeChildLaunch(route);
+                        askedRunId = route.runId;
+                      },
+                      release: () => hooks!.release(),
+                    });
+                  },
+                });
+                const offRequest = pi.events.on(
+                  SUBAGENT_DELEGATION_REQUEST_EVENT,
+                  () => {
+                    reviewCalls++;
+                  },
+                );
+                const offCancel = pi.events.on(
+                  SUBAGENT_DELEGATION_CANCEL_EVENT,
+                  () => {
+                    reservationsCancelled++;
+                  },
+                );
+                const offDetach = pi.events.on(
+                  INTERCOM_DETACH_REQUEST_EVENT,
+                  (event) => detaches.push(event),
+                );
+                const offVerdict = pi.events.on(
+                  OPSX_LIFECYCLE_CHANNEL,
+                  (event) => verdictEvents.push(event),
+                );
+                pi.on("session_start", (_event, ctx) => {
+                  context = ctx;
+                  state.currentSessionId =
+                    ctx.sessionManager.getSessionFile() ??
+                    ctx.sessionManager.getSessionId();
+                  state.supervisorOwnerSessionId =
+                    ctx.sessionManager.getSessionId();
+                  channel.start();
+                });
+                pi.on("session_shutdown", () => {
+                  bridge.dispose();
+                  channel.dispose();
+                  disposeResponder();
+                  offRequest();
+                  offCancel();
+                  offDetach();
+                  offVerdict();
+                });
+                registerNativePlanReviewTool(pi, {
+                  planning: () => ({
+                    changeId: "fixture-d1",
+                    project: root,
+                    mode: "plan",
+                    token: "host-review",
+                    assertCurrent() {},
+                  }),
+                });
+                return;
+              }
+              pi.registerCommand("native-boundary", {
+                description: "Native peer fixture",
+                async handler(_args, ctx) {
+                  if (leanPlan) {
+                    const releaseResponder =
+                      registerSupervisorResponderEventListener(pi, () =>
+                        ctx.sessionManager.getSessionId(),
+                      );
+                    const bridge = registerPromptTemplateDelegationBridge({
+                      events: pi.events,
+                      getContext: () => ctx,
+                      execute: (id, params, signal, parent, update) =>
+                        executePeer(parent, id, params, signal, update),
+                    });
+                    try {
+                      const outcome = await runNativePlanReview(pi.events, {
+                        kind: leanPlan,
+                        supervisor: {
+                          sessionId: ctx.sessionManager.getSessionId(),
+                        },
+                        project: root,
+                        changeId: "fixture-d1",
+                        assertCurrent() {
+                          expect(ctx.sessionManager.getSessionId()).toBe(
+                            manager.getSessionId(),
+                          );
+                        },
+                      });
+                      const { revisionHash } = readPlanRevision(
+                        root,
+                        "fixture-d1",
+                      );
+                      expect(outcome.result).toMatchObject({
+                        kind: leanPlan,
+                        runId: result?.details?.runId,
+                      });
+                      expect(result?.details?.results[0]?.agent).toBe(
+                        leanAgent,
+                      );
+                      expect(
+                        result?.details?.results[0]?.structuredOutput,
+                      ).toEqual(structuredValue);
+                      if (leanPlan === "review")
+                        expect(
+                          projectRecords(root).readReview(
+                            "fixture-d1",
+                            revisionHash,
+                          ),
+                        ).toMatchObject({
+                          verdict: "OKAY",
+                          source: { runId: result?.details?.runId },
+                        });
+                      else {
+                        const records = projectRecords(root);
+                        expect(
+                          records.readReview("fixture-d1", revisionHash),
+                        ).toBeUndefined();
+                        expect(
+                          records.readAdvisory("fixture-d1"),
+                        ).toMatchObject({
+                          findings: ["Document verification"],
+                          source: { runId: result?.details?.runId },
+                        });
+                      }
+                      expect(
+                        fs.existsSync(path.join(planDir, "reviews.md")),
+                      ).toBe(false);
+                    } finally {
+                      bridge.dispose();
+                      releaseResponder();
+                    }
+                    return;
+                  }
+                  if (leanAudit) {
+                    const bridge = registerPromptTemplateDelegationBridge({
+                      events: pi.events,
+                      getContext: () => ctx,
+                      execute: (id, params, signal, parent, update) =>
+                        executePeer(parent, id, params, signal, update),
+                    });
+                    const releaseResponder =
+                      registerSupervisorResponderEventListener(pi, () =>
+                        ctx.sessionManager.getSessionId(),
+                      );
+                    const window =
+                      "Goal execution window: src/reviewed-fixture.ts";
+                    let auditTask: string | undefined;
+                    const observe = pi.events.on(
+                      SUBAGENT_DELEGATION_REQUEST_EVENT,
+                      (raw) => {
+                        if (
+                          raw &&
+                          typeof raw === "object" &&
+                          "task" in raw &&
+                          typeof raw.task === "string"
+                        )
+                          auditTask = raw.task;
+                      },
+                    );
+                    try {
+                      const outcome = await runGoalCompletionAuditor({
+                        ctx,
+                        events: pi.events,
+                        goal: createGoal({
+                          objective:
+                            "Review the independently checked fixture specification",
+                          autoContinue: false,
+                          sisyphus: false,
+                        }),
+                        detailedSummary: "Lean audit fixture",
+                        settings: { auditor: buildOpsxAuditorOverride() },
+                        changeManifest: window,
+                        skipPreflight: true,
+                        timeouts: { startedMs: 5000, terminalMs: 10000 },
+                        beforeAuditLaunch: (request) =>
+                          request.agent === "opsx-reviewer",
+                      });
+                      expect(outcome, JSON.stringify(outcome)).toMatchObject({
+                        approved: leanAudit === "approved",
+                        disapproved: leanAudit === "disapproved",
+                      });
+                      expect(auditTask).toContain(window);
+                      expect(auditTask).toContain(
+                        "independently checked fixture specification",
+                      );
+                      expect(result?.details?.results[0]?.agent).toBe(
+                        "opsx-reviewer",
+                      );
+                      expect(
+                        result?.details?.results[0]?.structuredOutput,
+                      ).toEqual(structuredValue);
+                    } finally {
+                      observe();
+                      releaseResponder();
+                      bridge.dispose();
+                    }
+                    return;
+                  }
+                  await executePeer(
+                    ctx,
+                    "host-call",
+                    {
+                      agent: "opsx-worker",
+                      task: "fixture",
+                      includeProgress: false,
+                      artifacts: false,
+                    },
+                    new AbortController().signal,
+                  );
+                },
+              });
+            },
+          ],
+        });
+        await loader.reload();
+        const { session } = await createAgentSession({
+          cwd: root,
+          agentDir,
+          modelRuntime,
+          model: modelRuntime.getModel("boundary", "local")!,
+          sessionManager: manager,
+          resourceLoader: loader,
+          settingsManager: SettingsManager.inMemory({
+            retry: { enabled: false },
+            compaction: { enabled: false },
+          }),
+          tools: supervised ? [OPSX_REVIEW_SPEC_TOOL] : [],
+        });
+        session.subscribe((event) => {
+          if (event.type === "agent_start") parentCalls++;
+        });
+        try {
+          await session.bindExtensions({
+            mode: "print",
+            onError: (event) => errors.push(event.error),
+          });
+          if (supervised) {
+            manager.appendMessage({
+              role: "user",
+              content: settledChoice,
+              timestamp: Date.now(),
+            });
+            const { revisionHash } = readPlanRevision(root, "fixture-d1");
+            abortParent = () => {
+              void session.abort();
+            };
+            const writes = await observeVerdictPublications(root, async () => {
+              await session.prompt(reviewInput);
+              await session.waitForIdle();
+            });
+            expect(readWasDenied).toBe(supervised === "OKAY");
+            expect(errors).toEqual([]);
+            expect(
+              { parentCalls, reviewCalls, answerCalls, created },
+              JSON.stringify(
+                manager
+                  .getBranch()
+                  .flatMap((entry) =>
+                    entry.type === "message" &&
+                    entry.message.role === "toolResult"
+                      ? entry.message.content
+                      : [],
+                  ),
+              ),
+            ).toEqual({
+              parentCalls: 1,
+              reviewCalls: 1,
+              answerCalls: supervised === "no-ask" ? 0 : 1,
+              created: 1,
+            });
+            expect(wakes).toEqual([]);
+            expect(detaches).toEqual([]);
+            const verdict = projectRecords(root).readReview(
+              "fixture-d1",
+              revisionHash,
+            );
+            const results = manager
+              .getBranch()
+              .flatMap((e) =>
+                e.type === "message" &&
+                e.message.role === "toolResult" &&
+                e.message.toolName === OPSX_REVIEW_SPEC_TOOL
+                  ? [e.message]
+                  : [],
+              );
+            if (supervised === "cancel") {
+              expect(writes).toEqual([]);
+              expect(reservationsCancelled).toBe(1);
+              expect(childSawReply).toBe(false);
+              expect(verdict).toBeUndefined();
+              expect(verdictEvents).toEqual([]);
+              return;
+            }
+            expect(results).toHaveLength(1);
+            expect(askedRunId).toEqual(expect.any(String));
+            if (
+              supervised === "OKAY" ||
+              supervised === "ITERATE" ||
+              supervised === "no-ask"
+            ) {
+              expect(childSawReply).toBe(supervised !== "no-ask");
+              expect(verdict).toMatchObject({
+                verdict: supervised === "no-ask" ? "OKAY" : supervised,
+                source: { runId: askedRunId },
+              });
+              expect(writes).toHaveLength(1);
+              expect(writes[0]).toMatchObject({
+                verdict: supervised === "no-ask" ? "OKAY" : supervised,
+                revisionHash,
+                source: { runId: askedRunId },
+              });
+              expect(writes[0]).toEqual(verdict);
+              expect(verdictEvents).toHaveLength(1);
+              expect(results[0]?.isError).toBe(false);
+            } else {
+              expect(writes).toEqual([]);
+              expect(childSawReply).toBe(false);
+              expect(verdict).toBeUndefined();
+              expect(verdictEvents).toEqual([]);
+              expect(results[0]?.isError).toBe(true);
+              expect(JSON.stringify(results[0])).toMatch(
+                supervised === "unresolved"
+                  ? /new release region/
+                  : /Plan changed/,
+              );
+            }
+            return;
+          }
+          await session.prompt("/native-boundary");
+          await session.waitForIdle();
+          expect(errors).toEqual([]);
+          expect(parentCalls).toBe(0);
+          expect(result?.details?.runId).toEqual(expect.any(String));
+          const native = result?.details?.results[0];
+          expect(native?.sessionFile).toEqual(expect.any(String));
+          expect(path.relative(root, native!.sessionFile!)).not.toMatch(
+            /^\.\./,
+          );
+          const transcript = fs.readFileSync(native!.sessionFile!, "utf8");
+          expect(transcript).not.toContain('"toolName":"report_work"');
+          if (kind === "worker") {
+            expect(result?.details?.mode).toBe("single");
+            expect(native?.agent).toBe("opsx-worker");
+            expect(native?.exitCode).toBe(workerFails ? 1 : 0);
+            expect(childRequests).toBe(1);
+            if (!workerFails) {
+              expect(result?.isError).not.toBe(true);
+              expect(native?.acceptance?.status).toBe("checked");
+              expect(native?.finalOutput).toContain(
+                "actual SDK local provider",
+              );
+            }
+            expect(manager.getBranch()).not.toContainEqual(
+              expect.objectContaining({
+                type: "custom",
+                customType: "pi-openspec-x/flow-event",
+              }),
+            );
+          }
+        } finally {
+          await session.extensionRunner.emit({
+            type: "session_shutdown",
+            reason: "quit",
+          });
+          session.dispose();
+          await modelRuntime.settleCredentialWrites();
+        }
+        await activeFactory.dispose();
+        expect(created).toBe(1);
+        expect(disposed).toBe(1);
+        expect(childShutdowns).toBe(1);
+        expect(liveSessions.size).toBe(0);
+      } finally {
+        try {
+          await activeFactory?.dispose();
+        } finally {
+          setChildSessionFactory(prior);
+          if (oldAgentDir === undefined) delete process.env.PI_CODING_AGENT_DIR;
+          else process.env.PI_CODING_AGENT_DIR = oldAgentDir;
+          fs.rmSync(root, { recursive: true, force: true });
+        }
+      }
+    },
+    5000,
+  );
+}

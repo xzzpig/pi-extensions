@@ -1,0 +1,26 @@
+{
+  "caseId": "slim-E4-mode-picker-no-default-and-explicit-selection",
+  "fixture": "/tmp/opsx-slim-e4-rereview.BGuDKr",
+  "peerEntry": "/tmp/opsx-slim-e1.jXMTJ6/peer/packages/pi-subagents/index.ts",
+  "peerCommitCompared": "fd9994d1f9fd56ca4fce1005061410d1444580e3",
+  "defaultEnterDeclinedWithNoStartup": "4cd5dea0",
+  "explicitDirectStartupInput": "7814c24f",
+  "nativeCreatedGoalEntry": "40c68021",
+  "newBinding": {
+    "goalId": "mwsmv5hu-56v1yo",
+    "changeId": "smoke-change",
+    "mode": "direct",
+    "revisionHash": "2dda7b63a2c024579c5662c7873cecf0942cddd89676c3ed188c77d33f77813f"
+  },
+  "oneNewGoalWithoutSeparateApproval": true,
+  "businessUnchanged": true,
+  "credentialsAbsent": true,
+  "recording": {
+    "path": "/tmp/pi-e2e-opsx-slim-e4-picker-BGuDKr/recordings/run-nQCzxy/session.cast",
+    "sha256": "7d5caf220093c1851566bcb86ff5b5e65cf57d6b2c96739e13ca04f671a2aa2a",
+    "piExit": 0,
+    "recorderExit": 0,
+    "replayExit": 0,
+    "replayMarkers": [34.620525, 36.341692, 39.65231, 48.025217]
+  }
+}

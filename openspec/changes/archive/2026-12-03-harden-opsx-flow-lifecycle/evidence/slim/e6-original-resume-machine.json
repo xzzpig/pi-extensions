@@ -1,0 +1,35 @@
+{
+  "caseId": "slim-E6-original-session-explicit-resume",
+  "peerEntry": "/tmp/opsx-slim-e1.jXMTJ6/peer/packages/pi-subagents/index.ts",
+  "peerCommitCompared": "fd9994d1f9fd56ca4fce1005061410d1444580e3",
+  "parentSession": "/tmp/pi-e2e-opsx-slim-worker-partial-6fNo1L/sessions/2026-11-22T20-15-02-744Z_01a204e5-dc56-704d-b55a-b6de1554d3ec.jsonl",
+  "goalId": "mwsa0qhq-kox72i",
+  "sameProjectBinding": {
+    "goalId": "mwsa0qhq-kox72i",
+    "changeId": "smoke-change",
+    "mode": "agent",
+    "revisionHash": "2dda7b63a2c024579c5662c7873cecf0942cddd89676c3ed188c77d33f77813f"
+  },
+  "coldOpenReadOnlyNoNewAssistant": true,
+  "nativeSchedulerOnlyAfterPolicy": "Role entry before native goal_resumed and first real model turn; opsx-agent isolation observed before agent start",
+  "entryIds": {
+    "roleReacquired": "3ff87b2f",
+    "explicitResumeAck": "c1d6ce58",
+    "firstNativeContinuationAssistant": "0a8ff1ac",
+    "foregroundWorkerStoppedByOperatorPause": "1cf6498e"
+  },
+  "resumeEventTime": "2026-11-23T00:32:35.766Z",
+  "noNewGoalOrTaskCompletion": true,
+  "businessUnchanged": true,
+  "credentialsAbsent": true,
+  "excludedAttempt": "/tmp/pi-e2e-opsx-slim-worker-partial-6fNo1L/recordings/run-HDAx2B/session.cast",
+  "excludedReason": "PI_BIN was not supplied to the wrapper; wrong Pi 1.6.0 runtime stopped without any prompts; intended fixture session was unchanged",
+  "recording": {
+    "path": "/tmp/pi-e2e-opsx-slim-worker-partial-6fNo1L/recordings/run-CrQvt1/session.cast",
+    "sha256": "6c6f9503c25ad3139ac4edaf05f50d000318f48ed1ae88c16bccdd8242a13db4",
+    "piExit": 0,
+    "recorderExit": 0,
+    "replayExit": 0,
+    "replayMarkers": [1.955042, 50.742747, 50.742879, 81.004971]
+  }
+}

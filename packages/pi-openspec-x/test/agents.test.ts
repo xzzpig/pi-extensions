@@ -44,11 +44,6 @@ import {
   probeSubagentsDependency,
   resetDependencyStateForTests,
 } from "../src/dependencies.ts";
-import {
-  REPORT_GAP_ANALYSIS_TOOL_NAME,
-  REPORT_PLAN_REVIEW_TOOL_NAME,
-  REPORT_WORK_TOOL_NAME,
-} from "../src/report-tools.ts";
 
 beforeEach(() => {
   resetDependencyStateForTests();
@@ -167,44 +162,22 @@ describe("agent definitions", () => {
     expect(worker.acceptanceRole).toBe("writer");
   });
 
-  test("gap-analysis: inspection allowlist plus its report tool, deep thinking", () => {
-    const gapAnalysis = OPSX_AGENT_DEFINITIONS["opsx-gap-analysis"];
-    expect(gapAnalysis.tools).toEqual([
-      "read",
-      "grep",
-      "find",
-      "ls",
-      "bash",
-      REPORT_GAP_ANALYSIS_TOOL_NAME,
-    ]);
-    expect(gapAnalysis.thinking).toBe("high");
-    expect(gapAnalysis.systemPrompt).toBe(GAP_ANALYSIS_SYSTEM_PROMPT);
-    // Design D1: the reporting tool is registered by this role's own
-    // child-only extension, loaded only in the child process.
-    expect(gapAnalysis.subagentOnlyExtensions).toHaveLength(1);
-    expect(gapAnalysis.subagentOnlyExtensions?.[0]).toMatch(
-      /child-report-extensions\/gap-analysis\.ts$/,
-    );
-  });
+  test.each(["opsx-gap-analysis", "opsx-plan-review"] as const)(
+    "%s has only read tools and no custom report carrier",
+    (name) => {
+      const agent = OPSX_AGENT_DEFINITIONS[name];
+      expect(agent.tools).toEqual(["read", "grep", "find", "ls"]);
+      expect(agent.thinking).toBe("high");
+      expect(agent.systemPrompt).toBe(
+        name === "opsx-gap-analysis"
+          ? GAP_ANALYSIS_SYSTEM_PROMPT
+          : PLAN_REVIEW_SYSTEM_PROMPT,
+      );
+      expect(agent.subagentOnlyExtensions).toBeUndefined();
+    },
+  );
 
-  test("plan-review: no bash, its report tool, deep thinking", () => {
-    const planReview = OPSX_AGENT_DEFINITIONS["opsx-plan-review"];
-    expect(planReview.tools).toEqual([
-      "read",
-      "grep",
-      "find",
-      "ls",
-      REPORT_PLAN_REVIEW_TOOL_NAME,
-    ]);
-    expect(planReview.thinking).toBe("high");
-    expect(planReview.systemPrompt).toBe(PLAN_REVIEW_SYSTEM_PROMPT);
-    expect(planReview.subagentOnlyExtensions).toHaveLength(1);
-    expect(planReview.subagentOnlyExtensions?.[0]).toMatch(
-      /child-report-extensions\/plan-review\.ts$/,
-    );
-  });
-
-  test("worker: full write surface plus its report tool", () => {
+  test("worker: write surface with native result handoff only", () => {
     const worker = OPSX_AGENT_DEFINITIONS["opsx-worker"];
     expect(worker.tools).toEqual([
       "read",
@@ -214,13 +187,13 @@ describe("agent definitions", () => {
       "grep",
       "find",
       "ls",
-      REPORT_WORK_TOOL_NAME,
     ]);
     expect(worker.systemPrompt).toBe(WORKER_SYSTEM_PROMPT);
-    expect(worker.subagentOnlyExtensions).toHaveLength(1);
-    expect(worker.subagentOnlyExtensions?.[0]).toMatch(
-      /child-report-extensions\/worker\.ts$/,
+    expect(worker.systemPrompt).toContain(
+      "serializing writes on a shared worktree",
     );
+    expect(worker.systemPrompt).toContain("No worktree lock is guaranteed");
+    expect(worker.subagentOnlyExtensions).toBeUndefined();
   });
 
   test("reviewer: carries the goal-x protocol progress tool and its child extension", () => {
@@ -230,7 +203,6 @@ describe("agent definitions", () => {
       "grep",
       "find",
       "ls",
-      "bash",
       REVIEWER_PROGRESS_TOOL_NAME,
     ]);
     expect(REVIEWER_PROGRESS_TOOL_NAME).toBe("report_auditor_progress");
@@ -253,56 +225,34 @@ describe("agent definitions", () => {
     }
   });
 
-  test("gap-analysis prompt carries the gap-analysis disciplines", () => {
-    const prompt = OPSX_AGENT_DEFINITIONS["opsx-gap-analysis"].systemPrompt;
-    expect(prompt).toMatch(/ZERO USER INTERVENTION/);
-    expect(prompt).toMatch(/user manually tests/);
-    expect(prompt).toMatch(/refactor/);
-    expect(prompt).toMatch(/build-from-scratch/);
-    expect(prompt).toMatch(/mid-sized/);
-    expect(prompt).toMatch(/collaborative/);
-    expect(prompt).toMatch(/architecture/);
-    expect(prompt).toMatch(/research/);
-    expect(prompt).toMatch(/Contradictions/);
-    expect(prompt).toMatch(/Missing constraints/);
-    expect(prompt).toMatch(/Scope risks/);
-    expect(prompt).toMatch(/Unvalidated assumptions/);
-    expect(prompt).toMatch(/Missing acceptance criteria/);
-    expect(prompt).toMatch(/AI-slop/);
-    expect(prompt).toMatch(/premature abstraction/);
-    expect(prompt).toMatch(/over-validation/);
-    expect(prompt).toMatch(/report_gap_analysis/);
-    expect(prompt).toMatch(/NEVER modify/);
-  });
-
-  test("plan-review prompt carries the approval-bias review disciplines", () => {
-    const prompt = OPSX_AGENT_DEFINITIONS["opsx-plan-review"].systemPrompt;
-    expect(prompt).toMatch(/without getting stuck/);
-    expect(prompt).toMatch(/Reference validity/);
-    expect(prompt).toMatch(/starting point/);
-    expect(prompt).toMatch(/Critical blockers/);
-    expect(prompt).toMatch(/Acceptance scenario executability/);
-    expect(prompt).toMatch(/APPROVAL BIAS/);
-    expect(prompt).toMatch(/80% clear is enough/);
-    expect(prompt).toMatch(
-      /At most 3 blocking issues|at most 3 blocking issues/,
-    );
-    expect(prompt).toMatch(/report_plan_review/);
-    expect(prompt).toMatch(/OKAY/);
-    expect(prompt).toMatch(/ITERATE/);
-    expect(prompt).toMatch(/REJECT/);
+  test("read-only plan roles request native rather than custom structured results", () => {
+    expect(GAP_ANALYSIS_SYSTEM_PROMPT).toMatch(/advisory/);
+    expect(GAP_ANALYSIS_SYSTEM_PROMPT).toMatch(/without editing files/);
+    expect(PLAN_REVIEW_SYSTEM_PROMPT).toMatch(/ITERATE or REJECT/);
+    expect(PLAN_REVIEW_SYSTEM_PROMPT).toMatch(/OKAY has no blocking issues/);
+    for (const prompt of [
+      GAP_ANALYSIS_SYSTEM_PROMPT,
+      PLAN_REVIEW_SYSTEM_PROMPT,
+    ]) {
+      expect(prompt).toMatch(/native structured/);
+      expect(prompt).not.toMatch(/report_gap_analysis|report_plan_review/);
+    }
   });
 
   test("worker prompt carries the execution discipline", () => {
     const prompt = OPSX_AGENT_DEFINITIONS["opsx-worker"].systemPrompt;
-    expect(prompt).toMatch(/exactly ONE dispatched task/);
+    expect(prompt).toContain(
+      "only the one or more task IDs explicitly assigned",
+    );
+    expect(prompt).toContain("For each assigned task ID");
+    expect(prompt).toContain("not attempted");
     expect(prompt).toMatch(/do not delegate/i);
     expect(prompt).toMatch(/minimum changes|minimum reasonable/);
     expect(prompt).toMatch(/READ-ONLY/);
     expect(prompt).toMatch(/tasks\.md/);
-    expect(prompt).toMatch(/report_work/);
-    expect(prompt).toMatch(/Subagents lie/);
-    expect(prompt).toMatch(/real command output/);
+    expect(prompt).toContain("native Subagents result");
+    expect(prompt).not.toMatch(/report_work|toolCallId|artifactHash/);
+    expect(prompt).toContain("Do not invent evidence");
   });
 
   test("reviewer prompt carries the audit disciplines and the structured verdict", () => {
@@ -331,7 +281,7 @@ describe("registerOpsxAgents", () => {
 
     expect(result).toEqual({ registered: true, agents: [...OPSX_AGENT_NAMES] });
     expect(owner.names).toEqual([...OPSX_AGENT_NAMES]);
-    expect(owner.definitions[0].tools).toContain(REPORT_GAP_ANALYSIS_TOOL_NAME);
+    expect(owner.definitions[0].tools).toEqual(["read", "grep", "find", "ls"]);
     expect(lastOpsxAgentsRegistration()?.registered).toBe(true);
   });
 

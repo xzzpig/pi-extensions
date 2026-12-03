@@ -1,0 +1,106 @@
+{
+  "caseId": "e10-stop-abort-new",
+  "result": "PASS",
+  "runtime": "Pi 1.5.2",
+  "projectRoot": "/tmp/opsx-slim-e10-stop-abort-new.scZGmo/project",
+  "goalId": "mwu06q5q-mo1urn",
+  "session": {
+    "path": "/tmp/pi-e2e-opsx-slim-e10-stop-abort-new-scZGmo/sessions/2026-11-24T01-13-25-657Z_01a20b1d-6598-7127-b4cd-7ebabad60abd.jsonl",
+    "sha256": "1368eea4c03002b9efe5011879d06ad567dd50d0cf2a2d3c810da7f8f94d8187"
+  },
+  "binding": {
+    "path": "/tmp/opsx-slim-e10-stop-abort-new.scZGmo/project/.pi/opsx/bindings/89a6873cbf51a6caf3fd990c3a6c46700d0e9edb6a2ab2d51f70882da92ed94e.json",
+    "sha256": "d6412213bb38467521fbf8f0a2b9a25dab4b3893c493fdd95583b255db02b10f"
+  },
+  "goalLedger": {
+    "path": "/tmp/opsx-slim-e10-stop-abort-new.scZGmo/goals/goal_events.jsonl",
+    "sha256": "199ecbddcda3f2ba888cfb563ed2feddf898e0ca1b47175ffba052570b600040"
+  },
+  "elapsedSecondsMonotonic": 65.1206,
+  "caseLimitSeconds": 180,
+  "timing": {
+    "path": "/tmp/opsx-slim-e10-stop-abort-new.scZGmo/evidence/case.jsonl",
+    "sha256": "2def5ac97db887a5953ce96d25ad21a6cba10bcedd27e27d6ca5532d53fabdae"
+  },
+  "credentialsAbsent": true,
+  "noFixtureProcesses": true,
+  "goalArchived": false,
+  "baselinePeer": {
+    "commit": "fd9994d1f9fd56ca4fce1005061410d1444580e3",
+    "entries": {
+      "index.ts": {
+        "path": "/tmp/opsx-slim-e1.jXMTJ6/peer/packages/pi-subagents/index.ts",
+        "sha256": "88316d1ae0618d196fb2409d88bb881d214ccdce2809e7b1d82bbe604703fda4"
+      },
+      "src/api/delegation.ts": {
+        "path": "/tmp/opsx-slim-e1.jXMTJ6/peer/packages/pi-subagents/src/api/delegation.ts",
+        "sha256": "ff515391acaecf74c92089a395b7bbf88d267acd92a63fef5067943f105c7529"
+      }
+    },
+    "extensionArguments": {
+      "path": "/tmp/pi-e2e-opsx-slim-e10-stop-abort-new-scZGmo/extensions.args",
+      "sha256": "ac5120f28c8570eb45d0a2161db5fae43939106d694ca927792d23b57f618c4f"
+    }
+  },
+  "recording": {
+    "cast": {
+      "path": "/tmp/pi-e2e-opsx-slim-e10-stop-abort-new-scZGmo/recordings/run-nwxX0n/session.cast",
+      "sha256": "9c768fb039c4aa71129f2bba0b5bed2410904e5b92ad5d89f532fbaba0d5a9b6"
+    },
+    "playback": {
+      "path": "/tmp/opsx-slim-e10-stop-abort-new.scZGmo/evidence/playback.txt",
+      "sha256": "43b0334ecbb3103318d0b5d11620d544ea906a60975d1f8f1138177187770d1b"
+    },
+    "visualNeedles": [
+      {
+        "seconds": 145.637174,
+        "needle": "Clear goal?"
+      },
+      {
+        "seconds": 146.401014,
+        "needle": "Enter confirms 1"
+      },
+      {
+        "seconds": 146.679581,
+        "needle": "Stop failed for"
+      },
+      {
+        "seconds": 146.947797,
+        "needle": "Cancel did not clear the bound goal"
+      }
+    ],
+    "piExit": 0,
+    "recorderExit": 0,
+    "playbackExit": 0
+  },
+  "caseDriver": {
+    "path": "/tmp/opsx-e10-stop-fault-drive.py",
+    "sha256": "9ab2f9ac164445ee7024ad93d7589c6fd772fe937caa4a72c59e8b43f8e11853"
+  },
+  "firstFailurePane": {
+    "path": "/tmp/opsx-slim-e10-stop-abort-new.scZGmo/evidence/first-failure.txt",
+    "sha256": "eb6e38fbee0ebff2920c8b5718cbf221e3e4ea41b8b7c453e418fc6c56538bbc"
+  },
+  "picker": {
+    "path": "/tmp/opsx-slim-e10-stop-abort-new.scZGmo/evidence/picker-chosen.txt",
+    "sha256": "322cc740bdb93e48fe0dc3229e52c7ff00fd4d061d53ca597e3742837c5e7b5a"
+  },
+  "runStatuses": {
+    "172c2edf-26e8-4319-822a-8168fbd39297": {
+      "path": "/tmp/opsx-slim-e10-stop-abort-new.scZGmo/native/async-subagent-runs/172c2edf-26e8-4319-822a-8168fbd39297/status.json",
+      "sha256": "9942360211b3158d8e95b37c3e2d172579e5ca13b8be5c1fa93020072981529f"
+    }
+  },
+  "gitBefore": {
+    "path": "/tmp/opsx-slim-e10-stop-abort-new.scZGmo/evidence/git-before.json",
+    "sha256": "e3253d93ee03f828c93cfd302311178769bb8076146a0a3d93cdeaf8611dc77b"
+  },
+  "preservedGoal": {
+    "path": "/tmp/opsx-slim-e10-stop-abort-new.scZGmo/goals/active_goal_2026112409154398_mwu06q5q-mo1urn.md",
+    "sha256": "a2f4d9d9b30e9050b3f08a4629dd902a56bb3606fcf7ebf8f8483c470db04e18"
+  },
+  "cancelAbortPane": {
+    "path": "/tmp/opsx-slim-e10-stop-abort-new.scZGmo/evidence/abort.txt",
+    "sha256": "9a1c38ee93d110204ede3767fbd645e7532a355bce16a5f39affcbf50ae07c0f"
+  }
+}

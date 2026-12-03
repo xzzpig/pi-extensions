@@ -1,0 +1,67 @@
+{
+  "caseId": "e2-no-sandbox-independent",
+  "result": "PASS",
+  "runtime": "Pi 1.5.2",
+  "projectRoot": "/tmp/opsx-slim-e2-no-sandbox-independent.4sgwGq/project",
+  "caseLimitSeconds": 180,
+  "refusalVisibleAtRecordingSeconds": 96.171147,
+  "elapsedToAssertionSeconds": 22.31499116500345,
+  "modeCommitted": false,
+  "providerCalls": 0,
+  "nativeGoalsCreated": 0,
+  "attemptsIndependentOfOtherCases": 1,
+  "deniedEntries": ["17264190"],
+  "abortedWithZeroTokens": ["7f38a124"],
+  "businessBytesUnchanged": true,
+  "credentialsAbsent": true,
+  "baselinePeer": {
+    "commit": "fd9994d1f9fd56ca4fce1005061410d1444580e3",
+    "entries": {
+      "index.ts": {
+        "path": "/tmp/opsx-slim-e1.jXMTJ6/peer/packages/pi-subagents/index.ts",
+        "sha256": "88316d1ae0618d196fb2409d88bb881d214ccdce2809e7b1d82bbe604703fda4"
+      },
+      "src/api/delegation.ts": {
+        "path": "/tmp/opsx-slim-e1.jXMTJ6/peer/packages/pi-subagents/src/api/delegation.ts",
+        "sha256": "ff515391acaecf74c92089a395b7bbf88d267acd92a63fef5067943f105c7529"
+      }
+    },
+    "extensions": {
+      "path": "/tmp/pi-e2e-opsx-slim-e2-no-sandbox-independent-4sgwGq/extensions.args",
+      "sha256": "51353f3eecafa5f04b8c034562f737743dfb0894a7d454c559bf73cb34028bb4"
+    }
+  },
+  "session": {
+    "path": "/tmp/pi-e2e-opsx-slim-e2-no-sandbox-independent-4sgwGq/sessions/2026-11-24T02-16-02-637Z_01a20b56-b94b-7085-83b3-e3ef7712ee19.jsonl",
+    "sha256": "ba9844af742dcd3d85f29b6959818b43fd1501ee41b49dfa0903e3ebcde345e0"
+  },
+  "providerBoundary": {
+    "path": "/tmp/opsx-slim-e2-no-sandbox-independent.4sgwGq/evidence/provider-boundary.jsonl",
+    "sha256": "945887c88d683fc29ccc0d9f8f4cad0e2321087d716225fa6e6a4d63d676ba31"
+  },
+  "providerCounterSource": {
+    "path": "/tmp/opsx-slim-e2-no-sandbox-independent.4sgwGq/provider-count.ts",
+    "sha256": "8a5566bc84dcba9b085b4d1f43153d0f9fa74f33218721e2f5de446e965674d4"
+  },
+  "observations": {
+    "path": "/tmp/opsx-slim-e2-no-sandbox-independent.4sgwGq/evidence/observations.jsonl",
+    "sha256": "5212db68bc8bfbcbace0dd2394b23b0aec5218c45d63150b7531bf49d3e17bcf"
+  },
+  "pane": {
+    "path": "/tmp/opsx-slim-e2-no-sandbox-independent.4sgwGq/evidence/denial-pane.txt",
+    "sha256": "f99583e506104d7acf647ec6fff27a4d9f0ffeb40a275675bd2df1a1ff799e6a"
+  },
+  "recording": {
+    "cast": {
+      "path": "/tmp/pi-e2e-opsx-slim-e2-no-sandbox-independent-4sgwGq/recordings/run-WGE6iJ/session.cast",
+      "sha256": "7c52f4efe9feb52f7f218d112cb8b53160b3e0412c4ac5e6594eaa4de03de717"
+    },
+    "playback": {
+      "path": "/tmp/opsx-slim-e2-no-sandbox-independent.4sgwGq/evidence/playback.txt",
+      "sha256": "740255838785001889b96c922497c25bae1c1bacc608167fc59adb5cb84c7a56"
+    },
+    "piExit": 0,
+    "recorderExit": 0,
+    "playbackExit": 0
+  }
+}

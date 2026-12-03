@@ -1,0 +1,28 @@
+{
+  "caseId": "E10-no-base-then-rollback-fourth-timeout",
+  "result": "FAIL",
+  "elapsedSecondsMonotonic": 180.2046,
+  "caseLimitSeconds": 180,
+  "reason": "The first missing-baseline rollback was refused. The subsequent resumed assistant implemented and completed this isolated goal instead of leaving it available for rollback; no second rollback was observed. Timing stopped at the deadline.",
+  "goalId": "mwu1toqa-561wjm",
+  "timing": {
+    "path": "/tmp/opsx-slim-e10-no-base-then-rollback.zBttbq/evidence/case.jsonl",
+    "sha256": "c8aa151a848571d5412e494243ed2c40231ba4bfeac950bb1fe93e0df511c760"
+  },
+  "timeoutPane": {
+    "path": "/tmp/opsx-slim-e10-no-base-then-rollback.zBttbq/evidence/timeout.txt",
+    "sha256": "6a6dacd8bf6701ce27b9a68998fe7674b88e691a1f6e7ce9d9cfccd9a692b307"
+  },
+  "ledger": {
+    "path": "/tmp/opsx-slim-e10-no-base-then-rollback.zBttbq/goals/goal_events.jsonl",
+    "sha256": "c97d19725cd41f5f3aca2579a31b13a7ec15a3efa46a77ec8e4976eff2e73887"
+  },
+  "cast": {
+    "path": "/tmp/pi-e2e-opsx-slim-e10-no-base-then-rollback-zBttbq/recordings/run-y4oslq/session.cast",
+    "sha256": "6c20311124201a21750dda246a717f7b06b4b7efe5ee56dbbae136a80b6151e4"
+  },
+  "credentialsAbsent": true,
+  "acceptanceReview": {
+    "qualified": false
+  }
+}

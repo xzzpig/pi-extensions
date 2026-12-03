@@ -450,6 +450,7 @@ export interface GoalCompletionAuditorArgs {
 	 * existing callers (and test stubs) keep the current cancel-on-abort path.
 	 */
 	parkOnAbort?: boolean;
+	beforeAuditLaunch?: import("./goal-workflow-guard.ts").GoalWorkflowAuditAdmission;
 	onProgress?: AuditorProgressCallback;
 	/** Test-only identity/time controls. Production callers use generated values. */
 	requestId?: string;
@@ -1082,6 +1083,10 @@ export async function runGoalCompletionAuditor(args: GoalCompletionAuditorArgs):
 			if (args.signal?.aborted) {
 				if (args.parkOnAbort) park();
 				else cancelAttempt("user_abort");
+			}
+			if (args.beforeAuditLaunch && (args.signal?.aborted || args.beforeAuditLaunch({ ...identity, agent: request.agent }) !== true)) {
+				finish({ approved: false, disapproved: true, output: "", error: "Workflow audit launch refused: the current request could not be reserved." });
+				return;
 			}
 			events.emit(SUBAGENT_DELEGATION_REQUEST_EVENT, request);
 		} catch {

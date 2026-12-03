@@ -1,0 +1,120 @@
+{
+  "caseId": "e3-busy-agent-independent",
+  "result": "PASS",
+  "runtime": "Pi 1.5.2",
+  "projectRoot": "/tmp/opsx-slim-e3-busy-agent-independent.UVuQsC/project",
+  "elapsedSecondsMonotonic": 41.869143437000275,
+  "caseLimitSeconds": 180,
+  "startupInput": "b281455f",
+  "roleEntry": "271f68f7",
+  "visibleModeMessage": "0cac12d3",
+  "oneAgentLoop": true,
+  "firstProviderVerifiedPolicy": {
+    "kind": "provider",
+    "file": "/tmp/pi-e2e-opsx-slim-e3-busy-agent-independent-UVuQsC/sessions/2026-11-24T03-48-58-763Z_01a20bab-cf0a-7674-9af7-1e954c6e5194.jsonl",
+    "profile": "opsx-agent",
+    "enforced": true,
+    "startup": ["88a9d10e", "b281455f"],
+    "commit": [
+      {
+        "id": "5cef3c0f",
+        "type": "pi-openspec-x/plan-mode-contract"
+      }
+    ],
+    "lastBashResult": "4bde547b"
+  },
+  "businessUnchanged": true,
+  "credentialsAbsent": true,
+  "session": {
+    "path": "/tmp/pi-e2e-opsx-slim-e3-busy-agent-independent-UVuQsC/sessions/2026-11-24T03-48-58-763Z_01a20bab-cf0a-7674-9af7-1e954c6e5194.jsonl",
+    "sha256": "92ac6725e82fe2e5e07b23026b53878db02d8093291d16a79656b932c3eaca4f"
+  },
+  "timing": {
+    "path": "/tmp/opsx-slim-e3-busy-agent-independent.UVuQsC/evidence/case.jsonl",
+    "sha256": "34fa36edc92075c59bae722765ed9413cc7b29dbd423ad1d3e20a74e3c260c9d"
+  },
+  "firstProviderObservation": {
+    "path": "/tmp/opsx-slim-e3-busy-agent-independent.UVuQsC/evidence/startup-boundaries.jsonl",
+    "sha256": "83aca6b63190e99281a5b2831cc8dc8ec19710f924927009c593f4c68c2362f8"
+  },
+  "observer": {
+    "path": "/tmp/opsx-e3-readonly-observer.ts",
+    "sha256": "18a3090ce8605650b9c63d0f2e411a9cfc2c1fa53294631c9b9d08e3a6bc9684"
+  },
+  "driver": {
+    "path": "/tmp/opsx-e3-independent-drive.py",
+    "sha256": "717d9e5a48941439b19be54d4dfc87c8507c4424aabbd2b1c80b09db273ca1f5"
+  },
+  "recording": {
+    "cast": {
+      "path": "/tmp/pi-e2e-opsx-slim-e3-busy-agent-independent-UVuQsC/recordings/run-We8yx5/session.cast",
+      "sha256": "74c32a8c5be854c9e38f86c1f8dd216e0e4f99820ee6fdd57b3180f934d4608f"
+    },
+    "playback": {
+      "path": "/tmp/opsx-slim-e3-busy-agent-independent.UVuQsC/evidence/playback.txt",
+      "sha256": "83182e710e5b4d8e62d7d23dc630e67c0174f3b1211e2d7f29f0637cf46ffad9"
+    },
+    "visualNeedles": [
+      {
+        "seconds": 107.27771,
+        "needle": "sleep 32"
+      },
+      {
+        "seconds": 109.76548,
+        "needle": "Alt+Up"
+      },
+      {
+        "seconds": 141.212143,
+        "needle": "already active or pending"
+      },
+      {
+        "seconds": 144.371665,
+        "needle": "[OPSX IMPLEMENT START"
+      },
+      {
+        "seconds": 149.086354,
+        "needle": "goal: paused"
+      }
+    ],
+    "piExit": 0,
+    "recorderExit": 0,
+    "playbackExit": 0
+  },
+  "baselinePeer": {
+    "commit": "fd9994d1f9fd56ca4fce1005061410d1444580e3",
+    "entries": {
+      "index.ts": {
+        "path": "/tmp/opsx-slim-e1.jXMTJ6/peer/packages/pi-subagents/index.ts",
+        "sha256": "88316d1ae0618d196fb2409d88bb881d214ccdce2809e7b1d82bbe604703fda4"
+      },
+      "src/api/delegation.ts": {
+        "path": "/tmp/opsx-slim-e1.jXMTJ6/peer/packages/pi-subagents/src/api/delegation.ts",
+        "sha256": "ff515391acaecf74c92089a395b7bbf88d267acd92a63fef5067943f105c7529"
+      }
+    },
+    "extensionArguments": {
+      "path": "/tmp/pi-e2e-opsx-slim-e3-busy-agent-independent-UVuQsC/extensions.args",
+      "sha256": "45f974e06455920f6892439e04917b92a1059a6c09f9a4d1d3cbc816d6dc5442"
+    }
+  },
+  "goalId": "mwu5rapa-gq0nx3",
+  "goalLedger": {
+    "path": "/tmp/opsx-slim-e3-busy-agent-independent.UVuQsC/goals/goal_events.jsonl",
+    "sha256": "b69e56759d077b2a85e81710aa2fcc48290bc7f3d54a83c2e1177a66d519ce7e"
+  },
+  "binding": {
+    "path": "/tmp/opsx-slim-e3-busy-agent-independent.UVuQsC/project/.pi/opsx/bindings/6f682a3bee9c2f44213c1f9d34d10e4b5f41da0e322c268a32ec5dadcfe55f09.json",
+    "sha256": "42dbec3a0f6e925a017730d9f4437b4fcec210395cc4e725fd5202f3d1940682"
+  },
+  "bashCall": "e65681c4",
+  "bashResult": "4bde547b",
+  "duplicateRefusal": "0bf25018",
+  "queuePane": {
+    "path": "/tmp/opsx-slim-e3-busy-agent-independent.UVuQsC/evidence/queued.txt",
+    "sha256": "913b28b2eb7ef4c1721ce11d75f089bd095934b2fa98731ebdb15dc84561494d"
+  },
+  "duplicatePane": {
+    "path": "/tmp/opsx-slim-e3-busy-agent-independent.UVuQsC/evidence/duplicate-refused.txt",
+    "sha256": "dba09695b15525326bf00f950977427080d42b727dc86875f764b27ededcd837"
+  }
+}

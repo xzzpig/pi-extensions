@@ -1,0 +1,32 @@
+{
+  "caseId": "slim-E9-skill-discovery-retry-and-tamper",
+  "fixture": "/tmp/opsx-slim-e9.wwOc67",
+  "openspecVersion": "1.14.3",
+  "generatorDigest": "416ccbcf56c05632a27763dcd23f8c6d931b7f90ad762ae24c5d66d4e173bd0f",
+  "cacheSkills": [
+    "openspec-apply-change",
+    "openspec-archive-change",
+    "openspec-explore",
+    "openspec-propose",
+    "openspec-sync-specs"
+  ],
+  "nativeCliCalls": [
+    "--version",
+    "schemas --json",
+    "--version",
+    "schemas --json"
+  ],
+  "firstSchemaExit": 17,
+  "sameLengthTamperRejectedAndNotOverwritten": true,
+  "noProviderOrGoal": true,
+  "projectBytesUnchanged": true,
+  "credentialsAbsent": true,
+  "recording": {
+    "path": "/tmp/pi-e2e-opsx-slim-e9-wwOc67/recordings/run-2069E2/session.cast",
+    "sha256": "dd3fb08fc4ebf6496ea3b2d62619923090d53fed8c696af63ca9be8ff4983fb4",
+    "piExit": 0,
+    "recorderExit": 0,
+    "replayExit": 0,
+    "replayMarkers": [21.19471, 28.920747, 49.506993]
+  }
+}

@@ -1,0 +1,134 @@
+{
+  "caseId": "e10-retry-skip-new",
+  "result": "PASS",
+  "runtime": "Pi 1.5.2",
+  "projectRoot": "/tmp/opsx-slim-e10-retry-skip-new.ZOjKYL/project",
+  "goalId": "mwu0ah7t-h4uwxt",
+  "session": {
+    "path": "/tmp/pi-e2e-opsx-slim-e10-retry-skip-new-ZOjKYL/sessions/2026-11-24T01-13-24-782Z_01a20b1d-622d-7410-a560-c1ae16262bd1.jsonl",
+    "sha256": "2233469b031c342a0862faa30201bf1579d8ab9e34c5add1b5641675d024fd7f"
+  },
+  "binding": {
+    "path": "/tmp/opsx-slim-e10-retry-skip-new.ZOjKYL/project/.pi/opsx/bindings/4ccec8d8b72c3f7a08a8d32a5eba8eb404882a6906265eaa7079524420b65d87.json",
+    "sha256": "befb64c14cc7082da64dd8dc04515c38e0176ce31dca9ba41cea59253d65917a"
+  },
+  "goalLedger": {
+    "path": "/tmp/opsx-slim-e10-retry-skip-new.ZOjKYL/goals/goal_events.jsonl",
+    "sha256": "e2eb1579bf124de4594b80b115cb373ae9d6b6db3f7326711e79cb0a5b249ba8"
+  },
+  "elapsedSecondsMonotonic": 75.2375,
+  "caseLimitSeconds": 180,
+  "timing": {
+    "path": "/tmp/opsx-slim-e10-retry-skip-new.ZOjKYL/evidence/case.jsonl",
+    "sha256": "763e95dd5c879902305a5007286878c8ad393ce0296d70c3efd0e40be0a9bc0c"
+  },
+  "credentialsAbsent": true,
+  "noFixtureProcesses": true,
+  "goalArchived": true,
+  "baselinePeer": {
+    "commit": "fd9994d1f9fd56ca4fce1005061410d1444580e3",
+    "entries": {
+      "index.ts": {
+        "path": "/tmp/opsx-slim-e1.jXMTJ6/peer/packages/pi-subagents/index.ts",
+        "sha256": "88316d1ae0618d196fb2409d88bb881d214ccdce2809e7b1d82bbe604703fda4"
+      },
+      "src/api/delegation.ts": {
+        "path": "/tmp/opsx-slim-e1.jXMTJ6/peer/packages/pi-subagents/src/api/delegation.ts",
+        "sha256": "ff515391acaecf74c92089a395b7bbf88d267acd92a63fef5067943f105c7529"
+      }
+    },
+    "extensionArguments": {
+      "path": "/tmp/pi-e2e-opsx-slim-e10-retry-skip-new-ZOjKYL/extensions.args",
+      "sha256": "c65604393e59ffe5c28af75cbe9920209db702c95155c863eafc5c230b6cde0a"
+    }
+  },
+  "recording": {
+    "cast": {
+      "path": "/tmp/pi-e2e-opsx-slim-e10-retry-skip-new-ZOjKYL/recordings/run-hKSrmF/session.cast",
+      "sha256": "801024451e6c2e9db1847968fb8b1e5fa6e889edb644152c553db7a3ad523aba"
+    },
+    "playback": {
+      "path": "/tmp/opsx-slim-e10-retry-skip-new.ZOjKYL/evidence/playback.txt",
+      "sha256": "b5db07aec958c91ab00a657ddc60cc8a1f7a1b2d5d6808133b7fdd6ca0bbb1f0"
+    },
+    "visualNeedles": [
+      {
+        "seconds": 326.214672,
+        "needle": "Clear goal?"
+      },
+      {
+        "seconds": 326.986505,
+        "needle": "Enter confirms 2"
+      },
+      {
+        "seconds": 327.272928,
+        "needle": "Stop failed for"
+      },
+      {
+        "seconds": 327.272928,
+        "needle": "Retry this stop"
+      },
+      {
+        "seconds": 327.272928,
+        "needle": "Stop failed for"
+      },
+      {
+        "seconds": 327.272928,
+        "needle": "Skip this stop"
+      },
+      {
+        "seconds": 328.241372,
+        "needle": "Goal cleared and archived."
+      }
+    ],
+    "piExit": 0,
+    "recorderExit": 0,
+    "playbackExit": 0
+  },
+  "caseDriver": {
+    "path": "/tmp/opsx-e10-stop-fault-drive.py",
+    "sha256": "9ab2f9ac164445ee7024ad93d7589c6fd772fe937caa4a72c59e8b43f8e11853"
+  },
+  "firstFailurePane": {
+    "path": "/tmp/opsx-slim-e10-retry-skip-new.ZOjKYL/evidence/first-failure.txt",
+    "sha256": "93956191b7286b835620558d84b688b47c8ca3758bb2647ce837f5809769b0f9"
+  },
+  "picker": {
+    "path": "/tmp/opsx-slim-e10-retry-skip-new.ZOjKYL/evidence/picker-chosen.txt",
+    "sha256": "55be6da2ffe8002e3a73d9499f1b037114cebc536bcbe36734e3d078753cdc63"
+  },
+  "runStatuses": {
+    "8f9fef5d-d6db-4c5a-b4c1-657643b3e60d": {
+      "path": "/tmp/opsx-slim-e10-retry-skip-new.ZOjKYL/native/async-subagent-runs/8f9fef5d-d6db-4c5a-b4c1-657643b3e60d/status.json",
+      "sha256": "352f3b448f62e00b4123b2a1348fb24ef1536909ca9ef61024357f283ec9a679"
+    },
+    "d95e2b60-2c00-4eae-8205-ed650767881e": {
+      "path": "/tmp/opsx-slim-e10-retry-skip-new.ZOjKYL/native/async-subagent-runs/d95e2b60-2c00-4eae-8205-ed650767881e/status.json",
+      "sha256": "e03f05b7853e0e5c3eff4637d0258cb41e1f67f4b1348850e2b4ea5d3aee1769"
+    }
+  },
+  "gitBefore": {
+    "path": "/tmp/opsx-slim-e10-retry-skip-new.ZOjKYL/evidence/git-before.json",
+    "sha256": "b1bd50afad1e18857384e55ff08a793964c509a37a86820cae851285f3702011"
+  },
+  "archive": {
+    "path": "/tmp/opsx-slim-e10-retry-skip-new.ZOjKYL/goals/archived/goal_2026112409185562_mwu0ah7t-h4uwxt.md",
+    "sha256": "d7261a3a84f4fe85076db299662dcd893957dbe764ffca6b66f849c7ad8fb740"
+  },
+  "retryChoice": {
+    "path": "/tmp/opsx-slim-e10-retry-skip-new.ZOjKYL/evidence/retry-selected.txt",
+    "sha256": "f587addc33c079ec1e134dc0d417d5d2b17de377ce671fd42a17dedc3ec3ae62"
+  },
+  "skipChoice": {
+    "path": "/tmp/opsx-slim-e10-retry-skip-new.ZOjKYL/evidence/skip-selected.txt",
+    "sha256": "02b746cf511eff5bed21d1617ff74b06a59116882229890adaf0ccfda2a9f435"
+  },
+  "secondFailurePane": {
+    "path": "/tmp/opsx-slim-e10-retry-skip-new.ZOjKYL/evidence/second-failure.txt",
+    "sha256": "bd93dceea178cb3b32c3adfed0933c5ebc1a15bc023782d2a7eb284db66386f8"
+  },
+  "skippedAtArchive": {
+    "path": "/tmp/opsx-slim-e10-retry-skip-new.ZOjKYL/evidence/other-at-archive.json",
+    "sha256": "0e4f01e3a2ba1271beb76774c808702e621d0734ce18c75bf15dae0dbefeb572"
+  }
+}

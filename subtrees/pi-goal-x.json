@@ -9,7 +9,7 @@
   "upstreamCommit": "27d9facf49e66ee677770a74e26198a8bdcada8a",
   "squash": true,
   "lastSyncedAt": "2026-10-29T16:24:28Z",
-  "notes": "Forked from the pi-goal-x upstream. Capability contracts live in openspec (spec goal-completion-auditing; the goal-persisted-event-channels spec for the persisted message channels; the S1/S2 auditor seams for pi-openspec-x live in openspec change add-pi-openspec-x, design D10; openspec change minimize-goal-model-telemetry / goal-lifecycle for the main-model view boundary; and openspec change silence-unfocused-goal-prompts for the retired unfocused model reminder) and openspec change show-dynamic-audit-checklist for attempt-local checklist presentation, and in the package-local spec specs/2026-09-12-escape-foreign-ui-prompt-guard for the Escape/ui-prompt guard.",
+  "notes": "Forked from the pi-goal-x upstream. Capability contracts live in openspec (spec goal-completion-auditing; the goal-persisted-event-channels spec for the persisted message channels; the S1/S2 auditor seams for pi-openspec-x live in openspec change add-pi-openspec-x, design D10; openspec change minimize-goal-model-telemetry / goal-lifecycle for the main-model view boundary; and openspec change silence-unfocused-goal-prompts for the retired unfocused model reminder) and openspec change show-dynamic-audit-checklist for attempt-local checklist presentation, and in the package-local spec specs/2026-09-12-escape-foreign-ui-prompt-guard for the Escape/ui-prompt guard. The focused-goal workflow control contract is documented in openspec change harden-opsx-flow-lifecycle and specs/2026-11-17-workflow-control inside the package. 外部目标根的回滚备份约定见 specs/2026-11-19-rollback-storage-root。 此次获批的既有扩展集成测试对齐不改变 goal-x 生产语义，见 harden-opsx-flow-lifecycle 实施记录。 新版目标交接与受限取消聚焦约定见 unify-opsx-planning-entry-and-replan 的 goal-lifecycle 增量。交接可能归档源目标，使用严格交互的原生任务确认，不影响普通任务确认默认值。",
   "knownDebt": [
     {
       "kind": "other",
@@ -195,6 +195,18 @@
       "path": "packages/pi-goal-x/extensions/goal-drafting.ts",
       "reason": "[artifact] continue-refining branch was restructured into a fork-only ownership check; remaining braces/return lines are whitespace twins of upstream lines. The actual draft lifecycle logic lives in fork-agent-tweak-decision.ts. Accept until upstream refactors this block.",
       "recordedAt": "2026-11-19"
+    },
+    {
+      "kind": "other",
+      "path": "packages/pi-goal-x/extensions/goal-commands.ts",
+      "reason": "[policy] Minimal registration and optional validation/outcome hooks delegate focused workflow control to fork-only code while keeping the native pause/resume handlers authoritative. Retain until upstream provides equivalent bound-identity action hooks.",
+      "recordedAt": "2026-11-17T03:11:23.159402+00:00"
+    },
+    {
+      "kind": "other",
+      "path": "packages/pi-goal-x/extensions/goal-completion.ts",
+      "reason": "[policy] A minimal wrapper keeps the original synchronous transaction body in this upstream file and delegates registered workflow checks to a fork-only module. The no-guard path stays synchronous; remove this seam when upstream provides equivalent pre-commit checks on every completion branch.",
+      "recordedAt": "2026-11-17T04:17:01.074832+00:00"
     }
   ],
   "reapplyOnSync": [
@@ -237,7 +249,16 @@
     "模型主动调整(allow-agent-initiated-goal-tweak)：重施 goal-drafting.ts 的 tweak 参数、工具指引、草稿 reason/agentInitiated 重水合、准入及审核事务调用接缝；以 fork-only 处理草稿归属、权威校验和锁内投影。重施 prompts/goal-prompts.ts 的执行提示；goal-service.ts 仅为模型提案的 flush 提供锁内无缓存对账与焦点保护接缝，其他 flush 保留原行为；模型提案在 apply 的锁内回调直接读取权威目标，不改变通用 mutate 签名。fork-goal-authority.ts 的无缓存解析镜像 storage/goal-files.ts 的 parseGoalContentCached：上游解析规则改变时同步更新镜像。审核结果与目标冲突提示应保留理由并区分被替换草稿。 模型提案准入/确认 flush 读取失败时必须保留当前焦点及令牌；手动及其他 flush 保持原有行为。 模型 tweak 准入直读及锁内投影必须核对头部 activePath 与实际读取路径的绑定（其他事务保留兼容性）；审核基线和候选均比较 scheduler 与目标路径，避免未审核的写入位置或调度结果。 propose_goal_draft 在准入前和审核后尊重工具 AbortSignal，弹窗须传递 AbortSignal 以关闭宿主且禁止迟到 fallback，锁内投影不得提交中止的候选；无效宿主确认结果不得视为批准。 同步时重施 tests/goal-controls.test.ts 与 tests/goal-update-objective.test.ts 的提示断言：明确 tweak={goal_id, reason}，并保留配置命令别名与不可直接修改目标的断言。",
     "Keep Type imported directly from host-provided typebox in goal-core-tools.ts, goal-drafting.ts, goal-oracle.ts and goal-task-tools.ts for Pi 1.5 npm SDK type compatibility; retain the fork-only goal-auditor-progress.ts direct typebox import. Do not migrate goal-x schemas to pi-schema.",
     "packaging identity (repository.url, files allowlist, per-package lockfile policy) is enforced by scripts/check-fork-identity.mjs — run `node scripts/check-fork-identity.mjs` after every subtree pull/sync",
-    "Keep pi.changelogPath pointing to ./FORK-CHANGELOG.md, ship the fork log and any upstream changelog, and retain README release-history navigation. Never append fork releases to the upstream log; follow docs/fork-changelogs.md."
+    "Keep pi.changelogPath pointing to ./FORK-CHANGELOG.md, ship the fork log and any upstream changelog, and retain README release-history navigation. Never append fork releases to the upstream log; follow docs/fork-changelogs.md.",
+    "Preserve the narrow optional GoalWorkflowClear hooks in goal-commands.ts around native clear confirmation and archival, including routeNativeGoalClear after the target is resolved; unclaimed goals keep ordinary rollback.",
+    "Preserve the resumeWithWorkflowPreparation seam at the native focus-confirmed session restore and both forms of goal-resume before scheduler.resume; retain scoped workflow control. With a user message, await preparation, preserve the user-message scheduler mode, and send the message only on successful resume. Keep the native event bus in tests/stabilization-utils.ts so the blocker-result regression exercises ordinary resume through the preparation seam.",
+    "同步后核对 tests/integration/extension.test.ts 的既有设置用例：测试设置仅使用 fixture，断言当前嵌套字段、全部菜单行、两原生任务工具禁用拒绝以及重新启用后真实写入。",
+    "Retain the optional requireInteractive switch in goal-task-confirmation.ts for the fork-only successor handoff; normal task confirmation defaults stay unchanged.",
+    "Retain native tweak admission with the proposed objective immediately before its confirmed apply; successor handoff is fork-only and does not require a scheduler or goal-record seam.",
+    "Retain the per-round rendezvous in the upstream settings-race test and its worker fixture so the two real writers contend on every round without either monopolizing consecutive writes; keep the final-value and released-lock assertions.",
+    "在 goal-commands.ts 保留 fork-only goal-workflow-control 的注册，以及 pause/resume 在 reconcile 后、chooseOpenGoal 前的可选 isCurrent 检查和实际原生动作 applied 回执；普通命令不传该参数，保留原生预算、调度、记账和事件语义。",
+    "在 goal-commands.ts 将原生 unfocus handler 接到 fork-only workflow control，在 reconcile 之后、变更焦点前复核已确认的身份；普通 /goal-unfocus 不传此守卫。",
+    "在 goal-completion.ts 保留最终事务 guardGoalWorkflowCommit 薄包装：事务主体仍在上游文件且未重排，只有已注册 guard 的目标异步复验，并把既有独立审计成功路径的审计身份交给提交前检查，成功提交后才通知已注册的观察方；编排在 fork-only fork-completion-flow.ts 的审计前检查，并等待所有提交结果后才发布 completed 通知。"
   ],
   "doNotReintroduce": [
     "带正文恢复不能在旧轮中止收尾前激活目标，也不能同时启动自动 kickoff 或把正文插入旧轮；无参恢复保持原行为。",
@@ -258,6 +279,19 @@
     "Do not replace Escape continue-audit with upstream continue-working: resume the same parked auditor; only explicit bypass may complete without audit.",
     "Do not bypass the final synchronous goal-auto-continue veto for eligible current-session native subagent work; a veto is one-shot, consumes no autonomous allowance or checkpoint sequence, creates no retry timer, and does not intercept native child-result/supervisor wakes. The contract is openspec/specs/goal-lifecycle/spec.md.",
     "Do not reintroduce a model-facing unfocused reminder or an unfocused steering message: an unfocused session must stay silent about other open goals, and focus stays human-owned via tool/checkpoint gates and explicit user commands (openspec/specs/goal-lifecycle/spec.md, change silence-unfocused-goal-prompts).",
-    "Do not mix fork release headings into the upstream changelog or use upstream history as the Pi startup changelog."
+    "Do not mix fork release headings into the upstream changelog or use upstream history as the Pi startup changelog.",
+    "不得让工作流取消聚焦自动选择、暂停、恢复或归档目标，不得以旧会话或分支的确认修改当前焦点。",
+    "暂停中的公开工作流修订不得复用会自动恢复的 /goal-tweak 投影，不得更改原执行基线、已完成任务证据或普通调整命令语义。",
+    "A bound workflow clear must not automatically select a goal or fall through to native rollback after its preparation was refused; route both explicit bound clear and native /goal-clear through the same transaction and recheck the goal before archival.",
+    "Do not treat the synchronous auto-continuation veto as proof of asynchronous preparation, or schedule a bound goal before its registered resume preparation succeeds and the focused identity is rechecked.",
+    "不得把 legacy goal-x 集成测试恢复成 disableTasks 会重新安装或隐藏工具；稳定工具面与执行门应分别验证，设置测试不得触碰操作者设置。",
+    "绑定审计启动前确认不得退回到旁路观察：在异步准备后紧贴原生委派请求同步确认；写入失败、归属变化或拒绝均不发出请求，普通目标不新增准入。",
+    "工作流控制服务不得自动选择其他目标、导出可变 core/pool 或解析 opsx 私有 change 语法；不可凭 handler 未抛异常、已有 active 状态或未落盘的 paused 缓冲宣布动作成功。 逻辑快照不得用磁盘旧正文代替或为读取强制flush，身份／正文捕获变化必须不可用。 仅身份仍匹配的显式空闲 pause 可以确认已暂停目标的残留事务；持久化冲突、仍忙碌或焦点变化不得放行。",
+    "不得让 disabled、legacy skip 或 Escape bypass 绕开同一完成提交前提；guard 异常、超预算、注册撤销或上下文变化必须拒绝，未注册 guard 的普通目标保持原生同步事务与输出，不把独立审计通过等同于工作流前提通过；跳过分支不能携带独立批准，工作流批准回执只能在原生完成事务成功后发出。",
+    "回滚备份创建、写入与报告必须使用同一目标存储路径；外部 goalsRoot 不得回退为项目 cwd 下的归档路径。",
+    "The existing fork-only successor must re-confirm archive file and directory durability after interrupted source archival before publishing the successor; visible archive bytes alone are insufficient.",
+    "Never allow headless defaults or PI_GOAL_AUTO_CONFIRM to authorize a first successor handoff that archives the source goal.",
+    "Do not move workflow tweak admission before confirmation, revive in-place goal revision for successor handoff, or recapture its execution baseline.",
+    "Do not change production settings-lock limits to stabilize the concurrent test fixture, or replace observed native child bootstrap in the continuation SDK test with a root launch acknowledgement."
   ]
 }

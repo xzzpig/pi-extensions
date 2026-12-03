@@ -1,0 +1,259 @@
+{
+  "pi": "1.5.2",
+  "model": "axonhub/hy4-flash",
+  "fixture": "/tmp/opsx-agent-live.cPPNzc",
+  "baselinePeer": {
+    "commit": "fd9994d1f9fd56ca4fce1005061410d1444580e3",
+    "byteCompared": [
+      {
+        "path": "/tmp/opsx-slim-e1.jXMTJ6/peer/packages/pi-subagents/index.ts",
+        "sha256": "88316d1ae0618d196fb2409d88bb881d214ccdce2809e7b1d82bbe604703fda4"
+      },
+      {
+        "path": "/tmp/opsx-slim-e1.jXMTJ6/peer/packages/pi-subagents/src/api/delegation.ts",
+        "sha256": "ff515391acaecf74c92089a395b7bbf88d267acd92a63fef5067943f105c7529"
+      }
+    ]
+  },
+  "agent": {
+    "recording": {
+      "parent": {
+        "path": "/tmp/pi-e2e-opsx-agent-cPPNzc/sessions/2026-11-24T16-15-51-050Z_01a20e57-9709-72f9-8d40-314411c4b8aa.jsonl",
+        "sha256": "2942052cce8b3a393ecb670a833a1591e38b88beaccc22a4cc844155eb3429d7"
+      },
+      "recording": {
+        "path": "/tmp/pi-e2e-opsx-agent-cPPNzc/recordings/run-Ba28X5/session.cast",
+        "sha256": "e3b0cab5344187df965bd8d4b08f78fd3372962d21fdc608aed773e79d3efe91"
+      },
+      "visual": [
+        {
+          "offsetSeconds": 798.073546,
+          "needle": "No usable delegation plan"
+        },
+        {
+          "offsetSeconds": 801.067349,
+          "needle": "[OPSX PLAN SUPPLEMENT"
+        },
+        {
+          "offsetSeconds": 913.244902,
+          "needle": "Independent verdict: OKAY"
+        },
+        {
+          "offsetSeconds": 3021.414646,
+          "needle": "Task list confirmation"
+        },
+        {
+          "offsetSeconds": 3325.053185,
+          "needle": "Revived async subagent from"
+        },
+        {
+          "offsetSeconds": 3488.249619,
+          "needle": "8/8 tasks complete"
+        }
+      ],
+      "steps": {
+        "path": "/tmp/pi-e2e-opsx-agent-cPPNzc/recordings/run-Ba28X5/steps.tsv",
+        "sha256": "51c656d474c736d4e21834165b4170fb073d7953707d83ed718dd4165ee9cbca"
+      },
+      "launch": {
+        "path": "/tmp/pi-e2e-opsx-agent-cPPNzc/recordings/run-Ba28X5/launch.sh",
+        "sha256": "7c609b29654a9f70d2035a3585dff42b74aea9a7776ed57ca8b382b413eb5235"
+      },
+      "piExit": 0,
+      "recorderExit": 0,
+      "replayExit": 0,
+      "nativeGoalEvents": {
+        "path": "/tmp/opsx-agent-live.cPPNzc/goals/goal_events.jsonl",
+        "sha256": "b33a5cb2808690cf5655c4ff0a4552bef06ea9d7734f235c5166ffd88f093a7a"
+      }
+    },
+    "orderedSessionEntryIds": [
+      "c9eecf48",
+      "a77784af",
+      "b5117d37",
+      "15848c91",
+      "2fb862de",
+      "dc30400d",
+      "ae6ee7cb",
+      "551fe8b0",
+      "dc33ba2d"
+    ],
+    "binding": {
+      "goalId": "mwuy4vnh-48qdmz",
+      "changeId": "orchestration-demo",
+      "mode": "agent",
+      "revisionHash": "826f65679a34e803d3f0cec49f84a33ca27dae2141963458bf8c3579d56ca355"
+    },
+    "review": {
+      "path": "/tmp/opsx-agent-live.cPPNzc/evidence/records-agent/reviews/orchestration-demo-826f65679a34e803d3f0cec49f84a33ca27dae2141963458bf8c3579d56ca355.json",
+      "sha256": "a37723a4f83ce27d9a5c4ff362656da27c45f800a1786da6563270182c41fa5e"
+    },
+    "ordinaryReview": {
+      "path": "/tmp/opsx-agent-live.cPPNzc/evidence/pre-okay.json",
+      "sha256": "99de3a5ad51706776345291d177612719bb89c44e98e9e305959fb6e46b1006a"
+    },
+    "beforeAndAfter": {
+      "ordinary": [
+        {
+          "path": "/tmp/opsx-agent-live.cPPNzc/evidence/pre/.openspec.yaml",
+          "sha256": "85b53dd24fbe7d19c8b0f0ddccf5e82600c5c372c76b57a2a89dc34dfb0fc5b9"
+        },
+        {
+          "path": "/tmp/opsx-agent-live.cPPNzc/evidence/pre/design.md",
+          "sha256": "a6dd60320290b378bb76e2190fe3e20ec44a32630b4ca79654a9fb6ff3c1aefa"
+        },
+        {
+          "path": "/tmp/opsx-agent-live.cPPNzc/evidence/pre/proposal.md",
+          "sha256": "816360486c408067fbeb05f49956680f3169586f90c14a34124a126b1f2b7ecd"
+        },
+        {
+          "path": "/tmp/opsx-agent-live.cPPNzc/evidence/pre/specs/demo-files/spec.md",
+          "sha256": "8feba711387fc726dfb2e71d0dabb433e30f04436f87fa818bd0678053b9e5e4"
+        },
+        {
+          "path": "/tmp/opsx-agent-live.cPPNzc/evidence/pre/tasks.md",
+          "sha256": "23c78cb5935ffe9bb54b7aff3408b53bea3ae3b16f0e259434ea3677b6bbe8b1"
+        }
+      ],
+      "supplemented": [
+        {
+          "path": "/tmp/opsx-agent-live.cPPNzc/evidence/after/.openspec.yaml",
+          "sha256": "85b53dd24fbe7d19c8b0f0ddccf5e82600c5c372c76b57a2a89dc34dfb0fc5b9"
+        },
+        {
+          "path": "/tmp/opsx-agent-live.cPPNzc/evidence/after/design.md",
+          "sha256": "02533b1a2f9ab9cf63b9ec8a7a1b729062c6723fe03ca9fabbdcd1d41542762d"
+        },
+        {
+          "path": "/tmp/opsx-agent-live.cPPNzc/evidence/after/proposal.md",
+          "sha256": "816360486c408067fbeb05f49956680f3169586f90c14a34124a126b1f2b7ecd"
+        },
+        {
+          "path": "/tmp/opsx-agent-live.cPPNzc/evidence/after/specs/demo-files/spec.md",
+          "sha256": "8feba711387fc726dfb2e71d0dabb433e30f04436f87fa818bd0678053b9e5e4"
+        },
+        {
+          "path": "/tmp/opsx-agent-live.cPPNzc/evidence/after/tasks.md",
+          "sha256": "23c78cb5935ffe9bb54b7aff3408b53bea3ae3b16f0e259434ea3677b6bbe8b1"
+        }
+      ]
+    },
+    "planStarts": 1,
+    "nativeResume": {
+      "source": "37d3e4e6-86d6-421c-9fd8-9722a4bdffcb",
+      "newRun": "79e9ed8e-448d-4b0d-b5bf-727a373b69a6",
+      "child": {
+        "path": "/tmp/pi-e2e-opsx-agent-cPPNzc/sessions/2026-11-24T16-15-51-050Z_01a20e57-9709-72f9-8d40-314411c4b8aa/37d3e4e6-86d6-421c-9fd8-9722a4bdffcb/run-0/session.jsonl",
+        "sha256": "18293ebc3aea8698bb242d9a3a6f7eb67c0933a2b7be58f319b71a60a864ac76"
+      },
+      "tasks": ["1.2", "1.3"]
+    },
+    "overlapMs": 27330,
+    "runStatus": [
+      {
+        "path": "/tmp/opsx-agent-live.cPPNzc/native/async-subagent-runs/927e3843-99a5-42b0-8cab-9632467d529f/status.json",
+        "sha256": "4af1ab410716ec6d383c449151953cbd33b57d20a8d5fd733783de9cbe85c9cb"
+      },
+      {
+        "path": "/tmp/opsx-agent-live.cPPNzc/native/async-subagent-runs/79e9ed8e-448d-4b0d-b5bf-727a373b69a6/status.json",
+        "sha256": "4a06bf2a7d4d8683087c33939916f50c2e67d8e92c4293423a60b26943d6394e"
+      },
+      {
+        "path": "/tmp/opsx-agent-live.cPPNzc/native/async-subagent-runs/5f235570-9d32-4b97-bfa9-716e004ff5dc/status.json",
+        "sha256": "af6af8030885fe21ec0abf6b16a0aad24a9cf841a4194ae319bd7921d026a88e"
+      },
+      {
+        "path": "/tmp/opsx-agent-live.cPPNzc/native/async-subagent-runs/c504f35d-1b4e-44de-ba03-a89e38873e1e/status.json",
+        "sha256": "a401e4f6d0e8fb4d876109d1bb9989e68109211ea2fd72026e28cc48ab8856d9"
+      },
+      {
+        "path": "/tmp/opsx-agent-live.cPPNzc/native/async-subagent-runs/37d3e4e6-86d6-421c-9fd8-9722a4bdffcb/status.json",
+        "sha256": "edbba4ba9e5f1a910fb8bed49cab184ac52a8d911661d1ad04d5a5ae77e65385"
+      },
+      {
+        "path": "/tmp/opsx-agent-live.cPPNzc/native/async-subagent-runs/54c5ff67-9095-47cc-b5d4-4495a49885cf/status.json",
+        "sha256": "464adbbb7211df4505581a2579d1fc13f7ee66caf81cbdfd9fb553694a8cd97f"
+      },
+      {
+        "path": "/tmp/opsx-agent-live.cPPNzc/native/async-subagent-runs/4628d0b9-8cb2-4185-bcec-7325e5281f7a/status.json",
+        "sha256": "6d88b45df3941d05c6dbd48cc269afff75a165a4c817a27e009d3d191b7396cf"
+      }
+    ],
+    "checksBeforeTick": ["71b3e7e0", "1772f40e", "cac10a00", "1ec27e5a"],
+    "isolatedFilesVerifiedBeforeTaskTick": true,
+    "integrationBeforeDownstreamChecks": "bba3bf9b",
+    "noFullGoalCompletionClaimed": true
+  },
+  "direct": {
+    "recording": {
+      "parent": {
+        "path": "/tmp/pi-e2e-opsx-agent-cPPNzc-direct/sessions/2026-11-24T17-14-31-609Z_01a20e8d-4f38-7373-9f87-43f8e9228e75.jsonl",
+        "sha256": "9cfacd165f1ce32749fb2172483f1574502fc0bb58b8249af85d6e7913e971dd"
+      },
+      "recording": {
+        "path": "/tmp/pi-e2e-opsx-agent-cPPNzc-direct/recordings/run-gcgfJe/session.cast",
+        "sha256": "d07b8341f9286d2ab85d73cf848122ed13937d81e367c5eefc72a13ac304e90e"
+      },
+      "visual": [
+        {
+          "offsetSeconds": 58.509178,
+          "needle": "as direct. Keep the operator"
+        },
+        {
+          "offsetSeconds": 81.333944,
+          "needle": "Task list confirmation"
+        },
+        {
+          "offsetSeconds": 133.016987,
+          "needle": "2 done"
+        }
+      ],
+      "steps": {
+        "path": "/tmp/pi-e2e-opsx-agent-cPPNzc-direct/recordings/run-gcgfJe/steps.tsv",
+        "sha256": "086d183d34b898b88ec56040d5dbf4c8ea59c628709bd61f90d66c5ce0382688"
+      },
+      "launch": {
+        "path": "/tmp/pi-e2e-opsx-agent-cPPNzc-direct/recordings/run-gcgfJe/launch.sh",
+        "sha256": "bfd2cab7f6fcf7d4ebcd4f65fc7db3951f04264373e80245267a74cc061905ff"
+      },
+      "piExit": 0,
+      "recorderExit": 0,
+      "replayExit": 0,
+      "nativeGoalEvents": {
+        "path": "/tmp/opsx-agent-live.cPPNzc/direct-goals/goal_events.jsonl",
+        "sha256": "b27181f0fa7850155304cb8167d1c9da376224c0802ce5c0dda88bd01ac8c4ef"
+      }
+    },
+    "binding": {
+      "goalId": "mwuygw9k-rj9405",
+      "changeId": "orchestration-demo",
+      "mode": "direct",
+      "revisionHash": "3968944e89a0ff441b21d4029c827e8225d24e4e88af49e98f41f4b72c6e977b"
+    },
+    "serialCheckAndTickIds": ["d43833fd", "20a675cc", "f5c84602", "36b1f8f0"],
+    "noWorker": true
+  },
+  "fixtureCredentialsRemoved": true,
+  "gates": {
+    "serial-retry": {
+      "path": "/tmp/opsx-agent-orchestration-gates.8rluI3/serial-retry.log",
+      "sha256": "72a5c0f8c77052f7546bbc1d529170adfaeec9ef815e6379e6c92e7b4d54e9cf"
+    },
+    "final-types": {
+      "path": "/tmp/opsx-agent-orchestration-gates.8rluI3/final-types.log",
+      "sha256": "399b00e7c2feec44202c4511b7d0380dc235746bb4c81767df975d49858a1940"
+    },
+    "final-host": {
+      "path": "/tmp/opsx-agent-orchestration-gates.8rluI3/final-host.log",
+      "sha256": "010322ca7f3f87ff1efcf3212f0b262f29ba7631227d8bd0071c94bd120b608b"
+    },
+    "build-types": {
+      "path": "/tmp/opsx-agent-orchestration-gates.8rluI3/build-types.log",
+      "sha256": "dfc0b6c1f4e1ae864b5f9f3c0a8a464e6dd613c2676c16813583f2763fb0a6ea"
+    },
+    "pack": {
+      "path": "/tmp/opsx-agent-orchestration-gates.8rluI3/pack.json",
+      "sha256": "1f980e2e39ac4576c5413308be65df635d8888b44d4982a8838fac0b3766287d"
+    }
+  }
+}

@@ -1,0 +1,39 @@
+{
+  "caseId": "slim-E2-E5-agent-default-boundaries-competing-plan",
+  "session": "/tmp/pi-e2e-opsx-slim-boundaries-6fNo1L/sessions/2026-11-22T19-48-45-504Z_01a204cd-cb3e-758e-b66c-250ec22eeb90.jsonl",
+  "goalId": "mws92i5w-s8uiu6",
+  "peerEntry": "/tmp/opsx-slim-e1.jXMTJ6/peer/packages/pi-subagents/index.ts",
+  "peerCommitCompared": "fd9994d1f9fd56ca4fce1005061410d1444580e3",
+  "events": {
+    "bindingCreated": "168a6c75",
+    "competingPlanRefused": "5c7a63f4",
+    "realBashMatrix": "ede28712",
+    "cleared": "73e18c00",
+    "archiveNotice": "8ae224d9",
+    "realRestoredBash": "bb0c4272"
+  },
+  "agentProjectAllowWrite": ["openspec"],
+  "actualAllowedWrites": [
+    "openspec/changes/smoke-change",
+    "openspec/changes/boundary-competing"
+  ],
+  "actualReadOnlyDenials": [
+    "src",
+    "node_modules",
+    "dist",
+    "coverage",
+    ".cache"
+  ],
+  "deniedPathsAbsent": true,
+  "originalBusinessFilesUnchanged": true,
+  "operatorPolicyRestoredWhileIsolationRemainedEnforced": true,
+  "credentialsAbsent": true,
+  "recording": {
+    "path": "/tmp/pi-e2e-opsx-slim-boundaries-6fNo1L/recordings/run-XFI5d7/session.cast",
+    "sha256": "d32e2aa82bc91a3545a95bf0466f9139b0943aa5029082b0335d9d6e40780c61",
+    "piExit": 0,
+    "recorderExit": 0,
+    "replayExit": 0,
+    "replayMarkers": [22.882659, 45.902584, 84.029386, 104.171185]
+  }
+}

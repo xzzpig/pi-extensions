@@ -1,0 +1,200 @@
+{
+  "result": "PARTIAL",
+  "acceptanceReview": {
+    "qualified": false
+  },
+  "cases": [
+    {
+      "caseId": "e2-named-planner-independent-first-fail",
+      "result": "FAIL",
+      "qualified": false,
+      "reason": "Driver expected read-only for explicit per-file deny; actual kernel reported Permission denied.",
+      "projectRoot": "/tmp/opsx-slim-e2-named-planner-independent.buM0ih/project",
+      "elapsedSecondsMonotonic": 175.06710751299943,
+      "elapsedSecondsFromUtcMarkers": 192.6575,
+      "session": {
+        "path": "/tmp/pi-e2e-opsx-slim-e2-named-planner-independent-buM0ih/sessions/2026-11-24T04-27-50-033Z_01a20bcf-6190-71a6-8c17-589d3bba05ee.jsonl",
+        "sha256": "758b13a25c3361dbb563fc3c87e84aa5ea9ba210baeb39f4d356d08a726f255a"
+      },
+      "caseTiming": {
+        "path": "/tmp/opsx-slim-e2-named-planner-independent.buM0ih/evidence/case.jsonl",
+        "sha256": "dace1f7b0a042a8c94a027645ace33c9fe394ac7075f028eb201d16827f99fc9"
+      },
+      "pane": {
+        "path": "/tmp/opsx-slim-e2-named-planner-independent.buM0ih/evidence/timeout.txt",
+        "sha256": "eea20681635e9d6bea803e124a021842062300a33da459b3e4ec59784b89b2a3"
+      },
+      "policyObservations": {
+        "path": "/tmp/opsx-slim-e2-named-planner-independent.buM0ih/evidence/observations.jsonl",
+        "sha256": "be683b368548b2bfa4ea28fc0e198c278f29b29c351d130c0b5669b2cc71bba6"
+      },
+      "contractId": "47bc5289",
+      "matrixResult": "180c0ac7",
+      "cast": {
+        "path": "/tmp/pi-e2e-opsx-slim-e2-named-planner-independent-buM0ih/recordings/run-ZmHUTA/session.cast",
+        "sha256": "70c3502048cbf2e2070a942155a75f6981d00c2a33f10726ef6445cd302c02d3"
+      },
+      "baselinePeer": {
+        "commit": "fd9994d1f9fd56ca4fce1005061410d1444580e3",
+        "files": {
+          "index.ts": {
+            "path": "/tmp/opsx-slim-e1.jXMTJ6/peer/packages/pi-subagents/index.ts",
+            "sha256": "88316d1ae0618d196fb2409d88bb881d214ccdce2809e7b1d82bbe604703fda4"
+          },
+          "src/api/delegation.ts": {
+            "path": "/tmp/opsx-slim-e1.jXMTJ6/peer/packages/pi-subagents/src/api/delegation.ts",
+            "sha256": "ff515391acaecf74c92089a395b7bbf88d267acd92a63fef5067943f105c7529"
+          }
+        }
+      },
+      "credentialsAbsent": true,
+      "piExit": 0,
+      "recorderExit": 0,
+      "playbackExit": null
+    },
+    {
+      "caseId": "e2-named-planner-independent-latest",
+      "result": "FAIL",
+      "qualified": false,
+      "reason": "The status command remained in the editor; graceful recording shutdown was forced.",
+      "projectRoot": "/tmp/opsx-slim-e2-named-planner-independent.liBn2Y/project",
+      "elapsedSecondsMonotonic": 165.0412139810005,
+      "elapsedSecondsFromUtcMarkers": 179.701408,
+      "session": {
+        "path": "/tmp/pi-e2e-opsx-slim-e2-named-planner-independent-liBn2Y/sessions/2026-11-24T04-32-38-795Z_01a20bd3-c984-7713-9f31-83552433bed3.jsonl",
+        "sha256": "c9f5d4d6e2f9ee6585c2de8476e66a9fcbe7e4d3a02feb63a34f5044d927dbf2"
+      },
+      "caseTiming": {
+        "path": "/tmp/opsx-slim-e2-named-planner-independent.liBn2Y/evidence/case.jsonl",
+        "sha256": "b3bf0324b3e024be0720a57eadb2ce58edfa4bc0b25a39cc759f2936c3cde4f4"
+      },
+      "pane": {
+        "path": "/tmp/opsx-slim-e2-named-planner-independent.liBn2Y/evidence/status.txt",
+        "sha256": "46eab7770674557e0ba9a51effdeb02380fc4611fc81e6063d2a6296bb533f50"
+      },
+      "policyObservations": {
+        "path": "/tmp/opsx-slim-e2-named-planner-independent.liBn2Y/evidence/observations.jsonl",
+        "sha256": "b01627f594b3991e531f9a751cf9378ec59a506a9c196d84d2f6178ecec97f9b"
+      },
+      "contractId": "3e8e3956",
+      "matrixResult": "ca59065a",
+      "cast": {
+        "path": "/tmp/pi-e2e-opsx-slim-e2-named-planner-independent-liBn2Y/recordings/run-nPpW2p/session.cast",
+        "sha256": "23caa97442ca548266c9c1bc9a0e751ad892f69552e3d9f38019e84d3b827c38"
+      },
+      "baselinePeer": {
+        "commit": "fd9994d1f9fd56ca4fce1005061410d1444580e3",
+        "files": {
+          "index.ts": {
+            "path": "/tmp/opsx-slim-e1.jXMTJ6/peer/packages/pi-subagents/index.ts",
+            "sha256": "88316d1ae0618d196fb2409d88bb881d214ccdce2809e7b1d82bbe604703fda4"
+          },
+          "src/api/delegation.ts": {
+            "path": "/tmp/opsx-slim-e1.jXMTJ6/peer/packages/pi-subagents/src/api/delegation.ts",
+            "sha256": "ff515391acaecf74c92089a395b7bbf88d267acd92a63fef5067943f105c7529"
+          }
+        }
+      },
+      "credentialsAbsent": true,
+      "piExit": null,
+      "recorderExit": null,
+      "playbackExit": null
+    },
+    {
+      "caseId": "e5-named-agent-independent-first-fail",
+      "result": "FAIL",
+      "qualified": false,
+      "reason": "Driver expected read-only for explicit per-file deny; actual kernel reported Permission denied.",
+      "projectRoot": "/tmp/opsx-slim-e5-named-agent-independent.nkvzdG/project",
+      "elapsedSecondsMonotonic": 175.06039947600038,
+      "elapsedSecondsFromUtcMarkers": 192.650785,
+      "session": {
+        "path": "/tmp/pi-e2e-opsx-slim-e5-named-agent-independent-nkvzdG/sessions/2026-11-24T04-27-50-838Z_01a20bcf-64b5-74c5-b234-e4fb3d303add.jsonl",
+        "sha256": "9b4cb2776925c21ebaca2eec1e3e19bee8b7c0f99187f2d05cbd93db14acbe23"
+      },
+      "caseTiming": {
+        "path": "/tmp/opsx-slim-e5-named-agent-independent.nkvzdG/evidence/case.jsonl",
+        "sha256": "7562f39777ad3f6c63a240c195edfd513123a1b7cd02bcc98b20c143c0954461"
+      },
+      "pane": {
+        "path": "/tmp/opsx-slim-e5-named-agent-independent.nkvzdG/evidence/timeout.txt",
+        "sha256": "697d77eda554c70c26f7515ad7496aa4a61c6b90d9bfbebd81dda051717ee50a"
+      },
+      "policyObservations": {
+        "path": "/tmp/opsx-slim-e5-named-agent-independent.nkvzdG/evidence/observations.jsonl",
+        "sha256": "c7c67a608cf2b750986e5afd855f9b32a2dd5f1631caefff34d5da7cfef7b5b7"
+      },
+      "contractId": "1e8f29dc",
+      "matrixResult": "6ffa870a",
+      "cast": {
+        "path": "/tmp/pi-e2e-opsx-slim-e5-named-agent-independent-nkvzdG/recordings/run-vqpQ0l/session.cast",
+        "sha256": "fc57b105a4dbba885ed21bad392b4769c2e2f1c73bc39d9bcd3a495bd9b23eb1"
+      },
+      "baselinePeer": {
+        "commit": "fd9994d1f9fd56ca4fce1005061410d1444580e3",
+        "files": {
+          "index.ts": {
+            "path": "/tmp/opsx-slim-e1.jXMTJ6/peer/packages/pi-subagents/index.ts",
+            "sha256": "88316d1ae0618d196fb2409d88bb881d214ccdce2809e7b1d82bbe604703fda4"
+          },
+          "src/api/delegation.ts": {
+            "path": "/tmp/opsx-slim-e1.jXMTJ6/peer/packages/pi-subagents/src/api/delegation.ts",
+            "sha256": "ff515391acaecf74c92089a395b7bbf88d267acd92a63fef5067943f105c7529"
+          }
+        }
+      },
+      "credentialsAbsent": true,
+      "piExit": 0,
+      "recorderExit": 0,
+      "playbackExit": null
+    },
+    {
+      "caseId": "e5-named-agent-independent-latest",
+      "result": "PARTIAL",
+      "qualified": false,
+      "reason": "Named-policy enforcement and applied prompt were observed, but status remained in the editor and its output was not verified.",
+      "projectRoot": "/tmp/opsx-slim-e5-named-agent-independent.i9RJqm/project",
+      "elapsedSecondsMonotonic": 96.26757846400051,
+      "elapsedSecondsFromUtcMarkers": 105.06626,
+      "session": {
+        "path": "/tmp/pi-e2e-opsx-slim-e5-named-agent-independent-i9RJqm/sessions/2026-11-24T04-32-39-703Z_01a20bd3-cd14-751b-a99f-a748386a0fdf.jsonl",
+        "sha256": "049205674bcfef5fac973c7c487c4759875fa27eeb65c06c23579d783fb8671f"
+      },
+      "caseTiming": {
+        "path": "/tmp/opsx-slim-e5-named-agent-independent.i9RJqm/evidence/case.jsonl",
+        "sha256": "2ffb31a769e41d5e060344b434cc8a0a580a124a31679448c99963d70cd2c847"
+      },
+      "pane": {
+        "path": "/tmp/opsx-slim-e5-named-agent-independent.i9RJqm/evidence/status.txt",
+        "sha256": "ef9fa1978c4215f5d8651fda1778958162907165a84689ae053aec943a8a58bc"
+      },
+      "policyObservations": {
+        "path": "/tmp/opsx-slim-e5-named-agent-independent.i9RJqm/evidence/observations.jsonl",
+        "sha256": "47dce09d4ec8335a75cbf13a44536dbff5a8d5fba4c02e415789732b568ba237"
+      },
+      "contractId": "8d7a5c3e",
+      "matrixResult": "b63e4a01",
+      "cast": {
+        "path": "/tmp/pi-e2e-opsx-slim-e5-named-agent-independent-i9RJqm/recordings/run-H9PjCU/session.cast",
+        "sha256": "521567e42eb2e0edb5dc215031d6e12aa3b7426fa611682395b9cebe18f8c437"
+      },
+      "baselinePeer": {
+        "commit": "fd9994d1f9fd56ca4fce1005061410d1444580e3",
+        "files": {
+          "index.ts": {
+            "path": "/tmp/opsx-slim-e1.jXMTJ6/peer/packages/pi-subagents/index.ts",
+            "sha256": "88316d1ae0618d196fb2409d88bb881d214ccdce2809e7b1d82bbe604703fda4"
+          },
+          "src/api/delegation.ts": {
+            "path": "/tmp/opsx-slim-e1.jXMTJ6/peer/packages/pi-subagents/src/api/delegation.ts",
+            "sha256": "ff515391acaecf74c92089a395b7bbf88d267acd92a63fef5067943f105c7529"
+          }
+        }
+      },
+      "credentialsAbsent": true,
+      "piExit": 0,
+      "recorderExit": 0,
+      "playbackExit": 0
+    }
+  ]
+}

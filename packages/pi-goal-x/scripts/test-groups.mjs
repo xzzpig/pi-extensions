@@ -12,6 +12,8 @@
 
 /** Integration files that must run against the REAL SDK, never the stub adapter. */
 export const SDK_TEST_FILES = [
+	"tests/integration/fork-goal-workflow-control.test.ts",
+	"tests/integration/fork-goal-workflow-guard.test.ts",
 	"tests/integration/goal-audit-sidechannel-sdk.test.ts",
 	"tests/integration/goal-auto-continue-gate-sdk.test.ts",
 ];

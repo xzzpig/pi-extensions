@@ -1,3 +1,5 @@
+import { createRequire } from "node:module";
+import { isDeepStrictEqual } from "node:util";
 /**
  * Dependency state for pi-openspec-x (design D7; spec "可选依赖降级与受限模式
  * fail-closed").
@@ -27,12 +29,6 @@
  */
 import type { SandboxProfileDefinition } from "@xzzpig/pi-sandbox";
 import type { registerAgentViaEvents } from "@xzzpig/pi-subagents/agents";
-
-import type { GoalStorageContextLike } from "./goal-base.ts";
-import type {
-  GoalChangeBaselineHandle,
-  ReviewWindowDelta,
-} from "./review-scope.ts";
 
 /** The optional peer this module probes and records state for. */
 export const SANDBOX_DEPENDENCY = "@xzzpig/pi-sandbox";
@@ -66,14 +62,13 @@ export type SandboxModuleLoader = () => Promise<unknown>;
 
 /**
  * What exactly stops working without the dependency: the message must be
- * self-explanatory about what is refused and what keeps working. The sandbox
- * consequence is exported because the per-session service lookup (mode.ts)
- * raises the same typed error through a second call site.
+ * self-explanatory about what is refused and what keeps working. Restricted
+ * startup in plan-entry.ts requires the versioned per-session Sandbox service.
  */
 export const SANDBOX_MISSING_CONSEQUENCE =
-  "Restricted modes (opsx planner / agent) are refused (fail-closed); direct main-session implementation and the official openspec skills are unaffected.";
+  "Restricted modes (opsx planner / agent) are refused (fail-closed); direct main-session implementation and the local OpenSpec workflow skills are unaffected.";
 const SUBAGENTS_MISSING_CONSEQUENCE =
-  "The four opsx subagents (opsx-gap-analysis, opsx-plan-review, opsx-worker, opsx-reviewer) cannot be registered or dispatched, so /opsx:plan review gates and agent implementation are unavailable (fail-closed); the official openspec skills and direct main-session implementation are unaffected.";
+  "The four opsx subagents (opsx-gap-analysis, opsx-plan-review, opsx-worker, opsx-reviewer) cannot be registered or dispatched, so /opsx:flow plan review gates and agent implementation are unavailable (fail-closed); the local OpenSpec workflow skills and direct main-session implementation are unaffected.";
 
 /**
  * A missing dependency must be a typed, self-explanatory failure: the
@@ -293,19 +288,18 @@ export async function probeSubagentsDependency(
 }
 
 /**
- * The optional peer `/opsx:implement` runs on. Its absence must refuse the
- * implementation flow (fail-closed) while the official track and `/opsx:plan`
+ * The optional peer `/opsx:flow implement` runs on. Its absence must refuse the
+ * implementation flow (fail-closed) while the official track and `/opsx:flow plan`
  * keep working.
  */
 export const GOAL_X_DEPENDENCY = "@xzzpig/pi-goal-x";
 
 const GOAL_X_MISSING_CONSEQUENCE =
-  "/opsx:implement is refused (fail-closed); the official openspec skills and /opsx:plan are unaffected.";
+  "/opsx:flow implement is refused (fail-closed); the local OpenSpec workflow skills and /opsx:flow plan are unaffected.";
 
 /**
  * The slice of goal-x the implementation flow consumes: the per-goal auditor
- * override and cross-extension resolver (the S1/S2 fork seams) plus the
- * change-window delta used for the final review scope.
+ * override and cross-extension resolver. Goal-X supplies its execution window.
  */
 export interface GoalXModuleFacet {
   setGoalAuditorOverride(
@@ -316,14 +310,6 @@ export interface GoalXModuleFacet {
   registerAuditorAgentResolver(
     resolver: (agentName: string) => object | undefined,
   ): () => void;
-  readChangeBaseline(
-    ctx: GoalStorageContextLike,
-    goalId: string,
-  ): GoalChangeBaselineHandle | undefined;
-  computeChangeDelta(
-    baseline: GoalChangeBaselineHandle,
-    options?: { timeoutMs?: number },
-  ): Promise<ReviewWindowDelta>;
 }
 
 /** Injectable dynamic-import seam; tests reject it to simulate a missing module. */
@@ -333,11 +319,6 @@ const GOAL_X_OVERRIDE_MODULE: string =
   "@xzzpig/pi-goal-x/extensions/goal-auditor-override.ts";
 const GOAL_X_RESOLVER_MODULE: string =
   "@xzzpig/pi-goal-x/extensions/goal-auditor-agent-resolver.ts";
-const GOAL_X_BASELINE_MODULE: string =
-  "@xzzpig/pi-goal-x/extensions/goal-change-baseline.ts";
-const GOAL_X_DELTA_MODULE: string =
-  "@xzzpig/pi-goal-x/extensions/goal-change-delta.ts";
-
 async function defaultGoalXLoader(): Promise<Partial<GoalXModuleFacet>> {
   const overrideModule = (await import(
     GOAL_X_OVERRIDE_MODULE
@@ -345,18 +326,10 @@ async function defaultGoalXLoader(): Promise<Partial<GoalXModuleFacet>> {
   const resolverModule = (await import(
     GOAL_X_RESOLVER_MODULE
   )) as Partial<GoalXModuleFacet>;
-  const baselineModule = (await import(
-    GOAL_X_BASELINE_MODULE
-  )) as Partial<GoalXModuleFacet>;
-  const deltaModule = (await import(
-    GOAL_X_DELTA_MODULE
-  )) as Partial<GoalXModuleFacet>;
   return {
     setGoalAuditorOverride: overrideModule.setGoalAuditorOverride,
     clearGoalAuditorOverride: overrideModule.clearGoalAuditorOverride,
     registerAuditorAgentResolver: resolverModule.registerAuditorAgentResolver,
-    readChangeBaseline: baselineModule.readChangeBaseline,
-    computeChangeDelta: deltaModule.computeChangeDelta,
   };
 }
 
@@ -379,9 +352,9 @@ export function goalXAvailability(): GoalXAvailability {
 }
 
 /**
- * Fail-closed gate for `/opsx:implement`. Returns the recorded goal-x facet;
+ * Fail-closed gate for `/opsx:flow implement`. Returns the recorded goal-x facet;
  * throws a typed {@link OpsxDependencyMissingError} otherwise. The official
- * track and `/opsx:plan` never call this.
+ * track and `/opsx:flow plan` never call this.
  */
 export function requireGoalXSupport(): GoalXModuleFacet {
   if (goalXModule) return goalXModule;
@@ -397,8 +370,6 @@ const GOAL_X_REQUIRED_EXPORTS = [
   "setGoalAuditorOverride",
   "clearGoalAuditorOverride",
   "registerAuditorAgentResolver",
-  "readChangeBaseline",
-  "computeChangeDelta",
 ] as const;
 
 /** Narrow a partially-loaded goal-x facet to the full API this plugin needs. */
@@ -413,16 +384,17 @@ function isGoalXModuleFacet(
 /**
  * Probe pi-goal-x through an injectable dynamic import and record the result.
  * Never throws past the loader. A module that loads but lacks the fork APIs
- * the implementation flow requires (the S1 override, the S2 resolver, the
- * window delta) is recorded as incompatible — the same fail-closed outcome as
+ * the implementation flow requires (the auditor override and resolver) is recorded as incompatible — the same fail-closed outcome as
  * a missing module.
  */
 export async function probeGoalXDependency(
   loader: GoalXModuleLoader = defaultGoalXLoader,
+  loadWorkflow: () => Promise<GoalWorkflowPeerFacet> = loadGoalWorkflowPeerFacet,
 ): Promise<
   | { available: true; module: GoalXModuleFacet }
   | { available: false; reason: string }
 > {
+  goalXModule = undefined;
   let facet: Partial<GoalXModuleFacet>;
   try {
     facet = await loader();
@@ -439,7 +411,370 @@ export async function probeGoalXDependency(
     )}; the installed pi-goal-x is incompatible with this plugin`;
     return { available: false, reason: goalXMissingReason };
   }
+  try {
+    await loadWorkflow();
+  } catch (error) {
+    goalXMissingReason = `pi-goal-x workflow control and guard v1 are required: ${describeError(error)}`;
+    return { available: false, reason: goalXMissingReason };
+  }
   goalXModule = facet;
   goalXMissingReason = undefined;
   return { available: true, module: facet };
+}
+
+/**
+ * Absolute path of goal-x's child-only progress extension, resolved the same
+ * way the default goal-auditor resolves its own copy: an absolute path on
+ * purpose, because child pi processes run in the audited workspace, not this
+ * package's directory. Resolved lazily-tolerantly: goal-x is an optional
+ * peer, and an unresolvable path only defers the (already specified)
+ * delegation preflight failure — it must not break extension load.
+ */
+const GOAL_AUDITOR_PROGRESS_MODULE =
+  "@xzzpig/pi-goal-x/extensions/goal-auditor-progress.ts";
+
+export function resolveGoalAuditorProgressPath(): string | undefined {
+  try {
+    return createRequire(import.meta.url).resolve(GOAL_AUDITOR_PROGRESS_MODULE);
+  } catch {
+    return undefined;
+  }
+}
+// Versioned capability lookup only. These helpers do NOT prove opsx binding
+// and MUST NOT be used to perform control based on a disk-only objective.
+export type GoalWorkflowControl =
+  import("@xzzpig/pi-goal-x/extensions/goal-workflow-control.ts").GoalWorkflowControl;
+export type GoalWorkflowPeerFacet = Pick<
+  typeof import("@xzzpig/pi-goal-x/extensions/goal-workflow-control.ts"),
+  "GOAL_WORKFLOW_CONTROL_VERSION" | "getGoalWorkflowControl"
+> &
+  Pick<
+    typeof import("@xzzpig/pi-goal-x/extensions/goal-workflow-guard.ts"),
+    | "GOAL_WORKFLOW_GUARD_VERSION"
+    | "GOAL_WORKFLOW_AUDIT_ADMISSION_VERSION"
+    | "registerGoalWorkflowGuard"
+  >;
+type VersionedSandboxService = import("@xzzpig/pi-sandbox").SandboxService;
+type AppliedPolicy = ReturnType<VersionedSandboxService["getPolicySnapshot"]>;
+export class OpsxPeerCapabilityError extends Error {
+  constructor(
+    readonly code:
+      | "import-failed"
+      | "missing-capability"
+      | "unsupported-version"
+      | "unavailable-session"
+      | "invalid-protocol",
+    readonly peer: string,
+    message: string,
+  ) {
+    super(`${peer}: ${message}`);
+    this.name = "OpsxPeerCapabilityError";
+  }
+}
+function peerObject(value: unknown): Record<string, unknown> {
+  return value !== null && typeof value === "object"
+    ? (value as Record<string, unknown>)
+    : {};
+}
+function requirePeerFunctions<T extends object>(
+  value: unknown,
+  names: readonly (keyof T)[],
+  peer: string,
+): asserts value is T {
+  const record = peerObject(value);
+  const missing = names.filter(
+    (name) => typeof record[String(name)] !== "function",
+  );
+  if (missing.length)
+    throw new OpsxPeerCapabilityError(
+      "missing-capability",
+      peer,
+      `missing method(s): ${missing.map(String).join(", ")}`,
+    );
+}
+const GOAL_CONTROL_MODULE: string =
+  "@xzzpig/pi-goal-x/extensions/goal-workflow-control.ts";
+const GOAL_GUARD_MODULE: string =
+  "@xzzpig/pi-goal-x/extensions/goal-workflow-guard.ts";
+export async function loadGoalWorkflowPeerFacet(
+  loader?: () => Promise<unknown>,
+): Promise<GoalWorkflowPeerFacet> {
+  let value: unknown;
+  try {
+    if (loader) value = await loader();
+    else {
+      const [control, guard] = await Promise.all([
+        import(GOAL_CONTROL_MODULE),
+        import(GOAL_GUARD_MODULE),
+      ]);
+      value = {
+        GOAL_WORKFLOW_CONTROL_VERSION: control.GOAL_WORKFLOW_CONTROL_VERSION,
+        getGoalWorkflowControl: control.getGoalWorkflowControl,
+        GOAL_WORKFLOW_GUARD_VERSION: guard.GOAL_WORKFLOW_GUARD_VERSION,
+        GOAL_WORKFLOW_AUDIT_ADMISSION_VERSION:
+          guard.GOAL_WORKFLOW_AUDIT_ADMISSION_VERSION,
+        registerGoalWorkflowGuard: guard.registerGoalWorkflowGuard,
+      };
+    }
+  } catch {
+    throw new OpsxPeerCapabilityError(
+      "import-failed",
+      GOAL_X_DEPENDENCY,
+      "workflow capabilities could not be imported",
+    );
+  }
+  requirePeerFunctions<GoalWorkflowPeerFacet>(
+    value,
+    ["getGoalWorkflowControl", "registerGoalWorkflowGuard"],
+    GOAL_X_DEPENDENCY,
+  );
+  if (
+    value.GOAL_WORKFLOW_CONTROL_VERSION !== 1 ||
+    value.GOAL_WORKFLOW_GUARD_VERSION !== 1 ||
+    value.GOAL_WORKFLOW_AUDIT_ADMISSION_VERSION !== 1
+  )
+    throw new OpsxPeerCapabilityError(
+      "unsupported-version",
+      GOAL_X_DEPENDENCY,
+      "workflow control, guard and audit admission must implement v1",
+    );
+  return value;
+}
+/** Completion classification does not require the audit admission capability. */
+export async function loadGoalWorkflowControlFacet() {
+  const value: unknown = await import(GOAL_CONTROL_MODULE);
+  type Control = Pick<
+    GoalWorkflowPeerFacet,
+    "getGoalWorkflowControl" | "GOAL_WORKFLOW_CONTROL_VERSION"
+  >;
+  requirePeerFunctions<Control>(
+    value,
+    ["getGoalWorkflowControl"],
+    GOAL_X_DEPENDENCY,
+  );
+  if (value.GOAL_WORKFLOW_CONTROL_VERSION !== 1)
+    throw new OpsxPeerCapabilityError(
+      "unsupported-version",
+      GOAL_X_DEPENDENCY,
+      "workflow control must implement v1",
+    );
+  return value;
+}
+export function readGoalWorkflowService(
+  facet: Pick<GoalWorkflowPeerFacet, "getGoalWorkflowControl">,
+  sessionId: string,
+): GoalWorkflowControl {
+  let service: unknown;
+  try {
+    service = facet.getGoalWorkflowControl(sessionId);
+  } catch {
+    throw new OpsxPeerCapabilityError(
+      "unavailable-session",
+      GOAL_X_DEPENDENCY,
+      "workflow service lookup failed",
+    );
+  }
+  if (!service)
+    throw new OpsxPeerCapabilityError(
+      "unavailable-session",
+      GOAL_X_DEPENDENCY,
+      "no workflow service for this session",
+    );
+  requirePeerFunctions<GoalWorkflowControl>(
+    service,
+    ["getIdentity", "getSnapshot", "request"],
+    GOAL_X_DEPENDENCY,
+  );
+  if (service.version !== 1)
+    throw new OpsxPeerCapabilityError(
+      "unsupported-version",
+      GOAL_X_DEPENDENCY,
+      "session workflow service must implement v1",
+    );
+  return service;
+}
+export async function loadVersionedSandboxService(
+  sessionId: string,
+  loader: () => Promise<unknown> = defaultLoader,
+): Promise<VersionedSandboxService> {
+  let module: unknown;
+  try {
+    module = await loader();
+  } catch {
+    throw new OpsxPeerCapabilityError(
+      "import-failed",
+      SANDBOX_DEPENDENCY,
+      "sandbox service could not be imported",
+    );
+  }
+  requirePeerFunctions<SandboxModuleFacet>(
+    module,
+    ["getSandboxService"],
+    SANDBOX_DEPENDENCY,
+  );
+  let service: unknown;
+  try {
+    service = module.getSandboxService(sessionId);
+  } catch {
+    throw new OpsxPeerCapabilityError(
+      "unavailable-session",
+      SANDBOX_DEPENDENCY,
+      "sandbox service lookup failed",
+    );
+  }
+  if (!service)
+    throw new OpsxPeerCapabilityError(
+      "unavailable-session",
+      SANDBOX_DEPENDENCY,
+      "no sandbox service for this session",
+    );
+  requirePeerFunctions<VersionedSandboxService>(
+    service,
+    ["setProfile", "getProfile", "getPolicySnapshot"],
+    SANDBOX_DEPENDENCY,
+  );
+  readAppliedSandboxPolicy(sessionId, service);
+  return service;
+}
+export function readAppliedSandboxPolicy(
+  sessionId: string,
+  service: unknown,
+): AppliedPolicy {
+  requirePeerFunctions<Pick<VersionedSandboxService, "getPolicySnapshot">>(
+    service,
+    ["getPolicySnapshot"],
+    SANDBOX_DEPENDENCY,
+  );
+  let raw: unknown;
+  try {
+    raw = service.getPolicySnapshot();
+  } catch {
+    throw new OpsxPeerCapabilityError(
+      "unavailable-session",
+      SANDBOX_DEPENDENCY,
+      "policy snapshot is unavailable",
+    );
+  }
+  const value = peerObject(raw);
+  if (value.version !== 1)
+    throw new OpsxPeerCapabilityError(
+      "unsupported-version",
+      SANDBOX_DEPENDENCY,
+      "policy snapshot must implement v1",
+    );
+  const boundary = peerObject(value.writeBoundary);
+  const strings = (v: unknown): v is string[] =>
+    Array.isArray(v) && v.every((item) => typeof item === "string");
+  if (
+    value.sessionId !== sessionId ||
+    typeof value.generation !== "number" ||
+    !Number.isSafeInteger(value.generation) ||
+    value.generation < 0 ||
+    typeof value.initialized !== "boolean" ||
+    typeof value.filesystemEnforced !== "boolean" ||
+    (value.filesystemEnforced && !value.initialized) ||
+    (value.selectedProfile !== undefined &&
+      typeof value.selectedProfile !== "string") ||
+    (value.startupError !== undefined &&
+      typeof value.startupError !== "string") ||
+    !strings(boundary.allowWrite) ||
+    !strings(boundary.denyWrite)
+  ) {
+    throw new OpsxPeerCapabilityError(
+      "invalid-protocol",
+      SANDBOX_DEPENDENCY,
+      "policy snapshot has invalid fields or session ownership",
+    );
+  }
+  return Object.freeze({
+    version: 1,
+    sessionId,
+    generation: value.generation,
+    initialized: value.initialized,
+    filesystemEnforced: value.filesystemEnforced,
+    ...(value.selectedProfile === undefined
+      ? {}
+      : { selectedProfile: value.selectedProfile }),
+    ...(value.startupError === undefined
+      ? {}
+      : { startupError: value.startupError }),
+    writeBoundary: Object.freeze({
+      allowWrite: Object.freeze([...boundary.allowWrite]),
+      denyWrite: Object.freeze([...boundary.denyWrite]),
+    }),
+  });
+}
+
+export type GoalWorkflowSnapshot =
+  import("@xzzpig/pi-goal-x/extensions/goal-workflow-control.ts").GoalWorkflowSnapshot;
+/** Read logical data only; domain binding is still the opsx consumer's job. */
+export function readLogicalGoalSnapshot(
+  sessionId: string,
+  service: unknown,
+): GoalWorkflowSnapshot {
+  requirePeerFunctions<
+    Pick<GoalWorkflowControl, "getSnapshot" | "getIdentity">
+  >(service, ["getSnapshot", "getIdentity"], GOAL_X_DEPENDENCY);
+  let raw: unknown, current: unknown;
+  try {
+    raw = service.getSnapshot();
+    current = service.getIdentity();
+  } catch {
+    throw new OpsxPeerCapabilityError(
+      "unavailable-session",
+      GOAL_X_DEPENDENCY,
+      "logical goal snapshot is unavailable",
+    );
+  }
+  if (!raw)
+    throw new OpsxPeerCapabilityError(
+      "unavailable-session",
+      GOAL_X_DEPENDENCY,
+      "no focused logical goal snapshot",
+    );
+  const value = peerObject(raw),
+    identity = peerObject(value.identity);
+  if (value.version !== 1)
+    throw new OpsxPeerCapabilityError(
+      "unsupported-version",
+      GOAL_X_DEPENDENCY,
+      "logical goal snapshot must implement v1",
+    );
+  const status = (
+    s: unknown,
+  ): s is GoalWorkflowSnapshot["identity"]["status"] =>
+    typeof s === "string" &&
+    ["active", "paused", "blocked", "budget_limited", "complete"].includes(s);
+  if (
+    identity.sessionId !== sessionId ||
+    typeof identity.goalId !== "string" ||
+    !identity.goalId ||
+    !status(identity.status) ||
+    typeof identity.goalRevision !== "string" ||
+    !/^[a-f0-9]{64}$/.test(identity.goalRevision) ||
+    typeof identity.focusRevision !== "number" ||
+    !Number.isSafeInteger(identity.focusRevision) ||
+    identity.focusRevision < 0 ||
+    typeof value.objective !== "string" ||
+    Buffer.byteLength(value.objective) > 4 * 1024 * 1024 ||
+    typeof value.turnBuffered !== "boolean" ||
+    !isDeepStrictEqual(value.identity, current)
+  )
+    throw new OpsxPeerCapabilityError(
+      "invalid-protocol",
+      GOAL_X_DEPENDENCY,
+      "logical snapshot has invalid fields or changed goal identity",
+    );
+  return Object.freeze({
+    version: 1,
+    identity: Object.freeze({
+      sessionId,
+      goalId: identity.goalId,
+      status: identity.status,
+      goalRevision: identity.goalRevision,
+      focusRevision: identity.focusRevision,
+    }),
+    objective: value.objective,
+    turnBuffered: value.turnBuffered,
+  });
 }

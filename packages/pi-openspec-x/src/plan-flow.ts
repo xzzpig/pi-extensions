@@ -1,133 +1,39 @@
-/**
- * `/opsx:plan` phase model and append-only injection blocks (design D5; openspec
- * change add-pi-openspec-x, task 7.1).
- *
- * The plan flow never rewrites the system prompt and never adds or removes a
- * skill mid-session (that would break the prompt-prefix cache): the mode
- * contract is one appended message, and each phase appends exactly one
- * instruction block, built live from
- * `openspec instructions <artifact> --change <id> --json`. When the CLI cannot
- * answer (no change yet, CLI error, malformed output) the block degrades to a
- * built-in skeleton and the caller raises a notice — the flow never stops.
- *
- * This module is pure: phase selection and block rendering take data and
- * return data. The command/turn_end wiring lives in ./plan-command.ts.
- */
-import type { OpenspecArtifactInstructions } from "./cli.ts";
-
-/** The spec-driven artifact order, used only for the built-in skeleton text. */
-const PLAN_ARTIFACT_ORDER = ["proposal", "specs", "design", "tasks"] as const;
-
-type PlanArtifact = string;
-
-/** The validated slice of `openspec status --change <id> --json`. */
-export interface PlanStatusArtifact {
-  id: string;
-  status: string;
-  requires?: string[];
-}
-
-export interface PlanStatus {
-  artifacts?: PlanStatusArtifact[];
-}
-
-/** The next thing the plan flow must do. */
-export type PlanPhase =
-  | { kind: "artifact"; artifact: PlanArtifact }
-  | { kind: "review" };
-
-/**
- * The first artifact that is neither done nor skipped, in the status output's
- * own order (which is the schema's dependency order). Every artifact done
- * means the plan is ready for the plan-review gate.
- */
-export function nextPlanPhase(status: PlanStatus): PlanPhase {
-  const pending = (status.artifacts ?? []).find(
-    (artifact) => artifact.status !== "done" && artifact.status !== "skipped",
-  );
-  return pending
-    ? { kind: "artifact", artifact: pending.id }
-    : { kind: "review" };
-}
-
-/** The decision-complete slice every phase block carries. */
-const DECISION_COMPLETE_RULES = [
-  "Decision-complete rules for this artifact:",
-  '- Name exact file paths and symbols; never write "the relevant file".',
-  "- Reference every dependency exhaustively: what to read, what to change.",
-  "- State Must-NOT-Have explicitly: what is out of scope.",
-  '- Every acceptance criterion must be executable by an agent (a command, a file check, a test run); no "the user confirms".',
-  "- Leave the implementer zero judgment calls.",
-];
-
-const ARTIFACT_SKELETONS: Record<string, string> = {
-  proposal:
-    "Write proposal.md: Why, What Changes, Capabilities (New/Modified), Impact. Keep it to the change's intent and boundaries.",
-  specs:
-    "Write the spec deltas under specs/: ADDED/MODIFIED/REMOVED requirements with WHEN/THEN scenarios. Keep capability paths stable.",
-  design:
-    "Write design.md: Context, Goals/Non-Goals, Decisions (including rejected alternatives), Risks, Migration, Open Questions.",
-  tasks:
-    "Write tasks.md: `## N. Group` headings and `- [ ] X.Y ...` checkbox tasks; every task states how to verify completion.",
-};
-
-const GENERIC_SKELETON =
-  "Follow the schema's artifact requirements; the CLI instructions are authoritative whenever they are available.";
+import {
+  DELEGATION_HEADING,
+  POST_DELIVERY_SELF_CHECK,
+} from "./plan-revision.ts";
+import {
+  renderAppliedWriteBoundary,
+  type AppliedSandboxPolicy,
+} from "./policy-display.ts";
 
 /** The mode-contract message appended once when the plan mode is entered. */
-export function renderPlanModeContract(changeId: string): string {
+export function renderPlanModeContract(
+  changeId: string,
+  policy?: AppliedSandboxPolicy,
+  configured?: readonly string[],
+  agentPlanning = false,
+): string {
   return [
     `[OPSX PLAN MODE change=${changeId}]`,
-    `You are now in the opsx planning flow for change "${changeId}". Your writes are restricted to openspec/ (the opsx-planner sandbox profile); everything else is read-only.`,
-    "Flow: write the change artifacts in dependency order, each following its live `openspec instructions <artifact> --change <id> --json` output. Dispatch the read-only opsx-gap-analysis gap analyst mid-way, absorb its findings into the artifacts, and record them with the `opsx_plan_gap_analysis` tool. When every artifact is done, dispatch the read-only opsx-plan-review plan reviewer, record each verdict with `opsx_plan_verdict`, and follow that tool's instruction: revise and re-review, hand over to the user when it escalates, or — only after OKAY — let it open the blocking user approval dialog.",
-    "Discipline: decision-complete writing (exact paths, exhaustive references, explicit Must-NOT-Have, agent-executable acceptance criteria). Do not implement code in this mode. Only the user's explicit approval unlocks implementation; an OKAY verdict is not approval.",
+    `You are in the planning flow for change "${changeId}" (requested opsx-planner sandbox profile). Follow the planning discipline and the actual policy, which can have operator overrides.`,
+    ...(configured
+      ? [
+          `Configured write allowlist requested by opsx: ${JSON.stringify(configured)}.`,
+        ]
+      : []),
+    renderAppliedWriteBoundary(policy),
+    `On demand, read \`openspec status --change ${changeId} --json\` and \`openspec instructions <artifact> --change ${changeId} --json\`. For intermediate gap analysis call opsx_review_spec with kind=gap; incorporate the independent findings. ${agentPlanning ? "When all artifacts are complete, use the confirmed review for the current version if it covers delegation; otherwise call opsx_review_spec with kind=review." : "When all artifacts are complete call it with kind=review."} The tool obtains the native structured verdict; never transcribe or fabricate it. Revise actual blockers and re-review. Do not implement code in this mode; the user explicitly starts an independently accepted version.`,
+    "Write decision-complete artifacts: exact paths, dependencies, explicit non-goals and verifiable acceptance. Ask the user about decisions that block implementation.",
+    ...(agentPlanning ? [renderDelegationPlanningInstructions()] : []),
+    `If the plan includes an optional user self-check after delivery, include ${POST_DELIVERY_SELF_CHECK} on its own line in proposal.md beside the optional instructions. This is not an approval or acceptance gate.`,
   ].join("\n");
 }
 
-export interface PlanPhaseBlock {
-  artifact: PlanArtifact;
-  content: string;
-  /** True when the live CLI instructions were unavailable and the skeleton was used. */
-  degraded: boolean;
-}
-
-/**
- * Render one phase's append-only instruction block. `instructions === undefined`
- * is the explicit degradation path (no change yet, CLI error, malformed
- * output): the block says so and falls back to the built-in skeleton.
- */
-export function renderPlanPhaseBlock(
-  artifact: PlanArtifact,
-  instructions: OpenspecArtifactInstructions | undefined,
-): PlanPhaseBlock {
-  const skeleton = ARTIFACT_SKELETONS[artifact] ?? GENERIC_SKELETON;
-  if (!instructions) {
-    return {
-      artifact,
-      degraded: true,
-      content: [
-        `[OPSX PLAN PHASE: ${artifact}] (live CLI instructions unavailable — built-in skeleton)`,
-        "Re-run `openspec instructions " +
-          artifact +
-          ' --change "<change-id>" --json` once the CLI answers, and follow that output over this skeleton.',
-        "",
-        skeleton,
-        "",
-        ...DECISION_COMPLETE_RULES,
-      ].join("\n"),
-    };
-  }
-
-  const lines = [`[OPSX PLAN PHASE: ${artifact}]`, instructions.instruction];
-  if (instructions.resolvedOutputPath) {
-    lines.push("", `Write to: ${instructions.resolvedOutputPath}`);
-  }
-  if (instructions.template) {
-    lines.push("", "Template:", instructions.template);
-  }
-  if (instructions.rules && instructions.rules.length > 0) {
-    lines.push("", "Rules:", ...instructions.rules.map((rule) => `- ${rule}`));
-  }
-  lines.push("", ...DECISION_COMPLETE_RULES);
-  return { artifact, degraded: false, content: lines.join("\n") };
+export function renderDelegationPlanningInstructions(): string {
+  return [
+    `Prepare a single \`## ${DELEGATION_HEADING}\` section in design.md. Use existing tasks.md IDs. Separate required predecessors and their outputs from optional batching and worker context reuse. Identify independent parallel work with disjoint writes and mutable resources, or say to run serially if none is safe. Do not write runtime IDs.`,
+    "If the other planning artifacts are already complete, add or revise only this section: preserve the other design text, specifications, and tasks. Otherwise continue the existing plan and fill missing artifacts. If an unrelated blocker prevents supplementation, report it rather than expanding the requested scope.",
+    "Submit the resulting revision to opsx_review_spec for independent review if it changed or lacks a confirmed OKAY covering delegation. Do not request another review solely because this command was repeated. This request prepares delegation only: do not start implementation, create a goal or dispatch implementation workers.",
+  ].join("\n");
 }

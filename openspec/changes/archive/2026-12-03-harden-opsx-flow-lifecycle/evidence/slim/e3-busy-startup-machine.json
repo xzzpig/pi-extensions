@@ -1,0 +1,31 @@
+{
+  "caseId": "slim-E3-busy-startup-single-followup",
+  "session": "/tmp/pi-e2e-opsx-slim-e3-busy-6fNo1L/sessions/2026-11-23T00-52-36-899Z_01a205e3-fba1-76dc-b7cc-ef96f28ee3ae.jsonl",
+  "peerEntry": "/tmp/opsx-slim-e1.jXMTJ6/peer/packages/pi-subagents/index.ts",
+  "peerCommitCompared": "fd9994d1f9fd56ca4fce1005061410d1444580e3",
+  "goalId": "mwsjyzuo-ck266k",
+  "actualBashCallAndToolResultIds": ["59120c6e", "9efa15a0"],
+  "duplicateRefusal": "8e968109",
+  "oneQueuedStartInput": "b9261611",
+  "effectiveRole": "317e2c54",
+  "singleGoalCreation": "caf48754",
+  "eventuallyPersistedStartInstructions": "62ea1ebd",
+  "providerBoundary": {
+    "path": "/tmp/opsx-slim-e4.6fNo1L/evidence/e3-busy-provider.jsonl",
+    "sha256": "15f75445160975a1c530937786b0d0ae4eec1f1770597edf357f6a1d289ee5ef",
+    "preHandoffRequests": 2,
+    "startRequestCount": 1,
+    "beforeProviderPolicyWasApplied": true,
+    "instructionsCustomEntryPersistedAfterProviderBoundary": true
+  },
+  "businessUnchanged": true,
+  "credentialsAbsent": true,
+  "recording": {
+    "path": "/tmp/pi-e2e-opsx-slim-e3-busy-6fNo1L/recordings/run-9cbtvO/session.cast",
+    "sha256": "a7f5c54a6d26fdbfd48bf4388e953fe3bf370154c1a1d0ac62af0ecf9893f018",
+    "piExit": 0,
+    "recorderExit": 0,
+    "replayExit": 0,
+    "replayMarkers": [35.957194, 76.547414, 83.534121, 83.534228]
+  }
+}

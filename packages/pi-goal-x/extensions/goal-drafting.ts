@@ -21,6 +21,7 @@ import { nowIso, type GoalRecord, type GoalTaskList } from "./goal-record.ts";
 import type { GoalCore } from "./goal-state.ts";
 import { convertFlatTasks, countTasks, type FlatTaskInput } from "./goal-task-tools.ts";
 import { PROPOSE_DRAFT_TOOL_NAME } from "./goal-tool-names.ts";
+import { workflowTweakRejection } from "./goal-workflow-tweak.ts";
 
 export type GoalDraftMode = GoalDraftingFocus | "tweak";
 
@@ -425,6 +426,8 @@ export function registerDraftingTools(core: GoalCore): void {
 			// paused/blocked so the post-apply glue can resume accounting,
 			// continuation, and the ledger event.
 			let resumed = false;
+			const workflowRejection = workflowTweakRejection(core, ctx, target.id, extracted.objective);
+			if (workflowRejection) return { content: [{ type: "text", text: workflowRejection }], details: goalDetails(core.state.goal) };
 			const result = core.goalService.apply(ctx, {
 				reconcile: false, focusToken: token, refreshFromDisk: true,
 				mutate: (goal) => {

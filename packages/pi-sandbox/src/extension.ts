@@ -31,6 +31,7 @@ import { applySandboxConfigChange } from "./fork-profile-network.ts";
 import { devicePlatformError } from "./fork-devices.ts";
 import { withToolAbortSignal } from "./fork-prompt-signal.ts";
 import { warnIfLinuxUnenforcedGlobsSafely } from "./fork-ui-warnings.ts";
+import { createPolicySnapshotController } from "./fork-policy-snapshot.ts";
 import {
   createSandboxedBashOps,
   initializeSandbox,
@@ -42,7 +43,6 @@ import {
   clearSessionAllowances,
 } from "./sandbox-runtime.ts";
 import {
-  registerSandboxService,
   type SandboxProfileSelectionResult,
   type SandboxService,
 } from "./service.ts";
@@ -74,7 +74,13 @@ import {
 } from "./ui.ts";
 
 export default function (pi: ExtensionAPI) {
-  const sandboxManager = sandboxManagerFactory.create();
+  const policySnapshots = createPolicySnapshotController(() => ({
+    enabled: sandboxEnabled,
+    initialized: sandboxInitialized,
+    selectedProfile: selectedSandboxProfile,
+    startupError: profileStartupError,
+  }));
+  const sandboxManager = policySnapshots.observe(sandboxManagerFactory.create());
   pi.registerFlag("no-sandbox", {
     description: "Disable OS-level sandboxing for bash commands",
     type: "boolean",
@@ -206,7 +212,7 @@ export default function (pi: ExtensionAPI) {
   // by name through this service. Names only: the runtime resolves the name
   // against the same global registry a child launch uses, so no raw sandbox
   // configuration ever crosses the extension boundary.
-  const sandboxService: SandboxService = {
+  const sandboxService: Omit<SandboxService, "getPolicySnapshot"> = {
     setProfile: async (profileName): Promise<SandboxProfileSelectionResult> => {
       if (profileName !== undefined) {
         try {
@@ -223,6 +229,7 @@ export default function (pi: ExtensionAPI) {
       }
       const previousProfile = selectedSandboxProfile;
       selectedSandboxProfile = profileName;
+      policySnapshots.changed();
       refreshStatus();
       if (!sandboxInitialized) {
         // The sandbox switch stays user-controlled: selecting a profile applies
@@ -874,7 +881,7 @@ export default function (pi: ExtensionAPI) {
     // Publishing the service is optional: a host that exposes no session
     // identity must not lose sandbox enforcement because of it.
     try {
-      disposeSandboxService = registerSandboxService(
+      disposeSandboxService = policySnapshots.publish(
         ctx.sessionManager.getSessionId(),
         sandboxService,
       );
@@ -911,7 +918,7 @@ export default function (pi: ExtensionAPI) {
     cancelPermissionPrompts(pi);
     disposeSandboxService?.();
     disposeSandboxService = undefined;
-    if (!sandboxInitialized) return;
+    if (!policySnapshots.needsReset()) return;
     try {
       await sandboxManager.reset();
     } catch {

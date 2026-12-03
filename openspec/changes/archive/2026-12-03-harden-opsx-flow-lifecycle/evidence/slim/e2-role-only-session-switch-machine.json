@@ -1,0 +1,43 @@
+{
+  "caseId": "slim-E2-role-only-owner-loses-role-retains-profile",
+  "runtime": "Pi 1.5.2",
+  "peerCommit": "fd9994d1f9fd56ca4fce1005061410d1444580e3",
+  "peerEntryComparedByteForByte": true,
+  "observations": {
+    "path": "/tmp/opsx-slim-role-only.UEJAPL/evidence/role-policy.jsonl",
+    "sha256": "23f15f3745000c8529e431ed87cb3e3de254f7b5ddf672406d5297b4861a4108"
+  },
+  "session": {
+    "path": "/tmp/pi-e2e-opsx-slim-role-only-UEJAPL/sessions/2026-11-23T14-54-34-787Z_01a208e6-d321-75e6-a095-457d6e9cb559.jsonl",
+    "sha256": "eca210f4add9f3b8409fd8d58b9fd845ec8c1980605036187ffc55296d87930c"
+  },
+  "oldSessionId": "01a208e6-d321-75e6-a095-457d6e9cb559",
+  "newSessionId": "01a208e7-bb88-75e6-a095-457ec1e37eca",
+  "newRoleEntryPreserved": "36744e72",
+  "unchangedProfileGenerationWhenRoleChanged": 5,
+  "originalEffectivePolicyRestored": true,
+  "boundGoalRetained": true,
+  "businessUnchanged": true,
+  "credentialsAbsent": true,
+  "recording": {
+    "path": "/tmp/pi-e2e-opsx-slim-role-only-UEJAPL/recordings/run-SCPGvT/session.cast",
+    "sha256": "2000162d62dfd4c64a2a260c03d9f92a700d6ee3a629a41a0aa2608455a76b9a",
+    "piExit": 0,
+    "recorderExit": 0,
+    "replayExit": 0,
+    "markers": [
+      {
+        "needle": "Goal-X resumed smoke-change (agent).",
+        "seconds": 51.362899
+      },
+      {
+        "needle": "OPERATOR ROLE CHANGED WITHOUT A POLICY CHANGE",
+        "seconds": 55.315058
+      },
+      {
+        "needle": "New session started",
+        "seconds": 57.955225
+      }
+    ]
+  }
+}

@@ -1,0 +1,52 @@
+{
+  "caseId": "slim-E2-E5-named-operator-profiles",
+  "peerEntry": "/tmp/opsx-slim-e1.jXMTJ6/peer/packages/pi-subagents/index.ts",
+  "peerCommitCompared": "fd9994d1f9fd56ca4fce1005061410d1444580e3",
+  "originalBusinessFilesUnchanged": true,
+  "fixtureConfigRestored": true,
+  "credentialsAbsent": true,
+  "lightweightStatusHasNoPolicyDump": true,
+  "cases": {
+    "agent": {
+      "session": "/tmp/pi-e2e-opsx-slim-agent-named-6fNo1L/sessions/2026-11-22T20-07-14-354Z_01a204de-b6b1-749a-9733-325876c3e560.jsonl",
+      "contractId": "29f0be29",
+      "actualBashResultId": "3a0a2e3c",
+      "profile": "opsx-agent",
+      "promptMatchesPolicyExactly": true,
+      "allowed": "named-agent-allow/ok.txt",
+      "denied": [
+        "named-agent-allow/blocked.txt",
+        "src/slim-named-agent-denied.txt"
+      ],
+      "recording": {
+        "path": "/tmp/pi-e2e-opsx-slim-agent-named-6fNo1L/recordings/run-k4tW5k/session.cast",
+        "sha256": "a90d738f0ed4bee04736f29b79aaa50797387c8d920ba8853a4d3f7f2eeb0b31",
+        "piExit": 0,
+        "recorderExit": 0,
+        "replayExit": 0,
+        "replayMarkers": [33.010493, 54.008688, 129.30507]
+      },
+      "nativeArchiveNotice": "3fca986d"
+    },
+    "planner": {
+      "session": "/tmp/pi-e2e-opsx-slim-planner-named-6fNo1L/sessions/2026-11-22T20-08-21-651Z_01a204df-bd92-76e6-a372-37061f8a45ed.jsonl",
+      "contractId": "b09e9e7c",
+      "actualBashResultId": "48318506",
+      "profile": "opsx-planner",
+      "promptMatchesPolicyExactly": true,
+      "allowed": "named-planner-allow/ok.txt",
+      "denied": [
+        "named-planner-allow/blocked.txt",
+        "src/slim-named-planner-denied.txt"
+      ],
+      "recording": {
+        "path": "/tmp/pi-e2e-opsx-slim-planner-named-6fNo1L/recordings/run-jB02Iv/session.cast",
+        "sha256": "7ae1c5b2269065a0c28dd6884909851be0060adc681bc6d13cd02e4b294878be",
+        "piExit": 0,
+        "recorderExit": 0,
+        "replayExit": 0,
+        "replayMarkers": [22.813508, 137.388764]
+      }
+    }
+  }
+}

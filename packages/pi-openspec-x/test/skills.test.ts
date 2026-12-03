@@ -1,11 +1,11 @@
-import { spawnSync } from "node:child_process";
+import { runCliProcess } from "../src/cli-process.ts";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { beforeEach, describe, expect, test, vi } from "vitest";
 import {
   OpenspecCliMissingError,
   resetOpenspecVersionCacheForTests,
-  type SpawnSyncLike,
+  type CliProcessRunner,
 } from "../src/cli.ts";
 import {
   OPENSPEC_SKILL_NAMES,
@@ -29,9 +29,9 @@ beforeEach(() => {
 const STAMP_FILE_NAME = ".pi-openspec-x-stamp.json";
 
 describe("ensureOpenspecSkills (real fake CLI)", () => {
-  test("generates five skills into the versioned cache dir", () => {
+  test("generates five skills into the versioned cache dir", async () => {
     const agentDir = makeTempDir("pi-openspec-x-agent-");
-    const result = ensureOpenspecSkills({
+    const result = await ensureOpenspecSkills({
       env: fakeCliEnv(makeFakeCliDir()),
       agentDir,
     });
@@ -43,12 +43,14 @@ describe("ensureOpenspecSkills (real fake CLI)", () => {
       FAKE_CLI_VERSION,
     );
 
+    expect(path.dirname(result.skillsDir)).toBe(expectedDir);
+    expect(path.basename(result.skillsDir)).toMatch(/^[0-9a-f]{64}$/);
     expect(result).toEqual({
-      skillsDir: expectedDir,
+      skillsDir: result.skillsDir,
       version: FAKE_CLI_VERSION,
       cacheHit: false,
       skillFilePaths: OPENSPEC_SKILL_NAMES.map((name) =>
-        path.join(expectedDir, name, "SKILL.md"),
+        path.join(result.skillsDir, name, "SKILL.md"),
       ),
     });
     for (const filePath of result.skillFilePaths) {
@@ -56,19 +58,19 @@ describe("ensureOpenspecSkills (real fake CLI)", () => {
     }
   });
 
-  test("resolves the agent dir from PI_CODING_AGENT_DIR when agentDir is omitted", () => {
+  test("resolves the agent dir from PI_CODING_AGENT_DIR when agentDir is omitted", async () => {
     const agentDir = makeTempDir("pi-openspec-x-agent-");
-    const result = ensureOpenspecSkills({
+    const result = await ensureOpenspecSkills({
       env: fakeCliEnv(makeFakeCliDir(), { PI_CODING_AGENT_DIR: agentDir }),
       homeDir: "/nonexistent-home",
     });
-    expect(result.skillsDir).toBe(
+    expect(path.dirname(result.skillsDir)).toBe(
       path.join(agentDir, "cache", "pi-openspec-x", "skills", FAKE_CLI_VERSION),
     );
   });
 
-  test("frontmatter follows the official skeleton format", () => {
-    const result = ensureOpenspecSkills({
+  test("frontmatter follows the official skeleton format", async () => {
+    const result = await ensureOpenspecSkills({
       env: fakeCliEnv(makeFakeCliDir()),
       agentDir: makeTempDir("pi-openspec-x-agent-"),
     });
@@ -87,11 +89,11 @@ describe("ensureOpenspecSkills (real fake CLI)", () => {
     expect(frontmatter).toContain("compatibility: Requires openspec CLI.");
     expect(frontmatter).toContain("metadata:");
     expect(frontmatter).toContain("  author: openspec");
-    expect(frontmatter).toContain('generatedBy: "9.9.9-test"');
+    expect(frontmatter).toContain('generatedBy: "1.14.3"');
   });
 
-  test("bodies instruct fetching authoritative instructions from the CLI at execution time", () => {
-    const result = ensureOpenspecSkills({
+  test("bodies instruct fetching authoritative instructions from the CLI at execution time", async () => {
+    const result = await ensureOpenspecSkills({
       env: fakeCliEnv(makeFakeCliDir()),
       agentDir: makeTempDir("pi-openspec-x-agent-"),
     });
@@ -121,8 +123,8 @@ describe("ensureOpenspecSkills (real fake CLI)", () => {
     expect(explore).toContain("openspec list --json");
   });
 
-  test("artifact list comes from the schemas output (spec-driven)", () => {
-    const result = ensureOpenspecSkills({
+  test("artifact list comes from the schemas output (spec-driven)", async () => {
+    const result = await ensureOpenspecSkills({
       env: fakeCliEnv(makeFakeCliDir()),
       agentDir: makeTempDir("pi-openspec-x-agent-"),
     });
@@ -136,8 +138,8 @@ describe("ensureOpenspecSkills (real fake CLI)", () => {
     expect(propose).toContain("proposal, specs, design, tasks");
   });
 
-  test("an empty schemas list still generates skills with a discovery fallback line", () => {
-    const result = ensureOpenspecSkills({
+  test("an empty schemas list still generates skills with a discovery fallback line", async () => {
+    const result = await ensureOpenspecSkills({
       env: fakeCliEnv(makeFakeCliDir({ schemasStdout: "[]" })),
       agentDir: makeTempDir("pi-openspec-x-agent-"),
     });
@@ -148,7 +150,7 @@ describe("ensureOpenspecSkills (real fake CLI)", () => {
     expect(propose).toContain("openspec schemas --json");
   });
 
-  test("descriptions stay semantically aligned with the official static skills", () => {
+  test("descriptions stay semantically aligned with the official static skills", async () => {
     const context = { cliVersion: FAKE_CLI_VERSION, schema: FAKE_SCHEMAS[0] };
     expect(renderSkill("openspec-explore", context)).toContain(
       "thinking partner for exploring ideas",
@@ -166,69 +168,69 @@ describe("ensureOpenspecSkills (real fake CLI)", () => {
 });
 
 describe("skills cache", () => {
-  test("cache hit: the second call runs no CLI command at all", () => {
+  test("cache hit: the second call runs no CLI command at all", async () => {
     const env = fakeCliEnv(makeFakeCliDir());
     const agentDir = makeTempDir("pi-openspec-x-agent-");
-    const first = ensureOpenspecSkills({ env, agentDir });
+    const first = await ensureOpenspecSkills({ env, agentDir });
     expect(first.cacheHit).toBe(false);
 
     // Even the version probe must be served from the per-session cache:
-    // a spawning spawnImpl would throw and fail the test.
-    const spawnImpl = vi.fn(() => {
+    // a spawning runImpl would throw and fail the test.
+    const runImpl = vi.fn(() => {
       throw new Error("cache hit must not run the CLI");
     });
-    const second = ensureOpenspecSkills({ env, agentDir, spawnImpl });
+    const second = await ensureOpenspecSkills({ env, agentDir, runImpl });
     expect(second.cacheHit).toBe(true);
     expect(second.skillsDir).toBe(first.skillsDir);
     expect(second.skillFilePaths).toEqual(first.skillFilePaths);
   });
 
-  test("a CLI version change regenerates into a new versioned directory", () => {
+  test("a CLI version change regenerates into a new versioned directory", async () => {
     const agentDir = makeTempDir("pi-openspec-x-agent-");
-    const first = ensureOpenspecSkills({
+    const first = await ensureOpenspecSkills({
       env: fakeCliEnv(makeFakeCliDir()),
       agentDir,
     });
     // A CLI upgrade takes effect in a NEW session; the session freeze is what
     // stops it from taking effect mid-session.
     resetSkillsFreezeForTests();
-    const upgraded = ensureOpenspecSkills({
-      env: fakeCliEnv(makeFakeCliDir({ version: "10.0.0" })),
+    const upgraded = await ensureOpenspecSkills({
+      env: fakeCliEnv(makeFakeCliDir({ version: "1.14.4" })),
       agentDir,
     });
 
-    expect(upgraded.version).toBe("10.0.0");
+    expect(upgraded.version).toBe("1.14.4");
     expect(upgraded.cacheHit).toBe(false);
-    expect(upgraded.skillsDir).toBe(
-      path.join(agentDir, "cache", "pi-openspec-x", "skills", "10.0.0"),
+    expect(path.dirname(upgraded.skillsDir)).toBe(
+      path.join(agentDir, "cache", "pi-openspec-x", "skills", "1.14.4"),
     );
     expect(
       fs.readFileSync(
         path.join(upgraded.skillsDir, "openspec-explore", "SKILL.md"),
         "utf-8",
       ),
-    ).toContain('generatedBy: "10.0.0"');
+    ).toContain('generatedBy: "1.14.4"');
     // The old version's cache is left untouched.
     expect(fs.existsSync(first.skillsDir)).toBe(true);
   });
 
-  test("a missing or mismatched stamp forces regeneration", () => {
+  test("a missing or mismatched stamp forces regeneration", async () => {
     const env = fakeCliEnv(makeFakeCliDir());
     const agentDir = makeTempDir("pi-openspec-x-agent-");
-    const first = ensureOpenspecSkills({ env, agentDir });
+    const first = await ensureOpenspecSkills({ env, agentDir });
     fs.rmSync(path.join(first.skillsDir, STAMP_FILE_NAME));
 
     let spawnCount = 0;
-    const spawnImpl = vi.fn<SpawnSyncLike>((file, args, options) =>
-      spawnSync(file, args, options),
+    const runImpl = vi.fn<CliProcessRunner>((file, args, options) =>
+      runCliProcess(file, args, options),
     );
-    spawnImpl.mockImplementation((file, args, options) => {
+    runImpl.mockImplementation((file, args, options) => {
       spawnCount += 1;
-      return spawnSync(file, args, options);
+      return runCliProcess(file, args, options);
     });
     resetOpenspecVersionCacheForTests();
     resetSkillsFreezeForTests();
-    const second = ensureOpenspecSkills({ env, agentDir, spawnImpl });
+    const second = await ensureOpenspecSkills({ env, agentDir, runImpl });
 
     expect(second.cacheHit).toBe(false);
     expect(second.skillsDir).toBe(first.skillsDir);
@@ -239,16 +241,16 @@ describe("skills cache", () => {
     );
   });
 
-  test("a partially generated cache (missing skill file) is regenerated", () => {
+  test("a partially generated cache (missing skill file) is regenerated", async () => {
     const env = fakeCliEnv(makeFakeCliDir());
     const agentDir = makeTempDir("pi-openspec-x-agent-");
-    const first = ensureOpenspecSkills({ env, agentDir });
+    const first = await ensureOpenspecSkills({ env, agentDir });
     fs.rmSync(path.join(first.skillsDir, "openspec-sync-specs", "SKILL.md"));
 
     // Same-session re-discovery is frozen, so model a new session to exercise
     // the incomplete-cache regeneration path.
     resetSkillsFreezeForTests();
-    const second = ensureOpenspecSkills({ env, agentDir });
+    const second = await ensureOpenspecSkills({ env, agentDir });
     expect(second.cacheHit).toBe(false);
     expect(
       fs.existsSync(
@@ -259,20 +261,20 @@ describe("skills cache", () => {
 });
 
 describe("failure surfacing", () => {
-  test("a missing CLI raises OpenspecCliMissingError (no partial generation)", () => {
+  test("a missing CLI raises OpenspecCliMissingError (no partial generation)", async () => {
     const agentDir = makeTempDir("pi-openspec-x-agent-");
-    expect(() => ensureOpenspecSkills({ env: { PATH: "" }, agentDir })).toThrow(
-      OpenspecCliMissingError,
-    );
+    await expect(
+      ensureOpenspecSkills({ env: { PATH: "" }, agentDir }),
+    ).rejects.toThrow(OpenspecCliMissingError);
     expect(fs.existsSync(path.join(agentDir, "cache"))).toBe(false);
   });
 });
 
 describe("session-level skills freeze", () => {
-  test("keeps the first resolved skills dir and version for the session", () => {
+  test("keeps the first resolved skills dir and version for the session", async () => {
     const agentDir = makeTempDir("opsx-skills-");
     const cwd = makeTempDir("opsx-skills-");
-    const first = ensureOpenspecSkills({
+    const first = await ensureOpenspecSkills({
       agentDir,
       cwd,
       env: fakeCliEnv(makeFakeCliDir()),
@@ -281,30 +283,30 @@ describe("session-level skills freeze", () => {
 
     // Spec: 同一会话内发生 skill 重新发现（如扩展 reload）时路径与内容保持不变，
     // 期间发生的 CLI 升级不在本会话生效。
-    const second = ensureOpenspecSkills({
+    const second = await ensureOpenspecSkills({
       agentDir,
       cwd,
-      env: fakeCliEnv(makeFakeCliDir({ version: "10.0.0-upgraded" })),
+      env: fakeCliEnv(makeFakeCliDir({ version: "1.14.5" })),
     });
     expect(second.version).toBe(FAKE_CLI_VERSION);
     expect(second.skillsDir).toBe(first.skillsDir);
     expect(second.cacheHit).toBe(true);
   });
 
-  test("does not freeze a failed resolution", () => {
+  test("does not freeze a failed resolution", async () => {
     const agentDir = makeTempDir("opsx-skills-");
     const cwd = makeTempDir("opsx-skills-");
-    expect(() =>
+    await expect(
       ensureOpenspecSkills({
         agentDir,
         cwd,
         env: fakeCliEnv(makeTempDir("opsx-skills-")),
       }),
-    ).toThrow(OpenspecCliMissingError);
+    ).rejects.toThrow(OpenspecCliMissingError);
 
     // The CLI appears afterwards: a later discovery in the same session may
     // still succeed, because nothing was pinned.
-    const resolved = ensureOpenspecSkills({
+    const resolved = await ensureOpenspecSkills({
       agentDir,
       cwd,
       env: fakeCliEnv(makeFakeCliDir()),

@@ -1,0 +1,31 @@
+{
+  "caseId": "slim-E10-missing-baseline-and-explicit-rollback",
+  "scope": "Same goal and real native RPC; no active current-session workers in this case. Not the selective-stops matrix.",
+  "subagentsBaseline": "fd9994d1f9fd56ca4fce1005061410d1444580e3",
+  "session": "/tmp/pi-e2e-opsx-slim-cancel-6fNo1L/sessions/2026-11-22T18-58-56-498Z_01a204a0-2f6d-71ff-9811-2cea79621783.jsonl",
+  "goalId": "mws7bhq5-26kn4w",
+  "events": {
+    "created": "3c9c2ce0",
+    "missingBaselineKeptGoal": "ea52b74d",
+    "cleared": "84430649",
+    "archivedWithRollback": "fbd772b1"
+  },
+  "nativeBackup": "/tmp/opsx-slim-e4.6fNo1L/goals/archived/rollback_2026112303052304_mws7bhq5-26kn4w",
+  "recording": {
+    "path": "/tmp/pi-e2e-opsx-slim-cancel-6fNo1L/recordings/run-Ci7c1C/session.cast",
+    "sha256": "56533e04b6d8e27a22f78d7de73efcb43f86ff4323fc48fec8da59291d5ed29a",
+    "piExit": 0,
+    "recorderExit": 0,
+    "replayExit": 0,
+    "replayMarkers": [166.306971, 171.119454, 413.923311]
+  },
+  "cleanup": {
+    "credentialFilesAbsent": true,
+    "priorDirtUnchanged": true,
+    "headUnchanged": true
+  },
+  "acceptanceReview": {
+    "qualified": false,
+    "reason": "Combined missing-baseline / successful rollback exceeds 180 seconds (276.870 seconds even from first clear prompt to archival), and shared project."
+  }
+}

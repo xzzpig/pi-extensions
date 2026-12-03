@@ -1,0 +1,29 @@
+{
+  "pi": "1.5.2",
+  "ordinaryPassed": 1085,
+  "hostPassed": 114,
+  "packEntries": 46,
+  "logs": {
+    "ordinary": {
+      "path": "/tmp/opsx-e8-app-gates.1JP8mW/ordinary.log",
+      "sha256": "c786f3675e0ddc495477620f56ca49cc02f1dacca6c23ea0b4978c88bfa34d13",
+      "exit": 0
+    },
+    "host": {
+      "path": "/tmp/opsx-e8-app-gates.1JP8mW/host.log",
+      "sha256": "df6a2189f4ad76554d328e79897bbe7dc536e461c4c38e93a25a627bf040116f",
+      "exit": 0
+    },
+    "typecheck": {
+      "path": "/tmp/opsx-e8-app-gates.1JP8mW/typecheck.log",
+      "sha256": "399b00e7c2feec44202c4511b7d0380dc235746bb4c81767df975d49858a1940",
+      "exit": 0
+    },
+    "static": {
+      "path": "/tmp/opsx-e8-app-gates.1JP8mW/static.log",
+      "sha256": "a947d8f4d2f7621ca9920a8415d99a784011320fcd09e95e42e31b8b467a5a01",
+      "exit": 0
+    }
+  },
+  "lsp": "inconclusive: 5 of 5 timed out; not reported clean"
+}

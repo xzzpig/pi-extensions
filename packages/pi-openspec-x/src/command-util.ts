@@ -8,7 +8,9 @@ import type {
 } from "@earendil-works/pi-coding-agent";
 
 /** The per-session key used by all flows (session id, or "unknown"). */
-export function sessionKey(ctx: ExtensionContext): string {
+export function sessionKey(ctx: {
+  sessionManager?: Pick<ExtensionContext["sessionManager"], "getSessionId">;
+}): string {
   try {
     return ctx.sessionManager?.getSessionId() ?? "unknown";
   } catch {
@@ -29,5 +31,21 @@ export function sendNotice(
     );
   } catch {
     // Best-effort.
+  }
+}
+
+/** Observations must not enqueue another model turn, including from turn_end. */
+export function sendObservation(
+  pi: Pick<ExtensionAPI, "sendMessage">,
+  customType: string,
+  content: string,
+): void {
+  try {
+    pi.sendMessage(
+      { customType, content, display: true },
+      { triggerTurn: false },
+    );
+  } catch {
+    // Observability does not establish or undo the underlying state.
   }
 }

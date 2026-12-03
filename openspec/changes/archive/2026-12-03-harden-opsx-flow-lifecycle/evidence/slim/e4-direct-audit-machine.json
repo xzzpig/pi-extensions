@@ -1,0 +1,50 @@
+{
+  "caseId": "slim-E4-direct-and-E8-audit-launch-regression",
+  "result": "PARTIAL",
+  "sessionFile": "/tmp/pi-e2e-opsx-slim-e4-6fNo1L/sessions/2026-11-22T16-56-23-874Z_01a2042f-fe3f-7246-b4a4-d77901a4cda9.jsonl",
+  "quality": "Machine assertions and independent replay checked; audit infrastructure refusal is not a semantic disapproval case.",
+  "subagentsBaseline": "fd9994d1f9fd56ca4fce1005061410d1444580e3",
+  "subagentsEntry": "/tmp/opsx-slim-e1.jXMTJ6/peer/packages/pi-subagents/index.ts",
+  "goalId": "mws33q14-9z683o",
+  "revisionHash": "2dda7b63a2c024579c5662c7873cecf0942cddd89676c3ed188c77d33f77813f",
+  "nativeReviewRunId": "d85240ec-fd51-4bea-a981-06f1ca909840",
+  "auditApprovalId": "44268b6a-5158-4b55-a8f6-9968396f8c74",
+  "durableEvents": {
+    "no confirmed independent OKAY": "bbdf3ab7",
+    "No implementation mode selected": "e735a13f",
+    "Goal-X resumed": "291bb19c",
+    "Independent audit approved and Goal-X completed": "c6456782"
+  },
+  "recordings": {
+    "/tmp/pi-e2e-opsx-slim-e4-6fNo1L/recordings/run-56N8Vy/session.cast": {
+      "sha256": "b9e68b4d5190f65b773b6fc512374dd2928f6994291a83d8382e334e54794c15",
+      "piExit": 0,
+      "recorderExit": 0
+    },
+    "/tmp/pi-e2e-opsx-slim-e4-6fNo1L/recordings/run-ip52fa/session.cast": {
+      "sha256": "f90b8f23f60e1a35e47e73800676ae5248ea5e963122730d5da3f3ca79c7e882",
+      "piExit": 0,
+      "recorderExit": 0
+    }
+  },
+  "credentialFilesAbsent": true,
+  "visual": {
+    "entry": {
+      "exit": 0,
+      "markers": [283.122596, 284.931306, 312.499091],
+      "captures": [
+        "/tmp/opsx-slim-e4.6fNo1L/evidence/e4-entry-replay-2.txt",
+        "/tmp/opsx-slim-e4.6fNo1L/evidence/e4-entry-replay-2.txt",
+        "/tmp/opsx-slim-e4.6fNo1L/evidence/e4-entry-replay-3.txt"
+      ]
+    },
+    "audit": {
+      "exit": 0,
+      "markers": [38.104555, 234.830044],
+      "captures": [
+        "/tmp/opsx-slim-e4.6fNo1L/evidence/e8-direct-replay-1.txt",
+        "/tmp/opsx-slim-e4.6fNo1L/evidence/e8-direct-replay-2.txt"
+      ]
+    }
+  }
+}

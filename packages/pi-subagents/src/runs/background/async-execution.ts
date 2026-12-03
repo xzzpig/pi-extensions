@@ -78,6 +78,7 @@ import { usageBudgetState } from "../shared/usage-budget.ts";
 import type { ImportedAsyncRoot } from "./chain-root-attachment.ts";
 import type { SessionLeaseRequest } from "../shared/session-lease.ts";
 import { finalizeProcessTerminal, initializeProcessTerminal, readProcessTerminal } from "./process-terminal.ts";
+import { runnerCloseObserver } from "./fork-runner-close-observer.ts";
 import { persistRunnerStartupFailure } from "./runner-startup-failure.ts";
 import type { ActiveAsyncCapacityHandle } from "./active-async-capacity.ts";
 import { statusStepDescription } from "./chain-append.ts";
@@ -778,12 +779,14 @@ function spawnRunner(cfg: object, suffix: string, cwd: string, initialStatus: Om
 	if (startupAckPath) fs.rmSync(startupAckPath, { force: true });
 	if (startupConfirmPath) fs.rmSync(startupConfirmPath, { force: true });
 	if (startupProceedPath) fs.rmSync(startupProceedPath, { force: true });
-	const identityPath = launcher && launchBarrierToken && launchAsyncDir ? path.join(launchAsyncDir, "runner-startup.json") : undefined;
+	const observer = runnerCloseObserver({ config: launchConfig, mode: initialStatus.mode, binaryHost: Boolean(binaryHost), canRunObserver: runnerIsJavaScript || nativeRunnerSupported, asyncDir: launchAsyncDir, runId: launchRunId, instanceId: runnerProcessInstanceId });
+	const indirectRunner = launcher || observer;
+	const identityPath = observer?.identityPath ?? (launcher && launchBarrierToken && launchAsyncDir ? path.join(launchAsyncDir, "runner-startup.json") : undefined);
 	if (identityPath) fs.rmSync(identityPath, { force: true });
 	let runnerIdentity: { pid: number; pidNamespaceScope?: string } | undefined;
 	// Wrapper exit is not runner exit, so only a reported runner in this namespace may be signalled, and only
 	// inside the spawned launcher's process tree. Otherwise the runner exits when proceed never arrives.
-	const terminateBeforeProceed = (pid: number): boolean => !launcher
+	const terminateBeforeProceed = (pid: number): boolean => !indirectRunner
 		? terminateRunnerBeforeProceed(pid)
 		: runnerIdentity !== undefined && runnerIdentity.pidNamespaceScope === currentPidNamespaceScope()
 			&& isInProcessTree(runnerIdentity.pid, pid) && terminateRunnerBeforeProceed(runnerIdentity.pid);
@@ -832,7 +835,7 @@ function spawnRunner(cfg: object, suffix: string, cwd: string, initialStatus: Om
 		};
 		if (launchParentSessionId === undefined) delete runnerEnv[SUBAGENT_PARENT_SESSION_ENV];
 		else runnerEnv[SUBAGENT_PARENT_SESSION_ENV] = launchParentSessionId;
-		const [spawnCommand, ...spawnArgs] = launcher ? [...launcher.argv, command, ...args] : [command, ...args];
+		const [spawnCommand, ...spawnArgs] = observer ? [nodeExecutable, ...observer.argv, command, ...args] : launcher ? [...launcher.argv, command, ...args] : [command, ...args];
 		const proc = spawn(spawnCommand!, spawnArgs, {
 			cwd,
 			...backgroundProcessOptions(),
@@ -869,14 +872,14 @@ function spawnRunner(cfg: object, suffix: string, cwd: string, initialStatus: Om
 				if (!runnerIdentity || runnerIdentity.pidNamespaceScope !== currentPidNamespaceScope()
 					|| checkRecordedPidLiveness(runnerIdentity) !== "dead") return;
 			}
-			finalizeProcessTerminal(asyncDir, runId, {
+			if (!observer) finalizeProcessTerminal(asyncDir, runId, {
 				processInstanceId: runnerProcessInstanceId,
 				closeObservedAt: Date.now(),
 				exitCode,
 				signal,
 			});
 			const persisted = readProcessTerminal(asyncDir, { runId, runnerProcessInstanceId });
-			if (!persisted) return;
+			if (!persisted || (observer && persisted.state === "pending")) return;
 			if (launch.nestedRoute && launch.nestedSelf) {
 				try {
 					let status: import("../../shared/types.ts").AsyncStatus;
@@ -923,7 +926,8 @@ function spawnRunner(cfg: object, suffix: string, cwd: string, initialStatus: Om
 		try {
 			writePrivateAtomicJson(initialStatusPath, {
 				...initialStatus,
-				...(launcher ? {} : { pid: proc.pid, pidNamespaceScope: currentPidNamespaceScope(), ...(bootId ? { bootId } : {}) }),
+				...(indirectRunner ? {} : { pid: proc.pid, pidNamespaceScope: currentPidNamespaceScope() }),
+				...(bootId ? { bootId } : {}),
 				processTerminal: { version: 1, state: "pending", runId: initialStatus.runId, runnerProcessInstanceId },
 			});
 			// Aggregate waits must see the launch before the runner's first status update.
@@ -959,6 +963,7 @@ function spawnRunner(cfg: object, suffix: string, cwd: string, initialStatus: Om
 			};
 			return waitForRunnerStartup(identityPath, "identified", RUNNER_STARTUP_TIMEOUT_MS, launchBarrierToken, processClosed).then((identified) => {
 				if (identified.ok === false) return fail(identified.error);
+				if (observer && (typeof identified.pid !== "number" || identified.pid === proc.pid || identified.pidNamespaceScope !== currentPidNamespaceScope() || !isInProcessTree(identified.pid, proc.pid!))) return fail("Async observer did not identify its local runner.");
 				const identityError = adoptRunnerIdentity(identified.pid, identified.pidNamespaceScope);
 				if (identityError) return fail(identityError);
 				try {

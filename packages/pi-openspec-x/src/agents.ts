@@ -20,8 +20,6 @@
  * disposed before new ones are created, so a reload or a session_start retry
  * never collides with itself.
  */
-import { createRequire } from "node:module";
-import { fileURLToPath } from "node:url";
 import type {
   ExtensionAPI,
   ExtensionHandler,
@@ -35,14 +33,12 @@ import {
   OPSX_REVIEWER_SYSTEM_PROMPT,
   WORKER_SYSTEM_PROMPT,
 } from "./agent-prompts.ts";
-import { describeError, requireSubagentsSupport } from "./dependencies.ts";
-import type { SubagentsModuleFacet } from "./dependencies.ts";
-
 import {
-  REPORT_GAP_ANALYSIS_TOOL_NAME,
-  REPORT_PLAN_REVIEW_TOOL_NAME,
-  REPORT_WORK_TOOL_NAME,
-} from "./report-tools.ts";
+  describeError,
+  requireSubagentsSupport,
+  resolveGoalAuditorProgressPath,
+} from "./dependencies.ts";
+import type { SubagentsModuleFacet } from "./dependencies.ts";
 
 /**
  * Protocol tool goal-x's completion audit requires its auditor to carry
@@ -63,25 +59,6 @@ export const OPSX_AGENT_NAMES = [
 
 type OpsxAgentName = (typeof OPSX_AGENT_NAMES)[number];
 
-/**
- * Absolute path of goal-x's child-only progress extension, resolved the same
- * way the default goal-auditor resolves its own copy: an absolute path on
- * purpose, because child pi processes run in the audited workspace, not this
- * package's directory. Resolved lazily-tolerantly: goal-x is an optional
- * peer, and an unresolvable path only defers the (already specified)
- * delegation preflight failure — it must not break extension load.
- */
-const GOAL_AUDITOR_PROGRESS_MODULE =
-  "@xzzpig/pi-goal-x/extensions/goal-auditor-progress.ts";
-
-function resolveGoalAuditorProgressPath(): string | undefined {
-  try {
-    return createRequire(import.meta.url).resolve(GOAL_AUDITOR_PROGRESS_MODULE);
-  } catch {
-    return undefined;
-  }
-}
-
 /** Isolation defaults shared by all four agents (goal-auditor precedent). */
 const SHARED_ISOLATION = {
   systemPromptMode: "replace",
@@ -92,27 +69,6 @@ const SHARED_ISOLATION = {
 
 const reviewerProgressExtensionPath = resolveGoalAuditorProgressPath();
 
-/**
- * Child-only report-tool extensions (design D1), one per reporting role.
- *
- * Absolute paths on purpose, exactly like the reviewer's goal-x extension: a
- * child pi process runs in the audited workspace, not in this package's
- * directory, so a relative specifier would not resolve. These entries are NOT
- * listed in `package.json::pi.extensions` — the main session must never load
- * them, and each registers exactly one tool for its own role.
- */
-const CHILD_REPORT_EXTENSION_PATHS = {
-  "opsx-gap-analysis": fileURLToPath(
-    new URL("./child-report-extensions/gap-analysis.ts", import.meta.url),
-  ),
-  "opsx-plan-review": fileURLToPath(
-    new URL("./child-report-extensions/plan-review.ts", import.meta.url),
-  ),
-  "opsx-worker": fileURLToPath(
-    new URL("./child-report-extensions/worker.ts", import.meta.url),
-  ),
-};
-
 /** The four canonical runtime definitions, keyed by agent name. */
 export const OPSX_AGENT_DEFINITIONS: Record<
   OpsxAgentName,
@@ -122,15 +78,7 @@ export const OPSX_AGENT_DEFINITIONS: Record<
     description:
       "Read-only pre-planning gap analyst for the opsx planning flow",
     systemPrompt: GAP_ANALYSIS_SYSTEM_PROMPT,
-    tools: [
-      "read",
-      "grep",
-      "find",
-      "ls",
-      "bash",
-      REPORT_GAP_ANALYSIS_TOOL_NAME,
-    ],
-    subagentOnlyExtensions: [CHILD_REPORT_EXTENSION_PATHS["opsx-gap-analysis"]],
+    tools: ["read", "grep", "find", "ls"],
     ...SHARED_ISOLATION,
     acceptanceRole: "read-only",
     thinking: "high",
@@ -138,8 +86,7 @@ export const OPSX_AGENT_DEFINITIONS: Record<
   "opsx-plan-review": {
     description: "Read-only work-plan reviewer for the opsx planning flow",
     systemPrompt: PLAN_REVIEW_SYSTEM_PROMPT,
-    tools: ["read", "grep", "find", "ls", REPORT_PLAN_REVIEW_TOOL_NAME],
-    subagentOnlyExtensions: [CHILD_REPORT_EXTENSION_PATHS["opsx-plan-review"]],
+    tools: ["read", "grep", "find", "ls"],
     ...SHARED_ISOLATION,
     acceptanceRole: "read-only",
     thinking: "high",
@@ -148,17 +95,7 @@ export const OPSX_AGENT_DEFINITIONS: Record<
     description:
       "Full-write single-task executor for the opsx implementation flow",
     systemPrompt: WORKER_SYSTEM_PROMPT,
-    tools: [
-      "read",
-      "edit",
-      "write",
-      "bash",
-      "grep",
-      "find",
-      "ls",
-      REPORT_WORK_TOOL_NAME,
-    ],
-    subagentOnlyExtensions: [CHILD_REPORT_EXTENSION_PATHS["opsx-worker"]],
+    tools: ["read", "edit", "write", "bash", "grep", "find", "ls"],
     ...SHARED_ISOLATION,
     acceptanceRole: "writer",
   },
@@ -166,7 +103,7 @@ export const OPSX_AGENT_DEFINITIONS: Record<
     description:
       "Read-only final holistic reviewer for the opsx implementation flow",
     systemPrompt: OPSX_REVIEWER_SYSTEM_PROMPT,
-    tools: ["read", "grep", "find", "ls", "bash", REVIEWER_PROGRESS_TOOL_NAME],
+    tools: ["read", "grep", "find", "ls", REVIEWER_PROGRESS_TOOL_NAME],
     ...(reviewerProgressExtensionPath
       ? { subagentOnlyExtensions: [reviewerProgressExtensionPath] }
       : {}),

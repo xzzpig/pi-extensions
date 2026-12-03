@@ -11,6 +11,7 @@
 
 import type { AgentToolResult, ExtensionContext } from "@earendil-works/pi-coding-agent";
 
+import { guardGoalWorkflowCommit, type GoalWorkflowAuditApproval } from "./goal-workflow-guard.ts";
 import { deleteChangeBaseline } from "./goal-change-baseline.ts";
 import { buildCompletionReport, buildTaskSummary } from "./goal-policy.ts";
 import { goalModelDetailedSummary } from "./goal-model-view.ts";
@@ -33,14 +34,19 @@ import type { GoalMutationOutcome } from "./goal-service.ts";
  */
 export type CompletionCommitResult = AgentToolResult<unknown> & { ok: boolean };
 
-export function commitGoalCompletion(core: GoalCore, ctx: ExtensionContext, opts: {
+type CompletionCommitOptions = {
 	goal: GoalRecord;
 	completionFocus: { goalId: string; revision: number };
 	auditorReport?: string | null;
+	auditApproval?: GoalWorkflowAuditApproval;
 	auditSkippedReason?: string | null;
 	terminate?: boolean;
 	trailing?: string[];
-}): CompletionCommitResult {
+};
+export function commitGoalCompletion(core: GoalCore, ctx: ExtensionContext, opts: CompletionCommitOptions): CompletionCommitResult | Promise<CompletionCommitResult> {
+	return guardGoalWorkflowCommit(core, ctx, opts.goal.id, () => commitGoalCompletionTransaction(core, ctx, opts), opts.auditApproval);
+}
+function commitGoalCompletionTransaction(core: GoalCore, ctx: ExtensionContext, opts: CompletionCommitOptions): CompletionCommitResult {
 	if (!core.isFocusedOperationCurrent(opts.completionFocus)) return { ...core.focusedOperationCancelledResult("Goal completion", opts.completionFocus), ok: false };
 	core.reconcileFocusedGoalFromDisk(ctx);
 	if (core.state.goal?.revision !== opts.goal.revision) return { ok: false, content: [{ type: "text", text: "Goal completion failed: the goal changed during the audit. Recheck the current requirements and retry." }], details: goalDetails(core.state.goal), terminate: false };

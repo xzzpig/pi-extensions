@@ -1,0 +1,49 @@
+{
+  "hostPiVersion": "1.5.2",
+  "gates": {
+    "red": {
+      "log": "/tmp/opsx-route-followup.ye0neS/red.log",
+      "sha256": "5be7eeca06a61b864582f5de94c6a916e01e71a125555132e0b0f80096c1cfe9",
+      "exitCode": 1
+    },
+    "focused": {
+      "log": "/tmp/opsx-route-followup.ye0neS/focused.log",
+      "sha256": "bab480fee805bd6f51809af915fe83b75c00b1bf657e0da8fd3cb85229c2c99e",
+      "exitCode": 0
+    },
+    "ordinary": {
+      "log": "/tmp/opsx-route-followup.ye0neS/ordinary.log",
+      "sha256": "af18857f804b8221b2bc15aa05d7edc2e52d8e3d726739cc33ba4a1ee1522e3c",
+      "exitCode": 0
+    },
+    "host": {
+      "log": "/tmp/opsx-route-followup.ye0neS/host.log",
+      "sha256": "d0ffb77f0f2f9cf9eb52de0673b96bb53a141742536926e6f482d90203f15c5d",
+      "exitCode": 0
+    },
+    "typecheck": {
+      "log": "/tmp/opsx-route-followup.ye0neS/typecheck.log",
+      "sha256": "ed4687bf7105bcaa7a93bf7d08d9f447ed6a8b8585cd08a6921b19a414e1d2ea",
+      "exitCode": 0
+    },
+    "build": {
+      "log": "/tmp/opsx-route-followup.ye0neS/build.log",
+      "sha256": "b7d4e064e9cc3a1b1f1a2917538ba06c132a89d13eff5878d4feeb0d74ad9e16",
+      "exitCode": 0
+    },
+    "pack": {
+      "log": "/tmp/opsx-route-followup.ye0neS/pack.log",
+      "sha256": "672fcc838f0a87ccdfcfcabc1c6be52a4f40688034932c9330eef890eb3dec48",
+      "exitCode": 0
+    }
+  },
+  "sourceSha256": {
+    "packages/pi-openspec-x/src/plan-entry.ts": "afb0f5732f8d9f411b88825ae0b3220ba57d908c7806afc67c035f2c1edb504e",
+    "packages/pi-openspec-x/test/plan-entry-sdk.test.ts": "062eddc07f5e31bb841a0588e0af3e2bf9824da9c6234ed7f26533ec22a3e8d2"
+  },
+  "recheckedOriginalRuns": {
+    "live": "551e6487aa8b7edc617fe21e7db6dfbb6c63bad5227260a96a51b60b4cb32343",
+    "scoped-review": "e385a065bf8bac68cc6024955ce89d987f82fd501877f9f6378436a0d6b21034",
+    "stage-review": "1a7bec68b2fa93176104f329734dbe3a93e8e3e246ab67441f4af13289d5e70d"
+  }
+}

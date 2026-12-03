@@ -1,0 +1,183 @@
+{
+  "scope": "Final source regression for the approved project binding storage fault boundary; no new live run claimed.",
+  "hostPeerSdk": "/nix/store/vdn4ax59di54mbhqh6kh3jkmp1p9hqn3-pi-1.5.2/lib/pi/node_modules/@earendil-works/pi-coding-agent/dist/index.js",
+  "gates": {
+    "ordinary-serial-retry": {
+      "command": "pnpm --filter @xzzpig/pi-openspec-x exec vitest run --maxWorkers=1",
+      "exit": 0,
+      "log": {
+        "path": "/tmp/opsx-storage-gates.R6HbMR/ordinary-serial-retry.log",
+        "sha256": "d2558cde9bede60960ef35db4c83b7f2fec50adacdd8b936d97d1a6c6d0056c7"
+      }
+    },
+    "host": {
+      "command": "pnpm --filter @xzzpig/pi-openspec-x run test:host-peer",
+      "exit": 0,
+      "log": {
+        "path": "/tmp/opsx-storage-gates.R6HbMR/host.log",
+        "sha256": "ffb42e65a75a77080bc4894b8e626ed3a7067cd9c3783b3342a664cab02fddc3"
+      }
+    },
+    "typecheck": {
+      "command": "pnpm --filter @xzzpig/pi-openspec-x run typecheck",
+      "exit": 0,
+      "log": {
+        "path": "/tmp/opsx-storage-gates.R6HbMR/typecheck.log",
+        "sha256": "399b00e7c2feec44202c4511b7d0380dc235746bb4c81767df975d49858a1940"
+      }
+    },
+    "goal-typecheck": {
+      "command": "pnpm --filter @xzzpig/pi-goal-x run typecheck",
+      "exit": 0,
+      "log": {
+        "path": "/tmp/opsx-storage-gates.R6HbMR/goal-typecheck.log",
+        "sha256": "e74a54d174b780b4567febd8770ba29a87b2ef2871698cbbf409f91178d4bb7b"
+      }
+    },
+    "goal-all-retry": {
+      "command": "env -u PI_GOAL_ROOT pnpm --filter @xzzpig/pi-goal-x run test:all",
+      "exit": 0,
+      "log": {
+        "path": "/tmp/opsx-storage-gates.R6HbMR/goal-all-retry.log",
+        "sha256": "0915bc983cf11075f4bd0f76032da06d35c084fc2c902cdb980e7de22cf6f04f"
+      }
+    },
+    "sandbox-check": {
+      "command": "pnpm --filter @xzzpig/pi-sandbox run check",
+      "exit": 0,
+      "log": {
+        "path": "/tmp/opsx-storage-gates.R6HbMR/sandbox-check.log",
+        "sha256": "e74a54d174b780b4567febd8770ba29a87b2ef2871698cbbf409f91178d4bb7b"
+      }
+    },
+    "sandbox-test": {
+      "command": "pnpm --filter @xzzpig/pi-sandbox test",
+      "exit": 0,
+      "log": {
+        "path": "/tmp/opsx-storage-gates.R6HbMR/sandbox-test.log",
+        "sha256": "c333a00a59cff22293dd4d6630e6ada2744629d24c98c5ed8937b85993da64c5"
+      }
+    },
+    "build-types": {
+      "command": "pnpm --filter @xzzpig/pi-openspec-x run build:types",
+      "exit": 0,
+      "log": {
+        "path": "/tmp/opsx-storage-gates.R6HbMR/build-types.log",
+        "sha256": "4dc690e56eaffbf62392475da92b921c50ef3e931555af2bbc3024ee2f0c6a0c"
+      }
+    },
+    "pack-final": {
+      "command": "pnpm --filter @xzzpig/pi-openspec-x exec npm pack --dry-run --json --ignore-scripts",
+      "exit": 0,
+      "log": {
+        "path": "/tmp/opsx-storage-gates.R6HbMR/pack-final.log",
+        "sha256": "c823c1c6784d856b014d8ba91d5a9d5209ebc34ed8cfd1f834741877c7c8e2dc"
+      }
+    },
+    "fork": {
+      "command": "pnpm run audit:fork-divergence",
+      "exit": 0,
+      "log": {
+        "path": "/tmp/opsx-storage-gates.R6HbMR/fork.log",
+        "sha256": "c12a209f439147a838e6e95621d4915c5bdcf03f4bd324221814c4d837fff66a"
+      }
+    },
+    "identity": {
+      "command": "pnpm run audit:fork-identity",
+      "exit": 0,
+      "log": {
+        "path": "/tmp/opsx-storage-gates.R6HbMR/identity.log",
+        "sha256": "bf658ba35c387650e2e925ae3eaf375f2c4ae07aec3651baa892ad0cfa028300"
+      }
+    },
+    "subtree-metadata": {
+      "command": "node env/ensure-upstreams.mjs",
+      "exit": 0,
+      "log": {
+        "path": "/tmp/opsx-storage-gates.R6HbMR/subtree-metadata.log",
+        "sha256": "bead91c72cd8d0a368ebbb78e226b8550a1543dd41fedc7069f99c49e2d3cdcf"
+      }
+    },
+    "format": {
+      "command": "pnpm exec prettier --check <change and touched package files>",
+      "exit": 0,
+      "log": {
+        "path": "/tmp/opsx-storage-gates.R6HbMR/format.log",
+        "sha256": "290a5840551ae66dbe5b5887d036f697ac640307a7a139a65722ebc4bed300b5"
+      }
+    },
+    "strict": {
+      "command": "openspec validate harden-opsx-flow-lifecycle --strict",
+      "exit": 0,
+      "log": {
+        "path": "/tmp/opsx-storage-gates.R6HbMR/strict.log",
+        "sha256": "a3f5a5e664d71689a1c09226230cd4d12214373eb8e162185ad231cb674b7d1b"
+      }
+    },
+    "diff": {
+      "command": "git diff --check",
+      "exit": 0,
+      "log": {
+        "path": "/tmp/opsx-storage-gates.R6HbMR/diff.log",
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      }
+    },
+    "staged": {
+      "command": "git diff --cached --check",
+      "exit": 0,
+      "log": {
+        "path": "/tmp/opsx-storage-gates.R6HbMR/staged.log",
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      }
+    },
+    "live-references": {
+      "command": "SHA-256 verification of case receipts and referenced live originals",
+      "exit": 0,
+      "log": {
+        "path": "/tmp/opsx-storage-gates.R6HbMR/live-references.log",
+        "sha256": "3df4b1269f8023190075170a17cedd6e39de4748ffb7b27ae1726f3ad0bd9069"
+      }
+    },
+    "tmux": {
+      "command": "TMUX_TMPDIR=/tmp tmux ls",
+      "exit": 0,
+      "log": {
+        "path": "/tmp/opsx-storage-gates.R6HbMR/tmux.log",
+        "sha256": "d7e074a0e09965fda5d747b9003622923afc18bb3988d39d171bf289f25f338a"
+      }
+    }
+  },
+  "tests": {
+    "opsxOrdinary": 1086,
+    "pi152HostPeer": 114,
+    "goalX": {
+      "unit": 1664,
+      "integration": 35,
+      "sdk": 48,
+      "e2e": 39
+    },
+    "sandbox": {
+      "pass": 214,
+      "platformSkipped": 4
+    }
+  },
+  "packEntries": 46,
+  "liveOriginalRecheck": {
+    "cases": 43,
+    "uniqueFixtureParents": 42,
+    "machineRootAndRecordingHashesChecked": 149,
+    "credentialFilesAbsent": true,
+    "noFixtureCwdProcessesObserved": true,
+    "evidenceRecheckOnly": true,
+    "indexedReferenceAndReceiptDigests": 612,
+    "knownAssertionReplacement": "e10-continuous-artifact-recheck.json"
+  },
+  "unchangedStageChecked": true,
+  "sources": {
+    "packages/pi-openspec-x/src/project-records.ts": "77adc125975d093b23b51d5ea31cc2ee8237266522bd1b3c23a320751109f4f6",
+    "packages/pi-openspec-x/src/implementation-entry.ts": "d959cda714bb10ae470f2e7847918c92f0ce04989295b72d187ec95bb4f5b66a",
+    "packages/pi-openspec-x/src/project-flow-cancel.ts": "1391c6f3ccc9b0502a7414f8c200cab57d64ac47186e9f63c7db2a61f3c386a1",
+    "packages/pi-openspec-x/test/implementation-completion-admission.test.ts": "aade6586eb7fa9bca473b8b863eb910e150c3856a995cd3efe07534e01ba7a34",
+    "packages/pi-openspec-x/test/goal-workflow-binding-sdk.test.ts": "2f29c80f441331d348da8ad438fabce4ee4bcf1f0da2dac1466f55d008b59ad9"
+  }
+}

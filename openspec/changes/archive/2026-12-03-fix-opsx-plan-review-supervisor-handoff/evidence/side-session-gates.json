@@ -1,0 +1,59 @@
+{
+  "batch": "/tmp/opsx-side-boundary-gates.lMCxo4",
+  "fixedHostVersion": "1.5.2",
+  "testedFiles": {
+    "packages/pi-openspec-x/package.json": "057f6f2933bf82f47b7999904010def2ae0a4ee4b8fc1652261cb0d234b83a67",
+    "packages/pi-openspec-x/src/native-plan-review.ts": "51bc82bc70e97f71ba336067cec49bd3c6bc8d816428c1305fb628720c200310",
+    "packages/pi-openspec-x/src/plan-review-supervisor.ts": "59ee0a5d75fefad586c949eeab0cd79f1ea73cc5de6d0a6ac819bef984d8063c",
+    "packages/pi-openspec-x/src/plan-review-tool.ts": "d3d3346ad9f10ce1a79a4216fca73dd89e6b702226e09e7d72d01cd47d1d0c2e",
+    "packages/pi-openspec-x/test/native-peer-execute.test.ts": "ad0478187a7659eedc2a37b296b148adc5a80e666ea768045fbf97e84c8d2895",
+    "packages/pi-openspec-x/test/native-plan-review.test.ts": "89972bace55a728b2ec42019042ce47262a0bb0984980a7eeb089f9eeb680f0a",
+    "packages/pi-openspec-x/test/plan-create-sdk.test.ts": "88148d210637c197f2115d7ceb5432b8ccee77db7c90dcb368a520b27f9ba5cc",
+    "packages/pi-openspec-x/test/plan-entry-sdk.test.ts": "bb69e8f479b9a0e7bda6d93ead2fb73a24063650907c61da28fceb3bb4b45171"
+  },
+  "gates": {
+    "ordinary": {
+      "exitCode": 0,
+      "log": "/tmp/opsx-side-boundary-gates.lMCxo4/full-ordinary.log",
+      "sha256": "23d5a53b7737a53f886679c72e57b07791804b4efe7afc9c6e8152ff2f686424",
+      "files": 28,
+      "tests": 308
+    },
+    "host": {
+      "exitCode": 0,
+      "log": "/tmp/opsx-side-boundary-gates.lMCxo4/full-host.log",
+      "sha256": "7d1b1d1bc8a51aa70035bcd79bad3a5242403e029ed0cdb081bdf7b3654c5de8",
+      "files": 4,
+      "tests": 89
+    },
+    "type": {
+      "exitCode": 0,
+      "log": "/tmp/opsx-side-boundary-gates.lMCxo4/full-type.log",
+      "sha256": "399b00e7c2feec44202c4511b7d0380dc235746bb4c81767df975d49858a1940"
+    },
+    "build": {
+      "exitCode": 0,
+      "log": "/tmp/opsx-side-boundary-gates.lMCxo4/full-build.log",
+      "sha256": "14e4927d062fa1e9cc96fdc9d48889fa5805e33fe81e57aeec2d92dd140c991e"
+    },
+    "pack": {
+      "exitCode": 0,
+      "log": "/tmp/opsx-side-boundary-gates.lMCxo4/full-pack.log",
+      "sha256": "7f349745dd000de5a0d22c0c00ea7f33c9087be3db65b2225b6dc52faad2f0e4",
+      "entryCount": 50,
+      "manifest": "/tmp/opsx-side-boundary-gates.lMCxo4/full-pack.json",
+      "manifestSha256": "ba52c6b838a736cd9f0fbc6c06e170e1174630856929f4dc7812c3f6e7ec2c85",
+      "requiredIncluded": true,
+      "noTestOrCredentialFiles": true
+    }
+  },
+  "observedNativeReviewPublicationCounts": {
+    "OKAY": 1,
+    "ITERATE": 1,
+    "noAsk": 1,
+    "unresolved": 0,
+    "changed": 0,
+    "cancel": 0
+  },
+  "unauthorisedReadRejectedBySdk": true
+}

@@ -1,0 +1,28 @@
+{
+  "caseId": "e6-takeover-first-attempt-conflict",
+  "result": "FAIL",
+  "projectRoot": "/tmp/opsx-slim-e6-takeover-independent.vehR49/project",
+  "elapsedSecondsMonotonic": 175.04513076000012,
+  "reason": "Source preparation after destination focus changed native goal revision. Goal-X rejected the transition instead of accepting a stale revision. The driver did not observe destination provider continuation.",
+  "failurePane": {
+    "path": "/tmp/opsx-slim-e6-takeover-independent.vehR49/evidence/destination/failure-pane.txt",
+    "sha256": "d2528a877ce512144e9ebcd484444f9d3245fa444f7ce63fdb2a1048f728128e"
+  },
+  "timing": {
+    "path": "/tmp/opsx-slim-e6-takeover-independent.vehR49/evidence/case.jsonl",
+    "sha256": "66839f04c9b682f518201d4533ac0486156b7a220d014a5d990c66eeff16f27e"
+  },
+  "recordings": [
+    {
+      "path": "/tmp/pi-e2e-opsx-slim-e6-takeover-independent-vehR49/recordings/run-RVsSwN/session.cast",
+      "sha256": "a031a478de37e298d8ebd497747bf518d306464d1430c5fcecfe2fc1ad0630dd"
+    },
+    {
+      "path": "/tmp/pi-e2e-opsx-slim-e6-takeover-independent-vehR49-destination/recordings/run-Y39WSt/session.cast",
+      "sha256": "770f00e9d05330fb225273df1c384934841d722855faac3041048701d4fdf816"
+    }
+  ],
+  "acceptanceReview": {
+    "qualified": false
+  }
+}

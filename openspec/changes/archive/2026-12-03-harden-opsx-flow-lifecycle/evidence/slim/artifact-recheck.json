@@ -1,0 +1,318 @@
+{
+  "scope": "Integrity recheck of SHA-256-bearing local recording and gate-log references; not a replacement for case assertions or a verdict on scenario coverage.",
+  "counts": {
+    "indexes": 36,
+    "terminalRecordings": 41,
+    "allMatchingReferences": 59
+  },
+  "verified": {
+    "agent-native-handoff-machine.json": {
+      "/tmp/pi-e2e-opsx-slim-agent-off-retry-6fNo1L/recordings/run-D71AYF/session.cast": {
+        "sha256": "a04fb0efe890fe158f234821d381e34a09aca10bd9f28fd20a251310c7fa8ec9",
+        "kind": "cast"
+      },
+      "/tmp/pi-e2e-opsx-slim-agent-6fNo1L/recordings/run-40XtoS/session.cast": {
+        "sha256": "ee2f2ebaaf00e6b33064a51574d33654cae52be8d966fd9e64867993b7abe024",
+        "kind": "cast"
+      }
+    },
+    "e1-machine.json": {
+      "/tmp/pi-e2e-opsx-slim-e1-jXMTJ6/recordings/run-G72b7l/session.cast": {
+        "sha256": "492a0d5826fe7bdeebc999ec421fabffc7a32235ae863126f6d6185b37df0016",
+        "kind": "cast"
+      }
+    },
+    "e10-backup-refusal-machine.json": {
+      "/tmp/pi-e2e-opsx-slim-partial-rollback-6fNo1L/recordings/run-pbOV6M/session.cast": {
+        "sha256": "a0714ba35854d6344aade6fb3ee6438606d08c1b9e58874ac108f60326ea7727",
+        "kind": "cast"
+      }
+    },
+    "e10-close-pending-refusal-machine.json": {
+      "/tmp/pi-e2e-opsx-slim-e6-parallel-6fNo1L/recordings/run-YmMiCP/session.cast": {
+        "kind": "cast",
+        "sha256": "1455207e4987058f235ef7e2430401faba1b4e0f47d5e7c1badc665b87efb557"
+      }
+    },
+    "e10-partial-rollback-machine.json": {
+      "/tmp/pi-e2e-opsx-slim-partial-rollback-6fNo1L/recordings/run-U012YZ/session.cast": {
+        "sha256": "8dde0b3b26b23af1895997d145e30e528bedf806543d784992a562d5c7ca5d00",
+        "kind": "cast"
+      }
+    },
+    "e10-rollback-machine.json": {
+      "/tmp/pi-e2e-opsx-slim-cancel-6fNo1L/recordings/run-Ci7c1C/session.cast": {
+        "sha256": "56533e04b6d8e27a22f78d7de73efcb43f86ff4323fc48fec8da59291d5ed29a",
+        "kind": "cast"
+      }
+    },
+    "e10-selective-stop-machine.json": {
+      "/tmp/pi-e2e-opsx-slim-cancel-ab-6fNo1L/recordings/run-x7Lose/session.cast": {
+        "sha256": "910e2bc311d665cd3d1b75a1775da9f793d8e6d00e17153203b7acbdb012054d",
+        "kind": "cast"
+      }
+    },
+    "e10-stop-abort-machine.json": {
+      "/tmp/pi-e2e-opsx-slim-cancel-abort-6fNo1L/recordings/run-n5rKBw/session.cast": {
+        "sha256": "9c089a76a493495e32e319839d500582912a90875465fd7a50564f7ff1d01544",
+        "kind": "cast"
+      }
+    },
+    "e10-stop-retry-skip-machine.json": {
+      "/tmp/pi-e2e-opsx-slim-cancel-retry-6fNo1L/recordings/run-9semO6/session.cast": {
+        "sha256": "eea85e9599b5b6bff455b2d096642d620e4d020e7fb6a30db5d19b5982f81017",
+        "kind": "cast"
+      }
+    },
+    "e2-cold-no-inheritance-machine.json": {
+      "/tmp/pi-e2e-opsx-slim-e6-parallel-6fNo1L/recordings/run-riPzfU/session.cast": {
+        "sha256": "a7b2b57ad6bd13d62dbeca5b7425e014afedf6592f6fe0cb500434c1988bd43f",
+        "kind": "cast"
+      }
+    },
+    "e2-e5-agent-boundaries-machine.json": {
+      "/tmp/pi-e2e-opsx-slim-boundaries-6fNo1L/recordings/run-XFI5d7/session.cast": {
+        "sha256": "d32e2aa82bc91a3545a95bf0466f9139b0943aa5029082b0335d9d6e40780c61",
+        "kind": "cast"
+      }
+    },
+    "e2-e5-named-profiles-machine.json": {
+      "/tmp/pi-e2e-opsx-slim-agent-named-6fNo1L/recordings/run-k4tW5k/session.cast": {
+        "sha256": "a90d738f0ed4bee04736f29b79aaa50797387c8d920ba8853a4d3f7f2eeb0b31",
+        "kind": "cast"
+      },
+      "/tmp/pi-e2e-opsx-slim-planner-named-6fNo1L/recordings/run-jB02Iv/session.cast": {
+        "sha256": "7ae1c5b2269065a0c28dd6884909851be0060adc681bc6d13cd02e4b294878be",
+        "kind": "cast"
+      }
+    },
+    "e2-exit-boundaries-machine.json": {
+      "/tmp/pi-e2e-opsx-slim-e2-exit-aRVBDD/recordings/run-ixhABH/session.cast": {
+        "sha256": "2bb919cc1e059e52eb655fbc02dc102f9e7879eb5219d25d975611b0f86afa5f",
+        "kind": "cast"
+      }
+    },
+    "e2-filesystem-off-machine.json": {
+      "/tmp/opsx-slim-provider-denials.mm9FY1": {
+        "sha256": "e96d7d60827fa38440316391a4bbc5c6e7050e21c5fd34fe5a1865e66ebc9b5a",
+        "kind": "other-local-artifact"
+      },
+      "/tmp/pi-e2e-opsx-slim-filesystem-off-6fNo1L/recordings/run-szR55w/session.cast": {
+        "sha256": "5a514eea43b1d23bf0c7077644e21536a17e16f08ce6a33448a296b4128bdd92",
+        "kind": "cast"
+      }
+    },
+    "e2-no-sandbox-plan-machine.json": {
+      "/tmp/pi-e2e-opsx-slim-no-sandbox-plan-6fNo1L/recordings/run-yMsMx2/session.cast": {
+        "sha256": "fc84179be901dcccd01728d764360f7f1f6623ae134d97aaf007bf6165d6033d",
+        "kind": "cast"
+      }
+    },
+    "e2-planner-direct-boundary-machine.json": {
+      "/tmp/pi-e2e-opsx-slim-planner-boundary-6fNo1L/recordings/run-51s96U/session.cast": {
+        "sha256": "5d18355bf597c69b7352f3039274f8bf7ea2b34fc2b1a28478c84c095311fea2",
+        "kind": "cast"
+      }
+    },
+    "e3-busy-startup-machine.json": {
+      "/tmp/opsx-slim-e4.6fNo1L/evidence/e3-busy-provider.jsonl": {
+        "sha256": "15f75445160975a1c530937786b0d0ae4eec1f1770597edf357f6a1d289ee5ef",
+        "kind": "other-local-artifact"
+      },
+      "/tmp/pi-e2e-opsx-slim-e3-busy-6fNo1L/recordings/run-9cbtvO/session.cast": {
+        "sha256": "a7f5c54a6d26fdbfd48bf4388e953fe3bf370154c1a1d0ac62af0ecf9893f018",
+        "kind": "cast"
+      }
+    },
+    "e3-idle-startup-provider-boundary-machine.json": {
+      "/tmp/pi-e2e-opsx-slim-idle-plan-9ZOnOF/recordings/run-ElwuiO/session.cast": {
+        "kind": "cast",
+        "sha256": "e06755b481783cd901cbd119bb9dab57a8185b76d35eac499e2315299e12ef9c"
+      },
+      "/tmp/opsx-slim-e8-self-check.xuPsas/evidence/idle-plan.9ZOnOF/boundaries.jsonl": {
+        "kind": "other-local-artifact",
+        "sha256": "76fe25c97a50b252f85979c0b9aa308690aca0b898e6c19cd20dfe633c4ac35a"
+      },
+      "/tmp/pi-e2e-opsx-slim-idle-implement-3Oc7nI/recordings/run-wgbETV/session.cast": {
+        "kind": "cast",
+        "sha256": "e0f4a8d5144282ba74f6fb1a15f8a8f1f3f08371f5c56d0a6379e5c6617b0643"
+      },
+      "/tmp/opsx-slim-e4-rereview.BGuDKr/evidence/idle-implement.3Oc7nI/boundaries.jsonl": {
+        "kind": "other-local-artifact",
+        "sha256": "73a90946d3989a1dd6f9f13b2799b3dfb1b772922a64d63b976e39850fde7ff6"
+      }
+    },
+    "e4-direct-audit-machine.json": {
+      "/tmp/pi-e2e-opsx-slim-e4-6fNo1L/recordings/run-56N8Vy/session.cast": {
+        "sha256": "b9e68b4d5190f65b773b6fc512374dd2928f6994291a83d8382e334e54794c15",
+        "kind": "cast"
+      },
+      "/tmp/pi-e2e-opsx-slim-e4-6fNo1L/recordings/run-ip52fa/session.cast": {
+        "sha256": "f90b8f23f60e1a35e47e73800676ae5248ea5e963122730d5da3f3ca79c7e882",
+        "kind": "cast"
+      }
+    },
+    "e4-foreign-review-machine.json": {
+      "/tmp/pi-e2e-opsx-slim-e4-foreign-shg9Tv/recordings/run-GlkBRJ/session.cast": {
+        "sha256": "a9830d08041401ab7802729ecdc6e3279823b2cf97ffac2f56aee2937187d0b0",
+        "kind": "cast"
+      }
+    },
+    "e4-mode-picker-machine.json": {
+      "/tmp/pi-e2e-opsx-slim-e4-picker-BGuDKr/recordings/run-nQCzxy/session.cast": {
+        "sha256": "7d5caf220093c1851566bcb86ff5b5e65cf57d6b2c96739e13ca04f671a2aa2a",
+        "kind": "cast"
+      }
+    },
+    "e4-rereview-machine.json": {
+      "/tmp/pi-e2e-opsx-slim-e4-rereview-BGuDKr/recordings/run-u7Time/session.cast": {
+        "sha256": "892cddd6af4d67f24e6ed2c1eb8c5e62ae44f9abb2bf47ceb0a1ad5ee07afe86",
+        "kind": "cast"
+      }
+    },
+    "e5-worker-partial-stop-machine.json": {
+      "/tmp/pi-e2e-opsx-slim-worker-partial-6fNo1L/recordings/run-2QuY5u/session.cast": {
+        "sha256": "d6461b04fc9d5dc7cde73c657fb36fbb9ee70030acdaedf8c4c30abe54490d19",
+        "kind": "cast"
+      }
+    },
+    "e6-active-cold-gate-machine.json": {
+      "/tmp/pi-e2e-opsx-slim-e6-parallel-6fNo1L/recordings/run-LzlWlE/session.cast": {
+        "sha256": "b85743359192654063513e9299d2ff3da0a0ded6540467f9556ccd5b05fc276f",
+        "kind": "cast"
+      },
+      "/tmp/pi-e2e-opsx-slim-e6-parallel-6fNo1L/recordings/run-lQ1gKy/session.cast": {
+        "sha256": "e6c872c268102b8a4bd2c691a9b4ae41b82a7aed2f1f3c13c65e2b30c1cbc6b0",
+        "kind": "cast"
+      }
+    },
+    "e6-native-cross-resume-machine.json": {
+      "/tmp/pi-e2e-opsx-slim-e6-native-cross-6fNo1L/recordings/run-Fhs3rB/session.cast": {
+        "sha256": "83915e85798fd69120ca5063fa789d9497ea392b784c653a45e2c02b5e9280f8",
+        "kind": "cast"
+      }
+    },
+    "e6-ordinary-resume-machine.json": {
+      "/tmp/pi-e2e-opsx-slim-ordinary-zXFB1m/recordings/run-6yNUui/session.cast": {
+        "sha256": "ca5d88be89066a17452b6d6393ae5bd7798473118c669b02d2f12f146db5b867",
+        "kind": "cast"
+      }
+    },
+    "e6-original-resume-machine.json": {
+      "/tmp/pi-e2e-opsx-slim-worker-partial-6fNo1L/recordings/run-CrQvt1/session.cast": {
+        "sha256": "6c6f9503c25ad3139ac4edaf05f50d000318f48ed1ae88c16bccdd8242a13db4",
+        "kind": "cast"
+      }
+    },
+    "e6-parallel-takeover-machine.json": {
+      "/tmp/pi-e2e-opsx-slim-worker-partial-6fNo1L/recordings/run-y0V4oA/session.cast": {
+        "sha256": "9041ddf0c029f03de8f13fad3b524bda01cb9cfe422bd2e211481d373eef9854",
+        "kind": "cast"
+      },
+      "/tmp/pi-e2e-opsx-slim-e6-parallel-6fNo1L/recordings/run-K7l8gv/session.cast": {
+        "sha256": "aa9411c4a5f1c3d9b6bf1661a54d383c7bf66df93fcf59a24f06f6741d6adb78",
+        "kind": "cast"
+      }
+    },
+    "e6-policy-refusal-machine.json": {
+      "/tmp/pi-e2e-opsx-slim-e6-native-cross-6fNo1L/recordings/run-dSuVvD/session.cast": {
+        "sha256": "97f0cd0cfb37d3ffa769625568904a491ce07e0cd8cb9eef07fa3b00d9edf6c5",
+        "kind": "cast"
+      }
+    },
+    "e8-agent-content-rereview-machine.json": {
+      "/tmp/pi-e2e-opsx-slim-agent-audit-etOqmM/recordings/run-ZaoaS3/session.cast": {
+        "sha256": "c596f55d73d4bfe50465493541b212526044d2f7df9bd26b26e7a4f0eee1c9c4",
+        "kind": "cast"
+      }
+    },
+    "e8-content-rereview-machine.json": {
+      "/tmp/pi-e2e-opsx-slim-e4-rereview-BGuDKr/recordings/run-HMNfor/session.cast": {
+        "sha256": "38b7c630773954b18d35915044cd4cf1f9d28022bf2b917232acc37e2f530e33",
+        "kind": "cast"
+      }
+    },
+    "e8-delivery-self-check-machine.json": {
+      "/tmp/pi-e2e-opsx-slim-e8-self-check-xuPsas/recordings/run-QH6cK2/session.cast": {
+        "sha256": "6f641f3e638f321d10982f8e9d9a9aa52c2ae83cada1a33f4377fd45e1764499",
+        "kind": "cast"
+      }
+    },
+    "e8-ordinary-native-audit-machine.json": {
+      "/tmp/pi-e2e-opsx-slim-ordinary-audit-ll6gQg/recordings/run-Jta5ZB/session.cast": {
+        "sha256": "67be95c75140abe73c4ba382ba4f26d55bfe0426b8f01c7298d608404d39ccce",
+        "kind": "cast"
+      }
+    },
+    "e9-skills-retry-machine.json": {
+      "/tmp/pi-e2e-opsx-slim-e9-wwOc67/recordings/run-2069E2/session.cast": {
+        "sha256": "dd3fb08fc4ebf6496ea3b2d62619923090d53fed8c696af63ca9be8ff4983fb4",
+        "kind": "cast"
+      }
+    },
+    "e9-slow-query-machine.json": {
+      "/tmp/pi-e2e-opsx-slim-e9-slow-Ric0rf/recordings/run-jMnFtL/session.cast": {
+        "sha256": "0869941a382a228ab7025ad89c76a64d490199978b6a51d00aecf09e3b583601",
+        "kind": "cast"
+      }
+    },
+    "integration-gates.json": {
+      "/tmp/opsx-slim-rollback-verify.hLx99x/opsx-unit-final.log": {
+        "sha256": "54533f7aa7ddbf9906bf338794d5fed9ca29ce6c469c459d60962efd542888a6",
+        "kind": "other-local-artifact"
+      },
+      "/tmp/opsx-slim-rollback-verify.hLx99x/opsx-host-final.log": {
+        "sha256": "ecd3e501e570d4a5053069494fa0418ee73d568f6283fa3022ac1728a433e06e",
+        "kind": "other-local-artifact"
+      },
+      "/tmp/opsx-slim-rollback-verify.hLx99x/types-final.log": {
+        "sha256": "399b00e7c2feec44202c4511b7d0380dc235746bb4c81767df975d49858a1940",
+        "kind": "other-local-artifact"
+      },
+      "/tmp/opsx-slim-rollback-verify.hLx99x/goal-types-final.log": {
+        "sha256": "e74a54d174b780b4567febd8770ba29a87b2ef2871698cbbf409f91178d4bb7b",
+        "kind": "other-local-artifact"
+      },
+      "/tmp/opsx-slim-rollback-verify.hLx99x/goal-integration-final.log": {
+        "sha256": "4b4f9641b5189f584c5e44746f0f85c1d891b12ce7d8473dc94ca52b21bc214f",
+        "kind": "other-local-artifact"
+      },
+      "/tmp/opsx-slim-rollback-verify.hLx99x/goal-e2e-final.log": {
+        "sha256": "b73532e9b5f4560e0d7400ec090a2cc47aa28b958fe1f248f742de32d0be3dee",
+        "kind": "other-local-artifact"
+      },
+      "/tmp/opsx-slim-rollback-verify.hLx99x/sandbox-final.log": {
+        "sha256": "4e491071c93dfad77fff6d45a5502c0703a93b8b55fc5e8c724fbbac75fcec4b",
+        "kind": "other-local-artifact"
+      },
+      "/tmp/opsx-slim-rollback-verify.hLx99x/sandbox-types-final.log": {
+        "sha256": "e74a54d174b780b4567febd8770ba29a87b2ef2871698cbbf409f91178d4bb7b",
+        "kind": "other-local-artifact"
+      },
+      "/tmp/opsx-slim-rollback-verify.hLx99x/audit-final.log": {
+        "sha256": "c12a209f439147a838e6e95621d4915c5bdcf03f4bd324221814c4d837fff66a",
+        "kind": "other-local-artifact"
+      },
+      "/tmp/opsx-slim-rollback-verify.hLx99x/validate-final.log": {
+        "sha256": "a3f5a5e664d71689a1c09226230cd4d12214373eb8e162185ad231cb674b7d1b",
+        "kind": "other-local-artifact"
+      },
+      "/tmp/opsx-slim-rollback-verify.hLx99x/diff-final.log": {
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "kind": "other-local-artifact"
+      },
+      "/tmp/opsx-slim-rollback-verify.hLx99x/staged-final.log": {
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "kind": "other-local-artifact"
+      },
+      "/tmp/opsx-slim-rollback-verify.hLx99x/build-types.log": {
+        "sha256": "f44f9b1a85d81ffcd06dfb8905979acd9526e70f7b84d61405c5dc7f34d904b9",
+        "kind": "other-local-artifact"
+      },
+      "/tmp/opsx-slim-rollback-verify.hLx99x/goal-all-retry.log": {
+        "sha256": "777cc50563e9293ba6f6b90fbd202188bb8fbe6d4eee673497f490310c8606c1",
+        "kind": "other-local-artifact"
+      }
+    }
+  }
+}

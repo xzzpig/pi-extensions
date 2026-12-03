@@ -1,0 +1,138 @@
+{
+  "caseId": "e10-batch-good",
+  "result": "PASS",
+  "runtime": "Pi 1.5.2",
+  "projectRoot": "/tmp/opsx-slim-e10-batch-good.Ky6h2a/project",
+  "goalId": "mwtmtqgi-wrv6b0",
+  "session": {
+    "path": "/tmp/pi-e2e-opsx-slim-e10-batch-good-Ky6h2a/sessions/2026-11-23T18-57-29-790Z_01a209c5-38bd-7395-ac61-77d2000e916b.jsonl",
+    "sha256": "6223764cfaa7e9eae03cb907845a4d6a4460172b62effea4fafe69a45fab2680"
+  },
+  "binding": {
+    "path": "/tmp/opsx-slim-e10-batch-good.Ky6h2a/project/.pi/opsx/bindings/75c3f92baf4db2fef0257e022b5eea3f75fd3596e88fed6afbfb02b6ed5c5c17.json",
+    "sha256": "60998c5d990156c51ea5b8cbf980d407ac548924e05516c9f17e5bd007522cb0"
+  },
+  "goalLedger": {
+    "path": "/tmp/opsx-slim-e10-batch-good.Ky6h2a/goals/goal_events.jsonl",
+    "sha256": "9e4a8c42bb39511feae782f65f77f64729029c00b73fe487be3f87458cd75777"
+  },
+  "elapsedSecondsMonotonic": 6.8794,
+  "caseLimitSeconds": 180,
+  "timing": {
+    "path": "/tmp/opsx-slim-e10-batch-good.Ky6h2a/evidence/case.jsonl",
+    "sha256": "d447cf5d831cd783267179d642c8d94401f0f28b060682dda3aa73d7d301dd04"
+  },
+  "credentialsAbsent": true,
+  "noFixtureProcesses": true,
+  "goalArchived": true,
+  "baselinePeer": {
+    "commit": "fd9994d1f9fd56ca4fce1005061410d1444580e3",
+    "entries": {
+      "index.ts": {
+        "path": "/tmp/opsx-slim-e1.jXMTJ6/peer/packages/pi-subagents/index.ts",
+        "sha256": "88316d1ae0618d196fb2409d88bb881d214ccdce2809e7b1d82bbe604703fda4"
+      },
+      "src/api/delegation.ts": {
+        "path": "/tmp/opsx-slim-e1.jXMTJ6/peer/packages/pi-subagents/src/api/delegation.ts",
+        "sha256": "ff515391acaecf74c92089a395b7bbf88d267acd92a63fef5067943f105c7529"
+      }
+    },
+    "extensionArguments": {
+      "path": "/tmp/pi-e2e-opsx-slim-e10-batch-good-Ky6h2a/extensions.args",
+      "sha256": "82cc7bff6e259e5c963187b0613ef6b3a114bb44b6c621961c7552bbd1eb986d"
+    }
+  },
+  "recording": {
+    "cast": {
+      "path": "/tmp/pi-e2e-opsx-slim-e10-batch-good-Ky6h2a/recordings/run-j8h2p4/session.cast",
+      "sha256": "ce305621bd34bb66f388318c09cced84bc876243cea20b481fdfabc624397316"
+    },
+    "playback": {
+      "path": "/tmp/opsx-slim-e10-batch-good.Ky6h2a/evidence/playback.txt",
+      "sha256": "ed7a5a687dd9aba3d704cafefd98e3f9e1d3e594a2bbd23aacbdb7913d1d4d96"
+    },
+    "visualNeedles": [
+      {
+        "seconds": 255.335812,
+        "needle": "Clear goal?"
+      },
+      {
+        "seconds": 255.583698,
+        "needle": "Back up and roll back"
+      },
+      {
+        "seconds": 255.922557,
+        "needle": "Stop current-session runs for rollback?"
+      },
+      {
+        "seconds": 256.099466,
+        "needle": "Retry rollback checks"
+      },
+      {
+        "seconds": 256.774947,
+        "needle": "Goal cleared and archived."
+      }
+    ],
+    "piExit": 0,
+    "recorderExit": 0,
+    "playbackExit": 0
+  },
+  "archive": {
+    "path": "/tmp/opsx-slim-e10-batch-good.Ky6h2a/goals/archived/goal_2026112403015082_mwtmtqgi-wrv6b0.md",
+    "sha256": "095602e901c2788a99a8517d7aab3a01f0f80ba61160907876f18db8f3fd4768"
+  },
+  "retryChoice": {
+    "path": "/tmp/opsx-slim-e10-batch-good.Ky6h2a/evidence/retry-choice.txt",
+    "sha256": "19a1696ee35e9abab466ea2acfd62f2729b4092428d599b44443b448b43985e1"
+  },
+  "gitBefore": {
+    "path": "/tmp/opsx-slim-e10-batch-good.Ky6h2a/evidence/git-before.json",
+    "sha256": "334bc26504ce5abc4f7cd43d8c6c8c9111bfa59acb0e43d9346bf348ccbb51ff"
+  },
+  "workerRunningAtPrompt": {
+    "path": "/tmp/opsx-slim-e10-batch-good.Ky6h2a/evidence/running.json",
+    "sha256": "83b65c8858cee167a93b89706085eaee03390855a5b83651d9af06495585388b"
+  },
+  "caseDriver": {
+    "path": "/tmp/opsx-e10-new-drive-hold.py",
+    "sha256": "b7ead865c76001f697507f647265dd8349583c3b77f8b09a6b54b16447412e9a"
+  },
+  "workerStatus": {
+    "path": "/tmp/opsx-slim-e10-batch-good.Ky6h2a/native/async-subagent-runs/749884c3-47e6-407b-9ec9-ffef10717165/status.json",
+    "sha256": "f090a874dafe598aa7b3b0d6000c6fa7e7dcf34dff7a93343fd96d7f4357631d"
+  },
+  "backupManifest": {
+    "path": "/tmp/opsx-slim-e10-batch-good.Ky6h2a/goals/archived/rollback_2026112403015908_mwtmtqgi-wrv6b0/manifest.json",
+    "sha256": "28d4d65e46abc0f5b0429144f37ebec25f7c1cd6e43d1874e17ed8ac9576888e"
+  },
+  "stopConfirmPane": {
+    "path": "/tmp/opsx-slim-e10-batch-good.Ky6h2a/evidence/confirm.txt",
+    "sha256": "d6ab61eac8374ad3069ca94f2b70deecd31014cca04ae526a5b22276cbea5c5d"
+  },
+  "waitingPane": {
+    "path": "/tmp/opsx-slim-e10-batch-good.Ky6h2a/evidence/waiting.txt",
+    "sha256": "c0491a638c083d390d914c40702de54cca595453111c354cbec5675c825819fe"
+  },
+  "restorePane": {
+    "path": "/tmp/opsx-slim-e10-batch-good.Ky6h2a/evidence/restored.txt",
+    "sha256": "7c41b0ee6e123dbf0cad835b30d83ba673a33b1126295c134701e8591ef092fa"
+  },
+  "backupContents": [
+    {
+      "path": "/tmp/opsx-slim-e10-batch-good.Ky6h2a/goals/archived/rollback_2026112403015908_mwtmtqgi-wrv6b0/1-project.patch",
+      "sha256": "08b0807d0310ef785dde8400470966824d954de07a0e05bad39a2de3e5419e1a"
+    },
+    {
+      "path": "/tmp/opsx-slim-e10-batch-good.Ky6h2a/goals/archived/rollback_2026112403015908_mwtmtqgi-wrv6b0/files/1-project/new-file.txt",
+      "sha256": "a67bd8cea823dab9369b7e11b6d4aa83416cc942a3340d4577d379349f331f20"
+    },
+    {
+      "path": "/tmp/opsx-slim-e10-batch-good.Ky6h2a/goals/archived/rollback_2026112403015908_mwtmtqgi-wrv6b0/manifest.json",
+      "sha256": "28d4d65e46abc0f5b0429144f37ebec25f7c1cd6e43d1874e17ed8ac9576888e"
+    }
+  ],
+  "workerTranscript": {
+    "path": "/tmp/pi-e2e-opsx-slim-e10-batch-good-Ky6h2a/sessions/2026-11-23T18-57-29-790Z_01a209c5-38bd-7395-ac61-77d2000e916b/749884c3-47e6-407b-9ec9-ffef10717165/run-0/session.jsonl",
+    "sha256": "91a8a08bb4eb2216470c9d79228c963da521a0c4f7d50c9be1baee58974641b2"
+  }
+}

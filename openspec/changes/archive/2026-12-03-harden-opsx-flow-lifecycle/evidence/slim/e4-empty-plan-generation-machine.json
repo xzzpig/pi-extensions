@@ -1,0 +1,49 @@
+{
+  "caseId": "slim-E4-generation-from-no-planning-artifacts",
+  "runtime": "Pi 1.5.2",
+  "baselinePeerCommit": "fd9994d1f9fd56ca4fce1005061410d1444580e3",
+  "session": {
+    "path": "/tmp/pi-e2e-opsx-slim-empty-plan-9TvbPz/sessions/2026-11-23T13-10-37-126Z_01a20887-a545-7351-abac-dfa76c27f33f.jsonl",
+    "sha256": "e7d9d781438c18a074e06002fabff339831e4ba71e2dffca6d96ec7518dd9823"
+  },
+  "recording": {
+    "path": "/tmp/pi-e2e-opsx-slim-empty-plan-9TvbPz/recordings/run-wN18ia/session.cast",
+    "sha256": "e0b6ffc70c89d502ec286f4d6d042fdef42be2eee36f413717e51ff637ea9dc0",
+    "piExit": 0,
+    "recorderExit": 0,
+    "replayExit": 0,
+    "replayMarkers": [
+      ["proposal.md", 68.628678],
+      ["opsx_review_spec kind=\"review\"", 169.022582],
+      ["The final independent review returned OKAY", 206.422301]
+    ]
+  },
+  "credentialsAbsent": true,
+  "initialArtifacts": [".openspec.yaml"],
+  "nativeWriteResults": {
+    "proposal.md": "f4766e0b",
+    "spec.md": "fb5cc696",
+    "design.md": "c4f809e3",
+    "tasks.md": "e17b8351"
+  },
+  "gapResultId": "ff81e723",
+  "completeReviewResultId": "2a423333",
+  "source": {
+    "requestId": "1a219c9a-8f60-4f75-91e9-bb64d80a55fc",
+    "ownerRunId": "opsx-review:1a219c9a-8f60-4f75-91e9-bb64d80a55fc",
+    "nodeId": "opsx:review:1a219c9a-8f60-4f75-91e9-bb64d80a55fc",
+    "runId": "5dfc158a-c2f5-4ff9-bc78-eadd7f47b9ef"
+  },
+  "revisionHash": "dc6966eefd3131ac964a7f1fa559497725552f917f264bd00f1b8d22f4ce443e",
+  "artifacts": {
+    "openspec/changes/raise-a-constant/tasks.md": "d577c346f85c3c654513b9c72ed1806fcd6df8fdc5c4719cf67151c91bb3ed2f",
+    "openspec/changes/raise-a-constant/design.md": "3627d7e0c0bcc763d73f95948fe61b305f7eda2cb1e3a4cc3de0619ced3bbfca",
+    "openspec/changes/raise-a-constant/proposal.md": "98eeb3b4eba79f575911f6a1bdba4fb15fd5959371361cdae009c9ccc297cc96",
+    "openspec/changes/raise-a-constant/specs/constant-output/spec.md": "a118bff94d4acb427010c0fe898048f53f5f095c1b786799261d40797e20931b"
+  },
+  "cliCheck": {
+    "path": "/tmp/opsx-slim-empty-plan.9TvbPz/evidence/cli-check.log",
+    "sha256": "61c9543a8a503d1d6521707834be23b5565f1e9258467ae165cf2652a75e5bdc"
+  },
+  "businessUnchangedNoGoalNoReviewsMd": true
+}

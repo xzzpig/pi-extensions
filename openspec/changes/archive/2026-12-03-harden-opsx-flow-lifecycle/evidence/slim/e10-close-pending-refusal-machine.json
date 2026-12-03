@@ -1,0 +1,24 @@
+{
+  "caseId": "slim-E10-rollback-refused-before-owned-native-close",
+  "goalId": "mwsa0qhq-kox72i",
+  "ownedRunId": "45965aec-a73d-475d-b115-f8ed84b7e93f",
+  "peerEntry": "/tmp/opsx-slim-e1.jXMTJ6/peer/packages/pi-subagents/index.ts",
+  "peerCommitCompared": "fd9994d1f9fd56ca4fce1005061410d1444580e3",
+  "terminalAtSubmit": "pending",
+  "terminalAfterRefusal": {
+    "state": "observed",
+    "runState": "stopped",
+    "msSinceRecorderStart": 93712
+  },
+  "worktreeUnchanged": true,
+  "goalKeptPaused": true,
+  "credentialsAbsent": true,
+  "recording": {
+    "path": "/tmp/pi-e2e-opsx-slim-e6-parallel-6fNo1L/recordings/run-YmMiCP/session.cast",
+    "sha256": "1455207e4987058f235ef7e2430401faba1b4e0f47d5e7c1badc665b87efb557",
+    "piExit": 0,
+    "recorderExit": 0,
+    "replayExit": 0,
+    "replayMarkers": [60.075981, 90.944359, 91.056682]
+  }
+}

@@ -1,0 +1,73 @@
+{
+  "gates": {
+    "ordinary": {
+      "exit": 0,
+      "log": "/tmp/opsx-baseline-recorded-paths.qAk2Au/ordinary.log",
+      "sha256": "fbbcf9c55515f568e440752d2816f67617a5c123866c6b7e1c0de95d5b61c778"
+    },
+    "host": {
+      "exit": 0,
+      "log": "/tmp/opsx-baseline-recorded-paths.qAk2Au/host.log",
+      "sha256": "ce81a9c0d8951218809917776190f9b2b2ed6be0b8c9a4968731b56d6c766c71"
+    },
+    "type": {
+      "exit": 0,
+      "log": "/tmp/opsx-baseline-recorded-paths.qAk2Au/type.log",
+      "sha256": "ed4687bf7105bcaa7a93bf7d08d9f447ed6a8b8585cd08a6921b19a414e1d2ea"
+    },
+    "goal-type": {
+      "exit": 0,
+      "log": "/tmp/opsx-baseline-recorded-paths.qAk2Au/goal-type.log",
+      "sha256": "8366207267355d3e3d5bf3bf6e8c94c5f93f6078c34f08973fa2b38cdda6cc92"
+    },
+    "goal-all": {
+      "exit": 0,
+      "log": "/tmp/opsx-baseline-recorded-paths.qAk2Au/goal-all.log",
+      "sha256": "8ed3ffa636fb049cf0d9cff6e5cb1cce17975c35d3b270607695477a965a91fa"
+    },
+    "build": {
+      "exit": 0,
+      "log": "/tmp/opsx-baseline-recorded-paths.qAk2Au/build.log",
+      "sha256": "644d700123816dce5e769ca4291efced67034cc23da2c1e6388624ab734e89a3"
+    },
+    "pack": {
+      "exit": 0,
+      "log": "/tmp/opsx-baseline-recorded-paths.qAk2Au/pack.log",
+      "sha256": "a2bf63d4f309977f2648d72a68e89d184c309b23db879a14f3bdb26f54e12489"
+    },
+    "fork": {
+      "exit": 0,
+      "log": "/tmp/opsx-baseline-recorded-paths.qAk2Au/fork.log",
+      "sha256": "c12a209f439147a838e6e95621d4915c5bdcf03f4bd324221814c4d837fff66a"
+    },
+    "green": {
+      "exit": 0,
+      "log": "/tmp/opsx-baseline-recorded-paths.qAk2Au/green.log",
+      "sha256": "582d7eb1905faa4689b469bfa7fd853f69eb4cfbea39b8a1ac7ec816b07831c2"
+    },
+    "red": {
+      "exit": 1,
+      "log": "/tmp/opsx-baseline-recorded-paths.qAk2Au/red.log",
+      "sha256": "8ffb23c4abe6fa7c9094e5868456e7e16508de4d19863886075e2c87091397f3"
+    }
+  },
+  "host": "Pi 1.5.2",
+  "ordinaryTests": 288,
+  "hostPeerTests": 83,
+  "goalXTests": {
+    "unit": 1670,
+    "integration": 35,
+    "sdk": 50,
+    "e2e": 39
+  },
+  "packEntries": 49,
+  "sourceAndTestSha256": {
+    "packages/pi-goal-x/extensions/goal-successor-baseline.ts": "0d05b1efeee5bf9458425cfcc8286cd575808ea79ac8d8edde84b8fe829d95fe",
+    "packages/pi-goal-x/tests/fork-goal-successor-baseline.test.ts": "ea27c7934a6401d83a565016ce4afb5633ee81e4cbeb6fe4188dbf349b649a26"
+  },
+  "existingLiveIndexesRecomputedEqual": {
+    "explore-create-machine.json": "2f8f81bb4b5269e693d7d084db93f7d90263071216f62dbebef80f675ce4ddec",
+    "successor-audit-machine.json": "1835494a93f36d14983bc01f557029579bb5749f0874ae1edd039a29dd3358f5",
+    "successor-rollback-machine.json": "8f2efe0756597c7cd9bb7c3f89468b13a758cb2f8c650c3dcc765024d8c31cb5"
+  }
+}

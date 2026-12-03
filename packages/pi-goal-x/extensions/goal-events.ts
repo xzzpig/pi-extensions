@@ -1,3 +1,4 @@
+import { resumeWithWorkflowPreparation } from "./goal-workflow-resume.ts";
 import { goalStorageContext, type GoalStorageContext } from "./storage/goal-root.ts";
 import { commandHint } from "./goal-controls.ts";
 import { cacheGoalHistory } from "./goal-prompt-cache.ts";
@@ -415,9 +416,10 @@ export function registerGoalEvents(core: GoalCore): void {
 		// Codex behavior: prompt before reactivating a paused goal on resume.
 		if (event.reason === "resume" && core.state.goal?.status === "paused" && ctx.hasUI) {
 			const current = core.state.goal;
+			const focus = core.focusedOperationToken(current.id);
 			const shouldResume = await ctx.ui.confirm("Resume paused goal?", `Goal: ${current.objective}`);
 			if (shouldResume && session === owner) {
-				core.scheduler.resume(ctx);
+				await resumeWithWorkflowPreparation(core, ctx, () => session === owner && core.isFocusedOperationCurrent(focus));
 			}
 		}
    if (session !== owner) return;

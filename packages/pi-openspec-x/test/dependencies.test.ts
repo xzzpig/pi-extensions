@@ -19,6 +19,7 @@ import {
   goalXAvailability,
   GOAL_X_DEPENDENCY,
   loadSessionSandboxService,
+  loadGoalWorkflowPeerFacet,
   noteSandboxUnavailable,
   OpsxDependencyMissingError,
   probeGoalXDependency,
@@ -155,7 +156,7 @@ describe("requireRestrictedModeSupport (fail-closed gate)", () => {
       expect(missing.message).toMatch(/restricted modes/i);
       expect(missing.message).toMatch(/fail-closed/i);
       expect(missing.message).toMatch(
-        /official openspec skills are unaffected/i,
+        /local OpenSpec workflow skills are unaffected/i,
       );
     }
   });
@@ -206,10 +207,10 @@ describe("restricted mode base does not block other capabilities", () => {
       { sendMessage } as unknown as ExtensionAPI,
       { env: fakeCliEnv(makeFakeCliDir(), { PI_CODING_AGENT_DIR: agentDir }) },
     );
-    const result = handler(
+    const result = (await handler(
       { type: "resources_discover", cwd: projectDir, reason: "startup" },
       {} as never,
-    ) as ResourcesDiscoverResult;
+    )) as ResourcesDiscoverResult;
     expect(result).toBeDefined();
     expect(result.skillPaths).toHaveLength(1);
     expect(
@@ -225,22 +226,13 @@ function createFakeGoalXFacet(): GoalXModuleFacet {
     setGoalAuditorOverride() {},
     clearGoalAuditorOverride() {},
     registerAuditorAgentResolver: () => () => {},
-    readChangeBaseline: () => undefined,
-    computeChangeDelta: async () => ({
-      goalId: "goal-1",
-      repos: [],
-      empty: true,
-      truncated: false,
-      diagnostics: [],
-    }),
   };
 }
 
 describe("probeGoalXDependency (task 6.6 fail-closed)", () => {
   test("a missing pi-goal-x is recorded and requireGoalXSupport throws the typed refusal", async () => {
-    // The command-level refusal (/opsx:implement returns the message and
-    // starts no flow) is covered in implement-command.test.ts; this test pins
-    // the recorded state and the gate itself.
+    // implementation-admission.test.ts covers refusal before startup;
+    // this test pins the recorded dependency state and the gate itself.
     const result = await probeGoalXDependency(async () => {
       throw new Error("Cannot find package '@xzzpig/pi-goal-x'");
     });
@@ -259,8 +251,8 @@ describe("probeGoalXDependency (task 6.6 fail-closed)", () => {
       expect(error).toBeInstanceOf(OpsxDependencyMissingError);
       const missing = error as OpsxDependencyMissingError;
       expect(missing.dependency).toBe(GOAL_X_DEPENDENCY);
-      expect(missing.message).toContain("/opsx:implement is refused");
-      expect(missing.message).toContain("/opsx:plan are unaffected");
+      expect(missing.message).toContain("/opsx:flow implement is refused");
+      expect(missing.message).toContain("/opsx:flow plan are unaffected");
     }
   });
 
@@ -271,7 +263,27 @@ describe("probeGoalXDependency (task 6.6 fail-closed)", () => {
     expect(result.available).toBe(false);
     if (result.available) throw new Error("expected goal-x to be incompatible");
     expect(result.reason).toContain("required export(s) are missing");
-    expect(result.reason).toContain("computeChangeDelta");
+    expect(result.reason).toContain("registerAuditorAgentResolver");
+  });
+
+  test("the released-style legacy facet cannot enter implementation without the workflow exports", async () => {
+    const facet = createFakeGoalXFacet();
+    expect((await probeGoalXDependency(async () => facet)).available).toBe(
+      true,
+    );
+    const result = await probeGoalXDependency(
+      async () => facet,
+      () => loadGoalWorkflowPeerFacet(async () => ({})),
+    );
+    expect(result).toMatchObject({
+      available: false,
+      reason: expect.stringContaining(
+        "workflow control and guard v1 are required",
+      ),
+    });
+    expect(() => requireGoalXSupport()).toThrowError(
+      OpsxDependencyMissingError,
+    );
   });
 
   test("a complete facet is recorded and reused by the gate", async () => {

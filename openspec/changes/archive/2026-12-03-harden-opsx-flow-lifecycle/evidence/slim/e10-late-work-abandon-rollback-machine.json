@@ -1,0 +1,46 @@
+{
+  "caseId": "slim-E10-real-late-run-refuses-rollback-explicit-keep-files-archives",
+  "runtime": "Pi 1.5.2",
+  "peerEntryComparedTo": "fd9994d1f9fd56ca4fce1005061410d1444580e3",
+  "session": {
+    "path": "/tmp/pi-e2e-opsx-slim-rollback-late-7CEDSS/sessions/2026-11-23T13-37-42-413Z_01a208a0-720c-7101-a322-b218525d32d9.jsonl",
+    "sha256": "112202634d65d28ec7d15d5317909f3aacaaf02a409d5deb1c27c89a73ec1adb"
+  },
+  "rpc": {
+    "path": "/tmp/opsx-slim-rollback-late.7CEDSS/evidence/launch-rpc.jsonl",
+    "sha256": "8c716589f6ce4d314b7bdabc45852c0be2b908a4329ee2461b13831c968e28ef"
+  },
+  "generationRace": {
+    "firstRun": "b570244c-5601-4cc1-9233-0c46aa1a7bbb",
+    "inventoryAt": 1795441109436,
+    "laterRun": "8f6356fa-f9be-4d82-b9c4-de581bcb6ebf",
+    "laterStartedAt": 1795441110705
+  },
+  "sameBoundGoalArchived": "mwsjyzuo-ck266k",
+  "noBackupNoStopRequestsBusinessUnchanged": true,
+  "bothRunsNaturallyCompleteObserved": [
+    {
+      "path": "/tmp/opsx-slim-rollback-late.7CEDSS/native/async-subagent-runs/b570244c-5601-4cc1-9233-0c46aa1a7bbb/status.json",
+      "sha256": "0f502e6b229c816b9f2a7f25915502687ed97277da28662be54712e08a7ecf7b"
+    },
+    {
+      "path": "/tmp/opsx-slim-rollback-late.7CEDSS/native/async-subagent-runs/8f6356fa-f9be-4d82-b9c4-de581bcb6ebf/status.json",
+      "sha256": "edce9052ef3c693e92cb327ec5da85818684c8853b5977aa32d0e5cb8ea317ee"
+    }
+  ],
+  "credentialsAbsent": true,
+  "recording": {
+    "path": "/tmp/pi-e2e-opsx-slim-rollback-late-7CEDSS/recordings/run-Ui2hqL/session.cast",
+    "sha256": "4ff139ae3f45babcea6ba8c4ea99a18d5383a9500edfeedf6e4ece99bd276385",
+    "piExit": 0,
+    "recorderExit": 0,
+    "replayExit": 0,
+    "replayMarkers": [
+      ["LATE WORKER ARMED", 43.909296],
+      ["Stop current-session runs for rollback?", 46.627251],
+      ["New Subagents work appeared during rollback preparation.", 69.529205],
+      ["Keep workspace files and archive the goal", 69.529205],
+      ["Goal cleared and archived.", 71.459803]
+    ]
+  }
+}

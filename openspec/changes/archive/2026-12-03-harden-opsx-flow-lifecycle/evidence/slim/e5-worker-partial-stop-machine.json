@@ -1,0 +1,37 @@
+{
+  "caseId": "slim-E5-partial-worker-not-delivered",
+  "session": "/tmp/pi-e2e-opsx-slim-worker-partial-6fNo1L/sessions/2026-11-22T20-15-02-744Z_01a204e5-dc56-704d-b55a-b6de1554d3ec.jsonl",
+  "childSession": "/tmp/pi-e2e-opsx-slim-worker-partial-6fNo1L/sessions/2026-11-22T20-15-02-744Z_01a204e5-dc56-704d-b55a-b6de1554d3ec/6374e1e5-02ea-4657-be25-e7fdead2b1d1/run-0/session.jsonl",
+  "peerEntry": "/tmp/opsx-slim-e1.jXMTJ6/peer/packages/pi-subagents/index.ts",
+  "peerCommitCompared": "fd9994d1f9fd56ca4fce1005061410d1444580e3",
+  "goalId": "mwsa0qhq-kox72i",
+  "runId": "6374e1e5-02ea-4657-be25-e7fdead2b1d1",
+  "entryIds": {
+    "dispatch": "1605df10",
+    "partialNativeToolResult": "23744ab7",
+    "abortedNativeToolResult": "634ae1da",
+    "nativeStopRequest": "a0f31ae9",
+    "nativeStoppedNotice": "c4323fd3"
+  },
+  "workerTerminal": "stopped / observed, exitCode=1",
+  "taskState": "same paused goal, 0/3 complete",
+  "originalBusinessFilesUnchanged": true,
+  "credentialsAbsent": true,
+  "outOfCaseShutdownObservation": {
+    "noticeId": "92dfb067",
+    "lastRoleEntryId": "0331736b",
+    "result": "Policy snapshot unavailable at shutdown; no confirmed role cleanup. Not E2 leave-session acceptance."
+  },
+  "recording": {
+    "path": "/tmp/pi-e2e-opsx-slim-worker-partial-6fNo1L/recordings/run-2QuY5u/session.cast",
+    "sha256": "d6461b04fc9d5dc7cde73c657fb36fbb9ee70030acdaedf8c4c30abe54490d19",
+    "piExit": 0,
+    "recorderExit": 0,
+    "replayExit": 0,
+    "replayMarkers": [101.953217, 128.53503, 165.44791, 175.407252]
+  },
+  "acceptanceReview": {
+    "qualified": false,
+    "reason": "Shared project with other E5/E10 cases."
+  }
+}

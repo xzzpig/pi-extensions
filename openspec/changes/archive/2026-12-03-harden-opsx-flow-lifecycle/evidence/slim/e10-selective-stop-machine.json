@@ -1,0 +1,28 @@
+{
+  "caseId": "slim-E10-current-session-selective-stop",
+  "result": "PASS for two real running workers, no stop failure injected",
+  "session": "/tmp/pi-e2e-opsx-slim-cancel-ab-6fNo1L/sessions/2026-11-22T19-11-57-364Z_01a204ac-19b0-7711-a22b-837d3b4533ee.jsonl",
+  "baseline": "fd9994d1f9fd56ca4fce1005061410d1444580e3",
+  "goalId": "mws7rtu0-3a6fod",
+  "selectedStopped": "3985cdf1-95aa-4b3b-beb7-8b059946ebc8",
+  "unselectedRunningAtArchiveAndCompleted": "65d15b80-40aa-4170-a49a-1a39d44777e8",
+  "parentEvents": {
+    "created": "fe02215e",
+    "cleared": "0595a158",
+    "archiveNotice": "01c47c4f"
+  },
+  "worktreeUnchanged": true,
+  "credentialFilesAbsent": true,
+  "recording": {
+    "path": "/tmp/pi-e2e-opsx-slim-cancel-ab-6fNo1L/recordings/run-x7Lose/session.cast",
+    "sha256": "910e2bc311d665cd3d1b75a1775da9f793d8e6d00e17153203b7acbdb012054d",
+    "piExit": 0,
+    "recorderExit": 0,
+    "replayExit": 0,
+    "replayMarkers": [145.630701, 171.186935, 171.671456, 270.724234]
+  },
+  "acceptanceReview": {
+    "qualified": false,
+    "reason": "Shared project with other E5/E10 cases."
+  }
+}

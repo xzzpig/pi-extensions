@@ -1,0 +1,31 @@
+{
+  "fixture": "/tmp/opsx-unify-live.8KnI0S/create",
+  "changeId": "add-root-status-txt",
+  "revisionHash": "f6043d7b1abb2c8696868f3706589d8c5d65380d324192154605469737fe1fab",
+  "reviewSource": {
+    "requestId": "8dc14c48-ef44-4180-bfef-8d76bf9fa79c",
+    "ownerRunId": "opsx-review:8dc14c48-ef44-4180-bfef-8d76bf9fa79c",
+    "nodeId": "opsx:review:8dc14c48-ef44-4180-bfef-8d76bf9fa79c",
+    "runId": "9242b98b-4e3f-4a1b-868d-804912e9858e"
+  },
+  "entries": {
+    "explore": "830e5d42",
+    "formal": "12bfc682",
+    "create": "4c52c1f2",
+    "review": "4f9bea8a"
+  },
+  "visualMarkers": [
+    [300.292735, "No files were written or modified"],
+    [1202.848679, "Created and bound via opsx_create_plan_change"],
+    [1203.290537, "Independent final review returned OKAY"]
+  ],
+  "originals": {
+    "sessions/2026-11-26T03-26-28-190Z_01a215e3-eb5b-727c-9ade-d08ffbdf612a.jsonl": "b3b81935a9991147b2eb3f9ff765be71821970bbfc6b01ff45a8782d6c70865b",
+    "project/.pi/opsx/reviews/add-root-status-txt-f6043d7b1abb2c8696868f3706589d8c5d65380d324192154605469737fe1fab.json": "37e087a9129a56bdd107cf9644d4d3f92f0d17f382da4e40dc1a71d71dacf020",
+    "launch.sh": "8536809ac6554ed878dcd8e62c06e9c0eb2e47f45e3dc07a063b4bca2521a8e3",
+    "record/session.cast": "153d7fe80cfb7881742780c62c19fc920eb722c036be358cb7a9f15c34e45ca2",
+    "record/replay-2.txt": "ac6e14eafc80302e1b7ff58deccd6308083af64fadd7dfb56918121ae161ae76",
+    "record/10-explore.txt": "338904fa9d64d3a5fbfb34e21ee3ec1754193462eb774e1ec01a0646bc346a88",
+    "record/20-reviewed.txt": "71cb42ff622260b363720ccf4fce584672c7ee096dbc4d34c5369f0867714d9a"
+  }
+}

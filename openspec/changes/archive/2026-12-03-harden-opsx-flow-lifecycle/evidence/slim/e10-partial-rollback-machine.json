@@ -1,0 +1,32 @@
+{
+  "caseId": "slim-E10-partial-native-rollback",
+  "session": "/tmp/pi-e2e-opsx-slim-partial-rollback-6fNo1L/sessions/2026-11-22T19-37-09-403Z_01a204c3-2c19-73d2-8b32-f9fb3708d3e4.jsonl",
+  "goalId": "mws8o1at-u128ag",
+  "nativeFocusEvent": "90221f35",
+  "backup": {
+    "directory": "/tmp/opsx-slim-e4.6fNo1L/goals/archived/rollback_2026112303394331_mws8o1at-u128ag",
+    "manifestSha256": "fe4a1ffce04cc9a3542f240618682b621c698a6e360ae408b905c779dcb69921",
+    "patchSha256": "67fe278416ae2636868033cd953973a3a3c607708213e536e4a87f9c1741a32a"
+  },
+  "confirmedRestored": ["src/a.ts"],
+  "notRestored": ["src/b.ts"],
+  "goalPreserved": true,
+  "baselinePreserved": true,
+  "noArchiveOrAutoRetry": true,
+  "gitHeadUnchanged": "35a9f88eaa862edae2fbee79475b52eeb92202a4",
+  "gitIndexAndPreexistingFileUnchanged": true,
+  "fixtureCredentialsAndFaultWrapperRemoved": true,
+  "fault": "Git restore of src/b.ts only in the isolated project exited 76; all other calls used native Git",
+  "recording": {
+    "path": "/tmp/pi-e2e-opsx-slim-partial-rollback-6fNo1L/recordings/run-U012YZ/session.cast",
+    "sha256": "8dde0b3b26b23af1895997d145e30e528bedf806543d784992a562d5c7ca5d00",
+    "piExit": 0,
+    "recorderExit": 0,
+    "replayExit": 0,
+    "replayMarkers": [147.50452, 149.446488, 149.446488]
+  },
+  "acceptanceReview": {
+    "qualified": false,
+    "reason": "Shared project with other E5/E10 cases."
+  }
+}

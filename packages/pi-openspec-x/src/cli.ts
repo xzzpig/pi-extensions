@@ -3,33 +3,35 @@
  *
  * Responsibilities:
  * - resolve the `openspec` binary on PATH (self-implemented `which`)
- * - probe `--version` at most once per binary per session (module-level cache)
+ * - reuse matching queries and successful version probes within their scope
  * - run `--json` subcommands through one execution/parse/validation layer with
  *   typed errors: CLI missing (`OpenspecCliMissingError`), non-zero exit or
  *   spawn failure (`OpenspecCliExitError`), and malformed output
  *   (`OpenspecJsonParseError`)
  *
  * The generic `runOpenspecJson` channel is deliberately reusable: later groups
- * (e.g. the /opsx:plan instructions wiring) add more subcommands on top of it
+ * (e.g. the /opsx:flow plan instructions wiring) add more subcommands on top of it
  * without touching the execution plumbing.
  */
-import { spawnSync } from "node:child_process";
-import type {
-  SpawnSyncOptionsWithStringEncoding,
-  SpawnSyncReturns,
-} from "node:child_process";
+import { createHash } from "node:crypto";
 import * as fs from "node:fs";
 import * as path from "node:path";
+import {
+  CliProcessTerminatedError,
+  runCliProcess,
+  type CliProcessOptions,
+  type CliProcessResult,
+} from "./cli-process.ts";
+import { OpenspecQueryScope } from "./cli-query.ts";
 
 /** The CLI binary pi-openspec-x drives. */
 const OPENSPEC_COMMAND = "openspec";
 
-/** Minimal spawnSync shape this module relies on; injectable for tests. */
-export type SpawnSyncLike = (
+export type CliProcessRunner = (
   file: string,
   args: readonly string[],
-  options: SpawnSyncOptionsWithStringEncoding,
-) => SpawnSyncReturns<string>;
+  options: CliProcessOptions,
+) => CliProcessResult | Promise<CliProcessResult>;
 
 // ── typed errors ────────────────────────────────────────────────────────────
 
@@ -39,7 +41,7 @@ export class OpenspecCliMissingError extends Error {
 
   constructor() {
     super(
-      `OpenSpec CLI '${OPENSPEC_COMMAND}' was not found on PATH. Install openspec so pi-openspec-x can provide the official workflow skills.`,
+      `OpenSpec CLI '${OPENSPEC_COMMAND}' was not found on PATH. Install openspec so pi-openspec-x can provide the local workflow skills.`,
     );
     this.name = "OpenspecCliMissingError";
   }
@@ -141,37 +143,88 @@ export function resolveOpenspecBinary(
 
 // ── command execution ───────────────────────────────────────────────────────
 
-const DEFAULT_TIMEOUT_MS = 30_000;
-const MAX_OUTPUT_BYTES = 4 * 1024 * 1024;
-
-export interface OpenspecCliOptions {
-  /** Environment used for PATH resolution and the child process. Defaults to process.env. */
-  env?: NodeJS.ProcessEnv;
-  /** Working directory for the child process. */
-  cwd?: string;
-  /** Child-process timeout in milliseconds. */
-  timeoutMs?: number;
-  /** spawnSync replacement for tests. */
-  spawnImpl?: SpawnSyncLike;
+export interface OpenspecCliOptions extends Partial<CliProcessOptions> {
+  runImpl?: CliProcessRunner;
+  scope?: OpenspecQueryScope;
+  contextEpoch?: number;
 }
 
-function executeOpenspec(
-  args: readonly string[],
+const defaultQueries = new OpenspecQueryScope();
+const referenceIds = new WeakMap<object, number>();
+let referenceSequence = 0;
+function referenceId(ref: object | undefined) {
+  if (!ref) return 0;
+  const known = referenceIds.get(ref);
+  if (known !== undefined) return known;
+  const fresh = ++referenceSequence;
+  referenceIds.set(ref, fresh);
+  return fresh;
+}
+
+function envDigest(env: NodeJS.ProcessEnv): string {
+  // Treat the full effective environment as relevant; don't store raw values.
+  const pairs = Object.keys(env)
+    .sort()
+    .flatMap((name) => (env[name] === undefined ? [] : [[name, env[name]]]));
+  return createHash("sha256").update(JSON.stringify(pairs)).digest("hex");
+}
+
+async function executeOpenspec(
+  requestedArgs: readonly string[],
   options: OpenspecCliOptions,
+  policy?: { ttlMs: number; validate(stdout: string): void },
+): Promise<string> {
+  const args = [...requestedArgs];
+  const {
+    runImpl = runCliProcess,
+    scope = defaultQueries,
+    contextEpoch = 0,
+    timeoutMs,
+    maxOutputBytes,
+    killGraceMs,
+    signal,
+  } = options;
+  const env = { ...(options.env ?? process.env) };
+  const binary = resolveOpenspecBinary(env);
+  if (!binary) throw new OpenspecCliMissingError();
+  const cwd = fs.realpathSync(options.cwd ?? process.cwd());
+  const key = JSON.stringify([
+    binary,
+    cwd,
+    args,
+    envDigest(env),
+    contextEpoch,
+    timeoutMs,
+    maxOutputBytes,
+    killGraceMs,
+    referenceId(runImpl),
+    referenceId(signal),
+    policy?.ttlMs ?? 0,
+  ]);
+  return scope.query(
+    key,
+    signal,
+    async (activeSignal) => {
+      const result = await runImpl(binary, args, {
+        cwd,
+        env,
+        timeoutMs,
+        maxOutputBytes,
+        killGraceMs,
+        signal: activeSignal,
+      });
+      const output = successfulOutput(args, result);
+      policy?.validate(output);
+      return output;
+    },
+    policy?.ttlMs,
+  );
+}
+
+function successfulOutput(
+  args: readonly string[],
+  result: CliProcessResult,
 ): string {
-  const env = options.env ?? process.env;
-  const binaryPath = resolveOpenspecBinary(env);
-  if (!binaryPath) throw new OpenspecCliMissingError();
-  const spawnImpl = options.spawnImpl ?? spawnSync;
-  const spawnOptions: SpawnSyncOptionsWithStringEncoding = {
-    ...(options.cwd === undefined ? {} : { cwd: options.cwd }),
-    env,
-    encoding: "utf-8",
-    maxBuffer: MAX_OUTPUT_BYTES,
-    timeout: options.timeoutMs ?? DEFAULT_TIMEOUT_MS,
-    windowsHide: true,
-  };
-  const result = spawnImpl(binaryPath, [...args], spawnOptions);
   if (result.error) {
     throw new OpenspecCliExitError(
       args,
@@ -196,56 +249,96 @@ function executeOpenspec(
  * full argument list, e.g. `["instructions", "proposal", "--change", id,
  * "--json"]`.
  */
-export function runOpenspecJson<T>(
+export async function runOpenspecJson<T>(
   args: readonly string[],
   options: OpenspecCliOptions = {},
-): T {
-  const stdout = executeOpenspec(args, options);
+): Promise<T> {
+  const generation = (options.scope ?? defaultQueries).signal;
+  await probeOpenspecVersion(options);
+  if (generation.aborted)
+    throw new CliProcessTerminatedError(
+      "aborted",
+      "OpenSpec query was cancelled.",
+    );
+  const status = args[0] === "status" && args.includes("--json");
+  const stdout = await executeOpenspec(
+    args,
+    options,
+    status
+      ? {
+          ttlMs: 1000,
+          validate(output) {
+            const value = parseCliJson<unknown>(output, args);
+            if (
+              !isRecord(value) ||
+              !Array.isArray(value.artifacts) ||
+              !value.artifacts.every(
+                (artifact) =>
+                  isRecord(artifact) &&
+                  typeof artifact.id === "string" &&
+                  typeof artifact.status === "string",
+              )
+            )
+              throw new OpenspecJsonParseError(
+                args,
+                "expected a status object with valid artifacts",
+              );
+          },
+        }
+      : undefined,
+  );
+  return parseCliJson<T>(stdout, args);
+}
+
+function parseCliJson<T>(stdout: string, args: readonly string[]): T {
   try {
     return JSON.parse(stdout) as T;
   } catch (cause) {
     throw new OpenspecJsonParseError(
       args,
       cause instanceof Error ? cause.message : String(cause),
-      {
-        stdout,
-        cause,
-      },
+      { stdout, cause },
     );
   }
 }
 
-// ── version probe (once per session) ────────────────────────────────────────
-
-const versionCache = new Map<string, string>();
-
-/** Drop the per-session version cache. Test-only. */
+/** Drop the default scope (including the version cache). Test-only. */
 export function resetOpenspecVersionCacheForTests(): void {
-  versionCache.clear();
+  defaultQueries.invalidate();
 }
 
-/**
- * Probe `openspec --version`. The resolved binary path is the cache key, so
- * the child process runs at most once per binary per session; later calls
- * return the cached version without spawning.
- */
-export function probeOpenspecVersion(options: OpenspecCliOptions = {}): string {
-  const env = options.env ?? process.env;
-  const binaryPath = resolveOpenspecBinary(env);
-  if (!binaryPath) throw new OpenspecCliMissingError();
-  const cached = versionCache.get(binaryPath);
-  if (cached !== undefined) return cached;
-  const version = executeOpenspec(["--version"], { ...options, env }).trim();
-  if (!version) {
+const SUPPORTED_OPENSPEC_RANGE = ">=1.14.3 <1.15.0";
+
+function validateOpenspecVersion(output: string): void {
+  const version = output.trim();
+  if (!version)
     throw new OpenspecCliExitError(
       ["--version"],
       0,
       null,
       "openspec --version produced empty output",
     );
-  }
-  versionCache.set(binaryPath, version);
-  return version;
+  const match =
+    /^1\.14\.(0|[1-9]\d{0,14})(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/.exec(
+      version,
+    );
+  if (version.length > 128 || !match || Number(match[1]) < 3)
+    throw new Error(
+      `Unsupported OpenSpec CLI version ${JSON.stringify(version.slice(0, 128))}; this extension requires ${SUPPORTED_OPENSPEC_RANGE}.`,
+    );
+}
+
+/** Only a supported version is cached in the current scope. */
+export async function probeOpenspecVersion(
+  options: OpenspecCliOptions = {},
+): Promise<string> {
+  const args = ["--version"] as const;
+  return (
+    await executeOpenspec(args, options, {
+      ttlMs: Infinity,
+      validate: validateOpenspecVersion,
+    })
+  ).trim();
 }
 
 // ── schemas & templates ─────────────────────────────────────────────────────
@@ -269,11 +362,9 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 function typeOf(value: unknown): string {
-  return Array.isArray(value)
-    ? "array"
-    : value === null
-      ? "null"
-      : typeof value;
+  if (Array.isArray(value)) return "array";
+  if (value === null) return "null";
+  return typeof value;
 }
 
 function requireString(
@@ -330,11 +421,14 @@ function parseSchemasOutput(
 }
 
 /** Run `openspec schemas --json` and validate its output. */
-export function listOpenspecSchemas(
+export async function listOpenspecSchemas(
   options: OpenspecCliOptions = {},
-): OpenspecSchemaInfo[] {
+): Promise<OpenspecSchemaInfo[]> {
   const args = ["schemas", "--json"] as const;
-  return parseSchemasOutput(runOpenspecJson<unknown>(args, options), args);
+  return parseSchemasOutput(
+    await runOpenspecJson<unknown>(args, options),
+    args,
+  );
 }
 
 function parseTemplatesOutput(
@@ -365,11 +459,14 @@ function parseTemplatesOutput(
 }
 
 /** Run `openspec templates --json` and validate its output. */
-export function listOpenspecTemplates(
+export async function listOpenspecTemplates(
   options: OpenspecCliOptions = {},
-): Record<string, OpenspecTemplateInfo> {
+): Promise<Record<string, OpenspecTemplateInfo>> {
   const args = ["templates", "--json"] as const;
-  return parseTemplatesOutput(runOpenspecJson<unknown>(args, options), args);
+  return parseTemplatesOutput(
+    await runOpenspecJson<unknown>(args, options),
+    args,
+  );
 }
 
 // ── per-artifact instructions ───────────────────────────────────────────────
@@ -407,11 +504,11 @@ function optionalStringArray(value: unknown): string[] | undefined {
  * fields the plan flow uses. A missing `instruction` is a parse error: the
  * caller must degrade rather than inject an empty phase block.
  */
-export function getOpenspecArtifactInstructions(
+export async function getOpenspecArtifactInstructions(
   artifact: string,
   changeId: string,
   options: OpenspecCliOptions = {},
-): OpenspecArtifactInstructions {
+): Promise<OpenspecArtifactInstructions> {
   const args = [
     "instructions",
     artifact,
@@ -419,7 +516,7 @@ export function getOpenspecArtifactInstructions(
     changeId,
     "--json",
   ] as const;
-  const parsed = runOpenspecJson<unknown>(args, options);
+  const parsed = await runOpenspecJson<unknown>(args, options);
   if (!isRecord(parsed)) {
     throw new OpenspecJsonParseError(
       args,

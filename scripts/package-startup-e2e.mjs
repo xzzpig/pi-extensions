@@ -188,9 +188,18 @@ function readInstalledPackageManifest(packageDir, name) {
   return JSON.parse(readFileSync(manifestPath, "utf8"));
 }
 
+export const OPSX_HOST_SDK_PACKAGES = Object.freeze(
+  ["pi-coding-agent", "pi-tui", "pi-ai", "pi-agent-core", "pi-schema"].map(
+    (name) => `@earendil-works/${name}@1.5.2`,
+  ),
+);
+
 export function buildStartupInstallArgs(artifacts, npmPrefix) {
-  // The test harness needs its own supported Pi 1.x CLI, even when every
-  // candidate marks the core peer optional. Keep npm's peer checks enabled.
+  // OPSX deliberately supports Pi 1.5.x only. Install its verified host SDK
+  // rather than asking npm for the latest 1.x and defeating peer resolution.
+  const host = artifacts.some(({ name }) => name === "@xzzpig/pi-openspec-x")
+    ? OPSX_HOST_SDK_PACKAGES
+    : ["@earendil-works/pi-coding-agent@1"];
   return [
     "install",
     "--prefix",
@@ -201,7 +210,7 @@ export function buildStartupInstallArgs(artifacts, npmPrefix) {
     "--no-save",
     "--package-lock=false",
     "--progress=false",
-    "@earendil-works/pi-coding-agent@1",
+    ...host,
     ...artifacts.map((artifact) => artifact.file),
   ];
 }

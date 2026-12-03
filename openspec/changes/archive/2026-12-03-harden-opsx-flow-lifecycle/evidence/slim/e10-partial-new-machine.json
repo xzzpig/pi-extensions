@@ -1,0 +1,90 @@
+{
+  "caseId": "e10-partial-new",
+  "result": "PASS",
+  "runtime": "Pi 1.5.2",
+  "projectRoot": "/tmp/opsx-slim-e10-partial-new.uVEw3h/project",
+  "goalId": "mwtltto2-9n2zqz",
+  "session": {
+    "path": "/tmp/pi-e2e-opsx-slim-e10-partial-new-uVEw3h/sessions/2026-11-23T18-30-14-070Z_01a209ac-4334-71c9-9624-3dfd995d3419.jsonl",
+    "sha256": "47a16b62659d694999e89fd731aa7a60acf45227c68bed2e92b98c46c1ece029"
+  },
+  "binding": {
+    "path": "/tmp/opsx-slim-e10-partial-new.uVEw3h/project/.pi/opsx/bindings/36ec4ef865c16666b7ce3b7a5f7bbb9604a796bb771663f2f0fc7bb64d12bb93.json",
+    "sha256": "2c273763983e4ab87f3d60127b19113f5ab540c4c3f24a710fa837a5c29a25f2"
+  },
+  "goalLedger": {
+    "path": "/tmp/opsx-slim-e10-partial-new.uVEw3h/goals/goal_events.jsonl",
+    "sha256": "9b0ba0002d079449b37c0d5a6046339a4858b03cf4f3ba86445cc66ece092eb9"
+  },
+  "elapsedSecondsMonotonic": 1.5562,
+  "caseLimitSeconds": 180,
+  "timing": {
+    "path": "/tmp/opsx-slim-e10-partial-new.uVEw3h/evidence/case.jsonl",
+    "sha256": "2a8f95bceee495a4eae63c565a2ee0dace7980227086a3604ee92c784c643725"
+  },
+  "credentialsAbsent": true,
+  "noFixtureProcesses": true,
+  "goalArchived": false,
+  "baselinePeer": {
+    "commit": "fd9994d1f9fd56ca4fce1005061410d1444580e3",
+    "entries": {
+      "index.ts": {
+        "path": "/tmp/opsx-slim-e1.jXMTJ6/peer/packages/pi-subagents/index.ts",
+        "sha256": "88316d1ae0618d196fb2409d88bb881d214ccdce2809e7b1d82bbe604703fda4"
+      },
+      "src/api/delegation.ts": {
+        "path": "/tmp/opsx-slim-e1.jXMTJ6/peer/packages/pi-subagents/src/api/delegation.ts",
+        "sha256": "ff515391acaecf74c92089a395b7bbf88d267acd92a63fef5067943f105c7529"
+      }
+    },
+    "extensionArguments": {
+      "path": "/tmp/pi-e2e-opsx-slim-e10-partial-new-uVEw3h/extensions.args",
+      "sha256": "3570f68f74ac6cd0459297628a506328d4a9b5422fd993d209fe4400ab5fe654"
+    }
+  },
+  "recording": {
+    "cast": {
+      "path": "/tmp/pi-e2e-opsx-slim-e10-partial-new-uVEw3h/recordings/run-aJNoME/session.cast",
+      "sha256": "dd573b90fc21b8118cc94496b98fedd1c63feedda59dcd5e0a706c146d4a98ed"
+    },
+    "playback": {
+      "path": "/tmp/opsx-slim-e10-partial-new.uVEw3h/evidence/playback.txt",
+      "sha256": "52d7fd2ee537e535a348a9f72d7b0f82d5aca8b4fe3cb0552346d87251dfdbcb"
+    },
+    "visualNeedles": [
+      {
+        "seconds": 335.115051,
+        "needle": "Clear goal?"
+      },
+      {
+        "seconds": 335.38419,
+        "needle": "Back up and roll back"
+      },
+      {
+        "seconds": 336.329496,
+        "needle": "Rollback execution did not finish"
+      },
+      {
+        "seconds": 336.329496,
+        "needle": "FIXTURE_SECOND_RESTORE_REFUSED"
+      }
+    ],
+    "piExit": 0,
+    "recorderExit": 0,
+    "playbackExit": 0
+  },
+  "backupManifest": {
+    "path": "/tmp/opsx-slim-e10-partial-new.uVEw3h/goals/archived/rollback_2026112402360585_mwtltto2-9n2zqz/manifest.json",
+    "sha256": "2eb5fd88c7bacea7ee0a866fba95c889b604f02602d39fa3f65fb81651bf1574"
+  },
+  "backupPatches": [
+    {
+      "path": "/tmp/opsx-slim-e10-partial-new.uVEw3h/goals/archived/rollback_2026112402360585_mwtltto2-9n2zqz/1-project.patch",
+      "sha256": "67fe278416ae2636868033cd953973a3a3c607708213e536e4a87f9c1741a32a"
+    }
+  ],
+  "failurePane": {
+    "path": "/tmp/opsx-slim-e10-partial-new.uVEw3h/evidence/partial.txt",
+    "sha256": "d88acf34b6c3a6bb46b623df29ac08231fd7bfe150d181a38c0477cff236f9cc"
+  }
+}

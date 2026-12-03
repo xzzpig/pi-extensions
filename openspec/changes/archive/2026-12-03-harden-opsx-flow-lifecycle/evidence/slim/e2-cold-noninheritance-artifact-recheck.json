@@ -1,0 +1,29 @@
+{
+  "caseId": "e6-active-cold-independent",
+  "result": "PASS",
+  "scope": "The same E6 active-goal restart recording also verifies E2 cold-start non-inheritance; not a separate run or proof of cleanup in the old process.",
+  "source": {
+    "path": "openspec/changes/harden-opsx-flow-lifecycle/evidence/slim/e6-active-cold-independent-machine.json",
+    "sha256": "5918fe231a8f5a930e9603ffcefbe5ddefb233ea9248df6cb07d5c1b094e643e"
+  },
+  "policySnapshots": {
+    "path": "/tmp/opsx-slim-e6-active-cold-independent.9kNU4I/evidence/observations.jsonl",
+    "sha256": "d03b7fc39f08058ad590f051f546b9f585caae2892da787ceabe2e35bd9bc45e"
+  },
+  "canonicalProjectRoot": "/tmp/opsx-slim-e6-active-cold-independent.9kNU4I/project",
+  "goalId": "mwu4inib-slin37",
+  "coldPolicyEqualsOperatorBaseline": true,
+  "filesystemIsolationStillEffective": true,
+  "roleBeforeExit": "c83aca72",
+  "oldRoleCleared": "514caf79",
+  "roleReacquiredAfterResume": "4ccdff9d",
+  "providerCallsBeforeResume": 0,
+  "firstProvider": {
+    "kind": "provider",
+    "at": 1795490311975,
+    "id": "01a20b8d-10de-7647-a535-62a1856c1985",
+    "profile": "opsx-agent",
+    "enforced": true
+  },
+  "credentialsAbsent": true
+}

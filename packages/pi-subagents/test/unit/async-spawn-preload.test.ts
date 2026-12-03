@@ -74,14 +74,23 @@ test("executeAsyncSingle preloads all peer aliases before the selected runner lo
 			assert.equal(options.env[PI_CODING_AGENT_PACKAGE_ROOT_ENV], host);
 			const actualAliases = JSON.parse(options.env.JITI_ALIAS) as Record<string, string>;
 			assert.deepEqual(Object.fromEntries(Object.entries(actualAliases).map(([key, target]) => [key, fs.realpathSync(target)])), expectedAliases);
-			assert.equal(args[0], "--import");
-			assert.equal(args[1], new URL("../../runner-peer-preload.mjs", import.meta.url).href);
-			assert.ok(fs.existsSync(fileURLToPath(args[1])));
 			const nativeRunner = Boolean(process.features.typescript) && typeof nodeModule.registerHooks === "function";
-			if (nativeRunner) assert.equal(args[2], "--experimental-strip-types");
-			else assert.match(args[2], /[/\\]jiti-cli\.mjs$/);
-			assert.match(args[3], /[/\\]subagent-runner-bootstrap\.ts$/);
-			assert.equal(args.length, 5);
+			let runnerArgs = args;
+			if (nativeRunner && process.platform === "linux" && fs.existsSync("/proc/self/ns/pid")) {
+				assert.equal(args[0], "--experimental-strip-types");
+				assert.match(args[1], /[/\\]fork-runner-close-observer-entry\.ts$/);
+				assert.equal(args[3], `spawn-preload-${scenario}`);
+				assert.equal(args[5], path.join(args[2], "runner-observer-startup.json"));
+				assert.equal(args[6], command);
+				runnerArgs = args.slice(7);
+			}
+			assert.equal(runnerArgs[0], "--import");
+			assert.equal(runnerArgs[1], new URL("../../runner-peer-preload.mjs", import.meta.url).href);
+			assert.ok(fs.existsSync(fileURLToPath(runnerArgs[1])));
+			if (nativeRunner) assert.equal(runnerArgs[2], "--experimental-strip-types");
+			else assert.match(runnerArgs[2], /[/\\]jiti-cli\.mjs$/);
+			assert.match(runnerArgs[3], /[/\\]subagent-runner-bootstrap\.ts$/);
+			assert.equal(runnerArgs.length, 5);
 			assert.equal(options.env.PI_ASYNC_NATIVE_RUNNER, nativeRunner ? "1" : "0");
 		}
 	} finally {

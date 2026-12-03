@@ -1,0 +1,118 @@
+{
+  "caseId": "e10-late-work-independent",
+  "result": "PASS",
+  "runtime": "Pi 1.5.2",
+  "projectRoot": "/tmp/opsx-slim-e10-late-work-independent.heNg3P/project",
+  "goalId": "mwu3q1sf-xft11u",
+  "session": {
+    "path": "/tmp/pi-e2e-opsx-slim-e10-late-work-independent-heNg3P/sessions/2026-11-24T02-52-27-332Z_01a20b78-0f43-766c-8be7-e04185481309.jsonl",
+    "sha256": "1d288ae5639ae17f99d06bb6cc05e05137cc4acce9406c247aadcca104401456"
+  },
+  "binding": {
+    "path": "/tmp/opsx-slim-e10-late-work-independent.heNg3P/project/.pi/opsx/bindings/5527064c7a1483004d224b6f06876749a08f8be895ce300a26a3ff36c8c14a2b.json",
+    "sha256": "b6557fe3419b9f9023d732a7bb9d093952b80ce530fcd197dfbb74c3d52c41a9"
+  },
+  "goalLedger": {
+    "path": "/tmp/opsx-slim-e10-late-work-independent.heNg3P/goals/goal_events.jsonl",
+    "sha256": "7d9c4dc57df33c26cfcac9be278171d366bc3bea08462deb148f5ca9827ff73d"
+  },
+  "elapsedSecondsMonotonic": 74.2036,
+  "caseLimitSeconds": 180,
+  "timing": {
+    "path": "/tmp/opsx-slim-e10-late-work-independent.heNg3P/evidence/case.jsonl",
+    "sha256": "f5d72472a7d9c1042fb559fc02e4c7f452164cc7ad1b250a2c9763381babbbab"
+  },
+  "credentialsAbsent": true,
+  "noFixtureProcesses": true,
+  "goalArchived": true,
+  "baselinePeer": {
+    "commit": "fd9994d1f9fd56ca4fce1005061410d1444580e3",
+    "entries": {
+      "index.ts": {
+        "path": "/tmp/opsx-slim-e1.jXMTJ6/peer/packages/pi-subagents/index.ts",
+        "sha256": "88316d1ae0618d196fb2409d88bb881d214ccdce2809e7b1d82bbe604703fda4"
+      },
+      "src/api/delegation.ts": {
+        "path": "/tmp/opsx-slim-e1.jXMTJ6/peer/packages/pi-subagents/src/api/delegation.ts",
+        "sha256": "ff515391acaecf74c92089a395b7bbf88d267acd92a63fef5067943f105c7529"
+      }
+    },
+    "extensionArguments": {
+      "path": "/tmp/pi-e2e-opsx-slim-e10-late-work-independent-heNg3P/extensions.args",
+      "sha256": "5e972656414ad13a44665ef26e7a2c782bde6b26beef17a1f72d8cc3963aa5cd"
+    }
+  },
+  "recording": {
+    "cast": {
+      "path": "/tmp/pi-e2e-opsx-slim-e10-late-work-independent-heNg3P/recordings/run-i0vWf8/session.cast",
+      "sha256": "b4c8a9ab4b96b5babc67a5d5d8cdcde17da893626483a200f98aa2162fbadd00"
+    },
+    "playback": {
+      "path": "/tmp/opsx-slim-e10-late-work-independent.heNg3P/evidence/playback.txt",
+      "sha256": "60e9ae4a2ead20800709b331066c7c360127b2c2263ba968ef39aacc7c3de1e4"
+    },
+    "visualNeedles": [
+      {
+        "seconds": 135.160131,
+        "needle": "LATE WORKER ARMED"
+      },
+      {
+        "seconds": 136.266142,
+        "needle": "Stop current-session runs for rollback?"
+      },
+      {
+        "seconds": 137.636259,
+        "needle": "New Subagents work appeared during rollback preparation"
+      },
+      {
+        "seconds": 138.155884,
+        "needle": "Goal cleared and archived."
+      }
+    ],
+    "piExit": 0,
+    "recorderExit": 0,
+    "playbackExit": 0
+  },
+  "noRollbackBackup": true,
+  "archivedGoal": {
+    "path": "/tmp/opsx-slim-e10-late-work-independent.heNg3P/goals/archived/goal_2026112410545115_mwu3q1sf-xft11u.md",
+    "sha256": "b913fa668a96e87146308870bbceb53b588e968694f82e6050557ad9dc03cbe6"
+  },
+  "launchEvidence": {
+    "path": "/tmp/opsx-slim-e10-late-work-independent.heNg3P/evidence/launch-rpc.jsonl",
+    "sha256": "f3561c97918ac094b7f68a7fc001f98c4406d018c06759616102679cd8f40669"
+  },
+  "realRunStatuses": [
+    {
+      "path": "/tmp/opsx-slim-e10-late-work-independent.heNg3P/native/async-subagent-runs/57345b25-2054-4a0f-bfcc-de28a92df580/status.json",
+      "sha256": "321a9936bbd3f1e086bdda6177cd4b11149f30e577b62c233980d06c4b28ba89"
+    },
+    {
+      "path": "/tmp/opsx-slim-e10-late-work-independent.heNg3P/native/async-subagent-runs/350e0ca4-7ab3-42d7-9744-9de437b77425/status.json",
+      "sha256": "57561d8d1db613b5575e897bae003e78ab9399ba2282fea3e1064903352fea21"
+    }
+  ],
+  "dialogChoice": {
+    "path": "/tmp/opsx-slim-e10-late-work-independent.heNg3P/evidence/explicit-keep-choice.txt",
+    "sha256": "4456024401de28fa76d33b1c308454e0412e0cb1e2c4dffd2bb555395d6b3dd1"
+  },
+  "newWorkRefusal": {
+    "path": "/tmp/opsx-slim-e10-late-work-independent.heNg3P/evidence/new-work-refusal.txt",
+    "sha256": "93a5708f95a0eb3be8c0836ca4a8c8faae066952f623bb17c83b04aab1d09585"
+  },
+  "beforeAfterWorktreeHashes": {
+    "path": "/tmp/opsx-slim-e10-late-work-independent.heNg3P/evidence/changed-before.sha256",
+    "sha256": "77350ddbfb0c435dbd7dfefd5be39a51b1f317857224253c868dc65551184932"
+  },
+  "caseDriver": {
+    "path": "/tmp/opsx-e10-late-independent-drive.py",
+    "sha256": "68b85cd1a8a4d26e5354335d453e0a5e37801dc2daea5670fe594cc7c71c1bf4"
+  },
+  "fixtureSource": {
+    "path": "/tmp/opsx-slim-e10-late-work-independent.heNg3P/fixture-worker.ts",
+    "sha256": "2f4090581fc7f14cb9c650462beaa0fd30e25d2e58072371c155a85d732218ad"
+  },
+  "acceptanceReview": {
+    "qualified": true
+  }
+}

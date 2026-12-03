@@ -1,0 +1,167 @@
+{
+  "case": "Pi 1.5.2 live scoped review and explicit agent/direct admission",
+  "fixture": "/tmp/opsx-scoped-live.ISnRyh",
+  "agent": {
+    "parent": {
+      "path": "/tmp/pi-e2e-opsx-scope-ISnRyh/sessions/2026-11-25T07-01-42-983Z_01a21182-9fc6-72ab-94e1-c917799e9544.jsonl",
+      "sha256": "e33192215564f37904e280c4def63db5932c031154f064c39982c2a2fa1230b4"
+    },
+    "cast": {
+      "path": "/tmp/pi-e2e-opsx-scope-ISnRyh/recordings/run-Qdev5C/session.cast",
+      "sha256": "a2e40c040a44233f4a1bc0f51bedf8fc099987faeda4a4badf1c064d5420e212"
+    },
+    "visual": [
+      {
+        "offsetSeconds": 408.746947,
+        "needle": "Independent verdict: OKAY."
+      },
+      {
+        "offsetSeconds": 466.572337,
+        "needle": "No current OKAY covering delegation"
+      },
+      {
+        "offsetSeconds": 469.945334,
+        "needle": "OPSX PLAN SUPPLEMENT"
+      },
+      {
+        "offsetSeconds": 766.722332,
+        "needle": "actual, actionable"
+      },
+      {
+        "offsetSeconds": 815.425714,
+        "needle": "Delegate changes to opsx-worker"
+      }
+    ],
+    "exitFiles": [
+      {
+        "path": "/tmp/pi-e2e-opsx-scope-ISnRyh/recordings/run-Qdev5C/pi-exit",
+        "sha256": "9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa"
+      },
+      {
+        "path": "/tmp/pi-e2e-opsx-scope-ISnRyh/recordings/run-Qdev5C/recorder-exit",
+        "sha256": "9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa"
+      },
+      {
+        "path": "/tmp/pi-e2e-opsx-scope-ISnRyh/recordings/run-Qdev5C/replay.exit",
+        "sha256": "9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa"
+      }
+    ]
+  },
+  "direct": {
+    "parent": {
+      "path": "/tmp/pi-e2e-opsx-scope-ISnRyh-direct/sessions/2026-11-25T07-18-09-136Z_01a21191-abef-7609-b5e8-daaab296c87d.jsonl",
+      "sha256": "eb577e5005f9006523dd273d993339957d88e8d5d358e04da5255764ecbb7baa"
+    },
+    "cast": {
+      "path": "/tmp/pi-e2e-opsx-scope-ISnRyh-direct/recordings/run-JgX80Z/session.cast",
+      "sha256": "034d5dc92f57a55b62fa92e3d12cb3accce9b4efad7d847c90dd278642f1e567"
+    },
+    "visual": [
+      {
+        "offsetSeconds": 107.09071,
+        "needle": "Keep the operator"
+      }
+    ],
+    "exitFiles": [
+      {
+        "path": "/tmp/pi-e2e-opsx-scope-ISnRyh-direct/recordings/run-JgX80Z/pi-exit",
+        "sha256": "9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa"
+      },
+      {
+        "path": "/tmp/pi-e2e-opsx-scope-ISnRyh-direct/recordings/run-JgX80Z/recorder-exit",
+        "sha256": "9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa"
+      },
+      {
+        "path": "/tmp/pi-e2e-opsx-scope-ISnRyh-direct/recordings/run-JgX80Z/replay.exit",
+        "sha256": "9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa"
+      }
+    ]
+  },
+  "peerCommit": "fd9994d1f9fd56ca4fce1005061410d1444580e3",
+  "requests": {
+    "path": "/tmp/opsx-scoped-live.ISnRyh/evidence/requests.jsonl",
+    "sha256": "dc6244880ee895685ec5187d4d2ac62065d9f5b855fd6780ca18227dfc232178"
+  },
+  "reviews": [
+    {
+      "record": {
+        "path": "/tmp/opsx-scoped-live.ISnRyh/evidence/ordinary.json",
+        "sha256": "6de30914a75a924c65c534369f27395374e0b7a4a17fcae386d07f9c20cf745d"
+      },
+      "changeId": "orchestration-demo",
+      "revisionHash": "661040e148d0dbe51e391660f8995c4b129b4a7327dd71554dd74b165cef39ec",
+      "verdict": "OKAY",
+      "source": {
+        "requestId": "d9340c75-4205-4641-829d-751afedad219",
+        "ownerRunId": "opsx-review:d9340c75-4205-4641-829d-751afedad219",
+        "nodeId": "opsx:review:d9340c75-4205-4641-829d-751afedad219",
+        "runId": "3327604e-0e38-4532-8ac7-3bb5c7558932"
+      }
+    },
+    {
+      "record": {
+        "path": "/tmp/opsx-scoped-live.ISnRyh/project/.pi/opsx/reviews/orchestration-demo-b948bb930b880b82f03c2c0e3b4502b6fb907d071db79404f38252f64a5e0025.json",
+        "sha256": "93c22cd6929f75cb129f1b983070183378c4810bb65428a50c8c57aa97c0f79a"
+      },
+      "changeId": "orchestration-demo",
+      "revisionHash": "b948bb930b880b82f03c2c0e3b4502b6fb907d071db79404f38252f64a5e0025",
+      "verdict": "OKAY",
+      "source": {
+        "requestId": "8c1b2f47-ea93-4352-9822-2d3b684d8d8b",
+        "ownerRunId": "opsx-review:8c1b2f47-ea93-4352-9822-2d3b684d8d8b",
+        "nodeId": "opsx:review:8c1b2f47-ea93-4352-9822-2d3b684d8d8b",
+        "runId": "c0b81c01-355b-4931-b3ca-d162415bd7ab"
+      },
+      "scope": "delegation"
+    }
+  ],
+  "readOnlyReviewerSessions": [
+    {
+      "path": "/tmp/pi-e2e-opsx-scope-ISnRyh/sessions/2026-11-25T07-01-42-983Z_01a21182-9fc6-72ab-94e1-c917799e9544/3327604e-0e38-4532-8ac7-3bb5c7558932/run-0/session.jsonl",
+      "sha256": "a512e361a211e06a7fc7321770afaacee099c63c59151cab67ce0d2e6ba6fad2"
+    },
+    {
+      "path": "/tmp/pi-e2e-opsx-scope-ISnRyh/sessions/2026-11-25T07-01-42-983Z_01a21182-9fc6-72ab-94e1-c917799e9544/c0b81c01-355b-4931-b3ca-d162415bd7ab/run-0/session.jsonl",
+      "sha256": "35113368f70e635cc5be39b3e3292b6f228e84f5841bcc907cc5fd430e67ea6f"
+    }
+  ],
+  "agentEntryIds": ["48e021bd", "2b2fc021", "242dbe65", "08cb3bff", "1b1c15cb"],
+  "directEntryId": "bfe817b9",
+  "unchangedFiles": {
+    "path": "/tmp/opsx-scoped-live.ISnRyh/evidence/ordinary.sha256",
+    "sha256": "37bc2d28ef40927431a5557265e9a39392c5c1dacfc839fa0b23e44800e32ba9"
+  },
+  "designSnapshots": [
+    {
+      "path": "/tmp/opsx-scoped-live.ISnRyh/evidence/ordinary-design.md",
+      "sha256": "9b3bdde31cb00c06052e3a2dfb92534f0b01849f064441736e75d9a58a617f8e"
+    },
+    {
+      "path": "/tmp/opsx-scoped-live.ISnRyh/evidence/delegation-design.md",
+      "sha256": "46d62757ed9b67d3fdd528d948d103f3a5cb97316c271596e435f4d8ecee5277"
+    }
+  ],
+  "bindings": {
+    "agent": {
+      "record": {
+        "path": "/tmp/opsx-scoped-live.ISnRyh/project/.pi/opsx/bindings/5c71d8307573ab76782ce0b5b381e297baa617b3bd904b7716b262bbfb8c625e.json",
+        "sha256": "a1c72fc6e64ffebc066a36d84e5db0bd0565a6ca43126c0c66da09053bf4f85c"
+      },
+      "goalId": "mwvsgzvh-pkt38z",
+      "changeId": "orchestration-demo",
+      "mode": "agent",
+      "revisionHash": "b948bb930b880b82f03c2c0e3b4502b6fb907d071db79404f38252f64a5e0025"
+    },
+    "direct": {
+      "record": {
+        "path": "/tmp/opsx-scoped-live.ISnRyh/project/.pi/opsx/bindings/76b97362ad9f506a1fceb9ca4001e9b2a0ebb1bdb48f4672ce21de1f6c351d30.json",
+        "sha256": "715f4de25ff9c75f21e8c648391a78811a8f30987715ac60e59ef4b7f87a1840"
+      },
+      "goalId": "mwvslluh-auaefc",
+      "changeId": "orchestration-demo",
+      "mode": "direct",
+      "revisionHash": "661040e148d0dbe51e391660f8995c4b129b4a7327dd71554dd74b165cef39ec"
+    }
+  },
+  "credentialsRemoved": true
+}

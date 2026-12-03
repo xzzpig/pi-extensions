@@ -1,0 +1,122 @@
+{
+  "pi": "1.5.2",
+  "model": "axonhub/hy4-flash",
+  "parent": {
+    "path": "/tmp/pi-e2e-opsx-orch-audit-QVXpCY-retry/sessions/2026-11-24T17-45-22-888Z_01a20ea9-8ec6-76bc-b3cf-8678a5ccf94a.jsonl",
+    "sha256": "022d722f47b310f572e784a6ea5f248cb5fe65a316900555ef0fa37fd1ed717c"
+  },
+  "child": {
+    "path": "/tmp/pi-e2e-opsx-orch-audit-QVXpCY-retry/sessions/2026-11-24T17-45-22-888Z_01a20ea9-8ec6-76bc-b3cf-8678a5ccf94a/c71e5dcb-e107-49a1-93cd-089075a4b232/run-0/session.jsonl",
+    "sha256": "a197f38136b10e26caa3ccce32a3c9d709aa95e58528ca64411c2555d7742f1a"
+  },
+  "recordings": [
+    {
+      "cast": {
+        "path": "/tmp/pi-e2e-opsx-orch-audit-QVXpCY-retry/recordings/run-NESE3K/session.cast",
+        "sha256": "1ea117d018da9ddb533825bc9740f095833b6379191bfc889159715b2cd09e04"
+      },
+      "visual": [
+        {
+          "offsetSeconds": 521.355307,
+          "needle": "STAGES VERIFIED"
+        },
+        {
+          "offsetSeconds": 566.223456,
+          "needle": "No task updates were recorded"
+        }
+      ],
+      "piExit": 0,
+      "recorderExit": 0,
+      "replayExit": 0
+    },
+    {
+      "cast": {
+        "path": "/tmp/pi-e2e-opsx-orch-audit-QVXpCY-retry/recordings/run-iG2R1a/session.cast",
+        "sha256": "4d3a89ea35822c585a986139a3c8f8f4b3a832ce79c9caa786ed4e704fdf24ee"
+      },
+      "visual": [
+        {
+          "offsetSeconds": 16.053493,
+          "needle": "Goal-X resumed orchestration-demo"
+        },
+        {
+          "offsetSeconds": 21.527239,
+          "needle": "3 done"
+        }
+      ],
+      "piExit": 0,
+      "recorderExit": 0,
+      "replayExit": 0
+    }
+  ],
+  "nativeRunStatuses": [
+    {
+      "path": "/tmp/opsx-orchestration-audit.QVXpCY/native/async-subagent-runs/c71e5dcb-e107-49a1-93cd-089075a4b232/status.json",
+      "sha256": "d02e9d2338a5385d9815ba6f108146ed566c06bacd8c2f4c8c82b7ccf88de009"
+    },
+    {
+      "path": "/tmp/opsx-orchestration-audit.QVXpCY/native/async-subagent-runs/5feb76c9-5ac5-4711-ae4f-5a6a93466a18/status.json",
+      "sha256": "f0f9759923f847de918779ba710d727b4d1d23babf6a80e58a83bc3eb8c5dbbb"
+    }
+  ],
+  "baselinePeer": {
+    "commit": "fd9994d1f9fd56ca4fce1005061410d1444580e3",
+    "byteCompared": [
+      {
+        "path": "/tmp/opsx-slim-e1.jXMTJ6/peer/packages/pi-subagents/index.ts",
+        "sha256": "88316d1ae0618d196fb2409d88bb881d214ccdce2809e7b1d82bbe604703fda4"
+      },
+      {
+        "path": "/tmp/opsx-slim-e1.jXMTJ6/peer/packages/pi-subagents/src/api/delegation.ts",
+        "sha256": "ff515391acaecf74c92089a395b7bbf88d267acd92a63fef5067943f105c7529"
+      }
+    ]
+  },
+  "goalEvents": {
+    "path": "/tmp/opsx-orchestration-audit.QVXpCY/goals/goal_events.jsonl",
+    "sha256": "b51b85e7c41d833840451a586bb9a274acb79ffe603f0d59216467e3496c3230"
+  },
+  "stages": [
+    {
+      "task": "1.1",
+      "callRow": "7a6f55e6",
+      "toolCallId": "chatcmpl-tool-b24335b8fb1b5e05",
+      "result": "413e5ef4"
+    },
+    {
+      "task": "1.2",
+      "callRow": "a29daf4f",
+      "toolCallId": "chatcmpl-tool-a3669069b0cf02d1",
+      "result": "ff52f356"
+    },
+    {
+      "task": "1.3",
+      "callRow": "5a7ea683",
+      "toolCallId": "chatcmpl-tool-a2929812b5800385",
+      "result": "1ee19132"
+    }
+  ],
+  "parentRead": "56f31ba0",
+  "parentFinalDiff": "66ec0512",
+  "parentUpdate": "a4822d8d",
+  "nativeGoalsCompleted": 0,
+  "fixtureCredentialsRemoved": true,
+  "gates": {
+    "ordinary": {
+      "path": "/tmp/opsx-orchestration-audit-gates.S5aFWj/ordinary.log",
+      "sha256": "eaa671a91f558892b340434a21c4b74010345ba72c874f6db1992e6becea2a75"
+    },
+    "typecheck": {
+      "path": "/tmp/opsx-orchestration-audit-gates.S5aFWj/typecheck.log",
+      "sha256": "399b00e7c2feec44202c4511b7d0380dc235746bb4c81767df975d49858a1940"
+    },
+    "build": {
+      "path": "/tmp/opsx-orchestration-audit-gates.S5aFWj/build.log",
+      "sha256": "186a3e31d103721a5387626a1bce803425e6fc5b83ac12e44abc89c3f3918784"
+    },
+    "pack": {
+      "path": "/tmp/opsx-orchestration-audit-gates.S5aFWj/pack.json",
+      "sha256": "c2ad047c38b064f901e76b93696ac259e81ba6ea9323347da128c0941317aab9"
+    }
+  }
+}

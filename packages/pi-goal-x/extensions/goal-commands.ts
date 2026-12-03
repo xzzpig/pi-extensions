@@ -1,4 +1,7 @@
+import { installGoalWorkflowClear, routeNativeGoalClear, type GoalWorkflowClearHooks } from "./goal-workflow-clear.ts";
+import { resumeWithWorkflowPreparation } from "./goal-workflow-resume.ts";
 import { GOAL_COMMANDS, commandHint, commandPaths, commandProblems, commandRoutes, matchCommandRoute, type GoalCommandId } from "./goal-controls.ts";
+import { installGoalWorkflowControl, type GoalWorkflowActionHooks } from "./goal-workflow-control.ts";
 import { showGoalControls } from "./widgets/goal-controls-dialog.ts";
 import { resumeGoalWithMessage, type GoalResumeContext } from "./fork-goal-resume-message.ts";
 import { goalStoragePath, goalStorageRoot } from "./storage/goal-root.ts";
@@ -106,6 +109,8 @@ import type { GoalCore } from "./goal-state.ts";
  */
 export function registerGoalCommands(core: GoalCore): void {
 	const { pi } = core;
+	installGoalWorkflowControl(core, { pause: handleGoalPause, resume: resumeWorkflowGoal, unfocus: unfocusGoalCommand });
+	installGoalWorkflowClear(core, handleGoalClear);
 	type Definition = { description: string; handler: (args: string, ctx: ExtensionContext) => Promise<void> };
 	const actions = new Map<GoalCommandId, Definition>();
 	const define = (id: GoalCommandId, definition: Definition): void => { actions.set(id, definition); };
@@ -183,9 +188,10 @@ export function registerGoalCommands(core: GoalCore): void {
 		ctx.ui.notify(`Focused goal: ${oneLineSummary(core.state.goal)}`, "info");
 	}
 
-	function unfocusGoalCommand(ctx: ExtensionContext): void {
+	function unfocusGoalCommand(ctx: ExtensionContext, assertCurrent?: () => void): void {
 		const runtimeGoalId = core.state.goal?.id ?? core.runningGoalId ?? core.runtime.getCheckpointGoalId();
 		core.reconcileFocusedGoalFromDisk(ctx);
+		assertCurrent?.();
 		const current = core.state.goal;
 		const detachedGoalId = current?.id ?? runtimeGoalId;
 		let wasBusy = false;
@@ -349,8 +355,9 @@ export function registerGoalCommands(core: GoalCore): void {
 		core.updateUI(ctx);
 	}
 
-	async function handleGoalPause(ctx: ExtensionContext): Promise<void> {
+	async function handleGoalPause(ctx: ExtensionContext, workflow?: GoalWorkflowActionHooks): Promise<void> {
 		core.reconcileFocusedGoalFromDisk(ctx);
+		if (workflow && !workflow.isCurrent()) return;
 		if (!core.state.goal) {
 			if (otherOpenGoalCount(core.goalsById, null) > 0) {
 				const selected = await chooseOpenGoal(ctx, "Pause which open goal?");
@@ -367,6 +374,7 @@ export function registerGoalCommands(core: GoalCore): void {
 			return;
 		}
 		if (currentGoal.status === "paused") {
+			workflow?.applied();
 			ctx.ui.notify(`Goal is already paused. Use ${commandHint("goal-resume", core.loadedCommands)} to continue.`, "info");
 			if (!ctx.isIdle()) ctx.abort?.();
 			return;
@@ -374,13 +382,19 @@ export function registerGoalCommands(core: GoalCore): void {
 		core.interruption.reset();
 		ctx.ui.setStatus("goal-interrupt", undefined);
 		core.pauseActiveGoal(ctx);
+		workflow?.applied();
 		ctx.abort?.();
 	}
 
-	function resumeFocusedGoal(ctx: ExtensionContext, start: "kickoff" | "user-message" = "kickoff"): boolean {
+	async function resumeFocusedGoal(ctx: ExtensionContext, start: "kickoff" | "user-message" = "kickoff", workflow?: GoalWorkflowActionHooks): Promise<boolean> {
 		const goal = core.state.goal;
 		if (!goal) { ctx.ui.notify("No goal is focused.", "warning"); return false; }
-		if (!core.scheduler.resume(ctx, start)) return false;
+		const owner = core.sessionOwner;
+		const focus = core.focusedOperationToken(goal.id);
+		const stillOwned = () => core.sessionOwner === owner && core.isFocusedOperationCurrent(focus)
+			&& workflow?.isCurrent() !== false && (start !== "user-message" || ctx.isIdle());
+		if (!(await resumeWithWorkflowPreparation(core, ctx, stillOwned, undefined, start))) return false;
+		workflow?.applied();
 		ctx.ui.notify("Goal resumed; autonomous allowance renewed.", "info");
 		// Append ledger event for resumption
 		try {
@@ -396,6 +410,12 @@ export function registerGoalCommands(core: GoalCore): void {
 		return true;
 	}
 
+	async function resumeWorkflowGoal(ctx: ExtensionContext, workflow?: GoalWorkflowActionHooks): Promise<void> {
+		core.reconcileFocusedGoalFromDisk(ctx);
+		if (workflow?.isCurrent() === false) return;
+		await resumeFocusedGoal(ctx, "kickoff", workflow);
+	}
+
 	async function handleGoalResume(rawArgs: string, ctx: GoalResumeContext): Promise<void> {
 		core.reconcileFocusedGoalFromDisk(ctx);
 		const message = rawArgs.trim();
@@ -406,7 +426,7 @@ export function registerGoalCommands(core: GoalCore): void {
 			const selected = await chooseOpenGoal(ctx, "Resume or focus open goal");
 			if (!selected) return;
 		}
-		resumeFocusedGoal(ctx);
+		await resumeFocusedGoal(ctx);
 	}
 
 	/**
@@ -805,9 +825,10 @@ export function registerGoalCommands(core: GoalCore): void {
 		}
 	}
 
-	async function handleGoalClear(ctx: ExtensionContext): Promise<void> {
+	async function handleGoalClear(ctx: ExtensionContext, workflow?: GoalWorkflowClearHooks): Promise<boolean | void> {
 		core.reconcileFocusedGoalFromDisk(ctx);
-		if (!core.state.goal && otherOpenGoalCount(core.goalsById, null) > 0) {
+		workflow?.assertCurrent();
+		if (!workflow && !core.state.goal && otherOpenGoalCount(core.goalsById, null) > 0) {
 			const selected = await chooseOpenGoal(ctx, "Clear which open goal?");
 			if (!selected) return;
 		}
@@ -824,6 +845,10 @@ export function registerGoalCommands(core: GoalCore): void {
 			ctx.ui.notify(`Run ${commandHint("goal-clear", core.loadedCommands)} in an interactive session to confirm clearing: ${oneLineSummary(target)}`, "warning");
 			return;
 		}
+		if (!workflow) {
+			const boundClear = routeNativeGoalClear(core, ctx, target.id);
+			if (boundClear) return boundClear;
+		}
 		const confirmed = await ctx.ui.confirm("Clear goal?", oneLineSummary(target));
 		if (!confirmed) {
 			ctx.ui.notify("Goal clear cancelled.", "info");
@@ -839,9 +864,16 @@ export function registerGoalCommands(core: GoalCore): void {
 		}
 		// Rollback happens before archival: archival (and clearing) removes the
 		// baseline that the rollback measures against.
-		await offerClearRollback(ctx, target.id);
+		if (!workflow) await offerClearRollback(ctx, target.id);
+		else {
+			workflow.assertCurrent();
+			if (!(await workflow.beforeArchive())) return false;
+			core.reconcileFocusedGoalFromDisk(ctx);
+			workflow.assertCurrent();
+		}
 		const archived = core.archiveCurrentGoal(ctx, "user");
 		const didArchive = !!archived;
+		if (workflow && !didArchive) throw new Error("Goal-X did not confirm native archival.");
 		core.setGoal(null, ctx, true, "cleared");
 		// Baseline lifecycle: clearing is terminal. This runs after archival and
 		// after the (user-opted) rollback flow that needs the baseline still
@@ -849,6 +881,7 @@ export function registerGoalCommands(core: GoalCore): void {
 		deleteChangeBaseline(ctx, target.id);
 		const msg = clearGoalCommandMessage({ archived: didArchive });
 		ctx.ui.notify(msg, didArchive ? "info" : "warning");
+		return didArchive;
 	}
 
 	async function runGoalTweak(replacement: string, ctx: ExtensionContext): Promise<void> {

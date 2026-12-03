@@ -1,0 +1,80 @@
+[
+  {
+    "caseId": "e10-batch-good",
+    "result": "FAIL",
+    "projectRoot": "/tmp/opsx-slim-e10-batch-good.e1mQNP/project",
+    "timing": {
+      "path": "/tmp/opsx-slim-e10-batch-good.e1mQNP/evidence/case.jsonl",
+      "sha256": "17fb0ca3bbb96397b5645bcaa727531365abc66d79c69db8240ebb7f5730f488"
+    },
+    "statuses": [
+      {
+        "ref": {
+          "path": "/tmp/opsx-slim-e10-batch-good.e1mQNP/native/async-subagent-runs/60fac736-5a48-4c72-877b-941b9035272f/status.json",
+          "sha256": "0bc4f26328253347750889c22c513404aba242e66a3a712e4376772dd8b15fda"
+        },
+        "state": "stopped",
+        "terminal": "observed"
+      }
+    ],
+    "timeoutPane": {
+      "path": "/tmp/opsx-slim-e10-batch-good.e1mQNP/evidence/timeout.txt",
+      "sha256": "02690fda9aff8ac0dbedb085d8c29d00c5faea98e597d04805841e8e091291fd"
+    },
+    "session": {
+      "path": "/tmp/pi-e2e-opsx-slim-e10-batch-good-e1mQNP/sessions/2026-11-23T18-45-55-019Z_01a209ba-9eca-7263-8f71-dc41af26fe6b.jsonl",
+      "sha256": "e0fd38d4529bbc28171d73e45bccd8db57a5ddd9faa5ea0cbd57f5aacfe97c6b"
+    },
+    "recording": {
+      "path": "/tmp/pi-e2e-opsx-slim-e10-batch-good-e1mQNP/recordings/run-eW938A/session.cast",
+      "sha256": "b30660314b6d38a40669e73dbe46b040c0ce8bdb90455cc89c76fbbbfc34e483"
+    },
+    "goalArchived": false,
+    "backupCreated": false,
+    "credentialsAbsent": true,
+    "reason": "The active worker was accepted for stop and became observed, but returning to the rollback checks did not execute rollback or archive during the case."
+  },
+  {
+    "caseId": "e10-selective-new",
+    "result": "FAIL",
+    "projectRoot": "/tmp/opsx-slim-e10-selective-new.2Bg3Vz/project",
+    "timing": {
+      "path": "/tmp/opsx-slim-e10-selective-new.2Bg3Vz/evidence/case.jsonl",
+      "sha256": "209cbcc38843d4811af6b848d63c6c2ff2002dc349f8b89c9f4bf8d570446159"
+    },
+    "statuses": [
+      {
+        "ref": {
+          "path": "/tmp/opsx-slim-e10-selective-new.2Bg3Vz/native/async-subagent-runs/71c7af9e-f200-4f5b-851f-f9207c05c174/status.json",
+          "sha256": "f33e5aebd1f5334159ddc0c1b692861737bdb4bd467ab60522fd5dfce8cd2785"
+        },
+        "state": "complete",
+        "terminal": "observed"
+      },
+      {
+        "ref": {
+          "path": "/tmp/opsx-slim-e10-selective-new.2Bg3Vz/native/async-subagent-runs/ea0dc711-fe3f-4721-a4e0-737ae4d489aa/status.json",
+          "sha256": "45a5f2a70b9e93d295b3af18b1b8399da6b9ecfa9bdb42a7343eb0a92dee7571"
+        },
+        "state": "stopped",
+        "terminal": "unknown"
+      }
+    ],
+    "timeoutPane": {
+      "path": "/tmp/opsx-slim-e10-selective-new.2Bg3Vz/evidence/timeout.txt",
+      "sha256": "d4baa357448ee11e2242413df9b7028e50058293e1ba3f7a6b91f2e1973a0877"
+    },
+    "session": {
+      "path": "/tmp/pi-e2e-opsx-slim-e10-selective-new-2Bg3Vz/sessions/2026-11-23T18-45-55-916Z_01a209ba-a24a-73e5-a330-d8766d5190c7.jsonl",
+      "sha256": "c1eaa289d08116f5934247c7e5e9cf2454377e58fd44e283263ba2a34f7eaab6"
+    },
+    "recording": {
+      "path": "/tmp/pi-e2e-opsx-slim-e10-selective-new-2Bg3Vz/recordings/run-TRWAG2/session.cast",
+      "sha256": "5ce12778851f3d87847bb6d0c8936673cd0db39ba34407a9bd4a5da1fd5cdc77"
+    },
+    "goalArchived": true,
+    "backupCreated": false,
+    "credentialsAbsent": true,
+    "reason": "The selected run stopped but has no observed close proof; the other completed naturally. The goal archive file exists, but the driver waited for a separate ledger event and timed out without recording the other run\u2019s state at archive."
+  }
+]

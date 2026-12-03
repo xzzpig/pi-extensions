@@ -38,8 +38,11 @@ skipped. After packing, the release gate installs the exact candidate tarballs
 and starts each Pi extension entry in an isolated, offline RPC process; a
 successful `get_state` response with no extension-load error verifies startup
 without a model call. The temporary harness explicitly installs a supported Pi 1.x CLI,
-even when every candidate marks its core peer optional; it does not change the
-plugins' peer contracts or disable npm peer compatibility checks. Behavior tests
+even when every candidate marks its core peer optional. When OPSX is selected,
+the smoke test uses Pi 1.5.2 rather than the latest 1.x. Its separate host-peer
+checks use `OPSX_TEST_SDK_ENTRY` if provided; otherwise the release command
+installs the same fixed SDK in a temporary directory and removes it afterward.
+Neither path changes package peer contracts or disables npm peer checks. Behavior tests
 requiring models or interactive TUI remain separate from this unattended
 package-startup smoke.
 
