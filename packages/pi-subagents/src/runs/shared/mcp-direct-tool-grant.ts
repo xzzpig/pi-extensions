@@ -1,3 +1,5 @@
+import { createMcpResourceFilter, fitMcpResourceToolName, mcpResourceBaseName } from "./fork-mcp-resource-name.ts";
+
 const BUILTIN_TOOL_NAMES = new Set(["read", "bash", "edit", "write", "grep", "find", "ls", "mcp"]);
 
 export type McpToolPrefix = "server" | "none" | "short" | "mcp";
@@ -12,6 +14,7 @@ export interface McpGrantServerFacts {
 
 export interface McpGrantToolMetadata {
 	readonly name?: string;
+	readonly modelVisible?: boolean;
 }
 
 export interface McpGrantResourceMetadata {
@@ -22,6 +25,7 @@ export interface McpGrantResourceMetadata {
 export interface McpGrantServerMetadata {
 	readonly tools?: readonly McpGrantToolMetadata[];
 	readonly resources?: readonly McpGrantResourceMetadata[];
+	readonly executorAppNames?: readonly string[];
 }
 
 export interface McpDirectToolGrantInput {
@@ -82,6 +86,7 @@ export function planMcpDirectToolGrant(input: McpDirectToolGrantInput): McpDirec
 	const { servers: selectedServers, tools: selectedTools } = parseMcpDirectToolSelectors(selectors);
 	const selections: ResolvedMcpDirectToolSelection[] = [];
 	const seenNames = new Set<string>();
+	const isResourceAllowed = createMcpResourceFilter(input, normalizeMcpToolPrefix, formatToolName, globToRegExp);
 
 	for (const [serverName, server] of Object.entries(input.servers)) {
 		const metadata = input.metadata[serverName];
@@ -106,10 +111,10 @@ export function planMcpDirectToolGrant(input: McpDirectToolGrantInput): McpDirec
 		if (server.exposeResources === false) continue;
 		for (const resource of Array.isArray(metadata.resources) ? metadata.resources : []) {
 			if (typeof resource?.name !== "string" || !resource.name || typeof resource.uri !== "string" || !resource.uri) continue;
-			const baseName = `get_${resourceNameToToolName(resource.name)}`;
+			const baseName = mcpResourceBaseName(resource.name);
 			if (toolFilter !== true && !toolFilter.has(baseName)) continue;
-			if (!isToolAllowed(baseName, serverName, prefix, server.includeTools, server.excludeTools)) continue;
-			const name = formatToolName(baseName, serverName, prefix);
+			if (!isResourceAllowed(baseName, serverName, prefix, server)) continue;
+			const name = fitMcpResourceToolName(formatToolName(baseName, serverName, prefix));
 			if (BUILTIN_TOOL_NAMES.has(name) || seenNames.has(name)) continue;
 			seenNames.add(name);
 			selections.push({ name, selector: `${serverName}/${baseName}` });
@@ -203,15 +208,4 @@ function globToRegExp(pattern: string): RegExp {
 
 function normalizeToolName(value: string): string {
 	return value.replace(/-/g, "_");
-}
-
-function resourceNameToToolName(name: string): string {
-	let result = name
-		.replace(/[^a-zA-Z0-9]/g, "_")
-		.replace(/_+/g, "_")
-		.replace(/^_+/, "")
-		.replace(/_+$/, "")
-		.toLowerCase();
-	if (!result || /^\d/.test(result)) result = `resource${result ? `_${result}` : ""}`;
-	return result;
 }

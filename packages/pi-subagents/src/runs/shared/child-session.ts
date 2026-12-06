@@ -15,6 +15,7 @@ import { cleanupSessionResources, registerSessionResourceCleanup } from "@earend
 import type { ExtensionAPI, ExtensionContext, ToolCallEvent, ToolCallEventResult, ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { CHILD_COMMAND_TOOL, createChildCommandRuntime } from "./child-commands.ts";
 import { resolveChildNpmExtensions } from "./fork-child-npm-extensions.ts";
+import { installChildModelToolGuard } from "./fork-first-model-tool-guard.ts";
 import { supervisorChannelDir } from "./child-tool-plan.ts";
 import { pinChildCacheRetention } from "../../shared/child-cache-retention.ts";
 import { parseAcceptanceReport } from "./acceptance.ts";
@@ -75,6 +76,8 @@ export interface ChildSessionLaunch {
 	tools?: string[];
 	/** Tools of Pi's built-in MCP extension the child must declare to its model directly, with the `mcp:` selector that granted each; `tools` names them too. */
 	builtinMcpTools?: Array<{ name: string; selector: string }>;
+	/** Enforce adapter-backed requirements at the local background child’s first model call. */
+	guardAdapterMcpTools?: true;
 	/** Cancels startup before a child exists to receive abort(), including its MCP connection wait. */
 	signal?: AbortSignal;
 	excludeTools?: string[];
@@ -742,7 +745,7 @@ export function createDefaultChildSessionFactory(options: DefaultChildSessionFac
 				mcpWaits.set(cancel, { ready, parent: launch.parentSessionFile });
 				try { await ready; } finally { mcpWaits.delete(cancel); }
 			}
-			npmExtensions.guardFirstModelCall?.(launch.runtime, session);
+			installChildModelToolGuard(launch, session, npmExtensions.guardFirstModelCall);
 			let reportCompleted = false;
 			const guidanceClosed = "Child completed its acceptance report; resume it for further guidance.";
 			const assertAcceptsGuidance = (): void => { if (reportCompleted) throw new Error(guidanceClosed); };

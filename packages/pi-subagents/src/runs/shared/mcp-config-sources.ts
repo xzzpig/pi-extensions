@@ -1,8 +1,8 @@
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { findConfiguredProjectRoot } from "../../agents/agents.ts";
-import { getAgentDir, getConfigDirName, getProjectConfigDir } from "../../shared/utils.ts";
+import { getAgentDir, getProjectConfigDir } from "../../shared/utils.ts";
+import { markLiteralAdapterFields } from "./fork-mcp-resource-config.ts";
 import type { McpToolPrefix } from "./mcp-direct-tool-grant.ts";
 
 const PACKAGE_CONFIG_ROOT = "npm";
@@ -31,6 +31,7 @@ export interface McpServerDefinition {
 	bearerToken?: string;
 	bearerTokenEnv?: string;
 	exposeResources?: boolean;
+	openUi?: boolean;
 	includeTools?: string[];
 	excludeTools?: string[];
 	/** Per-server override of the global `settings.toolPrefix`, matching the adapter. */
@@ -57,7 +58,7 @@ export function isMcpServerDefinition(value: unknown): value is McpServerDefinit
 	for (const field of ["env", "headers"] as const) {
 		if (value[field] !== undefined && !isStringRecord(value[field])) return false;
 	}
-	for (const field of ["exposeResources", "literalEnv", "inheritEnv"] as const) {
+	for (const field of ["exposeResources", "openUi", "literalEnv", "inheritEnv"] as const) {
 		if (value[field] !== undefined && typeof value[field] !== "boolean") return false;
 	}
 	if (value.requestHeadersCommand !== undefined && !isRequestHeadersCommand(value.requestHeadersCommand)) return false;
@@ -148,7 +149,7 @@ export function loadAgentPluginMcpServers(paths: unknown, cwd: string): Record<s
 
 function getConfiguredPackageRoots(cwd: string): string[] {
 	const roots: string[] = [];
-	const projectConfigDir = findProjectConfigDir(cwd);
+	const projectConfigDir = getProjectConfigDir(cwd);
 	const sources = [
 		{ path: path.join(projectConfigDir, "settings.json"), baseDir: projectConfigDir },
 		{ path: path.join(getAgentDir(), "settings.json"), baseDir: getAgentDir() },
@@ -170,11 +171,6 @@ function getConfiguredPackageRoots(cwd: string): string[] {
 		}
 	}
 	return roots;
-}
-
-function findProjectConfigDir(cwd: string): string {
-	const projectRoot = findConfiguredProjectRoot(path.resolve(cwd));
-	return projectRoot ? getProjectConfigDir(projectRoot) : path.join(path.resolve(cwd), getConfigDirName());
 }
 
 function resolvePackageRoot(source: string, baseDir: string): string | undefined {
@@ -328,7 +324,7 @@ function translatePluginStdioServer(
 	const cwd = resolvePluginCwd(raw.cwd, pluginRoot, pluginDataDir);
 	if (!cwd) return undefined;
 
-	return {
+	return markLiteralAdapterFields({
 		command,
 		args: (args ?? []).map((value) => expandPluginPlaceholders(value, pluginRoot, pluginDataDir)),
 		env: {
@@ -339,7 +335,7 @@ function translatePluginStdioServer(
 		cwd,
 		pluginDataDir,
 		literalEnv: true,
-	};
+	}, ["cwd", "env"]);
 }
 
 function translatePluginHttpServer(raw: Record<string, unknown>): McpServerDefinition | undefined {
@@ -360,7 +356,7 @@ function translatePluginHttpServer(raw: Record<string, unknown>): McpServerDefin
 			return undefined;
 		}
 	}
-	return { url: raw.url, ...(headers ? { headers } : {}), httpTransport: raw.type as string };
+	return markLiteralAdapterFields({ url: raw.url, ...(headers ? { headers } : {}), httpTransport: raw.type as string }, headers ? ["headers"] : []);
 }
 
 function resolvePluginCwd(value: unknown, pluginRoot: string, pluginDataDir: string): string | undefined {

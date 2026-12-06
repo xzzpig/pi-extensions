@@ -117,6 +117,30 @@ missing-tool diagnostic. The child does not rewrite settings or replace the
 user-installed package with its explicitly selected version. Use one explicit
 npm selector per package in a child session.
 
+## Selecting resource tools from pi-mcp-adapter
+
+A native background agent with `async: true` and `tools: mcp:fixture` selects
+both ordinary tools and exposed resource tools from the configured service.
+No tool list or skill is required. To grant just `WINDOWS.md`, use
+`tools: mcp:fixture/read_windows_md`; the default registered name is
+`fixture_read_windows_md`. Adapter resource filters use the same names, for
+example `includeTools: ["get_guide", "read_*"]` and
+`excludeTools: ["fixture_read_private_notes"]`. An ordinary tool named
+`get_guide` is unchanged.
+
+In `mcp-adapter.json`, a server's `exposeResources` overrides
+`settings.exposeResources`. A higher-priority definition of the same server
+only changes `exposeResources` if it sets the field. Resources are allowed
+when neither the effective server nor the global settings disable them.
+In `PI_MCP_CONFIG_MODE=exclusive`, project settings are not loaded automatically.
+In ordinary mode, project files are read from the child session's working
+directory. Reading ancestor files requires user-level `ancestorConfigRoots`.
+Setting the effective value to `false` excludes resource tools, not ordinary
+tools. Refresh adapter metadata after changing this setting or after the
+adapter's cache TTL expires. Expired entries cannot grant tools or affect
+resource filtering. Pi's built-in MCP resource tools are separate and
+unaffected.
+
 ## Context injection
 
 By default the parent agent learns which agents exist only by calling `subagent({ action: "list" })`. Context injection pre-declares selected agents in the parent system prompt through a compact `<available_subagents>` block, so routing decisions can happen without a discovery round trip.

@@ -2,8 +2,7 @@ import { readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { satisfies, valid, validRange } from "semver";
 import type { PiCodingAgentModule } from "./child-session.ts";
-import { evaluateChildToolDiagnostic, type ChildRuntimeConfig } from "./child-runtime-config.ts";
-import { formatChildToolDiagnostic } from "./tool-availability.ts";
+import { guardFirstChildModelCall } from "./fork-first-model-tool-guard.ts";
 
 interface SettingsView {
 	getGlobalSettings(): { packages?: ReadonlyArray<string | { source: string }> };
@@ -94,36 +93,13 @@ async function reusableInstall(manager: PackageManager, request: { name: string;
 	return extensions.some((entry) => entry.enabled && resolve(entry.path) !== resolve(root)) ? root : undefined;
 }
 
-type NativeChildSession = Awaited<ReturnType<PiCodingAgentModule["createAgentSession"]>>["session"];
-
-function guardFirstNpmModelCall(runtime: ChildRuntimeConfig, session: NativeChildSession): void {
-	if (!runtime.requiredTools?.length) return;
-	const agent = session.agent;
-	const stream = agent.streamFunction;
-	let passed = false;
-	// Pi treats event-handler errors as diagnostics, not provider barriers.
-	// Only the normal turn uses this session's routing ID. Pi sends summaries
-	// (including restored-history compaction before before_agent_start) through
-	// the same stream function with a different ID, and those do not use tools.
-	agent.streamFunction = (...args) => {
-		if (passed || args[2]?.sessionId !== session.sessionId) return stream(...args);
-		const diagnostic = evaluateChildToolDiagnostic(runtime, session.getAllTools().map(({ name }) => name));
-		if (diagnostic) {
-			runtime.toolDiagnostic?.(diagnostic);
-			throw new Error(formatChildToolDiagnostic(diagnostic));
-		}
-		passed = true;
-		agent.streamFunction = stream;
-		return stream(...args);
-	};
-}
 
 export async function resolveChildNpmExtensions<Manager extends SettingsView>(
 	pi: { DefaultPackageManager: new (options: { cwd: string; agentDir: string; settingsManager: Manager }) => PackageManager },
 	settingsManager: Manager,
 	{ cwd, ambientExtensions, extensionPaths }: { cwd: string; ambientExtensions: boolean; extensionPaths: string[] },
 	agentDir: string,
-): Promise<{ additionalExtensionPaths: string[]; filterAmbient?: (loader: ChildLoader) => void; guardFirstModelCall?: typeof guardFirstNpmModelCall }> {
+): Promise<{ additionalExtensionPaths: string[]; filterAmbient?: (loader: ChildLoader) => void; guardFirstModelCall?: typeof guardFirstChildModelCall }> {
 	const explicit = explicitSelectors(extensionPaths);
 	if (!explicit.size) return { additionalExtensionPaths: extensionPaths };
 	const configured = configuredNpmSources(settingsManager, explicit);
@@ -143,7 +119,7 @@ export async function resolveChildNpmExtensions<Manager extends SettingsView>(
 	const selected = new Set(explicit.keys());
 	return {
 		additionalExtensionPaths,
-		guardFirstModelCall: guardFirstNpmModelCall,
+		guardFirstModelCall: guardFirstChildModelCall,
 		...(ambientExtensions ? { filterAmbient: (loader: ChildLoader) => filterAmbientPackages(loader, selected) } : {}),
 	};
 }

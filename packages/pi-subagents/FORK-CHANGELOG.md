@@ -69,6 +69,17 @@ These notes were already present without a release version; they are not new unr
   upstream runner refactor; upstream's removal of `completionGuard` was
   adopted.
 
+## [0.25.5] - 2026-12-06
+
+### Fixed
+
+- Background subagents can use `mcp:<server>` to call ordinary pi-mcp-adapter tools and exposed `read_<resource>` tools without listing each tool. Resource filtering follows the adapter's configuration, and server-level `exposeResources` overrides the global setting.
+- Missing required tools in native background adapter sessions are reported by name before the model runs, including when restored history would trigger a compaction summary. Pi's built-in MCP behavior is unchanged.
+
+### Upgrade notes
+
+- For an individual adapter resource, use `mcp:<server>/read_<resource>` instead of the old generated `get_<resource>` selector. Ordinary `get_` tools are unchanged.
+
 ## [0.25.4] - 2026-12-03
 
 - Emit exact native pre-launch refusal evidence for supported rejected dispatches; management errors do not imply a native launch was refused.

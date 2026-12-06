@@ -2,8 +2,13 @@ import { createHash } from "node:crypto";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { findConfiguredProjectRoot } from "../../agents/agents.ts";
+import { adapterMcpAncestorConfigPaths } from "./fork-mcp-ancestor-config.ts";
 import { getAgentDir, getProjectConfigDir } from "../../shared/utils.ts";
+import { stripAdapterJsonc } from "./fork-mcp-config-jsonc.ts";
+import { applyMcpResourceDefault } from "./fork-mcp-resource-default.ts";
+import { isLiteralAdapterField, mergeAdapterMcpServerDefinitions } from "./fork-mcp-resource-config.ts";
+import { isAdapterMcpCacheFresh, readAdapterMcpCachePolicy, type AdapterMcpCachePolicy } from "./fork-mcp-resource-cache.ts";
+import { mcpCachedExecutorAppNames, mcpCachedToolModelVisibility } from "./fork-mcp-resource-name.ts";
 import { isMcpServerDefinition, loadAgentPluginMcpServers, loadPackageMcpServers, type McpServerDefinition } from "./mcp-config-sources.ts";
 import {
 	normalizeMcpDirectToolSelectors,
@@ -40,7 +45,9 @@ export interface McpConfig {
 	imports?: ImportKind[];
 	settings?: {
 		toolPrefix?: McpToolPrefix;
+		exposeResources?: boolean;
 		agentPluginPaths?: unknown;
+		ancestorConfigRoots?: unknown;
 	};
 }
 
@@ -81,6 +88,7 @@ export interface McpHostToolInfo {
 
 interface CachedTool {
 	name?: string;
+	modelVisible?: boolean;
 }
 
 interface CachedResource {
@@ -88,10 +96,11 @@ interface CachedResource {
 	name?: string;
 }
 
-interface ServerCacheEntry {
+interface ServerCacheEntry extends AdapterMcpCachePolicy {
 	configHash?: string;
 	tools?: CachedTool[];
 	resources?: CachedResource[];
+	executorAppNames?: string[];
 	cachedAt?: number;
 }
 
@@ -126,9 +135,9 @@ export function resolveMcpDirectToolResolution(
 	const { servers: selectedServers, tools: selectedTools } = parseMcpDirectToolSelectors(selectors);
 	const runtimeSelectionServers = new Set([...selectedServers, ...selectedTools.keys()]);
 	const runtimeServers = resolveRuntimeMcpServers(config, runtimeSelectionServers, runtimeSnapshotHost);
-	const resolvedConfig = Object.keys(runtimeServers).length > 0
+	const resolvedConfig = applyMcpResourceDefault(Object.keys(runtimeServers).length > 0
 		? mergeConfigs(config, { mcpServers: runtimeServers })
-		: config;
+		: config);
 	const enabledSelectors = selectors.filter((selector) => resolvedConfig.mcpServers[selector.split("/", 1)[0]!]?.disabled !== true);
 	validateSelectedServerDefinitions(resolvedConfig, enabledSelectors);
 	const runtime = Object.keys(runtimeServers).length > 0
@@ -261,12 +270,14 @@ function parseServerCacheEntry(value: unknown): ServerCacheEntry | undefined {
 		...(value.cachedAt !== undefined ? { cachedAt: value.cachedAt } : {}),
 		...(tools ? { tools } : {}),
 		...(resources ? { resources } : {}),
+		...mcpCachedExecutorAppNames(value.executorApps),
+		...readAdapterMcpCachePolicy(value),
 	};
 }
 
 function parseCachedTool(value: unknown): CachedTool | undefined {
 	if (!isRecord(value) || (value.name !== undefined && typeof value.name !== "string")) return undefined;
-	return value.name === undefined ? {} : { name: value.name };
+	return value.name === undefined ? {} : { name: value.name, ...mcpCachedToolModelVisibility(value.uiVisibility) };
 }
 
 function parseCachedResource(value: unknown): CachedResource | undefined {
@@ -324,16 +335,16 @@ function getRuntimeMcpServerSnapshot(
 
 function loadMcpConfig(cwd: string): McpConfig {
 	const resolvedCwd = path.resolve(cwd);
-	const projectRoot = findConfiguredProjectRoot(resolvedCwd) ?? resolvedCwd;
-	let config: McpConfig = { mcpServers: {} };
-	for (const sourcePath of getConfigPaths(projectRoot)) {
-		const loaded = readConfig(sourcePath);
-		if (!loaded) continue;
-		config = mergeConfigs(config, expandImports(loaded, projectRoot));
-	}
+	const ownConfigPath = path.join(getAgentDir(), "mcp-adapter.json");
+	if (process.env.PI_MCP_CONFIG_MODE?.trim().toLowerCase() === "exclusive") return expandImports(readConfig(ownConfigPath) ?? { mcpServers: {} }, resolvedCwd);
+	const globalPaths = getGlobalConfigPaths();
+	const projectPaths = getProjectAdapterPaths(resolvedCwd);
+	const globalConfig = mergeConfigFiles({ mcpServers: {} }, globalPaths, resolvedCwd);
+	const ancestorPaths = adapterMcpAncestorConfigPaths(resolvedCwd, globalConfig.settings?.ancestorConfigRoots, [...globalPaths, ...projectPaths], getProjectAdapterPaths);
+	const config = mergeConfigFiles(globalConfig, [...ancestorPaths, ...projectPaths], resolvedCwd);
 
-	const packageServers = loadPackageMcpServers(projectRoot);
-	const pluginServers = loadAgentPluginMcpServers(config.settings?.agentPluginPaths, projectRoot);
+	const packageServers = loadPackageMcpServers(resolvedCwd);
+	const pluginServers = loadAgentPluginMcpServers(config.settings?.agentPluginPaths, resolvedCwd);
 	const packageOnlyServers = Object.fromEntries(
 		Object.entries(packageServers).filter(([name]) => !Object.hasOwn(pluginServers, name)),
 	);
@@ -343,24 +354,32 @@ function loadMcpConfig(cwd: string): McpConfig {
 	);
 }
 
-function getConfigPaths(projectRoot: string): string[] {
-	const agentDir = getAgentDir();
-	const projectDir = getProjectConfigDir(projectRoot);
-	// pi-mcp-adapter 3.x reads mcp-adapter.json. Pi's own mcp.json files belong to
-	// Pi's built-in MCP support, so servers there are never adapter-registered.
-	const candidates = [
+function mergeConfigFiles(base: McpConfig, files: string[], cwd: string): McpConfig {
+	let config = base;
+	for (const file of new Set(files)) {
+		const loaded = readConfig(file);
+		if (loaded) config = mergeConfigs(config, expandImports(loaded, cwd));
+	}
+	return config;
+}
+
+function getGlobalConfigPaths(): string[] {
+	return [
 		GENERIC_GLOBAL_CONFIG_PATH,
-		path.join(agentDir, "mcp-adapter.json"),
-		path.resolve(projectRoot, ".mcp.json"),
-		path.join(projectDir, "mcp-adapter.json"),
+		path.join(os.homedir(), ".agents", "mcp.json"),
+		path.join(os.homedir(), ".agents", "mcp", "mcp.json"),
+		path.join(getAgentDir(), "mcp-adapter.json"),
 	];
-	return [...new Set(candidates)];
+}
+
+function getProjectAdapterPaths(cwd: string): string[] {
+	return [path.join(cwd, ".mcp.json"), path.join(getProjectConfigDir(cwd), "mcp-adapter.json")];
 }
 
 function readConfig(configPath: string): McpConfig | null {
 	let parsed: unknown;
 	try {
-		parsed = JSON.parse(fs.readFileSync(configPath, "utf-8"));
+		parsed = JSON.parse(stripAdapterJsonc(fs.readFileSync(configPath, "utf-8")));
 	} catch {
 		return null;
 	}
@@ -388,7 +407,9 @@ function parseSettings(value: unknown): McpConfig["settings"] | undefined {
 	const toolPrefix = value.toolPrefix === "server" || value.toolPrefix === "short" || value.toolPrefix === "none" || value.toolPrefix === "mcp" ? value.toolPrefix : undefined;
 	const settings: NonNullable<McpConfig["settings"]> = {
 		...(toolPrefix ? { toolPrefix } : {}),
+		...(typeof value.exposeResources === "boolean" ? { exposeResources: value.exposeResources } : {}),
 		...(value.agentPluginPaths !== undefined ? { agentPluginPaths: value.agentPluginPaths } : {}),
+		...(value.ancestorConfigRoots !== undefined ? { ancestorConfigRoots: value.ancestorConfigRoots } : {}),
 	};
 	return Object.keys(settings).length ? settings : undefined;
 }
@@ -396,20 +417,10 @@ function parseSettings(value: unknown): McpConfig["settings"] | undefined {
 function mergeConfigs(base: McpConfig, next: McpConfig): McpConfig {
 	const imports = [...(base.imports ?? []), ...(next.imports ?? [])];
 	return {
-		mcpServers: mergeServerDefinitions(base.mcpServers, next.mcpServers),
+		mcpServers: mergeAdapterMcpServerDefinitions(base.mcpServers, next.mcpServers),
 		imports: imports.length ? [...new Set(imports)] : undefined,
 		settings: next.settings ? { ...base.settings, ...next.settings } : base.settings,
 	};
-}
-
-function mergeServerDefinitions(base: Record<string, ServerEntry>, next: Record<string, ServerEntry>): Record<string, ServerEntry> {
-	const servers = { ...base };
-	for (const [name, definition] of Object.entries(next)) {
-		const previous = base[name];
-		if (previous && Object.keys(definition).every((key) => key === "disabled")) servers[name] = { ...previous, ...definition };
-		else servers[name] = previous?.disabled === undefined ? definition : { disabled: previous.disabled, ...definition };
-	}
-	return servers;
 }
 
 function expandImports(config: McpConfig, cwd: string): McpConfig {
@@ -421,7 +432,7 @@ function expandImports(config: McpConfig, cwd: string): McpConfig {
 		if (!importPath) continue;
 		let imported: unknown;
 		try {
-			imported = JSON.parse(fs.readFileSync(importPath, "utf-8"));
+			imported = JSON.parse(stripAdapterJsonc(fs.readFileSync(importPath, "utf-8")));
 		} catch {
 			continue;
 		}
@@ -433,7 +444,7 @@ function expandImports(config: McpConfig, cwd: string): McpConfig {
 	return {
 		imports: config.imports,
 		settings: config.settings,
-		mcpServers: mergeServerDefinitions(importedServers, config.mcpServers),
+		mcpServers: mergeAdapterMcpServerDefinitions(importedServers, config.mcpServers),
 	};
 }
 
@@ -465,23 +476,23 @@ function validateSelectedServerDefinitions(config: McpConfig, selectors: string[
 function isServerCacheValid(entry: ServerCacheEntry | undefined, definition: ServerEntry): entry is ServerCacheEntry {
 	if (!entry || entry.configHash !== computeMcpServerHash(definition)) return false;
 	if (!entry.cachedAt || typeof entry.cachedAt !== "number") return false;
-	return Date.now() - entry.cachedAt <= CACHE_MAX_AGE_MS;
+	return isAdapterMcpCacheFresh(entry, Date.now() - entry.cachedAt, CACHE_MAX_AGE_MS);
 }
 
 export function computeMcpServerHash(definition: ServerEntry): string {
 	// Aligned with pi-mcp-adapter's computeServerHash; since 3.1.0 stdio hashes include
 	// inheritEnv/literalEnv. A mismatch leaves that server's cached direct-tool selectors unresolved.
-	const isStdio = definition.command !== undefined;
-	const literalEnv = isStdio && definition.literalEnv === true;
+	const isStdio = Boolean(definition.command);
+	const literalEnv = isLiteralAdapterField(definition, "env") || (isStdio && definition.literalEnv === true);
 	const identity: Record<string, unknown> = {
 		command: resolveConfigPath(definition.command),
 		args: definition.args,
 		socket: resolveConfigPath(definition.socket),
 		env: literalEnv ? definition.env : interpolateEnvRecord(definition.env),
 		...(isStdio ? { inheritEnv: definition.inheritEnv !== false, literalEnv } : {}),
-		cwd: resolveConfigPath(definition.cwd),
+		cwd: isLiteralAdapterField(definition, "cwd") ? definition.cwd : resolveConfigPath(definition.cwd),
 		url: resolveServerUrl(definition),
-		headers: interpolateEnvRecord(definition.headers),
+		headers: isLiteralAdapterField(definition, "headers") ? definition.headers : interpolateEnvRecord(definition.headers),
 		requestHeadersCommand: definition.requestHeadersCommand
 			? {
 				command: interpolateEnvVars(definition.requestHeadersCommand.command),
@@ -497,6 +508,7 @@ export function computeMcpServerHash(definition: ServerEntry): string {
 		includeTools: definition.includeTools,
 		excludeTools: definition.excludeTools,
 		protocolVersion: definition.protocolVersion,
+		...(definition.openUi === false ? { openUi: false } : {}),
 	};
 	return createHash("sha256").update(stableStringify(identity)).digest("hex");
 }
@@ -558,7 +570,9 @@ function resolveConfigPath(value: string | undefined): string | undefined {
 	if (value === undefined) return undefined;
 	const resolved = interpolateEnvVars(value);
 	if (resolved === "~") return os.homedir();
-	if (resolved.startsWith("~/") || resolved.startsWith("~\\")) return path.join(os.homedir(), resolved.slice(2));
+	if (resolved.startsWith("~/") || (process.platform === "win32" && resolved.startsWith("~\\"))) {
+		return path.join(os.homedir(), resolved.slice(2));
+	}
 	return resolved;
 }
 
