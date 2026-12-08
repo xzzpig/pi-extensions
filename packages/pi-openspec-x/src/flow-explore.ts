@@ -2,18 +2,37 @@ import { randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import type {
   ExtensionAPI,
+  ExtensionCommandContext,
   ExtensionContext,
 } from "@earendil-works/pi-coding-agent";
 import {
+  describeError,
   loadGoalWorkflowControlFacet,
+  loadVersionedSandboxService,
+  readAppliedSandboxPolicy,
   readGoalWorkflowService,
 } from "./dependencies.ts";
 
+import { EXPLORE_PROFILE, sandboxBashRegistered } from "./sandbox-profiles.ts";
+import { CREATE_PLAN_CHANGE } from "./plan-create.ts";
+import { OPSX_REVIEW_SPEC_TOOL } from "./plan-review-tool.ts";
+
 const EXPLORE_INPUT = "pi-openspec-x/explore-input";
-export const READ_ONLY_TOOLS = new Set(["read", "grep", "find", "ls"]);
+const FLOW_TOOLS = new Set([
+  CREATE_PLAN_CHANGE,
+  OPSX_REVIEW_SPEC_TOOL,
+  "create_goal",
+  "update_goal",
+  "set_goal_tasks",
+  "update_goal_task",
+  "propose_goal_draft",
+  "set_goal_mode",
+  "subagent",
+]);
 const INSTRUCTIONS = [
   "OpenSpec exploration: discuss the supplied topic. Clarify requirements, non-goals, and observable acceptance criteria.",
-  "This is discussion only. Use read-only inspection if useful. Do not write files, create or review a change, start implementation, delegate, or modify a goal.",
+  "Bash queries such as git diff are available under Sandbox. Prefer inspection; Sandbox decides file access and its native session grants survive this exploration. A file permission does not authorize creating or reviewing a change, starting implementation, delegating, or changing a goal.",
+  "Do not create an OpenSpec change during exploration, even if Sandbox permits writing to openspec/.",
   "When the user is ready to turn the discussion into a specification, point them to /opsx:flow plan.",
 ].join("\n");
 
@@ -59,13 +78,14 @@ async function readExploreFocus(pi: ExtensionAPI, ctx: ExtensionContext) {
   return { before, assertCurrent, readControl, control, focus };
 }
 
-async function startUnfocusedExplore(
+async function prepareUnfocusedExplore(
   pi: ExtensionAPI,
   ctx: ExtensionContext,
-  launch: () => void,
-) {
+  acquire: () => Promise<void>,
+): Promise<boolean> {
   const current = await readExploreFocus(pi, ctx);
   if (!current?.focus) {
+    await acquire();
     current?.assertCurrent();
     if (
       current &&
@@ -73,7 +93,7 @@ async function startUnfocusedExplore(
         current.control.getFocus?.() !== null)
     )
       throw new Error("Goal-X focus changed; retry OpenSpec explore.");
-    return launch();
+    return true;
   }
   const { before, assertCurrent, readControl, control, focus } = current;
   if (!ctx.hasUI || typeof ctx.ui.select !== "function")
@@ -88,7 +108,8 @@ async function startUnfocusedExplore(
     `Goal-X goal ${focus.goalId} is focused (${focus.status}).`,
     [KEEP_FOCUS, UNFOCUS_AND_EXPLORE],
   );
-  if (choice !== UNFOCUS_AND_EXPLORE) return;
+  if (choice !== UNFOCUS_AND_EXPLORE) return false;
+  await acquire();
   assertCurrent();
   if (
     !ctx.isIdle() ||
@@ -102,79 +123,201 @@ async function startUnfocusedExplore(
     throw new Error(
       "Goal-X unfocus was not confirmed; exploration did not start.",
     );
-  launch();
+  return true;
 }
 
-/** Limit tool access only for the native loop started by this explicit input. */
+type ExploreEntry = {
+  id: string;
+  token: string;
+  service?: Awaited<ReturnType<typeof loadVersionedSandboxService>>;
+  previousProfile?: string;
+  selecting: boolean;
+  waitForIdle: () => Promise<void>;
+  started?: boolean;
+  release?: Promise<boolean>;
+};
+
+function assertExplorePolicy(
+  pi: ExtensionAPI,
+  entry: ExploreEntry,
+  selecting = false,
+) {
+  const policy = readAppliedSandboxPolicy(entry.id, entry.service);
+  if (
+    !policy.filesystemEnforced ||
+    policy.startupError ||
+    (!selecting && policy.selectedProfile !== EXPLORE_PROFILE) ||
+    !sandboxBashRegistered(pi)
+  )
+    throw new Error(
+      "OpenSpec explore requires effective Sandbox filesystem isolation and Sandbox-managed Bash.",
+    );
+}
+
+/** Keep the Sandbox profile and workflow guard scoped to this exploration. */
 export function registerFlowExplore(pi: ExtensionAPI) {
-  const pending = new Map<string, string>();
-  const active = new Set<string>();
+  const entries = new Map<string, ExploreEntry>();
+
+  function release(
+    entry: ExploreEntry,
+    ctx: ExtensionContext,
+  ): Promise<boolean> {
+    return (entry.release ??= (async () => {
+      try {
+        if (entry.service?.getProfile() === EXPLORE_PROFILE) {
+          const result = await entry.service.setProfile(entry.previousProfile);
+          if (
+            !result.ok ||
+            entry.service.getProfile() !== entry.previousProfile
+          )
+            throw new Error(
+              result.message ?? "Previous profile could not be restored.",
+            );
+        }
+        return true;
+      } catch (error) {
+        ctx.ui.notify(
+          `OpenSpec explore cleanup not confirmed: ${describeError(error)}. You can select your preferred profile manually.`,
+          "warning",
+        );
+        return false;
+      }
+    })().finally(() => {
+      // A failed restore is reported, but is not a running exploration.
+      // Leave the operator free to select a profile and continue.
+      if (entries.get(entry.id) === entry) entries.delete(entry.id);
+    }));
+  }
 
   pi.on("before_agent_start", async (event, ctx) => {
-    const id = sessionId(ctx);
-    const token = pending.get(id);
-    pending.delete(id);
-    active.delete(id);
-    if (!("message" in event) || event.message.customType !== EXPLORE_INPUT)
+    const entry = entries.get(sessionId(ctx));
+    const isExplore =
+      "message" in event && event.message.customType === EXPLORE_INPUT;
+    if (!isExplore) {
+      if (entry && (entry.selecting || !(await release(entry, ctx))))
+        ctx.abort();
       return;
-    if (!token || event.message.details !== token) {
+    }
+    if (
+      !entry ||
+      !("message" in event) ||
+      event.message.details !== entry.token
+    ) {
       ctx.abort();
       return;
     }
     try {
       const current = await readExploreFocus(pi, ctx);
-      if (current?.focus)
+      if (current?.focus || entries.get(entry.id) !== entry || entry.release)
         throw new Error(
-          "Goal-X focus changed before OpenSpec explore could start.",
+          "Session or Goal-X focus changed before OpenSpec explore could start.",
         );
+      assertExplorePolicy(pi, entry);
+      entry.started = true;
+      return { systemPrompt: `${event.systemPrompt}\n\n${INSTRUCTIONS}` };
     } catch (error) {
       ctx.abort();
-      ctx.ui.notify(
-        error instanceof Error ? error.message : String(error),
-        "warning",
-      );
-      return;
+      await release(entry, ctx);
+      ctx.ui.notify(describeError(error), "warning");
     }
-    active.add(id);
-    return { systemPrompt: `${event.systemPrompt}\n\n${INSTRUCTIONS}` };
   });
 
   pi.on("tool_call", (event, ctx) => {
-    if (active.has(sessionId(ctx)) && !READ_ONLY_TOOLS.has(event.toolName))
-      return { block: true, reason: "OpenSpec explore is read-only." };
-  });
-  pi.on("agent_end", (_event, ctx) => {
-    active.delete(sessionId(ctx));
-  });
-  pi.on("session_shutdown", (_event, ctx) => {
-    const id = sessionId(ctx);
-    pending.delete(id);
-    active.delete(id);
-  });
-
-  return async (topic: string, ctx: ExtensionContext) => {
-    if (!ctx.isIdle()) throw new Error("Pi is busy. Wait, then retry explore.");
-    await startUnfocusedExplore(pi, ctx, () => launchExplore(topic, ctx));
-  };
-
-  function launchExplore(topic: string, ctx: ExtensionContext): void {
-    if (!ctx.isIdle()) throw new Error("Pi is busy. Wait, then retry explore.");
-    const id = sessionId(ctx);
-    const token = randomUUID();
-    pending.set(id, token);
+    const entry = entries.get(sessionId(ctx));
+    if (!entry) return;
+    if (FLOW_TOOLS.has(event.toolName))
+      return {
+        block: true,
+        reason: "OpenSpec exploration does not authorize workflow operations.",
+      };
     try {
-      pi.sendMessage(
-        {
-          customType: EXPLORE_INPUT,
-          content: topic,
-          display: true,
-          details: token,
-        },
-        { triggerTurn: true },
-      );
+      assertExplorePolicy(pi, entry);
     } catch (error) {
-      pending.delete(id);
-      throw error;
+      return { block: true, reason: describeError(error) };
+    }
+  });
+  pi.on("agent_settled", async (_event, ctx) => {
+    const entry = entries.get(sessionId(ctx));
+    if (entry?.started) await release(entry, ctx);
+  });
+  async function beforeLeaving(_event: unknown, ctx: ExtensionContext) {
+    const entry = entries.get(sessionId(ctx));
+    if (!entry) return;
+    if (!entry.selecting && !ctx.isIdle()) {
+      // Pi emits the switch hook before its own abort. Stop the round here
+      // so the policy stays applied until no exploration work is running.
+      ctx.abort();
+      await entry.waitForIdle();
+    }
+    if (entry.selecting || !ctx.isIdle() || !(await release(entry, ctx))) {
+      ctx.ui.notify(
+        "Finish or retry OpenSpec explore cleanup before leaving the current context.",
+        "warning",
+      );
+      return { cancel: true };
     }
   }
+  pi.on("session_before_switch", beforeLeaving);
+  pi.on("session_before_fork", beforeLeaving);
+  pi.on("session_before_tree", beforeLeaving);
+
+  return {
+    isInProgress: (ctx: ExtensionContext) => entries.has(sessionId(ctx)),
+    async start(topic: string, ctx: ExtensionCommandContext) {
+      const before = exploreContext(ctx);
+      if (!ctx.isIdle() || entries.has(before.sessionId))
+        throw new Error("Pi is busy. Wait, then retry explore.");
+      const entry: ExploreEntry = {
+        id: before.sessionId,
+        token: randomUUID(),
+        selecting: true,
+        waitForIdle: () => ctx.waitForIdle(),
+      };
+      entries.set(entry.id, entry);
+      const assertReadyToStart = () => {
+        if (!ctx.isIdle() || !isDeepStrictEqual(before, exploreContext(ctx)))
+          throw new Error("Session or branch changed; retry OpenSpec explore.");
+      };
+      try {
+        const ready = await prepareUnfocusedExplore(pi, ctx, async () => {
+          assertReadyToStart();
+          const service = await loadVersionedSandboxService(entry.id);
+          assertReadyToStart();
+          // Do not take ownership before confirming that the existing Sandbox is active.
+          assertExplorePolicy(pi, { ...entry, service }, true);
+          entry.previousProfile = service.getProfile();
+          entry.service = service;
+          const result = await service.setProfile(EXPLORE_PROFILE);
+          if (!result.ok)
+            throw new Error(
+              result.message ?? "Sandbox refused the exploration profile.",
+            );
+          assertReadyToStart();
+          assertExplorePolicy(pi, entry);
+        });
+        entry.selecting = false;
+        if (!ready) {
+          await release(entry, ctx);
+          return;
+        }
+        pi.sendMessage(
+          {
+            customType: EXPLORE_INPUT,
+            content: topic,
+            display: true,
+            details: entry.token,
+          },
+          { triggerTurn: true },
+        );
+        // Native startup can fail before any lifecycle hook fires.
+        void entry.waitForIdle().then(async () => {
+          if (entries.get(entry.id) === entry) await release(entry, ctx);
+        });
+      } catch (error) {
+        entry.selecting = false;
+        await release(entry, ctx);
+        throw error;
+      }
+    },
+  };
 }

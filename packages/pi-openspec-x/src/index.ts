@@ -42,8 +42,10 @@ export default async function piOpenspecX(pi: ExtensionAPI) {
   registerNativePlanReviewTool(pi, runtime);
   const inventory = registerCancelSubagentInventory(pi);
   const implementation = registerImplementationEntry(pi, runtime, inventory);
+  const explore = registerFlowExplore(pi);
   registerFlowCommand(pi, {
-    explore: registerFlowExplore(pi),
+    explore: explore.start,
+    exploring: explore.isInProgress,
     planNew: registerPlanCreate(pi, runtime),
     isActivePlan: (ctx, changeId) =>
       runtime.planning(ctx)?.changeId === changeId,

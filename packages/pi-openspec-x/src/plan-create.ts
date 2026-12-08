@@ -1,6 +1,4 @@
 import { randomUUID } from "node:crypto";
-import { readFileSync, realpathSync } from "node:fs";
-import path from "node:path";
 import type {
   ExtensionAPI,
   ExtensionContext,
@@ -10,11 +8,11 @@ import type {
 import { obj, str } from "@earendil-works/pi-schema";
 import { resolveProjectRoot, validateChangeId } from "./change-paths.ts";
 import { resolveOpenspecBinary, runOpenspecJson } from "./cli.ts";
-import { SANDBOX_DEPENDENCY } from "./dependencies.ts";
-import { READ_ONLY_TOOLS } from "./flow-explore.ts";
+import { sandboxBashRegistered } from "./sandbox-profiles.ts";
 import type { registerPlanEntry } from "./plan-entry.ts";
 
 export const CREATE_PLAN_CHANGE = "opsx_create_plan_change";
+const CREATION_READ_TOOLS = new Set(["read", "grep", "find", "ls"]);
 const START = "pi-openspec-x/plan-create-start";
 const INSTRUCTIONS = `Start formal OpenSpec planning from this conversation. If essential requirements are unclear, ask the user and stop; after clarification the user must explicitly run /opsx:flow plan again. Otherwise propose one lowercase kebab-case change ID and call ${CREATE_PLAN_CHANGE} with it. Do not create a directory yourself or reuse an existing change. Continue planning and request independent review in this same run only after the tool confirms the bound planner. Do not start implementation or a Goal-X goal.`;
 
@@ -47,19 +45,6 @@ function isCurrent(ctx: ExtensionContext, permit: Permit) {
   }
 }
 
-/** Do not fall back to Pi's unwrapped bash or an unrelated tool override. */
-function sandboxBashRegistered(pi: ExtensionAPI) {
-  const source = pi.getAllTools().find(({ name }) => name === "bash")
-    ?.sourceInfo.path;
-  if (!source || !path.isAbsolute(source)) return false;
-  const entry = realpathSync(source);
-  if (path.basename(entry) !== "index.ts") return false;
-  const manifest = JSON.parse(
-    readFileSync(path.join(path.dirname(entry), "package.json"), "utf8"),
-  ) as { name?: string };
-  return manifest.name === SANDBOX_DEPENDENCY;
-}
-
 function quote(arg: string) {
   return `'${arg.replaceAll("'", `'\\''`)}'`;
 }
@@ -67,7 +52,7 @@ function quote(arg: string) {
 function guardCreationTool(permit: Permit | undefined, event: ToolCallEvent) {
   if (
     !permit?.live ||
-    READ_ONLY_TOOLS.has(event.toolName) ||
+    CREATION_READ_TOOLS.has(event.toolName) ||
     event.toolName === CREATE_PLAN_CHANGE
   )
     return;

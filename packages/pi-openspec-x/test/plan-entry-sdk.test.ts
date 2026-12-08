@@ -1717,7 +1717,7 @@ test.each([
               });
               const readStatus = createProjectFlowStatus(entry);
               registerFlowCommand(pi, {
-                explore: registerFlowExplore(pi),
+                explore: registerFlowExplore(pi).start,
                 async plan(id, ctx, agentPlanning) {
                   if (
                     inventory &&

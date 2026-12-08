@@ -20,6 +20,7 @@ type ReadOrManage = (
   changeId?: string,
 ) => Promise<string>;
 interface FlowActions {
+  exploring?(ctx: ExtensionCommandContext): boolean;
   explore?(topic: string, ctx: ExtensionCommandContext): void | Promise<void>;
   planNew?(ctx: ExtensionCommandContext): void | Promise<void>;
   isActivePlan?(ctx: ExtensionCommandContext, changeId: string): boolean;
@@ -96,6 +97,10 @@ export function registerFlowCommand(
           await actions.explore(command.topic, ctx);
           return;
         }
+        if (command.kind !== "status" && actions.exploring?.(ctx))
+          throw new Error(
+            "Finish OpenSpec exploration before starting or changing a flow.",
+          );
         if (command.kind === "plan-new") {
           if (!actions.planNew)
             throw new Error("OpenSpec change creation is unavailable.");

@@ -1,0 +1,48 @@
+{
+  "pi": "1.5.2",
+  "model": "axonhub/hy4-flash",
+  "fixture": "/tmp/pi-e2e-opsx-explore-1796704315",
+  "recording": "/tmp/pi-e2e-opsx-explore-1796704315/recordings/run-MxQrHl/session.cast",
+  "recordingSha256": "2025094f857ed64936a65ebc49d06865a0f73d90c184a45af79ca13d2913921c",
+  "session": "/tmp/pi-e2e-opsx-explore-1796704315/sessions/2026-12-08T04-31-58-315Z_01a253ec-3369-70da-8fd8-f78592ae94b7.jsonl",
+  "sessionSha256": "4f3f15374eb05331c4a3496250c48ce055d7816255470d921e5ff12f1db50b9f",
+  "markers": {
+    "Bash query rendered": 44.2,
+    "Native permission dialog rendered": 46.1,
+    "Refusal rendered": 91,
+    "Different path prompts separately": 173,
+    "Restored profile and persisted grant": 444.5
+  },
+  "exits": {
+    "pi-exit": 0,
+    "recorder-exit": 0,
+    "replay-exit": 0
+  },
+  "results": [
+    {
+      "id": "a13f2666",
+      "tool": "bash",
+      "isError": false
+    },
+    {
+      "id": "23d6e605",
+      "tool": "write",
+      "isError": true
+    },
+    {
+      "id": "fde2c81c",
+      "tool": "write",
+      "isError": false
+    },
+    {
+      "id": "1c4896e3",
+      "tool": "write",
+      "isError": true
+    }
+  ],
+  "profileSequence": ["operator", "opsx-explore", "operator"],
+  "isolated": true,
+  "persistentGrant": "explore-grant.txt",
+  "separatePathNotWritten": true,
+  "credentialsRemoved": true
+}

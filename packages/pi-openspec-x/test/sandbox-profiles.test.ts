@@ -31,7 +31,12 @@ import piOpenspecX from "../src/index.ts";
 import { buildSandboxProfiles } from "../src/sandbox-profiles.ts";
 import { ModeTransaction } from "../src/mode-transaction.ts";
 
-const OPSX_PROFILE_NAMES = ["opsx-agent", "opsx-planner", "opsx-reviewer"];
+const OPSX_PROFILE_NAMES = [
+  "opsx-agent",
+  "opsx-explore",
+  "opsx-planner",
+  "opsx-reviewer",
+];
 
 const originalAgentDir = process.env.PI_CODING_AGENT_DIR;
 const roots: string[] = [];
@@ -234,8 +239,11 @@ describe("opsx sandbox profiles (D4)", () => {
     expect(overridden["opsx-reviewer"]?.filesystem?.allowWrite).toEqual([
       "custom-review/**",
     ]);
-    // allowRead is the whole project for every role.
-    for (const name of OPSX_PROFILE_NAMES) {
+    expect(overridden["opsx-explore"]?.filesystem).toEqual({ allowWrite: [] });
+    // Only the three workflow roles nominate project-wide read access.
+    for (const name of OPSX_PROFILE_NAMES.filter(
+      (name) => name !== "opsx-explore",
+    )) {
       expect(overridden[name]?.filesystem?.allowRead).toEqual(["."]);
     }
 

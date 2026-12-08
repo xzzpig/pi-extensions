@@ -5,7 +5,7 @@ import type {
 } from "@earendil-works/pi-coding-agent";
 import { registerFlowCommand } from "../src/flow-command.ts";
 
-function fixture() {
+function fixture(exploring = false) {
   const commands = new Map<
     string,
     Parameters<ExtensionAPI["registerCommand"]>[1]
@@ -30,6 +30,7 @@ function fixture() {
     },
     {
       explore,
+      exploring: () => exploring,
       planNew,
       plan,
       implement,
@@ -71,6 +72,19 @@ it("routes only current actions; management notices do not start the model", asy
     expect.objectContaining({ content: "Cancel returned" }),
     { triggerTurn: false },
   );
+});
+
+it("does not turn active exploration into planning or implementation", async () => {
+  const f = fixture(true);
+  await f.run("plan");
+  await f.run("plan change-a");
+  await f.run("implement --direct change-a");
+  expect(f.planNew).not.toHaveBeenCalled();
+  expect(f.plan).not.toHaveBeenCalled();
+  expect(f.implement).not.toHaveBeenCalled();
+  expect(f.sendMessage).toHaveBeenCalledTimes(3);
+  await f.run("status");
+  expect(f.status).toHaveBeenCalledOnce();
 });
 
 it("distinguishes exploration, bare plan and named plan without choosing an existing change", async () => {

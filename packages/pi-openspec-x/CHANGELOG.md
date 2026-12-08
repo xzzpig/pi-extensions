@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.1 — 2026-12-08
+
+- `/opsx:flow explore` now requires active filesystem isolation and Sandbox-managed Bash. Read-only Bash queries such as `git diff` work without an OPSX tool whitelist.
+- Exploration uses `opsx-explore`, which grants no additional workspace writes by default. Sandbox keeps its native rules, including the Bash temporary-path rule under `/tmp/agents`, user profile overrides, and session grants. OPSX restores the previous profile if `opsx-explore` is still selected; it does not undo session grants or override a different profile selected by the user.
+- File access does not authorize OPSX workflow operations. Exploration tells the assistant not to create changes; files written under `openspec/` where Sandbox permits it do not start planning or authorize review or implementation.
+
 ## 0.3.0 — 2026-12-03
 
 - **Breaking:** Use `/opsx:flow` for exploration, planning, implementation, status, resume and cancel. The old slash commands have no aliases. The separate approval step and OPSX-specific task acceptance and verification protocols are gone. Old goal-only binding filenames are not migrated.

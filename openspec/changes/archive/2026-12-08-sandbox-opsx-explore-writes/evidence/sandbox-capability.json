@@ -1,0 +1,52 @@
+{
+  "rows": [
+    {
+      "parent": "/tmp",
+      "profile": "fixture-explore",
+      "configWrites": [],
+      "nativeGrants": [],
+      "filesystemEnforced": true,
+      "effectiveTempWrite": true,
+      "effectiveTempDeny": false,
+      "sandboxBashReadable": true,
+      "sandboxBashWriteError": true,
+      "fileWritten": false,
+      "selectionReapplyGenerationDelta": 2
+    },
+    {
+      "parent": "/tmp/agents",
+      "profile": "fixture-explore",
+      "configWrites": [],
+      "nativeGrants": [],
+      "filesystemEnforced": true,
+      "effectiveTempWrite": true,
+      "effectiveTempDeny": false,
+      "sandboxBashReadable": true,
+      "sandboxBashWriteError": false,
+      "fileWritten": true,
+      "selectionReapplyGenerationDelta": 2
+    },
+    {
+      "parent": "/tmp/agents",
+      "profile": "fixture-hard",
+      "configWrites": [],
+      "nativeGrants": [],
+      "filesystemEnforced": true,
+      "effectiveTempWrite": true,
+      "effectiveTempDeny": true,
+      "sandboxBashReadable": true,
+      "sandboxBashWriteError": true,
+      "fileWritten": false,
+      "selectionReapplyGenerationDelta": 2
+    }
+  ],
+  "grant": {
+    "ordinaryAllowReportedAsGrant": false,
+    "grantAppearedInEffectiveBoundary": true,
+    "grantSurvivedProfileReleaseAndReentry": true,
+    "identicalNonGenerationFields": true,
+    "repeatNativeGrantGenerationDelta": 2,
+    "operatorReselectionGenerationDelta": 2,
+    "usedNativeWidget": true
+  }
+}

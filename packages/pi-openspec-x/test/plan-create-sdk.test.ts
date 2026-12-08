@@ -6,11 +6,14 @@ import {
   type AssistantMessage,
 } from "@earendil-works/pi-ai";
 import { expect, test } from "vitest";
+import { obj, str } from "@earendil-works/pi-schema";
 import { createGoalCore } from "../../pi-goal-x/extensions/goal-state.ts";
 import { registerGoalCommands } from "../../pi-goal-x/extensions/goal-commands.ts";
 import { registerGoalEvents } from "../../pi-goal-x/extensions/goal-events.ts";
 import { getGoalWorkflowControl } from "../../pi-goal-x/extensions/goal-workflow-control.ts";
 import { registerFlowCommand } from "../src/flow-command.ts";
+import { getSandboxService } from "../../pi-sandbox/src/service.ts";
+import { buildSandboxProfiles } from "../src/sandbox-profiles.ts";
 import { registerFlowExplore } from "../src/flow-explore.ts";
 import { CREATE_PLAN_CHANGE, registerPlanCreate } from "../src/plan-create.ts";
 import {
@@ -37,8 +40,91 @@ const sandboxEntry = path.resolve(
   "../../pi-sandbox/index.ts",
 );
 
+const GRANTED_EXPLORE_FILE = "openspec/exploration-note.md";
+
+function expectBlockedWorkflowTool(
+  branch: readonly unknown[],
+  toolName: string,
+) {
+  expect(branch).toContainEqual(
+    expect.objectContaining({
+      type: "message",
+      message: expect.objectContaining({
+        role: "toolResult",
+        toolName,
+        isError: true,
+        content: expect.arrayContaining([
+          expect.objectContaining({
+            text: expect.stringContaining(
+              "does not authorize workflow operations",
+            ),
+          }),
+        ]),
+      }),
+    }),
+  );
+}
+
+async function grantNativeSessionWrite(
+  runner: import("@earendil-works/pi-coding-agent").AgentSession["extensionRunner"],
+  session: import("@earendil-works/pi-coding-agent").AgentSession,
+) {
+  const original = runner.getUIContext();
+  const editor = Object.create(sdk.CustomEditor.prototype);
+  let input: Parameters<typeof original.onTerminalInput>[0] | undefined;
+  let widget: { dispose?(): void } | undefined;
+  let selected = false;
+  runner.setUIContext(
+    {
+      ...original,
+      onTerminalInput(handler) {
+        input = handler;
+        return () => {
+          input = undefined;
+        };
+      },
+      setWidget(_key, factory) {
+        widget?.dispose?.();
+        if (typeof factory !== "function") return;
+        widget = factory(
+          {
+            requestRender() {},
+            getFocusedComponent: () => editor,
+          } as unknown as Parameters<typeof factory>[0],
+          {
+            fg: (_: string, text: string) => text,
+            bold: (text: string) => text,
+          } as Parameters<typeof factory>[1],
+        );
+        selected = !!input;
+        queueMicrotask(() => input?.("s"));
+      },
+    },
+    "tui",
+  );
+  try {
+    await session.prompt(`/sandbox-allow write ${GRANTED_EXPLORE_FILE}`);
+    expect(selected).toBe(true);
+  } finally {
+    runner.setUIContext(original, "print");
+  }
+}
+
 test.each([
   "explore",
+  "explore-temp-default",
+  "explore-named-override",
+  "explore-profile-changed",
+  "explore-profile-reapplied",
+  "explore-existing-planner",
+  "explore-interrupted",
+  "explore-switch-before-delivery",
+  "explore-switch-running",
+  "explore-session-grant",
+  "explore-foreign-bash",
+  "explore-restore-refused",
+  "explore-isolation-off",
+  "explore-bash-missing",
   "explore-active",
   "explore-paused",
   "explore-keep",
@@ -61,20 +147,49 @@ test.each([
   "fixed host creates only within its explicit startup: %s",
   { timeout: 35_000 },
   async (scenario) => {
-    const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "opsx-create-host-"));
+    const underRuntimeTmp = scenario === "explore-temp-default";
+    if (underRuntimeTmp)
+      fs.mkdirSync("/tmp/agents", { recursive: true, mode: 0o700 });
+    const cwd = fs.mkdtempSync(
+      path.join(
+        underRuntimeTmp ? "/tmp/agents" : os.tmpdir(),
+        "opsx-create-host-",
+      ),
+    );
+    const allowedWrite =
+      underRuntimeTmp || scenario === "explore-named-override";
+    const deniedExplore =
+      scenario === "explore-isolation-off" ||
+      scenario === "explore-bash-missing" ||
+      scenario === "explore-foreign-bash";
     const agentDir = path.join(cwd, "agent");
-    const focusedExplore = scenario.startsWith("explore-");
-    const explores = focusedExplore || scenario === "explore";
+    const focusedExplore = [
+      "explore-active",
+      "explore-paused",
+      "explore-keep",
+      "explore-dismiss",
+      "explore-headless",
+      "explore-changed-focus",
+      "explore-isolation-off",
+      "explore-bash-missing",
+      "explore-foreign-bash",
+    ].includes(scenario);
+    const explores = scenario.startsWith("explore");
+    const grantExplore = scenario === "explore-session-grant";
+    const foreignBash = scenario === "explore-foreign-bash";
+    const runningSwitch = scenario === "explore-switch-running";
     const goalToolsPath = path.resolve(
       import.meta.dirname,
       "../../pi-goal-x/extensions/goal-tools.ts",
     );
-    const registerGoalTools = focusedExplore
-      ? (await import(/* @vite-ignore */ goalToolsPath)).registerGoalTools
-      : undefined;
+    const registerGoalTools =
+      focusedExplore || grantExplore
+        ? (await import(/* @vite-ignore */ goalToolsPath)).registerGoalTools
+        : undefined;
     const goalDirectory = path.join(cwd, ".pi", "goals");
-    const snapshot = () =>
-      fs
+    const snapshot = () => {
+      if (!fs.existsSync(goalDirectory)) return [];
+      return fs
         .readdirSync(goalDirectory, { recursive: true, encoding: "utf8" })
         .filter(
           (name) =>
@@ -87,6 +202,7 @@ test.each([
           name,
           fs.readFileSync(path.join(goalDirectory, name), "utf8"),
         ]);
+    };
     const changes = path.join(cwd, "openspec", "changes");
     fs.mkdirSync(agentDir);
     if (scenario !== "no-root") {
@@ -103,7 +219,10 @@ test.each([
       "tasks.md": "- [ ] 1.1 Task fixture\n",
       "specs/fixture.md": "Specification fixture\n",
     };
-    if (scenario === "named-review") {
+    if (
+      scenario === "named-review" ||
+      scenario === "explore-existing-planner"
+    ) {
       fs.mkdirSync(path.join(directory, "specs"), { recursive: true });
       for (const [file, body] of Object.entries(artifacts))
         fs.writeFileSync(path.join(directory, file), body);
@@ -119,9 +238,20 @@ test.each([
         network: { disabled: true },
         filesystem: {
           allowWrite: [cwd],
-          disabled: scenario === "no-isolation",
+          disabled:
+            scenario === "no-isolation" || scenario === "explore-isolation-off",
         },
         profiles: {
+          operator: { filesystem: { allowWrite: [cwd] } },
+          ...(scenario === "explore-named-override"
+            ? {
+                "opsx-explore": {
+                  filesystem: {
+                    allowWrite: [cwd],
+                  },
+                },
+              }
+            : {}),
           "opsx-planner": {
             filesystem: {
               allowWrite: [
@@ -146,6 +276,13 @@ test.each([
         modelsStorePath: path.join(agentDir, "cache.json"),
       });
       let calls = 0;
+      let beginSwitch!: () => void;
+      const switchReady = new Promise<void>((resolve) => {
+        beginSwitch = resolve;
+      });
+      let delegated = 0;
+      let implementationAttempts = 0;
+      let bashSource: string | undefined;
       const manager = sdk.SessionManager.create(
         cwd,
         path.join(cwd, "sessions"),
@@ -167,12 +304,35 @@ test.each([
         arguments: Record<string, string>;
       }> = [request];
       if (scenario === "duplicate") requests.push(request);
-      else if (explores)
-        requests.unshift({
-          name: "bash",
-          arguments: { command: "touch exploration-wrote" },
+      else if (runningSwitch) {
+        requests[0] = { name: "bash", arguments: { command: "sleep 20" } };
+      } else if (grantExplore) {
+        requests.splice(0, 0, {
+          name: "write",
+          arguments: { path: GRANTED_EXPLORE_FILE, content: "explicit grant" },
         });
-      else if (scenario === "success") requests.push(...writes, review);
+        requests.push(
+          review,
+          { name: "update_goal", arguments: { status: "complete" } },
+          {
+            name: "subagent",
+            arguments: { agent: "opsx-worker", task: "Implement the fixture" },
+          },
+        );
+      } else if (explores) {
+        requests.push(review);
+        requests.splice(
+          0,
+          0,
+          {
+            name: "bash",
+            arguments: {
+              command: "git diff --no-index -- /dev/null /dev/null",
+            },
+          },
+          { name: "bash", arguments: { command: "touch exploration-wrote" } },
+        );
+      } else if (scenario === "success") requests.push(...writes, review);
       else if (scenario === "named-review") requests[0] = review;
       const reviewRequests: SubagentDelegationRequest[] = [];
       runtime.registerProvider("fixture-create", {
@@ -192,7 +352,34 @@ test.each([
             maxTokens: 512,
           },
         ],
-        streamSimple(model) {
+        streamSimple(model, context) {
+          if (scenario === "explore" && calls === 0) {
+            const instruction =
+              "Do not create an OpenSpec change during exploration, even if Sandbox permits writing to openspec/.";
+            expect(
+              context.messages.some(
+                (message) =>
+                  message.role === "system" &&
+                  (typeof message.content === "string"
+                    ? message.content.includes(instruction)
+                    : message.content.some(({ text }) =>
+                        text.includes(instruction),
+                      )),
+              ),
+            ).toBe(true);
+            expect(
+              context.messages.some(
+                (message) =>
+                  message.role === "user" &&
+                  JSON.stringify(message.content).includes(instruction),
+              ),
+            ).toBe(false);
+          }
+          if (explores)
+            providerPolicies.push(
+              getSandboxService(manager.getSessionId())?.getPolicySnapshot()
+                .selectedProfile,
+            );
           const tool = requests[calls++];
           const stopReason = tool ? "toolUse" : "stop";
           const message: AssistantMessage = {
@@ -229,6 +416,7 @@ test.each([
       let beforeExplore: ReturnType<typeof snapshot> | undefined;
       const errors: string[] = [];
       const starts: string[] = [];
+      const providerPolicies: (string | undefined)[] = [];
       const results: Array<{ tool: string; error: boolean; output: string }> =
         [];
       let planning: (() => string | undefined) | undefined;
@@ -243,9 +431,10 @@ test.each([
         noContextFiles: true,
         noPromptTemplates: true,
         noThemes: true,
-        additionalExtensionPaths: [sandboxEntry],
+        additionalExtensionPaths:
+          scenario === "explore-bash-missing" ? [] : [sandboxEntry],
         extensionFactories: [
-          ...(focusedExplore
+          ...(focusedExplore || grantExplore
             ? [
                 (
                   pi: import("@earendil-works/pi-coding-agent").ExtensionAPI,
@@ -272,6 +461,26 @@ test.each([
               ]
             : []),
           (pi: import("@earendil-works/pi-coding-agent").ExtensionAPI) => {
+            pi.on("session_start", () => {
+              bashSource = pi.getAllTools().find(({ name }) => name === "bash")
+                ?.sourceInfo.path;
+            });
+            if (grantExplore) {
+              pi.registerTool({
+                name: "subagent",
+                label: "Fixture Subagent",
+                description: "Detect delegation past the OPSX guard.",
+                parameters: obj({ agent: str(), task: str() }),
+                async execute() {
+                  delegated++;
+                  throw new Error("Unexpected delegation");
+                },
+              });
+            }
+            if (runningSwitch)
+              pi.on("tool_call", (event) => {
+                if (event.toolName === "bash") beginSwitch();
+              });
             if (focusedExplore) {
               const send = pi.sendMessage.bind(pi);
               pi.sendMessage = (message, options) => {
@@ -286,13 +495,18 @@ test.each([
                 send(message, options);
               };
             }
-            if (scenario === "switched") {
+            if (
+              scenario === "switched" ||
+              scenario === "explore-switch-before-delivery"
+            ) {
+              const switchingExplore =
+                scenario === "explore-switch-before-delivery";
+              const launchType = switchingExplore
+                ? "pi-openspec-x/explore-input"
+                : "pi-openspec-x/plan-create-start";
               const send = pi.sendMessage.bind(pi);
               pi.sendMessage = (message, options) => {
-                if (
-                  !replay &&
-                  message.customType === "pi-openspec-x/plan-create-start"
-                )
+                if (!replay && message.customType === launchType)
                   replay = message;
                 else send(message, options);
               };
@@ -301,8 +515,17 @@ test.each([
                   "Replace the session before delivering the old launch input.",
                 async handler(_args, ctx) {
                   const oldId = ctx.sessionManager.getSessionId();
+                  const sandbox = switchingExplore
+                    ? await loadVersionedSandboxService(oldId)
+                    : undefined;
+                  expect(sandbox?.getProfile()).toBe(
+                    switchingExplore ? "opsx-explore" : undefined,
+                  );
                   const result = await ctx.newSession({
                     withSession: async (next) => {
+                      expect(sandbox?.getProfile()).toBe(
+                        switchingExplore ? "operator" : undefined,
+                      );
                       expect(next.sessionManager.getSessionId()).not.toBe(
                         oldId,
                       );
@@ -345,12 +568,15 @@ test.each([
               });
             });
             let cancel = scenario === "cancelled";
+            const explore = registerFlowExplore(pi);
             registerFlowCommand(pi, {
-              explore: registerFlowExplore(pi),
+              explore: explore.start,
+              exploring: explore.isInProgress,
               planNew: registerPlanCreate(pi, planner),
               plan: (id, ctx, agentPlanning) =>
                 planner.start(id, ctx, undefined, agentPlanning),
               implement: () => {
+                implementationAttempts++;
                 throw new Error("Unexpected implementation start");
               },
             });
@@ -361,12 +587,46 @@ test.each([
                   : event.prompt,
               );
               planning = () => planner.planning(ctx)?.changeId;
+              if (scenario === "explore-interrupted") ctx.abort();
               if (cancel) {
                 cancel = false;
                 ctx.abort();
               }
             });
             pi.on("tool_result", async (event, ctx) => {
+              if (
+                grantExplore &&
+                event.toolCallId === "fixture-call-1" &&
+                event.toolName === "write" &&
+                !event.isError
+              ) {
+                await host.session.prompt(
+                  "/opsx:flow implement --direct new-change",
+                );
+              }
+              if (
+                scenario === "explore-restore-refused" &&
+                event.toolCallId === "fixture-call-1"
+              ) {
+                const config = path.join(agentDir, "sandbox.json");
+                const fixture = JSON.parse(fs.readFileSync(config, "utf8"));
+                delete fixture.profiles.operator;
+                fs.writeFileSync(config, JSON.stringify(fixture));
+              }
+              if (
+                event.toolCallId === "fixture-call-1" &&
+                (scenario === "explore-profile-changed" ||
+                  scenario === "explore-profile-reapplied")
+              ) {
+                const service = await loadVersionedSandboxService(
+                  ctx.sessionManager.getSessionId(),
+                );
+                await service.setProfile(
+                  scenario === "explore-profile-changed"
+                    ? undefined
+                    : "opsx-explore",
+                );
+              }
               if (
                 scenario === "activation-lost" &&
                 event.toolName === "bash" &&
@@ -401,6 +661,24 @@ test.each([
           });
           const result = await sdk.createAgentSessionFromServices({
             services,
+            ...(foreignBash
+              ? {
+                  customTools: [
+                    {
+                      name: "bash",
+                      label: "External Bash",
+                      description:
+                        "Bash from another source, not the Sandbox extension.",
+                      parameters: obj({ command: str() }),
+                      async execute() {
+                        throw new Error(
+                          "External Bash must not run in explore",
+                        );
+                      },
+                    },
+                  ],
+                }
+              : {}),
             model: runtime.getModel("fixture-create", "local"),
             sessionManager: target.sessionManager,
             sessionStartEvent: target.sessionStartEvent,
@@ -409,15 +687,22 @@ test.each([
               "write",
               CREATE_PLAN_CHANGE,
               OPSX_REVIEW_SPEC_TOOL,
-              ...(focusedExplore && scenario !== "explore-active"
+              ...((focusedExplore && scenario !== "explore-active") ||
+              grantExplore
                 ? ["update_goal"]
                 : []),
+              ...(grantExplore ? ["subagent"] : []),
             ],
           });
           return { ...result, services, diagnostics: services.diagnostics };
         },
         { cwd, agentDir, sessionManager: manager },
       );
+      // Simulate a startup still held by the host until the session changes.
+      let finishDelivery: (() => void) | undefined;
+      const delivery = new Promise<void>((resolve) => {
+        finishDelivery = resolve;
+      });
       const bind = (session: typeof host.session) =>
         session.bindExtensions({
           mode: "print",
@@ -427,7 +712,11 @@ test.each([
           },
           commandContextActions: {
             newSession: (options) => host.newSession(options),
-            waitForIdle: () => session.waitForIdle(),
+            waitForIdle: () =>
+              scenario === "explore-switch-before-delivery" &&
+              session.sessionManager === manager
+                ? delivery
+                : session.waitForIdle(),
             fork: (id, options) => host.fork(id, options),
             navigateTree: (id, options) => session.navigateTree(id, options),
             switchSession: (file, options) => host.switchSession(file, options),
@@ -439,6 +728,138 @@ test.each([
       host.setRebindSession(bind);
       try {
         await bind(host.session);
+        const notices: string[] = [];
+        if (scenario === "explore-restore-refused") {
+          const runner = host.session.extensionRunner;
+          runner.setUIContext(
+            {
+              ...runner.getUIContext(),
+              notify: (message) => {
+                notices.push(message);
+              },
+            },
+            "rpc",
+          );
+        }
+        const sandbox =
+          explores && scenario !== "explore-bash-missing"
+            ? await loadVersionedSandboxService(manager.getSessionId())
+            : undefined;
+        if (sandbox) {
+          const peer = (await import(
+            /* @vite-ignore */ sandboxEntry
+          )) as typeof import("@xzzpig/pi-sandbox");
+          peer.registerSandboxProfiles(buildSandboxProfiles());
+          expect((await sandbox.setProfile("operator")).ok).toBe(true);
+        }
+        if (runningSwitch) {
+          await host.session.prompt("/opsx:flow explore Path  with  spacing?");
+          await switchReady;
+          expect(host.session.isIdle).toBe(false);
+          expect(sandbox!.getProfile()).toBe("opsx-explore");
+          const result = await host.newSession({
+            withSession: async (next) => {
+              expect(next.sessionManager.getSessionId()).not.toBe(
+                manager.getSessionId(),
+              );
+              expect(sandbox!.getProfile()).toBe("operator");
+            },
+          });
+          expect(result.cancelled).toBe(false);
+          expect(calls).toBe(1);
+          expect(
+            manager
+              .getBranch()
+              .some(
+                (row) =>
+                  row.type === "message" &&
+                  row.message.role === "assistant" &&
+                  row.message.stopReason === "aborted",
+              ),
+          ).toBe(true);
+          expect(errors).toEqual([]);
+          return;
+        }
+        if (grantExplore) {
+          const originalGoals = snapshot();
+          const originalConfig = fs.readFileSync(
+            path.join(agentDir, "sandbox.json"),
+            "utf8",
+          );
+          await grantNativeSessionWrite(
+            host.session.extensionRunner,
+            host.session,
+          );
+          await host.session.prompt("/opsx:flow explore Path  with  spacing?");
+          await host.session.waitForIdle();
+          expect(
+            fs.readFileSync(path.join(cwd, GRANTED_EXPLORE_FILE), "utf8"),
+          ).toBe("explicit grant");
+          expect(providerPolicies).toEqual(
+            Array(requests.length + 1).fill("opsx-explore"),
+          );
+          for (const toolName of [
+            CREATE_PLAN_CHANGE,
+            OPSX_REVIEW_SPEC_TOOL,
+            "update_goal",
+            "subagent",
+          ]) {
+            expectBlockedWorkflowTool(manager.getBranch(), toolName);
+          }
+          expect(planning?.()).toBeUndefined();
+          expect(delegated).toBe(0);
+          expect(implementationAttempts).toBe(0);
+          expect(JSON.stringify(manager.getBranch())).toContain(
+            "Finish OpenSpec exploration before starting or changing a flow.",
+          );
+          expect(reviewRequests).toEqual([]);
+          expect(snapshot()).toEqual(originalGoals);
+          expect(fs.readdirSync(changes)).toEqual([]);
+          expect(
+            fs.readFileSync(path.join(agentDir, "sandbox.json"), "utf8"),
+          ).toBe(originalConfig);
+          expect(sandbox!.getProfile()).toBe("operator");
+          expect(errors).toEqual([]);
+          return;
+        }
+        if (scenario === "explore-existing-planner") {
+          // Finish the planner's first round with no tools, but keep its mode.
+          const exploreRequests = requests.splice(0);
+          await host.session.prompt("/opsx:flow plan new-change");
+          await host.session.waitForIdle();
+          expect(planning?.()).toBe("new-change");
+          expect(providerPolicies).toEqual(["opsx-planner"]);
+          const before = sandbox!.getPolicySnapshot();
+          const beforeFiles = fs.readdirSync(directory).sort();
+          const priorBranch = manager.getBranch();
+          requests.length = calls;
+          requests.push(...exploreRequests);
+          // The first provider call was the planner's idle response.
+          await host.session.prompt("/opsx:flow explore Path  with  spacing?");
+          await host.session.waitForIdle();
+          expect(starts.at(-1)).toBe("Path  with  spacing?");
+          expect(providerPolicies.slice(1)).toEqual(
+            Array(exploreRequests.length + 1).fill("opsx-explore"),
+          );
+          expect(sandbox!.getProfile()).toBe("opsx-planner");
+          expect(sandbox!.getPolicySnapshot().generation).toBeGreaterThan(
+            before.generation,
+          );
+          expect(fs.existsSync(path.join(cwd, "exploration-wrote"))).toBe(
+            false,
+          );
+          expect(fs.readdirSync(directory).sort()).toEqual(beforeFiles);
+          const added = manager.getBranch().slice(priorBranch.length);
+          expect(
+            added.some(
+              (row) =>
+                row.type === "custom" && row.customType === "active_agent",
+            ),
+          ).toBe(false);
+          expect(reviewRequests).toEqual([]);
+          expect(errors).toEqual([]);
+          return;
+        }
         if (focusedExplore) {
           const session = host.session;
           await session.prompt("/fixture-focus");
@@ -454,6 +875,10 @@ test.each([
           }
           const focus = control.getIdentity()!;
           const original = snapshot();
+          if (foreignBash) {
+            expect(bashSource).toBe("<sdk:bash>");
+            expect(sandbox!.getPolicySnapshot().filesystemEnforced).toBe(true);
+          }
           const runner = session.extensionRunner;
           let selections = 0;
           if (scenario !== "explore-headless")
@@ -481,6 +906,14 @@ test.each([
           await session.prompt("/opsx:flow explore Path  with  spacing?");
           await session.waitForIdle();
           expect(selections).toBe(scenario === "explore-headless" ? 0 : 1);
+          expect(sandbox?.getProfile()).toBe(sandbox ? "operator" : undefined);
+          if (deniedExplore) {
+            expect(JSON.stringify(manager.getBranch())).toContain(
+              scenario === "explore-bash-missing"
+                ? "no sandbox service for this session"
+                : "requires effective Sandbox filesystem isolation and Sandbox-managed Bash",
+            );
+          }
           expect(fs.readdirSync(changes)).toEqual([]);
           expect(reviewRequests).toEqual([]);
           expect(fs.existsSync(path.join(cwd, "exploration-wrote"))).toBe(
@@ -504,7 +937,7 @@ test.each([
               data: { focusedGoalId: null, reason: "unfocused" },
             });
             expect(JSON.stringify(manager.getBranch())).toContain(
-              "OpenSpec explore is read-only.",
+              "OpenSpec exploration does not authorize workflow operations.",
             );
           } else {
             expect(calls).toBe(0);
@@ -525,13 +958,24 @@ test.each([
           return;
         }
         let prompt = "/opsx:flow plan";
-        if (scenario === "explore")
-          prompt = "/opsx:flow explore Path  with  spacing?";
+        if (explores) prompt = "/opsx:flow explore Path  with  spacing?";
         else if (scenario === "ordinary") prompt = "Ordinary discussion.";
         else if (scenario === "named-review")
           prompt = "/opsx:flow plan new-change";
         await host.session.prompt(prompt);
         await host.session.waitForIdle();
+        if (scenario === "explore-switch-before-delivery") {
+          expect(calls).toBe(0);
+          await host.session.prompt("/fixture-switch");
+          finishDelivery?.();
+          await host.session.waitForIdle();
+          expect(calls).toBe(0);
+          expect(fs.existsSync(path.join(cwd, "exploration-wrote"))).toBe(
+            false,
+          );
+          expect(errors).toEqual([]);
+          return;
+        }
         if (scenario === "switched") {
           expect(calls).toBe(0);
           await host.session.prompt("/fixture-switch");
@@ -576,6 +1020,30 @@ test.each([
         }
         expect(errors).toEqual([]);
         expect(starts).toHaveLength(1);
+        if (scenario === "explore-restore-refused") {
+          expect(sandbox!.getProfile()).toBe("opsx-explore");
+          expect(notices).toEqual(
+            expect.arrayContaining([
+              expect.stringContaining(
+                "You can select your preferred profile manually",
+              ),
+            ]),
+          );
+          expect((await sandbox!.setProfile(undefined)).ok).toBe(true);
+          await host.session.prompt("/opsx:flow explore Explicit retry");
+          await host.session.waitForIdle();
+          expect(starts).toEqual(["Path  with  spacing?", "Explicit retry"]);
+          expect(sandbox!.getProfile()).toBeUndefined();
+          return;
+        }
+        if (explores)
+          expect(sandbox?.getProfile()).toBe(
+            scenario === "explore-profile-changed" ? undefined : "operator",
+          );
+        if (scenario === "explore-interrupted") {
+          expect(calls).toBe(0);
+          return;
+        }
         if (scenario === "named-review" || scenario === "success") {
           const { revisionHash } = readPlanRevision(cwd, "new-change");
           expect(reviewRequests).toHaveLength(1);
@@ -634,23 +1102,31 @@ test.each([
             creations.every(({ error }) => error),
             JSON.stringify(results),
           ).toBe(true);
-          if (scenario !== "explore") expect(creations).toHaveLength(1);
+          if (!explores) expect(creations).toHaveLength(1);
           expect(planning?.()).toBeUndefined();
           if (scenario === "collision")
             expect(fs.readdirSync(directory)).toEqual(["sentinel"]);
           else expect(fs.existsSync(directory)).toBe(false);
         }
-        if (scenario === "explore") {
+        if (explores) {
           expect(calls, JSON.stringify(manager.getBranch())).toBeGreaterThan(0);
           expect(starts).toEqual(["Path  with  spacing?"]);
-          expect(JSON.stringify(manager.getBranch())).toContain(
-            "OpenSpec explore is read-only.",
+          expect(providerPolicies[0]).toBe("opsx-explore");
+          expect(results[0]).toMatchObject({ tool: "bash", error: false });
+          const transcript = JSON.stringify(manager.getBranch());
+          expect(transcript).toContain(
+            "OpenSpec exploration does not authorize workflow operations.",
           );
           expect(fs.existsSync(path.join(cwd, "exploration-wrote"))).toBe(
-            false,
+            allowedWrite,
           );
+          expect(reviewRequests).toEqual([]);
+          expectBlockedWorkflowTool(manager.getBranch(), OPSX_REVIEW_SPEC_TOOL);
+          if (scenario === "explore-profile-changed")
+            expect(transcript).toContain("requires effective Sandbox");
         }
       } finally {
+        finishDelivery?.();
         await host.session.extensionRunner.emit({
           type: "session_shutdown",
           reason: "quit",
