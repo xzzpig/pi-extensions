@@ -207,6 +207,18 @@
       "path": "packages/pi-goal-x/extensions/goal-completion.ts",
       "reason": "[policy] A minimal wrapper keeps the original synchronous transaction body in this upstream file and delegates registered workflow checks to a fork-only module. The no-guard path stays synchronous; remove this seam when upstream provides equivalent pre-commit checks on every completion branch.",
       "recordedAt": "2026-11-17T04:17:01.074832+00:00"
+    },
+    {
+      "kind": "other",
+      "path": "packages/pi-goal-x/extensions/goal-{events,format}.ts",
+      "reason": "[policy] Configurable provider-error recovery (openspec change configure-goal-provider-error-recovery) needs the upstream classifier to stay authoritative for quota/billing denial, so goal-format.ts gains one exported deny-list accessor and goal-events.ts keeps a one-line agent_end seam into fork-provider-error-recovery.ts; the tests/goal-settings.test.ts resolved-shape assertions follow the new recoverableErrors leaf. Remove the seam when upstream exposes a configurable recoverable-error list with the same denial precedence.",
+      "recordedAt": "2026-12-08"
+    },
+    {
+      "kind": "other",
+      "path": "packages/pi-goal-x/tests/fork-production-viewport.test.ts",
+      "reason": "[test] The real-SDK viewport child suite needs ~119s on this machine against upstream's 120s execFileSync cap, so the full parallel suite failed with ETIMEDOUT (measured: isolated 113.9s, full run 120039ms). The cap is raised to 240s with the assertions untouched; lower it again once upstream gives the child a stable budget or the suite gets faster.",
+      "recordedAt": "2026-12-08"
     }
   ],
   "reapplyOnSync": [
@@ -258,7 +270,8 @@
     "Retain the per-round rendezvous in the upstream settings-race test and its worker fixture so the two real writers contend on every round without either monopolizing consecutive writes; keep the final-value and released-lock assertions.",
     "在 goal-commands.ts 保留 fork-only goal-workflow-control 的注册，以及 pause/resume 在 reconcile 后、chooseOpenGoal 前的可选 isCurrent 检查和实际原生动作 applied 回执；普通命令不传该参数，保留原生预算、调度、记账和事件语义。",
     "在 goal-commands.ts 将原生 unfocus handler 接到 fork-only workflow control，在 reconcile 之后、变更焦点前复核已确认的身份；普通 /goal-unfocus 不传此守卫。",
-    "在 goal-completion.ts 保留最终事务 guardGoalWorkflowCommit 薄包装：事务主体仍在上游文件且未重排，只有已注册 guard 的目标异步复验，并把既有独立审计成功路径的审计身份交给提交前检查，成功提交后才通知已注册的观察方；编排在 fork-only fork-completion-flow.ts 的审计前检查，并等待所有提交结果后才发布 completed 通知。"
+    "在 goal-completion.ts 保留最终事务 guardGoalWorkflowCommit 薄包装：事务主体仍在上游文件且未重排，只有已注册 guard 的目标异步复验，并把既有独立审计成功路径的审计身份交给提交前检查，成功提交后才通知已注册的观察方；编排在 fork-only fork-completion-flow.ts 的审计前检查，并等待所有提交结果后才发布 completed 通知。",
+    "可配置供应商错误恢复(configure-goal-provider-error-recovery)：重施 goal-events.ts 的 agent_end 接缝（改调 fork-only extensions/fork-provider-error-recovery.ts，并删除失效的 hasNetworkErrorAssistantMessage import）、goal-format.ts 的 isNonTransientProviderErrorText 导出，以及 tests/goal-settings.test.ts 中 networkRecovery resolved 形状新增 recoverableErrors 的三处断言；保留 networkRecovery.recoverableErrors 叶子、其默认 [] 与 docs/provider-error-recovery.md 的 files 条目。同时重施 tests/fork-production-viewport.test.ts 的 240s 子进程超时（上游 120s 在本机会 ETIMEDOUT，断言不变）。"
   ],
   "doNotReintroduce": [
     "带正文恢复不能在旧轮中止收尾前激活目标，也不能同时启动自动 kickoff 或把正文插入旧轮；无参恢复保持原行为。",
@@ -292,6 +305,7 @@
     "The existing fork-only successor must re-confirm archive file and directory durability after interrupted source archival before publishing the successor; visible archive bytes alone are insufficient.",
     "Never allow headless defaults or PI_GOAL_AUTO_CONFIRM to authorize a first successor handoff that archives the source goal.",
     "Do not move workflow tweak admission before confirmation, revive in-place goal revision for successor handoff, or recapture its execution baseline.",
-    "Do not change production settings-lock limits to stabilize the concurrent test fixture, or replace observed native child bootstrap in the continuation SDK test with a root launch acknowledgement."
+    "Do not change production settings-lock limits to stabilize the concurrent test fixture, or replace observed native child bootstrap in the continuation SDK test with a root launch acknowledgement.",
+    "Do not turn networkRecovery.recoverableErrors into a default-on list, a regular-expression field, or an append-only extension of a fork built-in list: the confirmed contract is an empty default, literal case-insensitive substrings, and the built-in quota/billing denial evaluated first (openspec/specs/goal-lifecycle/spec.md, change configure-goal-provider-error-recovery)."
   ]
 }

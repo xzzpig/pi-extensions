@@ -11,7 +11,6 @@ import {
 	goalEventMessageId,
 	hasAbortedAssistantMessage,
 	hasErrorAssistantMessage,
-	hasNetworkErrorAssistantMessage,
 	isAbortedAssistantMessage,
 	isErrorAssistantMessage,
 	isMeaningfulProgressToolCall,
@@ -31,6 +30,7 @@ import { checkpointTriggerPrompt } from "./prompts/goal-prompts.ts";
 import { consumeOracleFollowupMarker, hasPendingOracleAdviceForFocusedGoal } from "./goal-oracle.ts";
 import { LiveTailRetention } from "./goal-live-retention.ts";
 import { contextSwitchCounters } from "./fork-context-retention.ts";
+import { hasRecoverableProviderError } from "./fork-provider-error-recovery.ts";
 import {
 	staleContinuationPrompt,
 	untrustedObjectiveBlock,
@@ -643,8 +643,10 @@ export function registerGoalEvents(core: GoalCore): void {
 		}
 		// Provider failures are not completed work: persist and refresh the
 		// display, but never queue a continuation for a run whose messages
-		// include an assistant error (danim47c pattern).
-		if (hasNetworkErrorAssistantMessage(event.messages) || hasAbortedAssistantMessage(event.messages)) {
+		// include an assistant error (danim47c pattern). Fork seam: the fork-only
+		// classifier adds operator-configured recoverable text to the built-in
+		// transient list (openspec change configure-goal-provider-error-recovery).
+		if (hasRecoverableProviderError(ctx.cwd, event.messages) || hasAbortedAssistantMessage(event.messages)) {
 			core.persist(ctx);
 			core.updateUI(ctx);
 			networkErrorRecoveryAfterSettleFor = core.state.goal.id;

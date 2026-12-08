@@ -39,6 +39,17 @@ The previous mixed log placed the following fork baseline-capture notes under up
 - The auditor's tool whitelist, its `structured_output` verdict contract, the
   completion transaction, and the dashboard phase semantics are unchanged.
 
+## [0.12.8] - 2026-12-08
+
+### Fork changes
+
+- 目标级错误恢复的分类改为可配置：新增 `networkRecovery.recoverableErrors`（默认 `[]`，行为与之前完全一致）。条目按大小写不敏感的字面子串匹配 `errorMessage` 与 `rawStopReason`，命中后进入既有 5s→80s 恢复阶梯；内置配额/计费否决优先，配置再宽也不会重试确定性失败。典型用法是让 `axonhub API error (499): 499 Client Closed Request` 这类被中间层中断、零 token 产出的请求自动续跑，而不是让循环静默停住。标准示例：
+
+  ```json
+  { "networkRecovery": { "recoverableErrors": ["499", "client closed request"] } }
+  ```
+- 分类逻辑位于 fork-only `extensions/fork-provider-error-recovery.ts`，`agent_end` 只保留一行接缝；上游 `goal-format.ts` 仅新增一个否决判定导出。非法配置（非数组、空串、单条少于 2 或多于 120 字符、超过 20 条）输出 `invalid_value` 诊断并整体忽略该叶子，设置读取异常时降级为只认内置分类。
+
 ## [0.12.7] - 2026-12-03
 
 - Expose session-bound workflow operations for logical goal snapshots, explicit focus changes, resume preparation, independent completion checks and native clearing/rollback.

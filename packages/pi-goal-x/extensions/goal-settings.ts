@@ -248,12 +248,19 @@ export interface ResolvedGoalOracleSettings {
 export interface GoalNetworkRecoverySettingsLayer {
 	maxAttempts?: number;
 	maxDelayMs?: number;
+	/**
+	 * Extra provider-error text treated as recoverable: literal, case-insensitive
+	 * substrings. The list is the whole fork extension, so `[]` means "built-in
+	 * classification only" (openspec change configure-goal-provider-error-recovery).
+	 */
+	recoverableErrors?: string[];
 }
 
 /** Resolved network-recovery settings (concrete defaults). */
 export interface ResolvedGoalNetworkRecoverySettings {
 	maxAttempts: number;
 	maxDelayMs: number;
+	recoverableErrors: string[];
 }
 
 /**
@@ -459,6 +466,22 @@ function asProfileName(value: unknown): { name?: string; error?: string } {
 	return { name: value };
 }
 
+/**
+ * `networkRecovery.recoverableErrors`: literal provider-error text that goal-level
+ * recovery may retry. Reuses the bounded list rules and adds this leaf's own caps
+ * (item count, minimum item length); any violation drops the whole list.
+ */
+function asRecoverableErrorList(value: unknown): { items?: string[]; error?: string } {
+	const parsed = asBoundedStringList(value, MAX_RECOVERABLE_ERROR_LENGTH);
+	if (parsed.error) return parsed;
+	const items = parsed.items!;
+	if (items.length > MAX_RECOVERABLE_ERRORS) return { error: `must contain at most ${MAX_RECOVERABLE_ERRORS} items` };
+	for (const item of items) {
+		if (item.length < MIN_RECOVERABLE_ERROR_LENGTH) return { error: `each item must be at least ${MIN_RECOVERABLE_ERROR_LENGTH} characters` };
+	}
+	return { items };
+}
+
 /** Bounded string-list leaf: arrays of trimmed non-empty strings, size-capped. */
 function asBoundedStringList(value: unknown, itemMaxLength: number): { items?: string[]; error?: string } {
 	if (!Array.isArray(value)) return { error: "must be an array of strings" };
@@ -501,7 +524,11 @@ const ALLOWED_SETTINGS_KEYS = new Set([
 	"networkRecovery",
 ]);
 
-const ALLOWED_NETWORK_RECOVERY_KEYS = new Set(["maxAttempts", "maxDelayMs"]);
+const ALLOWED_NETWORK_RECOVERY_KEYS = new Set(["maxAttempts", "maxDelayMs", "recoverableErrors"]);
+/** `networkRecovery.recoverableErrors` caps; an invalid list is dropped as a whole. */
+const MAX_RECOVERABLE_ERRORS = 20;
+const MIN_RECOVERABLE_ERROR_LENGTH = 2;
+const MAX_RECOVERABLE_ERROR_LENGTH = 120;
 const ALLOWED_ORACLE_KEYS = new Set([
 	"enabled",
 	"provider",
@@ -753,10 +780,14 @@ export function parseSettingsLayer(
 						const parsed = asNonNegativeInt(nValue);
 						if (parsed === undefined) diagnostics.push(diagnostic("invalid_value", "networkRecovery.maxAttempts must be an integer >= 0 (0 = unbounded)", `networkRecovery.${nKey}`));
 						else nr.maxAttempts = parsed;
-					} else {
+					} else if (nKey === "maxDelayMs") {
 						const parsed = asNonNegativeInt(nValue);
 						if (parsed === undefined || parsed < 1_000) diagnostics.push(diagnostic("invalid_value", "networkRecovery.maxDelayMs must be an integer >= 1000", `networkRecovery.${nKey}`));
 						else nr.maxDelayMs = parsed;
+					} else {
+						const parsed = asRecoverableErrorList(nValue);
+						if (parsed.error) diagnostics.push(diagnostic("invalid_value", `networkRecovery.recoverableErrors ${parsed.error}`, `networkRecovery.${nKey}`));
+						else nr.recoverableErrors = parsed.items;
 					}
 				}
 				if (Object.keys(nr).length > 0) layer.networkRecovery = nr;
@@ -1210,6 +1241,13 @@ function resolvedSettingsSnapshot(cwd: string, env: NodeJS.ProcessEnv): Settings
 		defaultValue: DEFAULT_NETWORK_RECOVERY_MAX_DELAY_MS,
 		envVar: "PI_GOAL_NETWORK_RECOVERY_MAX_DELAY_MS",
 	}));
+	// Deliberately no env leaf: a list needs a separator contract, and the file
+	// layers already cover the case.
+	const networkRecoveryRecoverableErrors = track("networkRecovery.recoverableErrors", resolveLeaf<string[]>({
+		projectValue: project.layer.networkRecovery?.recoverableErrors,
+		globalValue: global.layer.networkRecovery?.recoverableErrors,
+		defaultValue: [],
+	}));
 
 	const keybindings = { dashboard: {} } as GoalKeybindings;
 	for (const action of GOAL_KEY_ACTIONS) {
@@ -1253,6 +1291,7 @@ function resolvedSettingsSnapshot(cwd: string, env: NodeJS.ProcessEnv): Settings
 		networkRecovery: {
 			maxAttempts: networkRecoveryMaxAttempts,
 			maxDelayMs: networkRecoveryMaxDelayMs,
+			recoverableErrors: networkRecoveryRecoverableErrors,
 		},
 		oracle: {
 			enabled: oracleEnabled,
@@ -1291,7 +1330,7 @@ function copyResolvedSettings(value: ResolvedGoalSettings): ResolvedGoalSettings
 		...(value.keybindings ? {keybindings: Object.keys(value.keybindings).length === 1 && Object.values(value.keybindings.dashboard).every(binding => typeof binding === "string")
 			? { dashboard: { ...value.keybindings.dashboard } } : structuredClone(value.keybindings)} : {}),
 		...(value.commands ? {commands: structuredClone(value.commands)} : {}),
-		...(value.networkRecovery ? {networkRecovery: {...value.networkRecovery}} : {}),
+		...(value.networkRecovery ? {networkRecovery: {...value.networkRecovery, recoverableErrors: [...value.networkRecovery.recoverableErrors]}} : {}),
 		...(value.oracle ? {oracle: {...value.oracle}} : {}),
 	};
 }
@@ -1645,6 +1684,7 @@ function buildPersistedLayer(settings: GoalSettings): Record<string, unknown> {
 		const o: Record<string, unknown> = {};
 		if (nr.maxAttempts !== undefined) o.maxAttempts = nr.maxAttempts;
 		if (nr.maxDelayMs !== undefined) o.maxDelayMs = nr.maxDelayMs;
+		if (nr.recoverableErrors !== undefined) o.recoverableErrors = [...nr.recoverableErrors];
 		if (Object.keys(o).length > 0) persisted.networkRecovery = o;
 	}
 	if ((settings as { oracle?: ResolvedGoalOracleSettings }).oracle) {
@@ -1744,6 +1784,7 @@ export function effectiveSettingsReport(cwd: string, env: NodeJS.ProcessEnv = pr
 		{ key: "objectiveMaxChars", label: "max objective length (0 = none)", format: () => String(snapshot.value.objectiveMaxChars) },
 		{ key: "networkRecovery.maxAttempts", label: "network recovery attempts (0 = unbounded)", format: () => String(snapshot.value.networkRecovery?.maxAttempts ?? 0) },
 		{ key: "networkRecovery.maxDelayMs", label: "network recovery max delay (ms)", format: () => String(snapshot.value.networkRecovery?.maxDelayMs ?? DEFAULT_NETWORK_RECOVERY_MAX_DELAY_MS) },
+		{ key: "networkRecovery.recoverableErrors", label: "recoverable provider errors", format: () => snapshot.value.networkRecovery?.recoverableErrors?.length ? snapshot.value.networkRecovery.recoverableErrors.join(", ") : "(none)" },
 		{ key: "pauseOrder", label: "pause order", format: () => snapshot.value.pauseOrder ?? "together" },
 		{ key: "keybindings", label: "dashboard keybindings", format: () => `${snapshot.value.keybindings!.dashboard.toggleExpand}, ${snapshot.value.keybindings!.dashboard.scrollUp}, ${snapshot.value.keybindings!.dashboard.scrollDown}` },
 	];

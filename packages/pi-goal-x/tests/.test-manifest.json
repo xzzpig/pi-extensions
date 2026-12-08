@@ -38,6 +38,7 @@
     ".tests/fork-pi14-context-sdk.test.ts",
     ".tests/fork-pnpm-workflow.test.ts",
     ".tests/fork-production-viewport.test.ts",
+    ".tests/fork-provider-error-recovery.test.ts",
     ".tests/fork-task-mouse.test.ts",
     ".tests/fork-task-tree-view.test.ts",
     ".tests/fork-task-widget.test.ts",

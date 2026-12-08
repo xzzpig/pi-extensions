@@ -336,6 +336,16 @@ export function isNetworkErrorAssistantMessage(message: unknown): boolean {
 	return TRANSIENT_PROVIDER_ERROR_RE.test(details);
 }
 
+/**
+ * Fork seam: the built-in quota/billing deny list for a provider-error text.
+ * Fork-only recovery code calls this so an operator-configured recoverable
+ * pattern can never override a deterministic quota/billing failure
+ * (openspec change configure-goal-provider-error-recovery).
+ */
+export function isNonTransientProviderErrorText(text: string): boolean {
+	return NON_TRANSIENT_PROVIDER_ERROR_RE.test(text);
+}
+
 export function isToolUseAssistantMessage(message: unknown): boolean {
 	const raw = asRecord(message);
 	return raw?.role === "assistant" && raw.stopReason === "toolUse";
