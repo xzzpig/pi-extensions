@@ -9,14 +9,21 @@ import type { registerPlanEntry } from "./plan-entry.ts";
 import { readPlanRevision } from "./plan-revision.ts";
 import { projectRecords } from "./project-records.ts";
 
+function workflowPhase(activity: { mode: string; canContinue: boolean }) {
+  const phase = activity.mode === "plan" ? "planning" : "implementing";
+  return activity.canContinue
+    ? phase
+    : `${phase}; current policy or ownership does not allow continuation`;
+}
+
 export function createProjectFlowStatus(
-  entry: Pick<ReturnType<typeof registerPlanEntry>, "activity">,
+  entry: Pick<ReturnType<typeof registerPlanEntry>, "observeActivity">,
 ) {
   return async function readStatus(
     ctx: ExtensionContext,
     requested?: string,
   ): Promise<string> {
-    const activity = entry.activity(ctx);
+    const activity = entry.observeActivity(ctx);
     const sid = ctx.sessionManager.getSessionId();
     const leaf = ctx.sessionManager.getLeafId();
     let boundChange: string | undefined;
@@ -42,16 +49,12 @@ export function createProjectFlowStatus(
     }
     const changeId = requested ?? activity?.changeId ?? boundChange;
     if (!changeId) return "No OpenSpec change is active in this session.";
-    const phase =
-      activity?.changeId === changeId
-        ? activity.mode === "plan"
-          ? "planning"
-          : "implementing"
-        : boundChange === changeId
-          ? awaitingReplan
-            ? "paused for replanning; native resume is unavailable"
-            : "bound; not active in this session"
-          : "not active in this session";
+    let phase = "not active in this session";
+    if (activity?.changeId === changeId) phase = workflowPhase(activity);
+    else if (boundChange === changeId)
+      phase = awaitingReplan
+        ? "paused for replanning; native resume is unavailable"
+        : "bound; not active in this session";
     try {
       const { projectRoot, revisionHash } = readPlanRevision(ctx.cwd, changeId);
       const review = projectRecords(projectRoot).readReview(

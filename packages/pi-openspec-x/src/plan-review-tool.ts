@@ -26,7 +26,7 @@ export function registerNativePlanReviewTool(
     parameters: obj({ kind: union([lit("gap"), lit("review")]) }),
     async execute(_id, { kind }, signal, _update, ctx) {
       // Keep the call associated with the exact live planner, not just a change name.
-      const scope = plan.planning(ctx);
+      const scope = plan.planning(ctx, "planning");
       if (!scope)
         throw new Error("This session has no active OpenSpec planner.");
       const id = ctx.sessionManager.getSessionId();
@@ -34,10 +34,7 @@ export function registerNativePlanReviewTool(
         throw new Error(
           "This planner already has an independent review running.",
         );
-      const prefix =
-        kind === "review"
-          ? ctx.sessionManager.getBranch().map(({ id: entryId }) => entryId)
-          : undefined;
+      const prefix = ctx.sessionManager.getBranch().map(({ id }) => id);
       inProgress.add(id);
       try {
         const { result, decision } = await runNativePlanReview(pi.events, {
@@ -46,17 +43,15 @@ export function registerNativePlanReviewTool(
           signal,
           assertCurrent() {
             scope.assertCurrent();
-            if (prefix) {
-              assertBridgePolicy();
-              const branch = ctx.sessionManager.getBranch();
-              if (
-                ctx.sessionManager.getSessionId() !== id ||
-                !prefix.every((entryId, i) => branch[i]?.id === entryId)
-              )
-                throw new Error(
-                  "The plan review branch changed; request a new review.",
-                );
-            }
+            if (kind === "review") assertBridgePolicy();
+            const branch = ctx.sessionManager.getBranch();
+            if (
+              ctx.sessionManager.getSessionId() !== id ||
+              !prefix.every((entryId, i) => branch[i]?.id === entryId)
+            )
+              throw new Error(
+                "The plan review branch changed; request a new review.",
+              );
           },
           supervisor:
             kind === "review"

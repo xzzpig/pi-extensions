@@ -123,6 +123,30 @@ export class ModeTransaction {
       return false;
     }
   }
+  /** Planning may continue under refreshed policy; this grants no right to restore it. */
+  hasCurrentPlanningPolicy(): boolean {
+    const lease = this.lease;
+    if (
+      !lease ||
+      lease.expectedIdentity !== profiles.plan ||
+      this.pendingSelection ||
+      this.busy
+    )
+      return false;
+    try {
+      this.current(lease.owner);
+      const policy = this.policy(lease.owner.sessionId);
+      return (
+        this.ports.readIdentity() === lease.expectedIdentity &&
+        policy.selectedProfile === lease.expectedPolicy.selectedProfile &&
+        policy.initialized &&
+        policy.filesystemEnforced &&
+        !policy.startupError
+      );
+    } catch {
+      return false;
+    }
+  }
   private policy(sessionId?: string) {
     return readAppliedSandboxPolicy(
       sessionId ?? this.ports.context().sessionId,

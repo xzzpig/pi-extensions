@@ -19,6 +19,11 @@ import { registerCancelSubagentInventory } from "../src/cancel-subagent-inventor
 import { registerPlanEntry } from "../src/plan-entry.ts";
 import { registerNativePlanReviewTool } from "../src/plan-review-tool.ts";
 import { registerSupervisorResponderEventListener } from "../../pi-subagents/src/intercom/fork-supervisor-routing.ts";
+import {
+  SUBAGENT_DELEGATION_REQUEST_EVENT,
+  SUBAGENT_DELEGATION_RESPONSE_EVENT,
+  type SubagentDelegationRequest,
+} from "@xzzpig/pi-subagents/delegation";
 
 import { createGoalCore } from "../../pi-goal-x/extensions/goal-state.ts";
 import { registerGoalEvents } from "../../pi-goal-x/extensions/goal-events.ts";
@@ -99,6 +104,7 @@ test.each([
   "supplement-host-settlement",
   "supplement-reviewed",
   "cold-plan-reviewed",
+  "refreshed-policy",
 ] as const)(
   "lean plan admission before the SDK provider (%s)",
   async (scenario) => {
@@ -164,6 +170,11 @@ test.each([
       let implementationActive = false;
       const startResults: boolean[] = [];
       const notices: string[] = [];
+      const observations: string[] = [];
+      let isolation = scenario !== "off";
+      let reviewRequested = false;
+      let reviewDispatches = 0;
+      let beforeVerdict = () => {};
       const dispatchedInputs: string[] = [];
       const agentCommand = "/opsx:flow plan --agent change-a";
       let inputStarted!: () => void, releaseInput!: () => void;
@@ -240,7 +251,8 @@ test.each([
             !routeAuthFailure &&
             !firstBusyTurn &&
             !directTurn &&
-            !(coldSettlement && calls === 1)
+            !(coldSettlement && calls === 1) &&
+            scenario !== "refreshed-policy"
           ) {
             expect(profile).toBe("opsx-planner");
             expect(JSON.stringify(context.messages)).toContain(
@@ -257,12 +269,23 @@ test.each([
             ).toHaveLength(0);
             policyChangedCalls++;
           }
+          const tool = reviewRequested
+            ? {
+                type: "toolCall" as const,
+                id: `review-${calls}`,
+                name: "opsx_review_spec",
+                arguments: { kind: "review" },
+              }
+            : undefined;
+          reviewRequested = false;
           const message: AssistantMessage = {
             role: "assistant",
             api: model.api,
             provider: model.provider,
             model: model.id,
-            content: [{ type: "text", text: "Fixture response." }],
+            content: tool
+              ? [tool]
+              : [{ type: "text", text: "Fixture response." }],
             usage: {
               input: 1,
               output: 1,
@@ -277,7 +300,7 @@ test.each([
                 total: 0,
               },
             },
-            stopReason: "stop",
+            stopReason: tool ? "toolUse" : "stop",
             timestamp: Date.now(),
           };
           const stream = createAssistantMessageEventStream();
@@ -287,7 +310,11 @@ test.each([
               started();
               await finishFirst;
             }
-            stream.push({ type: "done", reason: "stop", message });
+            stream.push({
+              type: "done",
+              reason: tool ? "toolUse" : "stop",
+              message,
+            });
             stream.end(message);
           })();
           return stream;
@@ -357,8 +384,8 @@ test.each([
                     sessionId,
                     generation,
                     selectedProfile: profile,
-                    initialized: scenario !== "off",
-                    filesystemEnforced: scenario !== "off",
+                    initialized: isolation,
+                    filesystemEnforced: isolation,
                     writeBoundary: {
                       allowWrite: ["openspec/**"],
                       denyWrite: [],
@@ -393,6 +420,30 @@ test.each([
               await inputReleased;
             });
             registerNativePlanReviewTool(pi, plan);
+            if (scenario === "refreshed-policy") {
+              const dispose = registerSupervisorResponderEventListener(pi, () =>
+                manager.getSessionId(),
+              );
+              pi.on("session_shutdown", dispose);
+              pi.events.on(SUBAGENT_DELEGATION_REQUEST_EVENT, (event) => {
+                const request = event as SubagentDelegationRequest;
+                const serial = ++reviewDispatches;
+                beforeVerdict();
+                pi.events.emit(SUBAGENT_DELEGATION_RESPONSE_EVENT, {
+                  requestId: request.requestId,
+                  ownerRunId: request.ownerRunId,
+                  nodeId: request.nodeId,
+                  runId: `review-run-${serial}`,
+                  status: "completed",
+                  exitCode: 0,
+                  agent: request.agent,
+                  result: {
+                    kind: "structured",
+                    value: { verdict: "OKAY", summary: "Checked.", issues: [] },
+                  },
+                });
+              });
+            }
             pi.on("input", (event) => {
               if (event.source === "extension")
                 dispatchedInputs.push(event.text);
@@ -429,6 +480,12 @@ test.each([
               });
             }
             registerFlowCommand(pi, {
+              isActivePlan: (ctx, changeId) => {
+                const observed = plan.observeActivity(ctx);
+                return (
+                  observed?.mode === "plan" && observed.changeId === changeId
+                );
+              },
               plan: async (id, ctx, agentPlanning) => {
                 const result = await plan.start(
                   id,
@@ -442,7 +499,7 @@ test.each([
               implement: () => {
                 throw new Error("Unexpected implementation");
               },
-              status: async () => "Read only status",
+              status: createProjectFlowStatus(plan),
             });
             pi.registerCommand("fixture-plan", {
               description: "Exercise the lean entry",
@@ -515,7 +572,7 @@ test.each([
         sessionManager: manager,
         resourceLoader: loader,
         model,
-        tools: [],
+        tools: scenario === "refreshed-policy" ? ["opsx_review_spec"] : [],
         settingsManager: sdk.SettingsManager.inMemory({
           retry: { enabled: false },
           compaction: {
@@ -542,6 +599,7 @@ test.each([
             ...runner.getUIContext(),
             notify(text, level) {
               if (level === "error") notices.push(text);
+              if (level === "info") observations.push(text);
             },
           },
           "tui",
@@ -970,6 +1028,118 @@ test.each([
           await expect(
             prepareImplementation("--agent change-a", admission),
           ).rejects.toThrow("no confirmed independent OKAY");
+          return;
+        }
+        if (scenario === "refreshed-policy") {
+          const directory = path.join(cwd, "openspec/changes/change-a");
+          fs.mkdirSync(path.join(directory, "specs/test"), { recursive: true });
+          for (const file of [
+            "proposal.md",
+            "design.md",
+            "tasks.md",
+            "specs/test/spec.md",
+          ])
+            fs.writeFileSync(path.join(directory, file), "Fixture plan\n");
+          manager.appendCustomEntry("fixture:planning-branch", {});
+          await session.prompt("/opsx:flow plan change-a");
+          await vi.waitFor(() => expect(calls).toBe(1));
+          await session.waitForIdle();
+
+          // Reapply the same profile via an observed Sandbox generation change.
+          generation++;
+          const branch = manager.getBranch();
+          await session.prompt("/opsx:flow plan change-a");
+          await session.prompt("/opsx:flow status");
+          await session.prompt("/opsx:flow");
+          expect(observations).toHaveLength(3);
+          for (const status of observations)
+            expect(status).toContain(
+              "OpenSpec change-a: planning; independent review unconfirmed",
+            );
+          expect(manager.getBranch()).toEqual(branch);
+          expect(dispatchedInputs).toHaveLength(1);
+          expect(calls).toBe(1);
+
+          await session.prompt(agentCommand);
+          await vi.waitFor(() => expect(calls).toBe(2));
+          await session.waitForIdle();
+          expect(delegationStarts).toBe(1);
+
+          const record = () =>
+            projectRecords(cwd).readReview(
+              "change-a",
+              readPlanRevision(cwd, "change-a").revisionHash,
+            );
+          async function review() {
+            reviewRequested = true;
+            await session.prompt(
+              "Send the current plan for independent review.",
+            );
+            await session.waitForIdle();
+          }
+
+          beforeVerdict = () => {
+            generation++;
+          };
+          await review();
+          const accepted = record();
+          const toolResults = () =>
+            manager
+              .getBranch()
+              .flatMap((row) =>
+                row.type === "message" && row.message.role === "toolResult"
+                  ? [row.message.content]
+                  : [],
+              );
+          expect(accepted, JSON.stringify(toolResults())).toMatchObject({
+            verdict: "OKAY",
+            scope: "delegation",
+            source: { runId: "review-run-1" },
+          });
+
+          beforeVerdict = () => {
+            profile = "operator";
+            generation++;
+          };
+          await review();
+          expect(JSON.stringify(toolResults().at(-1))).toContain(
+            "policy or ownership changed",
+          );
+          expect(record()).toEqual(accepted);
+          await session.prompt("/opsx:flow plan change-a");
+          expect(observations.at(-1)).toContain(
+            "does not allow continuation; independent review OKAY",
+          );
+          await session.prompt(agentCommand);
+          expect(notices.at(-1)).toContain("policy or ownership changed");
+
+          profile = "opsx-planner";
+          isolation = false;
+          await review();
+          expect(reviewDispatches).toBe(2);
+          expect(record()).toEqual(accepted);
+          isolation = true;
+          beforeVerdict = () => {
+            fs.appendFileSync(
+              path.join(directory, "design.md"),
+              "Revised plan.\n",
+            );
+          };
+          await review();
+          expect(reviewDispatches).toBe(3);
+          expect(JSON.stringify(toolResults().at(-1))).toContain(
+            "Plan changed during the native review",
+          );
+          expect(record()).toBeUndefined();
+
+          manager.resetLeaf();
+          await session.prompt("/opsx:flow status change-a");
+          expect(observations.at(-1)).toContain("not active in this session");
+          expect(selectedProfiles).toEqual(["opsx-planner"]);
+          expect(
+            admitted.filter((line) => line.includes("plan_started")),
+          ).toHaveLength(1);
+          expect(errors).toEqual([]);
           return;
         }
         const refused =
@@ -1745,7 +1915,7 @@ test.each([
                 handler: async (_args, ctx) => {
                   const before = manager.getLeafId();
                   const inactive = createProjectFlowStatus({
-                    activity: () => undefined,
+                    observeActivity: () => undefined,
                   });
                   expect(await inactive(ctx)).toContain(
                     "bound; not active in this session; independent review OKAY",

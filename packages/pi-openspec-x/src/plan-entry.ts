@@ -68,16 +68,21 @@ interface Entry {
   transaction?: ModeTransaction;
 }
 
-function assertContext(ctx: PlanContext, entry: Entry, allowExpired = false) {
+function matchesBranch(ctx: PlanContext, entry: Entry, allowExpired = false) {
   const branch = ctx.sessionManager.getBranch();
+  return (
+    (allowExpired || !entry.expired) &&
+    ctx.sessionManager.getSessionId() === entry.id &&
+    entry.prefix.every((id, i) => branch[i]?.id === id)
+  );
+}
+
+function assertContext(ctx: PlanContext, entry: Entry, allowExpired = false) {
   if (
-    (!allowExpired && entry.expired) ||
-    ctx.sessionManager.getSessionId() !== entry.id ||
-    resolveChangePaths(ctx.cwd, entry.changeId).projectRoot !== entry.root ||
-    !entry.prefix.every((id, i) => branch[i]?.id === id)
-  ) {
+    !matchesBranch(ctx, entry, allowExpired) ||
+    resolveChangePaths(ctx.cwd, entry.changeId).projectRoot !== entry.root
+  )
     throw new Error("Planning context changed.");
-  }
 }
 
 function isStartupMessage(
@@ -203,6 +208,61 @@ async function createPlanInRun(
   }
 }
 
+function createActivityReader(activeEntry: (id: string) => Entry | undefined) {
+  function assertActiveEntry(
+    ctx: PlanContext,
+    entry: Entry,
+    purpose: "lease" | "planning",
+  ) {
+    assertContext(ctx, entry);
+    const policyConfirmed =
+      purpose === "planning"
+        ? entry.transaction?.hasCurrentPlanningPolicy()
+        : entry.mode === "direct" || entry.transaction?.hasValidLease();
+    if (
+      activeEntry(entry.id) !== entry ||
+      entry.state !== "active" ||
+      !policyConfirmed
+    )
+      throw new Error("The active planning policy or ownership changed.");
+  }
+
+  function checkedActivity(ctx: PlanContext, purpose: "lease" | "planning") {
+    const entry = activeEntry(ctx.sessionManager.getSessionId());
+    if (!entry || entry.state !== "active") return;
+    const assertCurrent = () => assertActiveEntry(ctx, entry, purpose);
+    assertCurrent();
+    return {
+      changeId: entry.changeId,
+      project: entry.root,
+      mode: entry.mode,
+      token: entry.token,
+      assertCurrent,
+    };
+  }
+
+  function observeActivity(ctx: PlanContext) {
+    const entry = activeEntry(ctx.sessionManager.getSessionId());
+    if (
+      !entry ||
+      entry.state !== "active" ||
+      !matchesBranch(ctx, entry) ||
+      resolveProjectRoot(ctx.cwd) !== entry.root
+    )
+      return;
+    return {
+      changeId: entry.changeId,
+      mode: entry.mode,
+      canContinue:
+        entry.mode === "plan"
+          ? entry.transaction?.hasCurrentPlanningPolicy() === true
+          : entry.mode === "direct" ||
+            entry.transaction?.hasValidLease() === true,
+    };
+  }
+  return { assertActiveEntry, checkedActivity, observeActivity };
+}
+
 /** In-memory plan admission. No OpenSpec workflow state is read from or written to session JSONL. */
 export function registerPlanEntry(
   pi: ExtensionAPI,
@@ -231,6 +291,9 @@ export function registerPlanEntry(
   };
   const service = options.service ?? loadVersionedSandboxService;
   const report = (reason: string) => sendObservation(pi, NOTICE, reason);
+
+  const { assertActiveEntry, checkedActivity, observeActivity } =
+    createActivityReader(activeEntry);
 
   async function release(
     entry: Entry,
@@ -391,12 +454,8 @@ export function registerPlanEntry(
   }
 
   function assertSupplementOwner(entry: Entry, ctx: PlanContext) {
-    assertContext(ctx, entry);
-    if (
-      entry.state !== "active" ||
-      !entry.transaction?.hasValidLease() ||
-      options.implementationActive?.(ctx)
-    )
+    assertActiveEntry(ctx, entry, "planning");
+    if (options.implementationActive?.(ctx))
       throw new Error("The active planning policy or ownership changed.");
   }
 
@@ -698,26 +757,9 @@ export function registerPlanEntry(
       }
       return true;
     },
+    observeActivity,
     activity(ctx: PlanContext) {
-      const entry = activeEntry(ctx.sessionManager.getSessionId());
-      if (!entry || entry.state !== "active") return;
-      const assertCurrent = () => {
-        assertContext(ctx, entry);
-        if (
-          activeEntry(entry.id) !== entry ||
-          entry.state !== "active" ||
-          (entry.mode !== "direct" && !entry.transaction?.hasValidLease())
-        )
-          throw new Error("The active planning policy or ownership changed.");
-      };
-      assertCurrent();
-      return {
-        changeId: entry.changeId,
-        project: entry.root,
-        mode: entry.mode,
-        token: entry.token,
-        assertCurrent,
-      };
+      return checkedActivity(ctx, "lease");
     },
     async prepareResume(
       changeId: string,
@@ -772,10 +814,10 @@ export function registerPlanEntry(
         throw error;
       }
     },
-    planning(ctx: PlanContext) {
+    planning(ctx: PlanContext, purpose: "lease" | "planning" = "lease") {
       if (activeEntry(ctx.sessionManager.getSessionId())?.mode !== "plan")
         return;
-      const activity = this.activity(ctx);
+      const activity = checkedActivity(ctx, purpose);
       const entry = activeEntry(ctx.sessionManager.getSessionId());
       if (!activity || !entry) return;
       const agentPlanning = isAgentPlanning(entry);

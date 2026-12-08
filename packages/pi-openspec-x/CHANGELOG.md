@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.3.2 — 2026-12-09
+
+- Repeating `/opsx:flow plan <change-id>` for a plan already active in the current session and branch shows its status instead of rejecting a stale Sandbox lease or starting another turn.
+- Delegation planning and independent review can continue after a Sandbox policy refresh if the planner role, profile, and filesystem isolation still match. Startup, implementation handoff, and cleanup retain their strict lease checks.
+
 ## 0.3.1 — 2026-12-08
 
 - `/opsx:flow explore` now requires active filesystem isolation and Sandbox-managed Bash. Read-only Bash queries such as `git diff` work without an OPSX tool whitelist.
