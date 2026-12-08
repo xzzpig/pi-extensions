@@ -409,6 +409,9 @@ describe("picker flows and sandbox profile selection", () => {
         return { ok: true };
       },
       listProfiles: () => ["role-strict"],
+      getPolicySnapshot: () => {
+        throw new Error("Profile selection does not read policy snapshots");
+      },
     });
     try {
       const harness = createHarness({ cwd: root });
@@ -434,6 +437,9 @@ describe("picker flows and sandbox profile selection", () => {
         return { ok: true };
       },
       listProfiles: () => ["role-strict"],
+      getPolicySnapshot: () => {
+        throw new Error("Profile selection does not read policy snapshots");
+      },
     });
     try {
       const harness = createHarness({ cwd: root });
