@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.4 — 2026-12-09
+
+- Complete foreground plan reviews show elapsed time and live activity in the tool card. Expand the card to preview recent reviewer output, or open `/subagents-fleet` to inspect the native transcript. The same tool call still returns the final verdict; gap analysis and implementation gating are unchanged.
+
 ## 0.3.3 — 2026-12-09
 
 - Complete plan reviews now use `planReviewTimeoutSeconds` from project or global configuration, defaulting to 600 seconds. The parent waits an additional 15 seconds for the native terminal response; gap analysis and final Goal-X audits are unchanged.

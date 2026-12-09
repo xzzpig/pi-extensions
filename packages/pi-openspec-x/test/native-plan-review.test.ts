@@ -16,6 +16,7 @@ import {
   SUBAGENT_DELEGATION_REQUEST_EVENT as requestEvent,
   SUBAGENT_DELEGATION_RESPONSE_EVENT as responseEvent,
   SUBAGENT_DELEGATION_CANCEL_EVENT as cancelEvent,
+  SUBAGENT_DELEGATION_UPDATE_EVENT as updateEvent,
   type SubagentDelegationRequest,
 } from "@xzzpig/pi-subagents/delegation";
 import {
@@ -237,6 +238,7 @@ test("abort cancels the exact native request and ignores a late result", async (
   files();
   const controller = new AbortController();
   const cancelled = vi.fn();
+  const progress = vi.fn();
   const { events, bus } = transport((req, reply, peer) => {
     peer.once(cancelEvent, (identity) => {
       cancelled(identity);
@@ -257,17 +259,47 @@ test("abort cancels the exact native request and ignores a late result", async (
       changeId,
       assertCurrent: current,
       signal: controller.signal,
+      onProgress: progress,
     }),
   ).rejects.toThrow(/cancelled/);
   expect(cancelled).toHaveBeenCalledTimes(1);
   expect(bus.listenerCount(responseEvent)).toBe(0);
+  expect(bus.listenerCount(updateEvent)).toBe(0);
   expect(fs.existsSync(path.join(project, ".pi"))).toBe(false);
 });
 
-test("the production review tool publishes only the persisted versioned verdict, not advisory or native events", async () => {
+test("the production review tool renders scoped progress and publishes only the persisted verdict", async () => {
   files();
   const { revisionHash } = readPlanRevision(project, changeId);
-  const { events } = transport((request, reply) => {
+  const { events, bus } = transport((request, reply, peer) => {
+    const gap = request.agent === "opsx-gap-analysis";
+    expect(request.artifacts).toBe(!gap);
+    const update = {
+      requestId: request.requestId,
+      ownerRunId: request.ownerRunId,
+      nodeId: request.nodeId,
+      runId: "run-1",
+      currentTool: "read",
+      recentOutputLines: [
+        "old",
+        "a",
+        "b",
+        "c",
+        "d",
+        "\x1b[31mLatest reviewer output\x1b[0m",
+      ],
+    };
+    peer.emit(updateEvent, {
+      ...update,
+      requestId: "foreign",
+      currentTool: "foreign",
+    });
+    peer.emit(updateEvent, update);
+    peer.emit(updateEvent, {
+      ...update,
+      runId: "sibling",
+      currentTool: "sibling",
+    });
     reply(
       request.agent === "opsx-gap-analysis"
         ? {
@@ -278,6 +310,7 @@ test("the production review tool publishes only the persisted versioned verdict,
           }
         : undefined,
     );
+    peer.emit(updateEvent, { ...update, currentTool: "too late" });
   });
   const registerTool = vi.fn<ExtensionAPI["registerTool"]>();
   registerNativePlanReviewTool(
@@ -318,10 +351,59 @@ test("the production review tool publishes only the persisted versioned verdict,
   const ctx = {
     sessionManager: { getSessionId: () => "fixture", getBranch: () => [] },
   } as unknown as ExtensionToolContext;
-  await tool.execute("gap", { kind: "gap" }, undefined, undefined, ctx);
+  const progress = vi.fn<NonNullable<Parameters<typeof tool.execute>[3]>>();
+  await tool.execute("gap", { kind: "gap" }, undefined, progress, ctx);
+  expect(progress).not.toHaveBeenCalled();
   expect(event).not.toHaveBeenCalled();
-  await tool.execute("review", { kind: "review" }, undefined, undefined, ctx);
+  const result = await tool.execute(
+    "review",
+    { kind: "review" },
+    undefined,
+    progress,
+    ctx,
+  );
   expect(event).toHaveBeenCalledOnce();
+  expect(bus.listenerCount(updateEvent)).toBe(0);
+  expect(progress).toHaveBeenCalledTimes(2);
+  expect(progress.mock.calls[0]?.[0].content[0]).toMatchObject({
+    text: expect.stringContaining("Starting reviewer"),
+  });
+  expect(progress.mock.calls[0]?.[0].details).toMatchObject({
+    progress: { recent: "" },
+  });
+  const latest = progress.mock.calls[1]![0];
+  expect(tool.renderResult).toBeDefined();
+  const theme = { fg: (_color: string, text: string) => text } as Parameters<
+    NonNullable<typeof tool.renderResult>
+  >[2];
+  const renderContext = { isError: false } as Parameters<
+    NonNullable<typeof tool.renderResult>
+  >[3];
+  const lines = (expanded: boolean) =>
+    tool.renderResult!(
+      latest,
+      { isPartial: true, expanded },
+      theme,
+      renderContext,
+    ).render(110);
+  expect(lines(false)).toEqual([
+    expect.stringMatching(/change-a · Running read · \d+s · \/subagents-fleet/),
+  ]);
+  expect(
+    lines(true)
+      .slice(1)
+      .map((line) => line.trimEnd()),
+  ).toEqual(["a", "b", "c", "d", "Latest reviewer output"]);
+  expect(
+    tool.renderResult!(
+      result,
+      { isPartial: false, expanded: false },
+      theme,
+      renderContext,
+    )
+      .render(110)
+      .join("\n"),
+  ).toContain("Independent verdict: OKAY.");
 });
 
 test.each(["ITERATE", "REJECT", "OKAY"] as const)(

@@ -36,7 +36,9 @@ Tab 只补全第一个参数，例如 `/opsx:flow imp`。不执行命令、不�
 
 中途缺口分析仅供参考。完整审查采用原生结构化裁决，绑定送审版本。`REJECT` 或 `ITERATE` 时修订再审；实质性计划修改后必须重新审查，纯任务进度勾选不改变送审版本。规格裁决与原生目标绑定保存在项目 `.pi/opsx/`，不读取旧审批账本放行，也不自动生成 `reviews.md`。内容摘要用于比较版本，并非签名，不能抵御拥有同等文件权限的工具修改记录。 若绑定存储因权限或其他文件系统错误无法读取，插件会报告路径和原因，延迟自动续跑并拒绝本次恢复、完成或清除；请修复存储后重试。正常缺少绑定记录不受此限制。
 
-完整计划审查（`opsx_review_spec` 的 `kind="review"`）默认给审查员 600 秒执行时间。可在全局 `<agentDir>/pi-openspec-x.json` 或项目 `.pi/pi-openspec-x.json` 设置，例如：
+完整计划审查（`opsx_review_spec` 的 `kind="review"`）在前台运行，由同一次工具调用返回裁决。主界面显示 change、已用时间和审查员当前工具；展开工具输出可查看最近几行。用 `/subagents-fleet` 查看该运行的详细记录，记录由 Subagents 保存在其运行目录，不属于 OpenSpec 工件。
+
+完整计划审查默认给审查员 600 秒执行时间。可在全局 `<agentDir>/pi-openspec-x.json` 或项目 `.pi/pi-openspec-x.json` 设置，例如：
 
 ```json
 {

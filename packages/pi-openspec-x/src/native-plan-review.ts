@@ -3,6 +3,7 @@ import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import type {
   SubagentDelegationRequest,
   SubagentDelegationStatus,
+  SubagentDelegationUpdate,
 } from "@xzzpig/pi-subagents/delegation";
 import { resolveChangePaths } from "./change-paths.ts";
 import {
@@ -86,6 +87,7 @@ export interface NativePlanReviewInput {
   supervisor?: PlanReviewSupervisor;
   agentPlanning?: boolean;
   replanId?: string;
+  onProgress?: (update: SubagentDelegationUpdate) => void;
 }
 
 function reviewTimeouts(kind: ReviewKind, project: string) {
@@ -157,6 +159,28 @@ function decodeTerminal(kind: ReviewKind, agent: string, value: unknown) {
   return { kind, runId: row.runId, summary, verdict, issues } as const;
 }
 
+function reviewProgressListener(
+  matches: (row: Record<string, unknown>) => boolean,
+  activeRun: () => string | undefined,
+  notify: NonNullable<NativePlanReviewInput["onProgress"]>,
+) {
+  let displayedRun: string | undefined;
+  return (value: unknown) => {
+    const row = record(value);
+    if (!row || !matches(row)) return;
+    const runId = row.runId;
+    if (typeof runId !== "string" || !runId) return;
+    const expectedRun = activeRun() ?? displayedRun;
+    if (expectedRun && expectedRun !== runId) return;
+    displayedRun = runId;
+    try {
+      notify(value as SubagentDelegationUpdate);
+    } catch {
+      // Display updates never determine a review's terminal outcome.
+    }
+  };
+}
+
 async function awaitTerminal(
   events: ExtensionAPI["events"],
   request: SubagentDelegationRequest,
@@ -170,6 +194,7 @@ async function awaitTerminal(
     artifactPaths: readonly string[];
     delegationReview: boolean;
   },
+  onProgress?: NativePlanReviewInput["onProgress"],
 ) {
   const peer = await import("@xzzpig/pi-subagents/delegation");
   const register = supervision ? await loadReviewResponder(events) : undefined;
@@ -191,13 +216,29 @@ async function awaitTerminal(
       reviewingRun ??= runId;
       return reviewingRun === runId;
     }
+    function matchesRequest(row: Record<string, unknown>) {
+      return (
+        row.requestId === requestId &&
+        row.ownerRunId === ownerRunId &&
+        row.nodeId === nodeId
+      );
+    }
+    const stopProgress =
+      onProgress &&
+      events.on(
+        peer.SUBAGENT_DELEGATION_UPDATE_EVENT,
+        reviewProgressListener(
+          (row) => dispatched && !settled && matchesRequest(row),
+          () => reviewingRun,
+          onProgress,
+        ),
+      );
     const stop = events.on(peer.SUBAGENT_DELEGATION_RESPONSE_EVENT, (value) => {
       const row = record(value);
       if (
         !dispatched ||
-        row?.requestId !== requestId ||
-        row.ownerRunId !== ownerRunId ||
-        row.nodeId !== nodeId ||
+        !row ||
+        !matchesRequest(row) ||
         (supervision && !matchesReviewTerminal(row, reviewingRun))
       )
         return;
@@ -216,6 +257,7 @@ async function awaitTerminal(
       clearTimeout(deadline);
       signal?.removeEventListener("abort", onAbort);
       stop();
+      stopProgress?.();
       waiting.abort();
       disposeResponder?.();
       return true;
@@ -332,7 +374,7 @@ export async function runNativePlanReview(
     context: "fresh",
     cwd: projectRoot,
     timeoutMs: executionTimeoutMs,
-    artifacts: false,
+    artifacts: input.kind === "review",
     result: { kind: "structured", schema: schemas[input.kind] },
   } satisfies SubagentDelegationRequest;
   function assertSubmittedVersion() {
@@ -356,6 +398,7 @@ export async function runNativePlanReview(
       assertSubmittedVersion,
       input.signal,
       supervision,
+      input.kind === "review" ? input.onProgress : undefined,
     ),
   );
   input.assertCurrent();

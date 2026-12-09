@@ -1,5 +1,11 @@
+import { stripVTControlCharacters } from "node:util";
 import { lit, obj, union } from "@earendil-works/pi-schema";
-import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import {
+  truncateToVisualLines,
+  type ExtensionAPI,
+  type ToolDefinition,
+} from "@earendil-works/pi-coding-agent";
+import type { SubagentDelegationUpdate } from "@xzzpig/pi-subagents/delegation";
 import type { registerPlanEntry } from "./plan-entry.ts";
 import { publishLifecycle } from "./lifecycle.ts";
 import { runNativePlanReview } from "./native-plan-review.ts";
@@ -11,6 +17,96 @@ import {
 
 export const OPSX_REVIEW_SPEC_TOOL = "opsx_review_spec";
 
+const parameters = obj({ kind: union([lit("gap"), lit("review")]) });
+
+type ReviewToolDetails =
+  | { progress: { text: string; recent: string } }
+  | {
+      result: Awaited<ReturnType<typeof runNativePlanReview>>["result"];
+      revisionHash?: string;
+      scope?: "delegation";
+    };
+
+function displayText(text: string) {
+  return stripVTControlCharacters(text).replace(/[\p{Cf}\p{Cc}]/gu, (char) =>
+    char === "\n" ? "\n" : " ",
+  );
+}
+
+function displayLines(
+  text: string,
+  limit = 3,
+  keep: "start" | "end" = "start",
+) {
+  return {
+    invalidate() {},
+    render(width: number) {
+      return truncateToVisualLines(text, limit, width, 0, keep).visualLines;
+    },
+  };
+}
+
+function reviewProgressDetails(
+  changeId: string,
+  startedAt: number,
+  update?: SubagentDelegationUpdate,
+) {
+  const elapsed = Math.floor((performance.now() - startedAt) / 1000);
+  const tool =
+    typeof update?.currentTool === "string"
+      ? displayText(update.currentTool.slice(0, 80)).replace(/\n/g, " ").trim()
+      : "";
+  let phase = update ? "Reviewing" : "Starting reviewer";
+  if (tool) phase = `Running ${tool}`;
+  const text = `${changeId} · ${phase} · ${elapsed}s · /subagents-fleet`;
+  const lines = Array.isArray(update?.recentOutputLines)
+    ? update.recentOutputLines.slice(-5)
+    : [];
+  const recent = lines.length ? lines : [update?.recentOutput];
+  return {
+    progress: {
+      text,
+      recent: recent
+        .flatMap((line) =>
+          typeof line === "string" ? [displayText(line.slice(-500))] : [],
+        )
+        .join("\n")
+        .trim(),
+    },
+  };
+}
+
+const renderReviewResult: NonNullable<
+  ToolDefinition<typeof parameters, ReviewToolDetails>["renderResult"]
+> = (value, { expanded, isPartial }, theme, context) => {
+  const details = value.details;
+  if (isPartial && details && "progress" in details) {
+    const { text, recent } = details.progress;
+    const header = displayLines(theme.fg("muted", text));
+    if (!expanded || !recent) return header;
+    const preview = displayLines(recent, 5, "end");
+    return {
+      invalidate() {},
+      render(width) {
+        return [...header.render(width), ...preview.render(width)];
+      },
+    };
+  }
+  const text = value.content
+    .flatMap((part) => (part.type === "text" ? [part.text] : []))
+    .join("\n");
+  const [first = "", ...rest] = displayText(text).split("\n");
+  const verdict =
+    details && "result" in details && details.result.kind === "review"
+      ? details.result.verdict
+      : undefined;
+  let heading = first;
+  if (context.isError) heading = theme.fg("error", first);
+  else if (verdict)
+    heading = theme.fg(verdict === "OKAY" ? "success" : "warning", first);
+  return displayLines([heading, ...rest].join("\n"), expanded ? Infinity : 6);
+};
+
 /** Requests a review only; no tool parameter can supply a verdict or version. */
 export function registerNativePlanReviewTool(
   pi: Pick<ExtensionAPI, "registerTool" | "events">,
@@ -18,13 +114,23 @@ export function registerNativePlanReviewTool(
 ) {
   const inProgress = new Set<string>();
   const assertBridgePolicy = captureReviewBridgePolicy();
-  pi.registerTool({
+  pi.registerTool<typeof parameters, ReviewToolDetails>({
     name: OPSX_REVIEW_SPEC_TOOL,
     label: "OpenSpec independent review",
     description:
       "While planning: request read-only intermediate gap analysis or full independent review of the current change. The native child returns the result; do not transcribe or supply your own verdict.",
-    parameters: obj({ kind: union([lit("gap"), lit("review")]) }),
-    async execute(_id, { kind }, signal, _update, ctx) {
+    parameters,
+    renderCall(args, theme) {
+      const gap =
+        args &&
+        typeof args === "object" &&
+        "kind" in args &&
+        args.kind === "gap";
+      const title = gap ? "OpenSpec gap analysis" : "OpenSpec plan review";
+      return displayLines(theme.fg("toolTitle", theme.bold(title)));
+    },
+    renderResult: renderReviewResult,
+    async execute(_id, { kind }, signal, onUpdate, ctx) {
       // Keep the call associated with the exact live planner, not just a change name.
       const scope = plan.planning(ctx, "planning");
       if (!scope)
@@ -37,10 +143,27 @@ export function registerNativePlanReviewTool(
       const prefix = ctx.sessionManager.getBranch().map(({ id }) => id);
       inProgress.add(id);
       try {
+        const startedAt = performance.now();
+        const showProgress =
+          kind === "review" && onUpdate
+            ? (update?: SubagentDelegationUpdate) => {
+                const details = reviewProgressDetails(
+                  scope.changeId,
+                  startedAt,
+                  update,
+                );
+                onUpdate({
+                  content: [{ type: "text", text: details.progress.text }],
+                  details,
+                });
+              }
+            : undefined;
+        showProgress?.();
         const { result, decision } = await runNativePlanReview(pi.events, {
           ...scope,
           kind,
           signal,
+          onProgress: showProgress,
           assertCurrent() {
             scope.assertCurrent();
             if (kind === "review") assertBridgePolicy();

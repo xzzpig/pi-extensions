@@ -691,6 +691,11 @@ for (const scenario of scenarios) {
                       throw new Error("Missing native delegation identity");
                     expect(request.timeoutMs).toBe(90_000);
                     expect(params.timeoutMs).toBe(90_000);
+                    expect(params).toMatchObject({
+                      artifacts: true,
+                      async: false,
+                      foregroundOnly: true,
+                    });
                     const hooks = createSupervisorLaunchHooks(
                       pi,
                       request,
@@ -924,8 +929,14 @@ for (const scenario of scenarios) {
           }),
           tools: supervised ? [OPSX_REVIEW_SPEC_TOOL] : [],
         });
+        const reviewUpdates: string[] = [];
         session.subscribe((event) => {
           if (event.type === "agent_start") parentCalls++;
+          if (
+            event.type === "tool_execution_update" &&
+            event.toolName === OPSX_REVIEW_SPEC_TOOL
+          )
+            reviewUpdates.push(JSON.stringify(event.partialResult));
         });
         try {
           await session.bindExtensions({
@@ -997,6 +1008,17 @@ for (const scenario of scenarios) {
               supervised === "no-ask"
             ) {
               expect(childSawReply).toBe(supervised !== "no-ask");
+              expect(reviewUpdates[0]).toContain("Starting reviewer");
+              expect(
+                reviewUpdates
+                  .slice(1)
+                  .some((update) => /Running |Reviewing/.test(update)),
+              ).toBe(true);
+              const transcript = result?.details?.results[0]?.transcriptPath;
+              expect(transcript).toEqual(expect.any(String));
+              const transcriptText = fs.readFileSync(transcript!, "utf8");
+              expect(transcriptText).toContain('"source":"foreground"');
+              expect(transcriptText).toContain("Fixture reviewed");
               expect(verdict).toMatchObject({
                 verdict: supervised === "no-ask" ? "OKAY" : supervised,
                 source: { runId: askedRunId },
