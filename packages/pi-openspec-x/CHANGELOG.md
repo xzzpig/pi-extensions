@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.3 — 2026-12-09
+
+- Complete plan reviews now use `planReviewTimeoutSeconds` from project or global configuration, defaulting to 600 seconds. The parent waits an additional 15 seconds for the native terminal response; gap analysis and final Goal-X audits are unchanged.
+
 ## 0.3.2 — 2026-12-09
 
 - Repeating `/opsx:flow plan <change-id>` for a plan already active in the current session and branch shows its status instead of rejecting a stale Sandbox lease or starting another turn.

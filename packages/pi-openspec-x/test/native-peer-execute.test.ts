@@ -171,6 +171,13 @@ for (const scenario of scenarios) {
         }))
           fs.writeFileSync(path.join(planDir, file), text);
       }
+      if (supervised) {
+        fs.mkdirSync(path.join(root, ".pi"), { recursive: true });
+        fs.writeFileSync(
+          path.join(root, ".pi", "pi-openspec-x.json"),
+          JSON.stringify({ planReviewTimeoutSeconds: 90 }),
+        );
+      }
       const prior = childSessionFactory();
       const oldAgentDir = process.env.PI_CODING_AGENT_DIR;
       process.env.PI_CODING_AGENT_DIR = path.join(root, "agent");
@@ -682,6 +689,8 @@ for (const scenario of scenarios) {
                   executeStructured(id, params, signal, ctx, update, request) {
                     if (!request)
                       throw new Error("Missing native delegation identity");
+                    expect(request.timeoutMs).toBe(90_000);
+                    expect(params.timeoutMs).toBe(90_000);
                     const hooks = createSupervisorLaunchHooks(
                       pi,
                       request,

@@ -8,6 +8,7 @@ import { afterEach, describe, expect, it } from "vitest";
 
 import {
   DEFAULT_AGENT_ALLOW_WRITE,
+  DEFAULT_PLAN_REVIEW_TIMEOUT_SECONDS,
   loadOpsxConfig,
   OPSX_CONFIG_FILE,
 } from "../src/config.ts";
@@ -89,6 +90,45 @@ describe("loadOpsxConfig", () => {
       plannerAllowWrite: ["openspec/**", "notes/**"],
     });
   });
+
+  it("defaults complete plan review to 600 seconds without an override", () => {
+    const config = loadOpsxConfig({
+      agentDir: tempDir("opsx-agent-"),
+      cwd: tempDir("opsx-cwd-"),
+    });
+    expect(config.planReviewTimeoutSeconds).toBeUndefined();
+    expect(DEFAULT_PLAN_REVIEW_TIMEOUT_SECONDS).toBe(600);
+  });
+
+  it.each([
+    ["project wins", 900, 45, 45],
+    ["global only", 900, undefined, 900],
+    ["largest safe timer", undefined, 2147468, 2147468],
+    ["parent timer overflow", 900, 2147469, 900],
+    ["numeric string", 900, "45", 900],
+    ["fraction", 900, 1.5, 900],
+    ["zero", 900, 0, 900],
+    ["negative", 900, -1, 900],
+    ["both invalid", true, null, undefined],
+  ])(
+    "validates each layer before merging: %s",
+    (_name, global, project, expected) => {
+      const agentDir = tempDir("opsx-agent-");
+      const cwd = tempDir("opsx-cwd-");
+      fs.mkdirSync(path.join(cwd, ".pi"));
+      fs.writeFileSync(
+        path.join(agentDir, OPSX_CONFIG_FILE),
+        JSON.stringify({ planReviewTimeoutSeconds: global }),
+      );
+      fs.writeFileSync(
+        path.join(cwd, ".pi", OPSX_CONFIG_FILE),
+        JSON.stringify({ planReviewTimeoutSeconds: project }),
+      );
+      expect(loadOpsxConfig({ agentDir, cwd }).planReviewTimeoutSeconds).toBe(
+        expected,
+      );
+    },
+  );
 
   it("defaults stay in config.ts and are not duplicated by the loader", () => {
     // The agent write boundary has exactly one source of truth; the loader

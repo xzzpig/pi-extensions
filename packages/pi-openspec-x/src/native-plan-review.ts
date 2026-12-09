@@ -5,6 +5,11 @@ import type {
   SubagentDelegationStatus,
 } from "@xzzpig/pi-subagents/delegation";
 import { resolveChangePaths } from "./change-paths.ts";
+import {
+  DEFAULT_PLAN_REVIEW_TIMEOUT_SECONDS,
+  loadOpsxConfig,
+  PLAN_REVIEW_TERMINAL_GRACE_MS,
+} from "./config.ts";
 import { readPlanRevision } from "./plan-revision.ts";
 import {
   loadReviewResponder,
@@ -18,7 +23,8 @@ import {
   type ProjectReviewDecision,
 } from "./project-records.ts";
 
-export const PLAN_REVIEW_DEADLINE_MS = 4 * 60 * 1000;
+const GAP_TERMINAL_TIMEOUT_MS = 240_000;
+const GAP_EXECUTION_TIMEOUT_MS = 239_000;
 const terminalStatuses: ReadonlySet<string> = new Set([
   "completed",
   "failed",
@@ -82,6 +88,21 @@ export interface NativePlanReviewInput {
   replanId?: string;
 }
 
+function reviewTimeouts(kind: ReviewKind, project: string) {
+  if (kind === "gap")
+    return {
+      executionTimeoutMs: GAP_EXECUTION_TIMEOUT_MS,
+      terminalTimeoutMs: GAP_TERMINAL_TIMEOUT_MS,
+    };
+  const { planReviewTimeoutSeconds = DEFAULT_PLAN_REVIEW_TIMEOUT_SECONDS } =
+    loadOpsxConfig({ cwd: project });
+  const executionTimeoutMs = planReviewTimeoutSeconds * 1000;
+  return {
+    executionTimeoutMs,
+    terminalTimeoutMs: executionTimeoutMs + PLAN_REVIEW_TERMINAL_GRACE_MS,
+  };
+}
+
 function record(value: unknown): Record<string, unknown> | undefined {
   if (value && typeof value === "object" && !Array.isArray(value))
     return value as Record<string, unknown>;
@@ -139,6 +160,7 @@ function decodeTerminal(kind: ReviewKind, agent: string, value: unknown) {
 async function awaitTerminal(
   events: ExtensionAPI["events"],
   request: SubagentDelegationRequest,
+  terminalTimeoutMs: number,
   assertCurrent: () => void,
   signal?: AbortSignal,
   supervision?: {
@@ -187,10 +209,7 @@ async function awaitTerminal(
       }
       if (cleanup()) resolve(value);
     });
-    const deadline = setTimeout(
-      () => cancel("Native plan review did not return a terminal result."),
-      PLAN_REVIEW_DEADLINE_MS,
-    );
+    let deadline: ReturnType<typeof setTimeout> | undefined;
     function cleanup() {
       if (settled) return false;
       settled = true;
@@ -248,6 +267,10 @@ async function awaitTerminal(
         }
       }
       assertCurrent();
+      deadline = setTimeout(
+        () => cancel("Native plan review did not return a terminal result."),
+        terminalTimeoutMs,
+      );
       dispatched = true;
       events.emit(peer.SUBAGENT_DELEGATION_REQUEST_EVENT, request);
     } catch (error) {
@@ -293,6 +316,10 @@ export async function runNativePlanReview(
   const orchestrationCheck = delegationReview
     ? " Required review item: confirm that design.md has actual, actionable 委托编排, not an example or placeholder. Check task IDs against tasks.md, that prerequisite outputs and order are attainable, that context reuse is justified, and that parallel tasks have no dependency, shared writes or mutable-resource conflict. If no work safely overlaps, serial execution is valid. Missing or invalid orchestration is a blocker; return ITERATE or REJECT with specific issues, not OKAY."
     : "";
+  const { executionTimeoutMs, terminalTimeoutMs } = reviewTimeouts(
+    input.kind,
+    projectRoot,
+  );
   const requestId = randomUUID();
   const request = {
     requestId,
@@ -304,7 +331,7 @@ export async function runNativePlanReview(
       : `Read the available OpenSpec artifacts in openspec/changes/${changeId}/. Identify what is missing. Do not write any files. Return advisory findings only.`,
     context: "fresh",
     cwd: projectRoot,
-    timeoutMs: PLAN_REVIEW_DEADLINE_MS - 1000,
+    timeoutMs: executionTimeoutMs,
     artifacts: false,
     result: { kind: "structured", schema: schemas[input.kind] },
   } satisfies SubagentDelegationRequest;
@@ -325,6 +352,7 @@ export async function runNativePlanReview(
     await awaitTerminal(
       events,
       request,
+      terminalTimeoutMs,
       assertSubmittedVersion,
       input.signal,
       supervision,

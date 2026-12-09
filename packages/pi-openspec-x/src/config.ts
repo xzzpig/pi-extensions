@@ -17,6 +17,8 @@ export interface OpsxConfig {
   plannerAllowWrite?: string[];
   /** Write allowlist for the reviewer subagent's sandbox profile. */
   reviewerAllowWrite?: string[];
+  /** Native execution budget, in seconds, for a complete plan review. */
+  planReviewTimeoutSeconds?: number;
 }
 
 /** Default write allowlist for the agent subagent. */
@@ -27,6 +29,14 @@ export const DEFAULT_PLANNER_ALLOW_WRITE: string[] = ["openspec/**"];
 
 /** Default write allowlist for the reviewer subagent. */
 export const DEFAULT_REVIEWER_ALLOW_WRITE: string[] = [];
+
+export const DEFAULT_PLAN_REVIEW_TIMEOUT_SECONDS = 600;
+export const PLAN_REVIEW_TERMINAL_GRACE_MS = 15_000;
+
+// Include the parent's grace period in the Node.js timer limit.
+const MAX_PLAN_REVIEW_TIMEOUT_SECONDS = Math.floor(
+  (2_147_483_647 - PLAN_REVIEW_TERMINAL_GRACE_MS) / 1000,
+);
 
 /** Config file name, read from the agent dir and from the project. */
 export const OPSX_CONFIG_FILE = "pi-openspec-x.json";
@@ -57,6 +67,15 @@ function readConfigFile(filePath: string): OpsxConfig {
   if (planner) config.plannerAllowWrite = planner;
   const reviewer = stringArray(record.reviewerAllowWrite);
   if (reviewer) config.reviewerAllowWrite = reviewer;
+  const timeout = record.planReviewTimeoutSeconds;
+  if (
+    typeof timeout === "number" &&
+    Number.isInteger(timeout) &&
+    timeout > 0 &&
+    timeout <= MAX_PLAN_REVIEW_TIMEOUT_SECONDS
+  ) {
+    config.planReviewTimeoutSeconds = timeout;
+  }
   return config;
 }
 

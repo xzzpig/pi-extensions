@@ -573,10 +573,127 @@ function deferred<T>() {
   return { promise, resolve };
 }
 
+function setProjectReviewTimeout(seconds: number) {
+  fs.mkdirSync(path.join(project, ".pi"), { recursive: true });
+  fs.writeFileSync(
+    path.join(project, ".pi", "pi-openspec-x.json"),
+    JSON.stringify({ planReviewTimeoutSeconds: seconds }),
+  );
+}
+
+test.each([
+  {
+    scenario: "default native timeout",
+    kind: "review",
+    seconds: undefined,
+    executionMs: 600_000,
+    waitMs: 615_000,
+  },
+  {
+    scenario: "matched verdict in grace period",
+    kind: "review",
+    seconds: 25,
+    executionMs: 25_000,
+    waitMs: 40_000,
+  },
+  {
+    scenario: "missing native terminal",
+    kind: "review",
+    seconds: 25,
+    executionMs: 25_000,
+    waitMs: 40_000,
+  },
+  {
+    scenario: "unchanged gap",
+    kind: "gap",
+    seconds: 25,
+    executionMs: 239_000,
+    waitMs: 240_000,
+  },
+] as const)(
+  "honors the two deadlines: $scenario",
+  async ({ scenario, kind, seconds, executionMs, waitMs }) => {
+    files();
+    vi.stubEnv("PI_CODING_AGENT_DIR", project);
+    if (seconds !== undefined) setProjectReviewTimeout(seconds);
+    const dispatch = deferred<{
+      request: SubagentDelegationRequest;
+      reply: (overrides?: object) => void;
+    }>();
+    const handle = vi.fn((request, reply) =>
+      dispatch.resolve({ request, reply }),
+    );
+    const { events, bus, dispose } = transport(handle);
+    const cancel = vi.fn();
+    bus.on(cancelEvent, cancel);
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      const result = runNativePlanReview(events, {
+        kind,
+        supervisor: kind === "review" ? { sessionId: "fixture" } : undefined,
+        project,
+        changeId,
+        assertCurrent: current,
+      });
+      const outcome = result.then(
+        (value) => ({ value }),
+        (error: Error) => ({ error: error.message }),
+      );
+      const { request, reply } = await dispatch.promise;
+      expect(request.timeoutMs).toBe(executionMs);
+      // Changes after dispatch cannot extend this attempt's parent deadline.
+      setProjectReviewTimeout(900);
+      await vi.advanceTimersByTimeAsync(waitMs - 1);
+      expect(cancel).not.toHaveBeenCalled();
+      reply({ requestId: "foreign-request" });
+      if (scenario === "default native timeout") {
+        reply({ status: "timed_out" });
+        expect(await outcome).toEqual({
+          error: "Native plan review timed out without a verdict.",
+        });
+        expect(cancel).not.toHaveBeenCalled();
+      } else if (scenario === "matched verdict in grace period") {
+        reply();
+        expect(await outcome).toMatchObject({
+          value: { decision: { verdict: "OKAY" } },
+        });
+        expect(cancel).not.toHaveBeenCalled();
+      } else {
+        await vi.advanceTimersByTimeAsync(1);
+        expect(cancel).toHaveBeenCalledExactlyOnceWith({
+          requestId: request.requestId,
+          ownerRunId: request.ownerRunId,
+          nodeId: request.nodeId,
+        });
+        reply(); // A late OKAY must not be used.
+        expect(await outcome).toEqual({
+          error: "Native plan review did not return a terminal result.",
+        });
+      }
+      expect(handle).toHaveBeenCalledOnce();
+      expect(dispose).toHaveBeenCalledTimes(kind === "review" ? 1 : 0);
+      expect(bus.listenerCount(responseEvent)).toBe(0);
+      expect(projectRecords(project).readAdvisory(changeId)).toBeUndefined();
+      expect(
+        projectRecords(project).readReview(
+          changeId,
+          readPlanRevision(project, changeId).revisionHash,
+        )?.verdict,
+      ).toBe(
+        scenario === "matched verdict in grace period" ? "OKAY" : undefined,
+      );
+    } finally {
+      vi.useRealTimers();
+      vi.unstubAllEnvs();
+    }
+  },
+);
+
 test.each(["abort", "deadline"])(
   "%s dismisses an open question and discards the late answer",
   async (end) => {
     files();
+    setProjectReviewTimeout(10);
     const dispatched = vi.fn();
     const cancel = vi.fn();
     const userStarted = deferred<AbortSignal>();
@@ -612,7 +729,7 @@ test.each(["abort", "deadline"])(
       );
       const questionSignal = await userStarted.promise;
       if (end === "abort") controller.abort();
-      else await vi.advanceTimersByTimeAsync(4 * 60 * 1000);
+      else await vi.advanceTimersByTimeAsync(25_000);
       await rejected;
       expect(questionSignal.aborted).toBe(true);
       userAnswer.resolve("late answer");
