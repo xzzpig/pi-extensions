@@ -20,7 +20,11 @@ import { registerPlanEntry } from "./plan-entry.ts";
 import { registerPlanCreate } from "./plan-create.ts";
 import { registerProjectFlowCancel } from "./project-flow-cancel.ts";
 import { registerCancelSubagentInventory } from "./cancel-subagent-inventory.ts";
-import { createProjectFlowStatus } from "./project-flow-status.ts";
+import { registerFlowStatusPill } from "./flow-status-pill.ts";
+import {
+  createProjectFlowSnapshot,
+  createProjectFlowStatus,
+} from "./project-flow-status.ts";
 import { registerNativePlanReviewTool } from "./plan-review-tool.ts";
 import { loadOpsxConfig } from "./config.ts";
 import { buildSandboxProfiles } from "./sandbox-profiles.ts";
@@ -39,7 +43,11 @@ export default async function piOpenspecX(pi: ExtensionAPI) {
     }
   }
   const runtime = registerPlanEntry(pi);
-  registerNativePlanReviewTool(pi, runtime);
+  const beginReview = registerFlowStatusPill(
+    pi,
+    createProjectFlowSnapshot(runtime),
+  );
+  registerNativePlanReviewTool(pi, runtime, beginReview);
   const inventory = registerCancelSubagentInventory(pi);
   const implementation = registerImplementationEntry(pi, runtime, inventory);
   const explore = registerFlowExplore(pi);

@@ -30,6 +30,8 @@
 
 Tab 只补全第一个参数，例如 `/opsx:flow imp`。不执行命令、不查询 CLI。旧的 `approve`、`accept`、`exit`、`rollback` 不再是独立子命令。取消须在交互会话中确认。保留文件时，终端选择器默认不选任何运行，按 Tab 切换；只请求停止选中的本会话运行。显式回滚需要先确认本会话相关运行已退出，再由 Goal-X 备份并还原该目标执行窗口内的变更。停止请求受理不代表运行已结束。
 
+装有支持点击标签的 Starline 时，底栏的 `OPSX` 标签只显示当前会话明确关联的 change：`plan`（规划）、`review`（完整审查）、`impl`（实施）或 `bound`（仅绑定）。阶段放在 change ID 前；长 ID 可能在底栏截短。没有关联时不显示。即时跟随原生聚焦或取消聚焦需要 Goal-X 0.12.10 或更新的受支持版本。点击标签会重新读取完整 change ID、当前阶段、当前规格版本的裁决及可确认的阻塞原因，不会启动模型或推进流程。自定义 Starline 布局可启用 `extensionStatus` 展示全部扩展状态，或添加 `extensionStatus:opsx` 单独展示此标签。没有 Starline、接口不可用或布局隐藏了标签时，仍可用 `/opsx:flow status` 或 `/opsx:flow status <change-id>` 查阅。
+
 ## 权限、审查与实现
 
 `opsx-planner` 和 `opsx-agent` 默认把项目内写入限定为 `openspec/**`，`opsx-reviewer` 默认无写路径。扩展以内存注册，并不写用户的 `sandbox.json`；同名用户定义优先。`plannerAllowWrite`、`agentAllowWrite`、`reviewerAllowWrite` 可在 `<agentDir>/pi-openspec-x.json` 或项目 `.pi/pi-openspec-x.json` 配置。模式以实际生效策略为准；插件不擅自开启沙箱。direct 不增加限制，也不关闭用户原有的隔离。

@@ -7,63 +7,119 @@ import {
 } from "./dependencies.ts";
 import type { registerPlanEntry } from "./plan-entry.ts";
 import { readPlanRevision } from "./plan-revision.ts";
-import { projectRecords } from "./project-records.ts";
+import { projectRecords, type ProjectGoalBinding } from "./project-records.ts";
 
-function workflowPhase(activity: { mode: string; canContinue: boolean }) {
-  const phase = activity.mode === "plan" ? "planning" : "implementing";
-  return activity.canContinue
-    ? phase
-    : `${phase}; current policy or ownership does not allow continuation`;
+type ActivityReader = Pick<
+  ReturnType<typeof registerPlanEntry>,
+  "observeActivity"
+>;
+
+export interface ProjectFlowSnapshot {
+  changeId: string;
+  phase: "planning" | "implementing" | "bound" | "not active in this session";
+  activityToken?: string;
+  blocker?: string;
+  review:
+    | { kind: "current"; verdict: "OKAY" | "ITERATE" | "REJECT" }
+    | { kind: "unconfirmed" }
+    | { kind: "unavailable"; reason: string };
 }
 
-export function createProjectFlowStatus(
-  entry: Pick<ReturnType<typeof registerPlanEntry>, "observeActivity">,
-) {
-  return async function readStatus(
+async function focusedBinding(ctx: ExtensionContext) {
+  if (!goalXAvailability().available) return;
+  const sid = ctx.sessionManager.getSessionId();
+  const leaf = ctx.sessionManager.getLeafId();
+  const peer = await loadGoalWorkflowPeerFacet();
+  if (
+    ctx.sessionManager.getSessionId() !== sid ||
+    ctx.sessionManager.getLeafId() !== leaf
+  )
+    throw new Error(
+      "Context changed while reading status; retry in the current session.",
+    );
+  if (!peer.getGoalWorkflowControl(sid)) return;
+  const focused = readGoalWorkflowService(peer, sid).getIdentity();
+  if (focused) return projectRecords(ctx.cwd).readBinding(focused.goalId);
+}
+
+function readCurrentReview(
+  cwd: string,
+  changeId: string,
+  replanId?: string,
+): ProjectFlowSnapshot["review"] {
+  try {
+    const { projectRoot, revisionHash } = readPlanRevision(cwd, changeId);
+    const review = projectRecords(projectRoot).readReview(
+      changeId,
+      revisionHash,
+    );
+    return review && (!replanId || review.replanId === replanId)
+      ? { kind: "current", verdict: review.verdict }
+      : { kind: "unconfirmed" };
+  } catch (error) {
+    return { kind: "unavailable", reason: describeError(error) };
+  }
+}
+
+function boundBlocker(binding: ProjectGoalBinding) {
+  if (binding.replan || binding.successor?.ready === false)
+    return "paused for replanning; native resume is unavailable";
+}
+
+export function createProjectFlowSnapshot(entry: ActivityReader) {
+  return async function readSnapshot(
     ctx: ExtensionContext,
     requested?: string,
-  ): Promise<string> {
-    const activity = entry.observeActivity(ctx);
-    const sid = ctx.sessionManager.getSessionId();
-    const leaf = ctx.sessionManager.getLeafId();
-    let boundChange: string | undefined;
-    let awaitingReplan = false;
-    if (!activity && goalXAvailability().available) {
-      const peer = await loadGoalWorkflowPeerFacet();
-      if (
-        ctx.sessionManager.getSessionId() !== sid ||
-        ctx.sessionManager.getLeafId() !== leaf
-      )
-        throw new Error(
-          "Context changed while reading status; retry in the current session.",
-        );
-      if (peer.getGoalWorkflowControl(sid)) {
-        const focused = readGoalWorkflowService(peer, sid).getIdentity();
-        if (focused) {
-          const binding = projectRecords(ctx.cwd).readBinding(focused.goalId);
-          boundChange = binding?.changeId;
-          awaitingReplan =
-            !!binding?.replan || binding?.successor?.ready === false;
-        }
-      }
+  ): Promise<ProjectFlowSnapshot | undefined> {
+    let activity = entry.observeActivity(ctx);
+    const binding = activity ? undefined : await focusedBinding(ctx);
+    // Planning may have started while loading the optional Goal-X peer.
+    activity ??= entry.observeActivity(ctx);
+    const changeId = requested ?? activity?.changeId ?? binding?.changeId;
+    if (!changeId) return;
+    const replanId =
+      activity?.changeId === changeId
+        ? activity.replanId
+        : binding?.changeId === changeId
+          ? binding.replan?.id
+          : undefined;
+    const snapshot: ProjectFlowSnapshot = {
+      changeId,
+      phase: "not active in this session",
+      review: readCurrentReview(ctx.cwd, changeId, replanId),
+    };
+    if (activity?.changeId === changeId) {
+      snapshot.activityToken = activity.token;
+      snapshot.phase = activity.mode === "plan" ? "planning" : "implementing";
+      if (!activity.canContinue)
+        snapshot.blocker =
+          "current policy or ownership does not allow continuation";
+    } else if (!activity && binding?.changeId === changeId) {
+      snapshot.phase = "bound";
+      snapshot.blocker = boundBlocker(binding);
     }
-    const changeId = requested ?? activity?.changeId ?? boundChange;
-    if (!changeId) return "No OpenSpec change is active in this session.";
-    let phase = "not active in this session";
-    if (activity?.changeId === changeId) phase = workflowPhase(activity);
-    else if (boundChange === changeId)
-      phase = awaitingReplan
-        ? "paused for replanning; native resume is unavailable"
-        : "bound; not active in this session";
-    try {
-      const { projectRoot, revisionHash } = readPlanRevision(ctx.cwd, changeId);
-      const review = projectRecords(projectRoot).readReview(
-        changeId,
-        revisionHash,
-      );
-      return `OpenSpec ${changeId}: ${phase}; independent review ${review?.verdict ?? "unconfirmed"}.`;
-    } catch (error) {
-      return `OpenSpec ${changeId}: ${phase}; no reviewable version (${describeError(error)}).`;
-    }
+    return snapshot;
   };
+}
+
+export function formatProjectFlowStatus(
+  snapshot: ProjectFlowSnapshot | undefined,
+) {
+  if (!snapshot) return "No OpenSpec change is active in this session.";
+  const { changeId, phase, blocker, review } = snapshot;
+  let status: string = phase;
+  if (phase === "bound")
+    status = blocker ?? "bound; not active in this session";
+  else if (blocker) status = `${phase}; ${blocker}`;
+  const reviewText =
+    review.kind === "unavailable"
+      ? `no reviewable version (${review.reason})`
+      : `independent review ${review.kind === "current" ? review.verdict : "unconfirmed"}`;
+  return `OpenSpec ${changeId}: ${status}; ${reviewText}.`;
+}
+
+export function createProjectFlowStatus(entry: ActivityReader) {
+  const snapshot = createProjectFlowSnapshot(entry);
+  return async (ctx: ExtensionContext, requested?: string) =>
+    formatProjectFlowStatus(await snapshot(ctx, requested));
 }

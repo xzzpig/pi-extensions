@@ -268,6 +268,70 @@ test("abort cancels the exact native request and ignores a late result", async (
   expect(fs.existsSync(path.join(project, ".pi"))).toBe(false);
 });
 
+test.each(["completed", "failed", "cancelled"] as const)(
+  "closes the complete-review display on %s without marking gap analysis as reviewing",
+  async (terminal) => {
+    files();
+    const phases: string[] = [];
+    const { events } = transport((request, reply) => {
+      if (request.agent === "opsx-gap-analysis") {
+        expect(phases).toEqual([]);
+        reply({
+          result: {
+            kind: "structured",
+            value: { summary: "Advisory", findings: [] },
+          },
+        });
+      } else {
+        expect(phases).toEqual(["reviewing"]);
+        reply({ status: terminal });
+      }
+    });
+    const registerTool = vi.fn<ExtensionAPI["registerTool"]>();
+    registerNativePlanReviewTool(
+      {
+        events,
+        registerTool: (tool) => {
+          registerTool(
+            tool as unknown as Parameters<ExtensionAPI["registerTool"]>[0],
+          );
+        },
+      },
+      {
+        planning: () => ({
+          changeId,
+          project,
+          mode: "plan",
+          token: "planner",
+          assertCurrent: current,
+        }),
+      },
+      (sessionId, token) => {
+        expect([sessionId, token]).toEqual(["fixture", "planner"]);
+        phases.push("reviewing");
+        return () => {
+          phases.push("finished");
+        };
+      },
+    );
+    const tool = registerTool.mock.calls[0]![0];
+    const ctx = {
+      sessionManager: { getSessionId: () => "fixture", getBranch: () => [] },
+    } as unknown as ExtensionToolContext;
+    await tool.execute("gap", { kind: "gap" }, undefined, undefined, ctx);
+    const run = tool.execute(
+      "review",
+      { kind: "review" },
+      undefined,
+      undefined,
+      ctx,
+    );
+    if (terminal === "completed") await run;
+    else await expect(run).rejects.toThrow();
+    expect(phases).toEqual(["reviewing", "finished"]);
+  },
+);
+
 test("the production review tool renders scoped progress and publishes only the persisted verdict", async () => {
   files();
   const { revisionHash } = readPlanRevision(project, changeId);

@@ -111,6 +111,7 @@ const renderReviewResult: NonNullable<
 export function registerNativePlanReviewTool(
   pi: Pick<ExtensionAPI, "registerTool" | "events">,
   plan: Pick<ReturnType<typeof registerPlanEntry>, "planning">,
+  beginReview?: (sessionId: string, token: string) => (() => void) | undefined,
 ) {
   const inProgress = new Set<string>();
   const assertBridgePolicy = captureReviewBridgePolicy();
@@ -142,7 +143,9 @@ export function registerNativePlanReviewTool(
         );
       const prefix = ctx.sessionManager.getBranch().map(({ id }) => id);
       inProgress.add(id);
+      let endReview: (() => void) | undefined;
       try {
+        if (kind === "review") endReview = beginReview?.(id, scope.token);
         const startedAt = performance.now();
         const showProgress =
           kind === "review" && onUpdate
@@ -214,6 +217,7 @@ export function registerNativePlanReviewTool(
         };
       } finally {
         inProgress.delete(id);
+        endReview?.();
       }
     },
   });

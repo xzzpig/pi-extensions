@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.3.5 — 2026-12-09
+
+- Show the current OpenSpec change and its phase in the optional Starline status pill. Click for the full change ID, the current revision’s review verdict, and any confirmed blocker. `/opsx:flow status` remains available without Starline.
+- Use Goal-X 0.12.10 or newer within the supported range for immediate refresh on native goal focus changes.
+
 ## 0.3.4 — 2026-12-09
 
 - Complete foreground plan reviews show elapsed time and live activity in the tool card. Expand the card to preview recent reviewer output, or open `/subagents-fleet` to inspect the native transcript. The same tool call still returns the final verdict; gap analysis and implementation gating are unchanged.

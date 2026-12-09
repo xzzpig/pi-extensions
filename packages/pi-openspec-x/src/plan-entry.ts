@@ -253,6 +253,8 @@ function createActivityReader(activeEntry: (id: string) => Entry | undefined) {
     return {
       changeId: entry.changeId,
       mode: entry.mode,
+      token: entry.token,
+      replanId: entry.replan?.id,
       canContinue:
         entry.mode === "plan"
           ? entry.transaction?.hasCurrentPlanningPolicy() === true

@@ -1,4 +1,5 @@
 import { auditRejectionReference } from "./fork-audit-scope.ts";
+import { notifyGoalFocusChanged } from "./fork-goal-focus-notification.ts";
 import { GoalInterruption } from "./goal-interruption.ts";
 import { commandHint, type GoalCommandId, type GoalCommands } from "./goal-controls.ts";
 import * as path from "node:path";
@@ -202,6 +203,7 @@ export function createGoalCore(
 	let auditSessionId: string | null = null;
 
 	function assignFocusedGoalId(next: string | null): void {
+		const previous = focusedGoalId;
 		if (focusedGoalId !== next) {
    goalWidgetComponentRef.current?.resetDashboardMouse();
    focusRevision += 1;
@@ -211,6 +213,7 @@ export function createGoalCore(
   }
 		focusedGoalId = next;
 		goalWidgetComponentRef.current?.observeTaskSource(state.goal);
+		notifyGoalFocusChanged(pi.events, auditSessionId, previous, next);
 	}
 
 	function focusedOperationToken(goalId: string): { goalId: string; revision: number } {

@@ -39,6 +39,12 @@ The previous mixed log placed the following fork baseline-capture notes under up
 - The auditor's tool whitelist, its `structured_output` verdict contract, the
   completion transaction, and the dashboard phase semantics are unchanged.
 
+## [0.12.10] - 2026-12-09
+
+### Fork changes
+
+- Emit the versioned, session-scoped `pi-goal:focus-changed:v1` notification when focus changes, so extensions such as the OPSX status pill can refresh immediately. The notification carries no goal state or control capabilities and does not change focus or scheduling behavior.
+
 ## [0.12.9] - 2026-12-09
 
 ### Fork changes

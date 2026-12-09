@@ -22,6 +22,7 @@ import {
   serializeGoalFile,
 } from "../../extensions/storage/goal-files.ts";
 import { fixture } from "./fork-workflow-fixture.ts";
+import { GOAL_FOCUS_CHANGED_EVENT } from "../../extensions/fork-goal-focus-notification.ts";
 function files(root: string): string[] {
   return fs
     .readdirSync(root, { recursive: true })
@@ -30,6 +31,39 @@ function files(root: string): string[] {
     .sort()
     .map((name) => fs.readFileSync(path.join(root, name), "utf8"));
 }
+
+test("native focus changes notify the owning session without controlling it", async () => {
+  const notifications: unknown[] = [];
+  let throwOnNotification = false;
+  const f = await fixture(0, {
+    setup(core) {
+      core.pi.events.on(GOAL_FOCUS_CHANGED_EVENT, (notification) => {
+        notifications.push(notification);
+        if (throwOnNotification) throw new Error("broken observer");
+      });
+    },
+  });
+  try {
+    const before = f.control.getIdentity();
+    assert.ok(before);
+    notifications.length = 0;
+    await f.session.prompt("/goal-focus");
+    assert.deepEqual(notifications, []);
+    throwOnNotification = true;
+    await f.session.prompt("/goal-unfocus");
+    assert.equal(f.control.getFocus?.(), null);
+    await f.session.prompt("/goal-focus");
+    assert.equal(f.control.getIdentity()?.goalId, before.goalId);
+    assert.equal(f.control.getIdentity()?.status, before.status);
+    assert.deepEqual(notifications, [
+      { version: 1, sessionId: f.sessionId },
+      { version: 1, sessionId: f.sessionId },
+    ]);
+    assert.ok(notifications.every(Object.isFrozen));
+  } finally {
+    await f.close();
+  }
+});
 
 test("confirmed native unfocus rejects stale branch and identity without changing goals", async () => {
   const f = await fixture();

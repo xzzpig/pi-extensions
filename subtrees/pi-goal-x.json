@@ -9,7 +9,7 @@
   "upstreamCommit": "27d9facf49e66ee677770a74e26198a8bdcada8a",
   "squash": true,
   "lastSyncedAt": "2026-10-29T16:24:28Z",
-  "notes": "Forked from the pi-goal-x upstream. Capability contracts live in openspec (spec goal-completion-auditing; the goal-persisted-event-channels spec for the persisted message channels; the S1/S2 auditor seams for pi-openspec-x live in openspec change add-pi-openspec-x, design D10; openspec change minimize-goal-model-telemetry / goal-lifecycle for the main-model view boundary; and openspec change silence-unfocused-goal-prompts for the retired unfocused model reminder) and openspec change show-dynamic-audit-checklist for attempt-local checklist presentation, and in the package-local spec specs/2026-09-12-escape-foreign-ui-prompt-guard for the Escape/ui-prompt guard. The focused-goal workflow control contract is documented in openspec change harden-opsx-flow-lifecycle and specs/2026-11-17-workflow-control inside the package. 外部目标根的回滚备份约定见 specs/2026-11-19-rollback-storage-root。 此次获批的既有扩展集成测试对齐不改变 goal-x 生产语义，见 harden-opsx-flow-lifecycle 实施记录。 新版目标交接与受限取消聚焦约定见 unify-opsx-planning-entry-and-replan 的 goal-lifecycle 增量。交接可能归档源目标，使用严格交互的原生任务确认，不影响普通任务确认默认值。",
+  "notes": "Forked from the pi-goal-x upstream. Capability contracts live in openspec (spec goal-completion-auditing; the goal-persisted-event-channels spec for the persisted message channels; the S1/S2 auditor seams for pi-openspec-x live in openspec change add-pi-openspec-x, design D10; openspec change minimize-goal-model-telemetry / goal-lifecycle for the main-model view boundary; and openspec change silence-unfocused-goal-prompts for the retired unfocused model reminder) and openspec change show-dynamic-audit-checklist for attempt-local checklist presentation, and in the package-local spec specs/2026-09-12-escape-foreign-ui-prompt-guard for the Escape/ui-prompt guard. The focused-goal workflow control contract is documented in openspec change harden-opsx-flow-lifecycle and specs/2026-11-17-workflow-control inside the package. 外部目标根的回滚备份约定见 specs/2026-11-19-rollback-storage-root。 此次获批的既有扩展集成测试对齐不改变 goal-x 生产语义，见 harden-opsx-flow-lifecycle 实施记录。 新版目标交接与受限取消聚焦约定见 unify-opsx-planning-entry-and-replan 的 goal-lifecycle 增量。交接可能归档源目标，使用严格交互的原生任务确认，不影响普通任务确认默认值。 焦点观察约定见 OpenSpec 的 goal-lifecycle 规格及归档变更 show-opsx-flow-status-pill。",
   "knownDebt": [
     {
       "kind": "other",
@@ -222,6 +222,7 @@
     }
   ],
   "reapplyOnSync": [
+    "在 goal-state.ts 的焦点赋值路径上保留最小会话级焦点变更通知接缝；实际变更且有当前会话时才发出，协议与异常隔离在 fork-only 模块中。",
     "带正文恢复：保留 goal-commands.ts 将带正文分支交给 fork-goal-resume-message.ts 的接缝，只传入既有目标选择（同步通知选定目标）和恢复回调；监听、等待、身份复核和发送均由 fork 模块处理；带正文的恢复等待不持有外层模态，保留真实选择器模态和原 Esc 路由；goal-scheduler.ts 保留 user-message 启动模式，复用恢复写入但不安排 kickoff。重生成测试清单。",
     "上次审计失败展示：重施 goal-ledger-index.ts 的共享尝试投影接缝，以及 goal-ledger.ts 的派生版本校验、终态字段校验与有界 widget getter；goal-state.ts 将 getter 接到两个 widget 注册入口，widgets/goal-widget.ts、goal-dashboard-model.ts、goal-dashboard-renderer.ts 保留普通视图失败摘要、基线任务窗口试算和极矮布局接缝，goal-status.ts 保留 verbose 完整报告接缝。同步重生成 tests/.test-manifest.json，保持新增行为覆盖在 fork 测试中。",
     "保留 goal-draft.ts 显示空行格式接缝和 goal-questionnaire.ts 的最终创建确认接缝；package.json 声明共享 diff 及独立 dist-pkg/prepack，具体交互、比较与 staging 逻辑留在 fork-only 文件。",
@@ -275,6 +276,7 @@
     "审计范围反馈 (guard-goal-audit-scope)：同步时重施 goal-auditor.ts 的共享审计指引、prompts/goal-prompts.ts 的执行策略、goal-events.ts/goal-state.ts 的有效拒绝与有界动态回放接缝、goal-compaction.ts/goal-format.ts 的历史参考措辞、goal-core-tools.ts 的页外提示、package.json 的审计反馈文档、tests/.test-manifest.json 的测试入口及 tests/goal-core-tools.test.ts 的既有 warm context 断言（过长多行报告只指向完整记录）。"
   ],
   "doNotReintroduce": [
+    "不要把焦点通知变成控制请求、持久化事件或授权证明；通知失败不改变原生焦点操作与调度。",
     "不要在任何审计反馈渠道把报告、标签或旧返工指令变成授权；保留旧裁决协议和历史分页正文，不让动态拒绝截断稳定请求前缀。",
     "带正文恢复不能在旧轮中止收尾前激活目标，也不能同时启动自动 kickoff 或把正文插入旧轮；无参恢复保持原行为。",
     "阻塞原因预览不得占用原有最小任务窗口或底边框，也不得用当前焦点替换会话历史结果中的当次原因或改变模型可见正文。",
