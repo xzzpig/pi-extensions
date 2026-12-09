@@ -1,3 +1,4 @@
+import { auditScopeExecutorGuidance, priorAuditExcerpt } from "./fork-audit-scope.ts";
 import { checkGoalWorkflowGuards, workflowGuardRejection } from "./goal-workflow-guard.ts";
 import { randomUUID } from "node:crypto";
 import { createAuditLifecycle } from "./fork-audit-lifecycle.ts";
@@ -222,7 +223,7 @@ if (auditorSettings?.disabled === true) {
 	let warmContext = warmTail.length > 0
 		? `Recent goal events (from the shared ledger):\n${warmTail.map((e) => `- ${e.at} ${e.type}${"taskId" in e ? ` (task ${e.taskId})` : ""}${"evidence" in e && e.evidence ? ` evidence: ${e.evidence}` : ""}`).join("\n")}`
 		: null;
-	if (settings.auditor?.warmContext !== false && previousAudit?.verdict === "disapproved") warmContext = `${warmContext ?? ""}\nPrevious rejection (verify whether resolved): ${previousAudit.report.slice(0, 600)}`;
+	if (settings.auditor?.warmContext !== false && previousAudit?.verdict === "disapproved") warmContext = `${warmContext ?? ""}\nPrevious rejection (historical reference, not a requirement; verify only the confirmed scope): ${priorAuditExcerpt(previousAudit.report)}`;
 
 	// Change manifest: a machine-collected index of what changed in this goal's
 	// execution window, so the fresh-context auditor can aim its inspection
@@ -499,7 +500,7 @@ if (auditorSettings?.disabled === true) {
 			details: { phase: "rejected", goalId: auditTarget.id, auditor: auditor.model },
 		});
 		return withAuditorUsage({
-			content: [{ type: "text", text: goalModelAuditRejectionText(rejectionText) }],
+			content: [{ type: "text", text: auditor.error ? goalModelAuditRejectionText(rejectionText) : goalModelAuditRejectionText(rejectionText).replace("Goal audit rejected.\n", `Goal audit rejected.\n\n${auditScopeExecutorGuidance(core.loadedCommands)}\n`) }],
 			details: goalDetails(core.state.goal),
 		}, auditor.usage);
 	}

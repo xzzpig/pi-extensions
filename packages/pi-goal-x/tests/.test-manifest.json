@@ -11,6 +11,7 @@
     ".tests/fork-audit-mouse-widget.test.ts",
     ".tests/fork-audit-persistence.test.ts",
     ".tests/fork-audit-progress.test.ts",
+    ".tests/fork-audit-scope.test.ts",
     ".tests/fork-confirmation-alt-host.test.ts",
     ".tests/fork-confirmation-host-frame.test.ts",
     ".tests/fork-confirmation-rpc.test.ts",
@@ -172,6 +173,7 @@
     ".tests/integration/goal-change-manifest.test.ts"
   ],
   "e2eFiles": [
+    ".tests/e2e/fork-goal-audit-feedback-cache-sdk.test.ts",
     ".tests/e2e/fork-goal-resume-message-sdk.test.ts",
     ".tests/e2e/fork-unfocused-silence-sdk.test.ts",
     ".tests/e2e/goal-context-system-sdk.test.ts",

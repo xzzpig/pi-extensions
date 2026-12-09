@@ -352,7 +352,7 @@ test("update_goal(complete) runs the auditor without a verification-summary para
 		h.core.state.goal!.usage.activeSeconds = 61;
 		h.core.state.goal!.usage.tokensUsed = 321;
 		h.core.persist(h.ctx);
-		appendGoalEvent(h.ctx, { type: "audit_result", goalId: h.core.state.goal!.id, verdict: "disapproved", report: "Missing boundary test " + "x".repeat(1000), at: new Date().toISOString() });
+		appendGoalEvent(h.ctx, { type: "audit_result", goalId: h.core.state.goal!.id, verdict: "disapproved", report: "Findings:\n- [BLOCKER] Missing boundary test\n" + "x".repeat(1000), at: new Date().toISOString() });
 		const update = h.tools.get("update_goal")!;
 		const completionResult = await (update.execute as any)("update-1", { status: "complete" }, undefined, undefined, h.ctx);
 		assert.ok(auditArgs, "auditor must run");
@@ -361,7 +361,8 @@ test("update_goal(complete) runs the auditor without a verification-summary para
 		assert.doesNotMatch(completionResult.content?.[0]?.text ?? "", /Time spent:|Tokens used: 321/, "model-facing completion output uses the minimized summary");
 		assert.equal(auditArgs.verificationSummary, undefined, "no verification-summary paperwork");
 		assert.equal(auditArgs.completionSummary, undefined, "no completion claim required");
-		assert.match(auditArgs.warmContext, /Previous rejection.*Missing boundary test/);
+		assert.match(auditArgs.warmContext, /Previous rejection.*full report remains available in the parent goal history/);
+		assert.doesNotMatch(auditArgs.warmContext, /Missing boundary test/);
 		assert.ok(auditArgs.warmContext.length < 1200, "previous findings are bounded");
 		// Deferred archival happens at turn_end.
 		await h.handlers.get("turn_end")?.({ message: { role: "assistant", stopReason: "stop", usage: { input: 0, output: 0 } } }, h.ctx);

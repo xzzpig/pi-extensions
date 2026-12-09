@@ -1,6 +1,6 @@
 {
   "name": "@xzzpig/pi-goal-x",
-  "version": "0.12.8",
+  "version": "0.12.9",
   "description": "Goal mode extension for pi: durable long-running objectives, a constant six-tool surface, structured tasks, independent completion audit, Sisyphus mode, auto-continue, and a status overlay.",
   "license": "MIT",
   "author": "pi-goal-x contributors",
@@ -49,6 +49,7 @@
     "docs/auto-continuation-gate.md",
     "docs/provider-error-recovery.md",
     "docs/audit-supervisor-sidechannel.md",
+    "docs/audit-scope-feedback.md",
     "docs/main-model-view.md",
     "docs/pi-autoresearch-survey.md",
     "docs/unfocused-sessions.md",

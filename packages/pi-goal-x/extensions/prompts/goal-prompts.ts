@@ -1,3 +1,4 @@
+import { AUDIT_SCOPE_EXECUTOR_GUIDANCE, goalAdjustmentGuidance } from "../fork-audit-scope.ts";
 import { commandInstructions, type GoalCommands } from "../goal-controls.ts";
 import { schedulerSummaryParts, schedulerSummary } from "../goal-scheduler-state.ts";
 import { taskIndex } from "../goal-task-index.ts";
@@ -205,16 +206,17 @@ export function sisyphusDisciplineBlock(goal: GoalRecord): string {
 }
 
 /** Shared outcome/blocker policy for active goals (bounded). */
-function lifecyclePolicyBlock(autonomous: boolean, strict: boolean, commands?: GoalCommands): string {
+function lifecyclePolicyBlock(status: GoalRecord["status"], autonomous: boolean, strict: boolean, commands?: GoalCommands): string {
  return commandInstructions([
   "[OUTCOMES]",
+  AUDIT_SCOPE_EXECUTOR_GUIDANCE,
   '- Automatic runs default to unlimited. maxAutonomousRuns in .pi/pi-goal-x-settings.json caps runs; 0 disables (agents may set it). Only creation or user /goal-resume renews usage.',
   ...(autonomous && strict ? ['- End execution with update_goal: ready for runnable work, wait for an external condition, or a status below. Saved decisions terminate; further work invalidates them. Missing decisions allow one repair. Never busy-poll.'] : []),
   ...(autonomous && !strict ? ['- Continue pursuing the goal automatically after each execution; no scheduling declaration is required. New waits require user opt-in to strictExecutionContract; do not enable it merely to continue.'] : []),
 		'- update_goal({status: "complete"}) only when every requirement is satisfied; the independent auditor derives the requirements from the objective and any verification contract and inspects the actual workspace evidence. Approval archives; rejection keeps the goal open with feedback.',
   '- update_goal({status: "blocked"}) only after the SAME blocker recurs on three consecutive goal turns; keep trying concrete steps before then.',
 		'- update_goal({status: "paused", reason: "…"}) pauses immediately. A user pause is a distinct state controlled by the user (/goal-pause, /goal-resume, /goal-clear).',
-  '- The objective is immutable: never edit it directly. If the objective, contracts or substantive plan are no longer suitable, call propose_goal_draft with tweak={goal_id, reason} and the complete revised objective; the user reviews it before anything changes. Do not use a tweak just to update task progress, and do not run /goal-tweak on the user’s behalf. If the user cancels the tweak, respect that decision: keep the current objective and do not immediately re-propose the same revision.',
+  `- ${goalAdjustmentGuidance(status)}`,
   '- Use work tools directly. Do not call get_goal repeatedly when the needed state is already visible.',
 		'- Tasks: update_goal_task updates one task without stopping the turn (complete requires evidence for contracted tasks; skipped requires a reason; pending reopens a skipped task). set_goal_tasks restructures the tree with confirmation.',
   '- Retrieve omitted requirements before acting on them. Re-read changed requirements and details lost after compaction. Full objective/contracts: get_goal(section="objective"); tasks: get_goal(section="tasks").',
@@ -286,7 +288,7 @@ function buildGoalPrompt(goal: GoalRecord, settings?: GoalSettings): string {
  // Bound individual data fields so essential rules can never be sliced off.
  return [
   `[PI GOAL ACTIVE goalId=${goal.id}]`,
-  lifecyclePolicyBlock(settings?.maxAutonomousRuns !== 0, settings?.strictExecutionContract === true || !!goal.scheduler?.wait, settings?.commands), sisyphusDisciplineBlock(goal),
+  lifecyclePolicyBlock(goal.status, settings?.maxAutonomousRuns !== 0, settings?.strictExecutionContract === true || !!goal.scheduler?.wait, settings?.commands), sisyphusDisciplineBlock(goal),
   `Status: ${statusLabel(goal)}\nMode: ${goal.sisyphus ? "sisyphus" : "regular"}`,
   untrustedObjectiveBlock(goal), taskListBlock(goal, settings), verificationContractBlock(goal, settings),
  ].filter(Boolean).join("\n\n");
@@ -332,7 +334,7 @@ ${untrustedObjectiveBlock(goal)}
 
 Available work tools for pursuing the active goal include write, read, bash, and edit. Use those tools directly for file and shell work; do not call get_goal repeatedly to discover tools.
 
-${lifecyclePolicyBlock(settings?.maxAutonomousRuns !== 0, settings?.strictExecutionContract === true || !!goal.scheduler?.wait)}
+${lifecyclePolicyBlock(goal.status, settings?.maxAutonomousRuns !== 0, settings?.strictExecutionContract === true || !!goal.scheduler?.wait, settings?.commands)}
 ${sisyphusDisciplineBlock(goal)}
 Scheduling: ${schedulerSummary(goal.scheduler, settings?.maxAutonomousRuns, settings?.showAutonomousRuns)}
 `;

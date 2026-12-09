@@ -8,6 +8,8 @@
  * file re-exports them for its existing importers.
  */
 
+import { AUDIT_FEEDBACK_REFERENCE, AUDIT_REPORT_POINTER, goalAdjustmentGuidance } from "../fork-audit-scope.ts";
+import { commandInstructions } from "../goal-controls.ts";
 import { budgetRemaining, modelBudgetLine } from "../goal-accounting.ts";
 import { promptSafeObjective } from "../goal-contract.ts";
 import { formatTokenValue, statusLabel } from "../goal-core.ts";
@@ -69,6 +71,7 @@ export interface GoalStateSnapshotOptions {
 	mode?: "turn" | "continuation";
 	/** One-shot steering notes folded in ahead of the closing line (consumed once by the caller). */
 	foldedNotes?: string[];
+	auditFeedback?: string;
 }
 
 /**
@@ -89,7 +92,7 @@ export function goalStateSnapshotPrompt(goal: GoalRecord, settings?: GoalSetting
 	lines.push(`Status: ${statusLabel(goal)}${budget ? `\n${budget}` : ""}`);
 	if (goal.status === "paused") {
 		lines.push("");
-		lines.push(pausedGateBlock());
+		lines.push(commandInstructions(pausedGateBlock(), settings?.commands));
 	}
 	if (goal.status === "budget_limited") {
 		lines.push("");
@@ -113,8 +116,8 @@ export function goalStateSnapshotPrompt(goal: GoalRecord, settings?: GoalSetting
 	lines.push("");
 	lines.push("[RULES]");
 	lines.push('- Complete only via update_goal({status: "complete"}) when every requirement is satisfied; the independent auditor inspects real artifacts, not claims.');
-	lines.push('- Report update_goal({status: "blocked"}) only after the SAME blocker recurs on three consecutive goal turns; keep trying concrete next steps before that.');
-	lines.push("- The objective is immutable; never edit it directly. If it must change, submit propose_goal_draft with tweak={goal_id, reason} and the full revised objective for user review. Do not ask the user to run /goal-tweak just to start your proposal; save simple task progress with update_goal_task instead. If the user cancels a proposed tweak, keep the current objective and do not immediately re-propose the same revision.");
+	lines.push('- Report update_goal({status: "blocked"}) only after the SAME blocker recurs on three consecutive goal turns; keep trying concrete next steps before that, except when the audit scope wait rule applies.');
+	lines.push(`- ${goalAdjustmentGuidance(goal.status, settings?.commands)}`);
 	for (const note of options?.foldedNotes ?? []) {
 		if (!note.trim()) continue;
 		lines.push("");
@@ -124,10 +127,17 @@ export function goalStateSnapshotPrompt(goal: GoalRecord, settings?: GoalSetting
 	lines.push(
 		mode === "turn"
 			? "This block is auto-injected goal context, refreshed every turn. Respond to the user's message above; call get_goal if you need the full objective, rules, or task tree."
-			: "Continue this goal's work now. Call get_goal if you need the full objective, rules, or task tree; do not rely on memory of earlier turns.",
+			: goal.status === "active" ? "Continue this goal's work now. Follow the audit scope and lifecycle rules. Call get_goal if you need the full objective, rules, or task tree; do not rely on memory of earlier turns." : "Respect the current goal status. Call get_goal if you need the full objective, rules, or task tree.",
 	);
 	const content = lines.join("\n");
-	return content.length > MAX_STATE_SNAPSHOT_CHARS ? `${content.slice(0, MAX_STATE_SNAPSHOT_CHARS)}\n…[snapshot truncated]` : content;
+	const truncation = "\n…[snapshot truncated]";
+	const auditFeedback = options?.auditFeedback;
+	if (auditFeedback && content.length + auditFeedback.length + 2 <= MAX_STATE_SNAPSHOT_CHARS) {
+		return `${content}\n\n${auditFeedback}`;
+	}
+	const suffix = auditFeedback ? `\n\nAn audit rejection was recorded. ${AUDIT_FEEDBACK_REFERENCE} ${AUDIT_REPORT_POINTER}` : "";
+	const available = MAX_STATE_SNAPSHOT_CHARS - suffix.length;
+	return `${content.length > available ? content.slice(0, available - truncation.length) + truncation : content}${suffix}`;
 }
 
 /** Bounded current-task/gate block for the state snapshot (leaner than taskListBlock). */

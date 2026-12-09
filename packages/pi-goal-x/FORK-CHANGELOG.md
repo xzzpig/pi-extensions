@@ -39,6 +39,13 @@ The previous mixed log placed the following fork baseline-capture notes under up
 - The auditor's tool whitelist, its `structured_output` verdict contract, the
   completion transaction, and the dashboard phase semantics are unchanged.
 
+## [0.12.9] - 2026-12-09
+
+### Fork changes
+
+- 内置完成审计区分有证据的阻塞项、非阻塞建议和待澄清的范围问题。审计意见不是返工授权：主会话只修复已确认范围内的缺口；扩大范围须逐项取得同意，并先通过现有目标调整流程提交。没有可行动的范围内缺口时，说明并等待，不因普通继续而自动重审。
+- 即时反馈、历史和恢复后的拒绝提示将报告标为参考；超长报告可从完整历史查看，拒绝回放不会重写已缓存的请求前缀。现有自定义 Auditor 的 `verdict`、`report`、`findings: string[]` 协议不变。详见[审计范围反馈](./docs/audit-scope-feedback.md)。
+
 ## [0.12.8] - 2026-12-08
 
 ### Fork changes

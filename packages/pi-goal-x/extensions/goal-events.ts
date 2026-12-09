@@ -1,3 +1,4 @@
+import { auditScopeExecutorGuidance, auditFeedbackCounters, auditRejectionReference } from "./fork-audit-scope.ts";
 import { resumeWithWorkflowPreparation } from "./goal-workflow-resume.ts";
 import { goalStorageContext, type GoalStorageContext } from "./storage/goal-root.ts";
 import { commandHint } from "./goal-controls.ts";
@@ -132,7 +133,11 @@ export function registerGoalEvents(core: GoalCore): void {
 			// Retain previously sent tails verbatim at their anchors so this
 			// request extends the previous one instead of displacing its tail.
 			// Only genuinely new state/counters content is appended.
-			const counters = contextSwitchCounters(parts.state, parts.counters, parts.contextUsageEnabled === true, liveRetention.contents(sessionKey));
+			const retainedContents = liveRetention.contents(sessionKey);
+			const counters = auditFeedbackCounters(
+				contextSwitchCounters(parts.state, parts.counters, parts.contextUsageEnabled === true, retainedContents),
+				parts.auditFeedback, retainedContents,
+			);
 			const { messages: retained } = liveRetention.apply(sessionKey, base, { state: parts.state, counters });
 			return retained;
 		}
@@ -511,7 +516,7 @@ export function registerGoalEvents(core: GoalCore): void {
 
 	/** Request-only state: no live counters, focus, or reminders enter the system prefix. */
 	/** Request-only goal state split into a rarely-changing policy block and per-turn counters. Other branches are stable-only. */
-	function currentGoalContextParts(ctx: ExtensionContext): { state: string; counters?: string; contextUsageEnabled?: boolean } | undefined {
+	function currentGoalContextParts(ctx: ExtensionContext): { state: string; counters?: string; contextUsageEnabled?: boolean; auditFeedback?: string } | undefined {
 		const checkpoint = core.runtime.getCheckpointGoalId();
 		if (checkpoint !== null && (core.scheduler.isDenied() || !core.isActionableContinuationGoal(checkpoint))) {
 			return { state: staleContinuationPrompt(checkpoint, core.state.goal) };
@@ -529,6 +534,13 @@ export function registerGoalEvents(core: GoalCore): void {
 			return;
 		}
 		if (core.state.goal.status === "complete") return;
+		let auditFeedback: string | undefined;
+		try {
+			const result = latestAuditorResultForGoal(getPromptLedger().events, core.state.goal.id);
+			if (result?.verdict === "disapproved") auditFeedback = auditRejectionReference(result.report);
+		} catch {
+			// Ledger read failure should not break the prompt.
+		}
 		if (core.state.goal.status === "paused") {
 			const current = core.state.goal;
 			const pauseExtras: string[] = [];
@@ -537,18 +549,7 @@ export function registerGoalEvents(core: GoalCore): void {
 				pauseExtras.push(`Pause reason: ${current.pauseReason ?? "(unknown)"}`);
 				if (current.pauseSuggestedAction) pauseExtras.push(`Suggested action: ${current.pauseSuggestedAction}`);
 			}
-				// Inject durable auditor feedback if available
-				let auditorExtra = "";
-				try {
-					const ledger = getPromptLedger();
-				const auditorResult = latestAuditorResultForGoal(ledger.events, current.id);
-				if (auditorResult && auditorResult.verdict === "disapproved") {
-					auditorExtra = `\n\n[AUDITOR REJECTION] An independent auditor previously rejected a completion request for this goal. Reason: ${auditorResult.report.slice(0, 300)}\nAddress the auditor's objections before requesting completion again.`;
-				}
-			} catch {
-				// Ledger read failure should not break the prompt
-			}
-		return { state: `[PI GOAL PAUSED goalId=${current.id}]\n${untrustedObjectiveBlock(current)}${pauseExtras.join("\n")}${auditorExtra}\n\nThe goal is paused. Do not autonomously continue substantive work unless the user resumes it with ${commandHint("goal-resume", core.loadedCommands)}. If the user explicitly asks to finish the paused goal and the objective is already satisfied based on available evidence, you may call update_goal({status: "complete"}). To abandon a goal, the user runs ${commandHint("goal-clear", core.loadedCommands)}. Do not report the goal blocked in response to a pause.` };
+		return { state: `[PI GOAL PAUSED goalId=${current.id}]\n${untrustedObjectiveBlock(current)}${pauseExtras.join("\n")}\n\nThe goal is paused. Do not autonomously continue substantive work unless the user resumes it with ${commandHint("goal-resume", core.loadedCommands)}. If the user explicitly asks to finish the paused goal and the objective is already satisfied based on available evidence, you may call update_goal({status: "complete"}). To abandon a goal, the user runs ${commandHint("goal-clear", core.loadedCommands)}. Do not report the goal blocked in response to a pause.\n\n${auditScopeExecutorGuidance(core.loadedCommands)}`, auditFeedback };
 		}
 		// Token-budget-limited goals get one-time wrap-up steering: summarize,
 		// do not start new substantive work, never claim completion unless real.
@@ -565,7 +566,7 @@ export function registerGoalEvents(core: GoalCore): void {
 			const reminder = core.runtime.consumePostBudgetReminder()
 				? `\n\n[TOKEN BUDGET REACHED goalId=${limitedGoal.id}]\nThe goal's lifetime token-spending cap (not context capacity) has been reached${budgetText ? ` (${budgetText}${balanceText})` : ""}. Wrap up the current work in one final response: summarize what was accomplished and what remains, do not start new substantive work, and do not claim the goal is complete unless it actually is. To continue, the user can use ${commandHint("goal-tweak", core.loadedCommands)} to raise or remove the token budget.`
 				: "";
-		return { state: `[PI GOAL BUDGET LIMITED goalId=${limitedGoal.id}]\n${untrustedObjectiveBlock(limitedGoal)}${budgetText ? `\n${budgetText}` : ""}${reminder}` };
+		return { state: `[PI GOAL BUDGET LIMITED goalId=${limitedGoal.id}]\n${untrustedObjectiveBlock(limitedGoal)}${budgetText ? `\n${budgetText}` : ""}${reminder}\n\n${auditScopeExecutorGuidance(core.loadedCommands)}`, auditFeedback };
 		}
   if (core.state.goal.status === "blocked") {
    const blocked = core.state.goal;
@@ -581,16 +582,7 @@ export function registerGoalEvents(core: GoalCore): void {
 		// F5: [GOAL STALLED] steering note when the detector fired.
 		const stalledNote = core.checkStall(ctx);
 		if (stalledNote) state += stalledNote;
-		// Inject durable auditor feedback if the latest result was a rejection
-		try {
-			const ledger = getPromptLedger();
-			const auditorResult = latestAuditorResultForGoal(ledger.events, activeGoal.id);
-			if (auditorResult && auditorResult.verdict === "disapproved" && ledger.events.some((e) => e.type === "completion_requested" && e.goalId === activeGoal.id)) {
-				state = `${state}\n\n[AUDITOR REJECTION goalId=${activeGoal.id}]\nAn independent auditor previously rejected a completion request for this goal. Reason: ${auditorResult.report.slice(0, 300)}\nAddress the auditor's objections before requesting completion again.`;
-			}
-		} catch {
-			// Ledger read failure should not break the prompt
-		}
+
 		if (core.runtime.isPostCompactReminderPending() && shouldInjectPostCompactReminder({ pending: true, goal: activeGoal })) {
 			core.runtime.clearPostCompactReminder();
 			// PR E §62: post-compaction DELTA — the current goal block already
@@ -606,7 +598,7 @@ export function registerGoalEvents(core: GoalCore): void {
 				state = `${state}\n\n[POST-COMPACTION RESYNC goalId=${core.state.goal.id}]\nThe conversation was just compacted. Re-read the objective and continue from the actual artifacts/state; do not rely on memory of the prior chat.`;
 			}
 		}
-		return { state, counters, contextUsageEnabled: settings.showContextUsage === true };
+		return { state, counters, auditFeedback, contextUsageEnabled: settings.showContextUsage === true };
 	}
 
 	pi.on("agent_end", async (event, ctx) => {

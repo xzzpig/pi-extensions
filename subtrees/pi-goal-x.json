@@ -271,9 +271,11 @@
     "在 goal-commands.ts 保留 fork-only goal-workflow-control 的注册，以及 pause/resume 在 reconcile 后、chooseOpenGoal 前的可选 isCurrent 检查和实际原生动作 applied 回执；普通命令不传该参数，保留原生预算、调度、记账和事件语义。",
     "在 goal-commands.ts 将原生 unfocus handler 接到 fork-only workflow control，在 reconcile 之后、变更焦点前复核已确认的身份；普通 /goal-unfocus 不传此守卫。",
     "在 goal-completion.ts 保留最终事务 guardGoalWorkflowCommit 薄包装：事务主体仍在上游文件且未重排，只有已注册 guard 的目标异步复验，并把既有独立审计成功路径的审计身份交给提交前检查，成功提交后才通知已注册的观察方；编排在 fork-only fork-completion-flow.ts 的审计前检查，并等待所有提交结果后才发布 completed 通知。",
-    "可配置供应商错误恢复(configure-goal-provider-error-recovery)：重施 goal-events.ts 的 agent_end 接缝（改调 fork-only extensions/fork-provider-error-recovery.ts，并删除失效的 hasNetworkErrorAssistantMessage import）、goal-format.ts 的 isNonTransientProviderErrorText 导出，以及 tests/goal-settings.test.ts 中 networkRecovery resolved 形状新增 recoverableErrors 的三处断言；保留 networkRecovery.recoverableErrors 叶子、其默认 [] 与 docs/provider-error-recovery.md 的 files 条目。同时重施 tests/fork-production-viewport.test.ts 的 240s 子进程超时（上游 120s 在本机会 ETIMEDOUT，断言不变）。"
+    "可配置供应商错误恢复(configure-goal-provider-error-recovery)：重施 goal-events.ts 的 agent_end 接缝（改调 fork-only extensions/fork-provider-error-recovery.ts，并删除失效的 hasNetworkErrorAssistantMessage import）、goal-format.ts 的 isNonTransientProviderErrorText 导出，以及 tests/goal-settings.test.ts 中 networkRecovery resolved 形状新增 recoverableErrors 的三处断言；保留 networkRecovery.recoverableErrors 叶子、其默认 [] 与 docs/provider-error-recovery.md 的 files 条目。同时重施 tests/fork-production-viewport.test.ts 的 240s 子进程超时（上游 120s 在本机会 ETIMEDOUT，断言不变）。",
+    "审计范围反馈 (guard-goal-audit-scope)：同步时重施 goal-auditor.ts 的共享审计指引、prompts/goal-prompts.ts 的执行策略、goal-events.ts/goal-state.ts 的有效拒绝与有界动态回放接缝、goal-compaction.ts/goal-format.ts 的历史参考措辞、goal-core-tools.ts 的页外提示、package.json 的审计反馈文档、tests/.test-manifest.json 的测试入口及 tests/goal-core-tools.test.ts 的既有 warm context 断言（过长多行报告只指向完整记录）。"
   ],
   "doNotReintroduce": [
+    "不要在任何审计反馈渠道把报告、标签或旧返工指令变成授权；保留旧裁决协议和历史分页正文，不让动态拒绝截断稳定请求前缀。",
     "带正文恢复不能在旧轮中止收尾前激活目标，也不能同时启动自动 kickoff 或把正文插入旧轮；无参恢复保持原行为。",
     "阻塞原因预览不得占用原有最小任务窗口或底边框，也不得用当前焦点替换会话历史结果中的当次原因或改变模型可见正文。",
     "不得从短时卡片或近期活动窗口寻找失败报告，也不得忽略已批准、已跳过或尝试身份而倒序选择任意旧失败；展示不修改审计输入、裁决或任务状态。",

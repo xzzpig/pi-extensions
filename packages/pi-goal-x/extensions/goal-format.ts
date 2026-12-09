@@ -1,3 +1,4 @@
+import { AUDIT_FEEDBACK_REFERENCE, auditReportExcerpt, AUDIT_REPORT_POINTER } from "./fork-audit-scope.ts";
 import { type Theme } from "@earendil-works/pi-coding-agent";
 import { Text } from "@earendil-works/pi-tui";
 import { restoreDisplayUsage } from "./goal-model-display.ts";
@@ -399,7 +400,8 @@ export function buildGoalHistoryBlock(goal: GoalRecord | null, ledgerEvents: Goa
 	const audit = latestAuditorResultForGoal(ledgerEvents, goal.id);
  if (latestAuditForGoal(ledgerEvents, goal.id)?.type === "audit_started") lines.push("Latest audit: no recorded result.");
 	if (audit) {
-		lines.push(`Last audit: ${audit.verdict} (${audit.at.slice(0, 10)}) — ${truncateText(audit.report, 90)}`);
+		lines.push(`Last audit: ${audit.verdict} (${audit.at.slice(0, 10)}) — ${auditReportExcerpt(audit.report, 90) || "See full report."}`);
+		lines.push(`${AUDIT_FEEDBACK_REFERENCE} ${AUDIT_REPORT_POINTER}`);
 	}
 	const recent = latestEventsForGoal(ledgerEvents, goal.id, 6);
 	if (recent.length > 0) {

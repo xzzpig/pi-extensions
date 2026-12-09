@@ -6,6 +6,7 @@
 // whole-file agent markdown overrides, and it removes the standalone
 // extra-agent-dir materialization previously needed for bare `pi -e` runs.
 import { fileURLToPath } from "node:url";
+import { AUDITOR_SCOPE_GUIDANCE } from "./fork-audit-scope.ts";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { registerAgentViaEvents, type RuntimeAgentDefinition } from "@xzzpig/pi-subagents/agents";
 import { resolveSubagentLaunchContract } from "@xzzpig/pi-subagents/preflight";
@@ -48,12 +49,14 @@ Use report_auditor_progress for the checklist IDs supplied in the audit task:
 - Progress is presentation-only; it never substitutes for your final verdict.
 Legacy label/percentage calls are estimates, not proof that any checklist item passed.
 
+${AUDITOR_SCOPE_GUIDANCE}
+
 Finish by calling the package-provided structured_output tool exactly once with
 an object of this form:
 {
   "verdict": "approved" | "disapproved",
   "report": "concise evidence-based explanation",
-  "findings": ["specific missing requirement or verification finding"]
+  "findings": ["[BLOCKER], [ADVISORY], or [SCOPE_QUESTION] followed by the individual finding"]
 }
 
 Only use "approved" when every explicit requirement is genuinely satisfied.`,

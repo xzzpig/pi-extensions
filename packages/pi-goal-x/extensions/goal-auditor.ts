@@ -1,4 +1,5 @@
 import { buildAuditChecklist, auditChecklistPromptLines, auditChecklistExtraPromptLines, type AuditChecklist, type AuditItemProgress } from "./fork-audit-checklist.ts";
+import { AUDITOR_SCOPE_GUIDANCE } from "./fork-audit-scope.ts";
 import { auditorSessionRuntimeOptions } from "./fork-auditor-runtime-options.ts";
 import { createExtensionRuntime, type ExtensionContext, type ModelRuntime, type ResourceLoader } from "@earendil-works/pi-coding-agent";
 import type { GoalRecord, GoalTask, GoalTaskList } from "./goal-record.ts";
@@ -250,6 +251,8 @@ export function buildGoalAuditorPrompt(args: {
 		"Audit checklist:",
 		...checklistLines,
 		...operatorAuditPromptBlocks(auditor, checklist),
+		"",
+		AUDITOR_SCOPE_GUIDANCE,
 		"",
 		"Progress reporting:",
 		"Use report_auditor_progress for each supplied checkId: report state='running' before inspecting it, then 'passed' or 'failed' with a brief detail describing evidence or the gap. Rechecking may revise a state. Do not add or rename checklist items. These states are display-only and do not replace the final verdict.",

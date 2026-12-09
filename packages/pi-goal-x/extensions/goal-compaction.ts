@@ -1,3 +1,4 @@
+import { AUDIT_FEEDBACK_REFERENCE, AUDIT_REPORT_POINTER, auditReportExcerpt } from "./fork-audit-scope.ts";
 import { statusLabel, truncateText } from "./goal-core.ts";
 import {
   latestAuditorResultForGoal, latestAuditForGoal,
@@ -43,7 +44,7 @@ export function buildGoalCompactSummary(
           lines.push(`    - completion requested${event.summary ? `: ${truncateText(event.summary, 80)}` : ""}`);
           break;
         case "audit_result":
-          lines.push(`    - auditor ${event.verdict}${event.verdict === "disapproved" ? `: ${truncateText(event.report, 80)}` : ""}`);
+          lines.push(`    - auditor ${event.verdict}`);
           break;
         case "goal_completed":
           lines.push("    - completed");
@@ -72,7 +73,8 @@ export function buildGoalCompactSummary(
   const auditor = auditorOverride ?? latestAuditorResultForGoal(events, goal.id);
   if (latestAuditForGoal(events, goal.id)?.type === "audit_started") lines.push("  Latest audit: no recorded result.");
   if (auditor && auditor.verdict === "disapproved") {
-    lines.push(`  Auditor rejection (latest): ${truncateText(auditor.report, 120)}`);
+    lines.push(`  Auditor rejection (latest; historical reference): ${auditReportExcerpt(auditor.report, 120) || "See full report."}`);
+    lines.push(`  ${AUDIT_FEEDBACK_REFERENCE} ${AUDIT_REPORT_POINTER}`);
   }
 
   if (goal.pauseReason) {
@@ -175,7 +177,8 @@ export function buildPostCompactionGoalDelta(args: {
   const audit = latestAuditorResultForGoal(ledgerEvents, goal.id);
   if (latestAuditForGoal(ledgerEvents, goal.id)?.type === "audit_started") lines.push("Latest audit: no recorded result.");
   if (audit && audit.verdict === "disapproved") {
-    lines.push(`Latest unresolved auditor finding: ${audit.report.slice(0, 300)}`);
+    lines.push(`Latest recorded auditor rejection (historical reference): ${auditReportExcerpt(audit.report, 300) || "See full report."}`);
+    lines.push(`${AUDIT_FEEDBACK_REFERENCE} ${AUDIT_REPORT_POINTER}`);
   }
   lines.push(`Other open goals: ${otherOpenCount}`);
   lines.push("Continue from authoritative files and goal storage.");

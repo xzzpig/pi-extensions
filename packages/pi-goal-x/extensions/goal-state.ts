@@ -1,3 +1,4 @@
+import { auditRejectionReference } from "./fork-audit-scope.ts";
 import { GoalInterruption } from "./goal-interruption.ts";
 import { commandHint, type GoalCommandId, type GoalCommands } from "./goal-controls.ts";
 import * as path from "node:path";
@@ -395,9 +396,10 @@ export function createGoalCore(
 			pi.sendMessage<GoalStateSnapshotDetails>(
 				{
 					customType: GOAL_STATE_EVENT_ENTRY,
-					content: goalStateSnapshotPrompt(current, loadGoalSettings(ctx.cwd), {
+					content: goalStateSnapshotPrompt(current, { ...loadGoalSettings(ctx.cwd), commands: core.loadedCommands }, {
 						mode: "continuation",
 						foldedNotes: snapshotFoldedNotes(ctx, current, false),
+						auditFeedback: auditorRejectionNote(ctx, current),
 					}),
 					display: false,
 					details: {
@@ -472,7 +474,7 @@ export function createGoalCore(
 			pi.sendMessage<GoalContextMessageDetails>(
 				{
 					customType: GOAL_CONTEXT_EVENT_ENTRY,
-					content: goalContextMessagePrompt(goal, loadGoalSettings(ctx.cwd)),
+					content: goalContextMessagePrompt(goal, { ...loadGoalSettings(ctx.cwd), commands: core.loadedCommands }),
 					display: false,
 					details: {
 						version: 1,
@@ -494,8 +496,7 @@ export function createGoalCore(
 	 * Steering notes folded into a state snapshot (consumed once by the
 	 * caller): the [GOAL STALLED] note (user-turn path only — the detector runs
 	 * at before_agent_start), the one-time budget wrap-up reminder armed at the
-	 * budget_limited transition, and an unresolved auditor disapproval
-	 * (persistent while unresolved, as the old system-prompt block was).
+	 * budget_limited transition. Audit feedback has its own reserved space.
 	 */
 	function snapshotFoldedNotes(ctx: ExtensionContext, goal: GoalRecord, includeStall: boolean): string[] {
 		const foldedNotes: string[] = [];
@@ -504,8 +505,6 @@ export function createGoalCore(
 			if (stalledNote) foldedNotes.push(stalledNote);
 		}
 		if (runtime.consumePostBudgetReminder()) foldedNotes.push(budgetReachedReminderNote(goal));
-		const rejection = auditorRejectionNote(ctx, goal);
-		if (rejection) foldedNotes.push(rejection);
 		return foldedNotes;
 	}
 
@@ -520,9 +519,10 @@ export function createGoalCore(
 		if (!goal || goal.status === "complete") return null;
 		return {
 			customType: GOAL_STATE_EVENT_ENTRY,
-			content: goalStateSnapshotPrompt(goal, loadGoalSettings(ctx.cwd), {
+			content: goalStateSnapshotPrompt(goal, { ...loadGoalSettings(ctx.cwd), commands: core.loadedCommands }, {
 				mode: "turn",
 				foldedNotes: snapshotFoldedNotes(ctx, goal, true),
+				auditFeedback: auditorRejectionNote(ctx, goal),
 			}),
 			display: false,
 			details: {
@@ -563,22 +563,14 @@ export function createGoalCore(
 		sendGoalContextMessage(ctx, "rehydrated");
 	}
 
-	/**
-	 * Steering note for an unresolved auditor disapproval (bounded). Empty
-	 * unless the latest audit verdict is a disapproval following a completion
-	 * request — mirrors the condition the old system-prompt block used.
-	 */
-	function auditorRejectionNote(ctx: ExtensionContext, goal: GoalRecord): string {
+	/** The effective terminal result is durable even when completion_requested was not. */
+	function auditorRejectionNote(ctx: ExtensionContext, goal: GoalRecord): string | undefined {
 		try {
-			const ledger = readGoalLedger(ctx);
-			const result = latestAuditorResultForGoal(ledger.events, goal.id);
-			if (result && result.verdict === "disapproved" && ledger.events.some((e) => e.type === "completion_requested" && e.goalId === goal.id)) {
-				return `[AUDITOR REJECTION goalId=${goal.id}]\nAn independent auditor previously rejected a completion request for this goal. Reason: ${result.report.slice(0, 300)}\nAddress the auditor's objections before requesting completion again.`;
-			}
+			const result = latestAuditorResultForGoal(readGoalLedger(ctx).events, goal.id);
+			if (result?.verdict === "disapproved") return auditRejectionReference(result.report);
 		} catch {
 			// Ledger read failure should not break the snapshot.
 		}
-		return "";
 	}
 
 	function stopAuditAnimation(): void {

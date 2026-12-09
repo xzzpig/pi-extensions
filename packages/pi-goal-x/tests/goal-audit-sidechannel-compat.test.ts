@@ -17,7 +17,7 @@ describe("audit side channel compatibility", () => {
 				globalThis.__routingResolutions = 0;
 				registerHooks({
 					resolve(specifier, context, nextResolve) {
-						if (!specifier.endsWith("pi-subagents/supervisor-routing")) return nextResolve(specifier, context);
+						if (!specifier.endsWith("pi-subagents/supervisor-routing") || !context.parentURL?.endsWith("/goal-auditor-delegation.ts")) return nextResolve(specifier, context);
 						globalThis.__routingResolutions += 1;
 						if (process.env.ROUTING_MODE === "missing_subpath") {
 							throw new Error("ERR_PACKAGE_PATH_NOT_EXPORTED: ./supervisor-routing");
@@ -30,44 +30,33 @@ describe("audit side channel compatibility", () => {
 			const worker = `
 				const { pathToFileURL } = await import("node:url");
 				const path = await import("node:path");
-				const target = pathToFileURL(path.join(process.env.PKG_DIR, "extensions/goal-auditor-delegation.ts")).href;
-				const { runGoalCompletionAuditor } = await import(target);
+				const pkg = process.env.PKG_DIR;
+				const { createHarness, start } = await import(pathToFileURL(path.join(pkg, "tests/fixtures/fork-audit-completion-harness.ts")).href);
+				const { readActiveGoalFiles } = await import(pathToFileURL(path.join(pkg, "extensions/storage/goal-files.ts")).href);
+				const { readGoalLedger } = await import(pathToFileURL(path.join(pkg, "extensions/goal-ledger.ts")).href);
+				const fs = await import("node:fs");
+				const os = await import("node:os");
 				const atImport = globalThis.__routingResolutions;
-				const requests = [];
-				const handlers = new Map();
-				const events = {
-					on(event, handler) {
-						const list = handlers.get(event) ?? [];
-						list.push(handler);
-						handlers.set(event, list);
-						return () => handlers.set(event, (handlers.get(event) ?? []).filter((h) => h !== handler));
-					},
-					emit(event, value) {
-						if (event === "pi-subagents:delegation-request:v1") requests.push(value);
-						for (const handler of handlers.get(event) ?? []) handler(value);
-					},
-				};
-				const result = await runGoalCompletionAuditor({
-					ctx: {
-						cwd: process.cwd(),
-						sessionManager: { getSessionId: () => "s", getEntries: () => [], getLeafId: () => null },
-						model: { provider: "mock", id: "mock" },
-						modelRegistry: { getAvailable: () => [] },
-						getSystemPrompt: () => "SYSTEM",
-					},
-					events,
-					goal: { id: "g1", revision: 0, objective: "o", status: "active", tasks: [], createdAt: new Date().toISOString() },
-					detailedSummary: "Goal: g1",
-					skipPreflight: true,
-					timeouts: { startedMs: 200, terminalMs: 400, cancellationMs: 100 },
-				});
-				console.log(JSON.stringify({
-					approved: result.approved,
-					error: String(result.error ?? ""),
-					requests: requests.length,
-					atImport,
-					afterAudit: globalThis.__routingResolutions,
-				}));
+				let requests = 0;
+				const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "goal-incompatible-owner-"));
+				try {
+					fs.mkdirSync(path.join(cwd, ".pi/goals/archived"), { recursive: true });
+					const h = createHarness(cwd);
+					h.events.on("prompt-template:subagent:request", () => { requests++; });
+					await start(h);
+					const result = await h.tools.get("update_goal").execute("fixture", { status: "complete" }, undefined, undefined, h.ctx);
+					const events = readGoalLedger({cwd}).events;
+					console.log(JSON.stringify({
+						error: result.content[0].text,
+						status: h.core.state.goal?.status,
+						disk: readActiveGoalFiles({cwd}).find(goal => goal.id === h.goal.id)?.status,
+						closed: events.some(event => event.type === "goal_completed" || event.type === "goal_archived"),
+						verdict: events.findLast(event => event.type === "audit_result")?.verdict,
+						requests,
+						atImport,
+						afterAudit: globalThis.__routingResolutions,
+					}));
+				} finally { fs.rmSync(cwd, { recursive: true, force: true }); }
 			`;
 			const pkgDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 			const adapter = path.join(pkgDir, "scripts", "test-adapter-hooks.mjs");
@@ -93,15 +82,21 @@ describe("audit side channel compatibility", () => {
 			assert.equal(run.status, 0, `the worker must load and settle (stderr: ${String(run.stderr).slice(-600)})`);
 			const line = String(run.stdout).trim().split("\n").filter(Boolean).pop() ?? "";
 			const parsed = JSON.parse(line) as {
-				approved: boolean;
+				status: string;
+				disk: string;
+				closed: boolean;
+				verdict: string;
 				error: string;
 				requests: number;
 				atImport: number;
 				afterAudit: number;
 			};
-			assert.equal(parsed.approved, false);
+			assert.equal(parsed.status, "active");
+			assert.equal(parsed.disk, "active");
+			assert.equal(parsed.closed, false);
+			assert.equal(parsed.verdict, "error");
 			assert.equal(parsed.atImport, 0, "importing the extension must not resolve the API");
-			assert.ok(parsed.afterAudit > 0, "the first audit is what loads it");
+			assert.ok(parsed.afterAudit > 0, parsed.error);
 			assert.match(parsed.error, /does not expose the supervisor responder API/);
 			assert.equal(parsed.requests, 0, "no child is launched when the API is missing");
 		});

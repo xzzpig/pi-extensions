@@ -1,3 +1,4 @@
+import { AUDIT_FEEDBACK_REFERENCE } from "./fork-audit-scope.ts";
 import { planUpdateGoal } from "./goal-tool-inputs.ts";
 import { commandHint } from "./goal-controls.ts";
 import { schedulerSummary } from "./goal-scheduler-state.ts";
@@ -94,7 +95,7 @@ pi.registerTool(defineTool({
    const history = params.section === "history" ? readGoalLedger(ctx) : undefined;
    const events = history ? projectGoalModelLedgerEvents(history.events, view.tokenBudget) : [];
    const page = goalDetailPage(view, {section: params.section, task_id: taskId, cursor: params.cursor}, events);
-   return {content: [{type: "text", text: page.text}], details: {...goalDetails(view), ...(page.ok ? {page: {content: page.content, nextCursor: page.nextCursor, totalChars: page.totalChars}} : {})}};
+   return {content: [{type: "text", text: history && page.ok ? `${AUDIT_FEEDBACK_REFERENCE}\n\n${page.text}` : page.text}], details: {...goalDetails(view), ...(page.ok ? {page: {content: page.content, nextCursor: page.nextCursor, totalChars: page.totalChars}} : {})}};
   }
   if (params.cursor || taskId) return {content: [{type: "text", text: "Use section=objective, tasks, or history for detail retrieval; task_id requires tasks."}], details: goalDetails(view)};
 		if (verbose && !params.section) {
