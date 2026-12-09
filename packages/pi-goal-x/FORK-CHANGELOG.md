@@ -39,6 +39,12 @@ The previous mixed log placed the following fork baseline-capture notes under up
 - The auditor's tool whitelist, its `structured_output` verdict contract, the
   completion transaction, and the dashboard phase semantics are unchanged.
 
+## [0.12.11] - 2026-12-10
+
+### Fork changes
+
+- 修复 `set_goal_tasks` 任务清单确认框的边框：弹窗宽度跟随宿主 overlay（不再固定 64/80 列），底部提示行超宽时以 `…` 截断，右框线不再溢出、每行等宽并随 overlay 区域居中。选项文案、默认选中项、`↑`/`↓`/`Enter`/`Esc`（= 保留原任务树）与正文行数上限均不变。
+
 ## [0.12.10] - 2026-12-09
 
 ### Fork changes

@@ -94,8 +94,8 @@ async function showTaskListConfirmationDialog(ctx: ExtensionContext, proposalTex
 				},
 
 				render(width: number): string[] {
-					const termWidth = Math.min(width, 80);
-					const innerWidth = dialogInnerWidth(termWidth);
+					const termWidth = Math.max(1, width);
+					const innerWidth = dialogInnerWidth(termWidth, termWidth);
 
 					const line = (leftContent: string): string => borderedLine(accent, innerWidth, leftContent);
 
@@ -132,7 +132,8 @@ async function showTaskListConfirmationDialog(ctx: ExtensionContext, proposalTex
 
 					// ── Footer ───────────────────────────────────────────────
 					lines.push(accent(`├${horizLine}┤`));
-					lines.push(line(p + dim(`${controls.hint("confirm")} to select  ·  ${controls.navigationHint()} to navigate  ·  ${controls.hint("cancel")} = keep current tasks`)));
+					const footer = `${controls.hint("confirm")} to select  ·  ${controls.navigationHint()} to navigate  ·  ${controls.hint("cancel")} = keep current tasks`;
+					lines.push(line(p + truncateToWidth(dim(footer), Math.max(1, innerWidth - p.length), "…")));
 					lines.push(accent(`└${horizLine}┘`));
 
 					return lines;

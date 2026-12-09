@@ -13,7 +13,10 @@ import {
 import { showProposalDialog } from "../extensions/goal-questionnaire.ts";
 import { showTweakProposalDialog } from "../extensions/goal-tweak-confirmation.ts";
 import { buildDraftConfirmationText } from "../extensions/goal-draft.ts";
-import { renderConfirmationTasks } from "../extensions/goal-task-confirmation.ts";
+import {
+  renderConfirmationTasks,
+  showTaskConfirmation,
+} from "../extensions/goal-task-confirmation.ts";
 import { buildTweakComparison } from "../extensions/goal-tweak-diff.ts";
 import type { GoalRecord } from "../extensions/goal-record.ts";
 
@@ -335,4 +338,34 @@ test("extremely short creation dialog can page the entire body and reach every a
   const outcome = await result;
   assert.equal(outcome.decision, "continue");
   assert.equal(outcome.feedback, "feedback");
+});
+
+test("task list confirmation follows the overlay width and keeps its frame aligned", async () => {
+  const h = harness(40);
+  const proposal = [
+    "Proposed task list (blockCompletion enabled):",
+    "",
+    "[ ] 1: 核对目标环境功能及菜单编号、正式 DB 任务号、SAP 正式环境接入点",
+    "[ ] 1.1: 按 `design.md` 交付年度单、凭证明细、预算流水关系",
+    "[ ] 2: 由现场在统一测试环境用拟启用公司完整年度脱敏数据验证",
+  ].join("\n");
+  const result = showTaskConfirmation(h.ctx, proposal);
+  const dialog = h.component();
+  for (const width of [50, 80, 120]) {
+    const lines = frame(dialog, width, 40);
+    const frameWidth = visibleWidth(lines[0]!);
+    assert.equal(
+      frameWidth,
+      width,
+      `width ${width}: the box follows the overlay instead of a fixed cap`,
+    );
+    for (const [index, line] of lines.entries())
+      assert.equal(
+        visibleWidth(line),
+        frameWidth,
+        `width ${width}: line ${index} breaks the frame`,
+      );
+  }
+  dialog.handleInput(ESC);
+  assert.deepEqual(await result, { decision: "cancel" });
 });

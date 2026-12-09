@@ -136,6 +136,11 @@
       "reason": "[policy] User-approved verification exception for minimize-goal-model-telemetry: provider-check's current active-regular-no-tasks SDK system prompt comparison differs only in get_goal/create_goal tool-line order; adapter capture succeeds without network dispatch. Remove only after separately authorized order-aware harness maintenance."
     },
     {
+      "kind": "test",
+      "path": "packages/pi-goal-x/tests/goal-settings.test.ts",
+      "reason": "[host] loadGoalSettings layers the user-global ~/.pi/agent/pi-goal-x-settings.json into every project, so this machine's networkRecovery.recoverableErrors [\"499\",\"client closed request\"] reaches the exact-defaults assertion and the suite fails locally while passing with a clean HOME (CI). The resolver layers global settings by design; remove only if the upstream test becomes hermetic or the global setting is dropped."
+    },
+    {
       "kind": "deleted",
       "path": "packages/pi-goal-x/package-lock.json",
       "reason": "[policy] User selected the root pnpm lock as the sole dependency contract; the upstream npm lock cannot represent the workspace pi-subagents dependency."
@@ -267,6 +272,7 @@
     "Preserve the resumeWithWorkflowPreparation seam at the native focus-confirmed session restore and both forms of goal-resume before scheduler.resume; retain scoped workflow control. With a user message, await preparation, preserve the user-message scheduler mode, and send the message only on successful resume. Keep the native event bus in tests/stabilization-utils.ts so the blocker-result regression exercises ordinary resume through the preparation seam.",
     "同步后核对 tests/integration/extension.test.ts 的既有设置用例：测试设置仅使用 fixture，断言当前嵌套字段、全部菜单行、两原生任务工具禁用拒绝以及重新启用后真实写入。",
     "Retain the optional requireInteractive switch in goal-task-confirmation.ts for the fork-only successor handoff; normal task confirmation defaults stay unchanged.",
+    "Preserve the task-list confirmation frame in goal-task-confirmation.ts: render the box at the host overlay width instead of the fixed 64-column cap, and truncate the footer hint to the frame so the right border cannot overflow the dialog.",
     "Retain native tweak admission with the proposed objective immediately before its confirmed apply; successor handoff is fork-only and does not require a scheduler or goal-record seam.",
     "Retain the per-round rendezvous in the upstream settings-race test and its worker fixture so the two real writers contend on every round without either monopolizing consecutive writes; keep the final-value and released-lock assertions.",
     "在 goal-commands.ts 保留 fork-only goal-workflow-control 的注册，以及 pause/resume 在 reconcile 后、chooseOpenGoal 前的可选 isCurrent 检查和实际原生动作 applied 回执；普通命令不传该参数，保留原生预算、调度、记账和事件语义。",
