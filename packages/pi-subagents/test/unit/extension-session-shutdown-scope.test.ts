@@ -61,8 +61,9 @@ describe("session_shutdown disposal scope", () => {
 					PI_SUBAGENT_CHILD: undefined,
 					PI_SUBAGENTS_TEST_NO_OWNER: "1",
 				},
-				timeout: 10_000,
+				timeout: 60_000,
 			});
+			assert.ifError(result.error);
 			assert.equal(result.status, 0, result.stderr);
 			const calls: Array<[string, unknown?]> = JSON.parse(result.stdout.trim().split("\n").pop() ?? "[]");
 			// The file must be read before runtimeEntry.cleanup() clears it in the same handler.

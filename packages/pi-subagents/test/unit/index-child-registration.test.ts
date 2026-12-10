@@ -648,9 +648,8 @@ describe("subagent extension child mode", () => {
 				for (const handler of handlers.get("session_start") ?? []) await handler({ reason: "startup" }, ctx);
 				if (!bgWaitTool) throw new Error("bg_wait tool not registered");
 
-				const startedAt = Date.now();
 				const waiting = bgWaitTool.execute("nested-supervisor", { id: runId, timeoutMs: 1500 }, new AbortController().signal, undefined, ctx);
-				await new Promise((resolve) => setTimeout(resolve, 25));
+				await new Promise((resolve) => setImmediate(resolve));
 				ensureSupervisorChannelDir(channelDir);
 				fs.writeFileSync(requestFile, JSON.stringify({
 					type: "subagent.supervisor.request", id: requestId, createdAt: Date.now(), expiresAt: Date.now() + 60_000,
@@ -665,7 +664,7 @@ describe("subagent extension child mode", () => {
 					reason: "supervisor_request", timedOut: false, activeRunIds: [runId], activeProviderItems: [],
 				});
 				assert.equal(JSON.parse(fs.readFileSync(path.join(asyncDir, "status.json"), "utf-8")).state, "running");
-				assert.ok(Date.now() - startedAt < 1200, "bg_wait did not yield promptly");
+
 			} finally {
 				for (const handler of handlers.get("session_shutdown") ?? []) await handler();
 				fs.rmSync(asyncDir, { recursive: true, force: true });

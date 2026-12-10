@@ -413,21 +413,22 @@ test("parseGoalSettings: networkRecovery accepts valid layers and rejects invali
 
 test("loadGoalSettings: networkRecovery defaults to unbounded and honors file + env layers", () => {
 	withTempDir((dir) => {
-		const configPath = goalSettingsPath(dir);
+		const env = { PI_GOAL_GLOBAL_SETTINGS_FILE: path.join(dir, "global-settings.json") };
+		assert.deepEqual(loadGoalSettings(path.join(dir, "empty-project"), env).networkRecovery, {
+			maxAttempts: 0,
+			maxDelayMs: 80_000,
+			recoverableErrors: [],
+		}, "unset resolves to unbounded default policy");
+		const configPath = goalSettingsPath(dir, env);
 		fs.mkdirSync(path.dirname(configPath), { recursive: true });
 		fs.writeFileSync(configPath, JSON.stringify({ networkRecovery: { maxAttempts: 3 } }), "utf8");
-		assert.deepEqual(loadGoalSettings(dir, {}).networkRecovery, { maxAttempts: 3, maxDelayMs: 80_000, recoverableErrors: [] }, "file config read with default plateau");
+		assert.deepEqual(loadGoalSettings(dir, env).networkRecovery, { maxAttempts: 3, maxDelayMs: 80_000, recoverableErrors: [] }, "file config read with default plateau");
 		assert.deepEqual(
-			loadGoalSettings(dir, { PI_GOAL_NETWORK_RECOVERY_MAX_ATTEMPTS: "10", PI_GOAL_NETWORK_RECOVERY_MAX_DELAY_MS: "20000" }).networkRecovery,
+			loadGoalSettings(dir, { ...env, PI_GOAL_NETWORK_RECOVERY_MAX_ATTEMPTS: "10", PI_GOAL_NETWORK_RECOVERY_MAX_DELAY_MS: "20000" }).networkRecovery,
 			{ maxAttempts: 10, maxDelayMs: 20_000, recoverableErrors: [] },
 			"env vars override file",
 		);
 	});
-	assert.deepEqual(loadGoalSettings("/tmp/does-not-exist", {}).networkRecovery, {
-		maxAttempts: 0,
-		maxDelayMs: 80_000,
-		recoverableErrors: [],
-	}, "unset resolves to unbounded default policy");
 });
 
 test("saveGoalSettingsFileConfig: task keybindings round-trip", () => {

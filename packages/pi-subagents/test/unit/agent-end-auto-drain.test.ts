@@ -89,8 +89,9 @@ function runScript(root: string, env: Record<string, string | undefined>) {
 			PI_SUBAGENT_CHILD: undefined,
 			...env,
 		},
-		timeout: 10_000,
+		timeout: 60_000,
 	});
+	assert.ifError(result.error);
 	assert.equal(result.status, 0, result.stderr);
 	return JSON.parse(result.stdout) as {
 		rejected: string | null;

@@ -275,7 +275,8 @@ describe("native subagent fleet", () => {
 		}
 	});
 
-	it("keeps running external elapsed time live when endedAt is present", () => {
+	it("keeps running external elapsed time live when endedAt is present", (t) => {
+		t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
 		clearExternalRuns();
 		try {
 			const startedAt = Date.now() - 5_000;

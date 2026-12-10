@@ -332,7 +332,7 @@ describe("supervisor ask registration", () => {
 	}
 
 	for (const platform of ["darwin", "win32"] as const) {
-		it(`answers nested A → B → C asks through the child hooks and executor (${platform})`, { timeout: 15_000 }, async () => {
+		it(`answers nested A → B → C asks through the child hooks and executor (${platform})`, { timeout: 15_000 }, async (t) => {
 			const root = fs.mkdtempSync(path.join(os.tmpdir(), "nested-supervisor-"));
 			const previousAgentDir = process.env.PI_CODING_AGENT_DIR;
 			process.env.PI_CODING_AGENT_DIR = root;
@@ -349,9 +349,10 @@ describe("supervisor ask registration", () => {
 			let bReturned = false;
 			let bDrainReturnedBeforeReply = false;
 			const abort = new AbortController();
+			const signal = AbortSignal.any([abort.signal, t.signal]);
 			const factory: ChildSessionFactory = {
 				async create(launch) {
-					const runtime = hookRuntime(launch, platform, abort.signal);
+					const runtime = hookRuntime(launch, platform, signal);
 					runtimes.push(runtime);
 					if (launch.runtime.supervisorChannelDir) createdChannels.push(launch.runtime.supervisorChannelDir);
 					await runtime.emit("session_start");
@@ -380,7 +381,7 @@ describe("supervisor ask registration", () => {
 								bDrainReturnedBeforeReply = true;
 								assert.equal(cReturned, false, "the owner drain must yield before C is replied to");
 								// No explicit pending scan: executor activation must discover C's delayed ask.
-								await waitForCondition(() => runtime.notices.length > 0, "B to discover C's ask without a manual scan");
+								await waitForCondition(() => runtime.notices.length > 0, "B to discover C's ask without a manual scan", signal);
 								const pending = await runtime.call(NATIVE_SUPERVISOR_TOOL_NAME, { action: "pending" });
 								const [ask] = pending.details.pending;
 								cRequest = ask.id;
@@ -416,18 +417,18 @@ describe("supervisor ask registration", () => {
 				parent.start();
 				setChildSessionFactory(factory);
 				const run = runSync(root, [makeAgent("coordinator", { model: "mock/test-model", tools: ["read", "subagent", "contact_supervisor", "subagent_supervisor"] })], "coordinator", "Inspect read-only with the assigned leaf.", {
-					runId: randomUUID(), parentSessionId: a, orchestratorIntercomTarget: "shared-name", signal: abort.signal,
+					runId: randomUUID(), parentSessionId: a, orchestratorIntercomTarget: "shared-name", signal,
 				});
-				await waitForCondition(() => runtimes.length > 0, "coordinator startup");
+				await waitForCondition(() => runtimes.length > 0, "coordinator startup", signal);
 				// Surface diagnostic failures immediately rather than hiding them behind an ask timeout.
 				const result = await Promise.race([
 					run.then(result => { assert.equal(result.exitCode, 0, result.error); return result; }),
 					(async () => {
-						await waitForCondition(() => {
+						await waitForCondition(async () => {
 							// A may be idle; its explicit query is authoritative.
-							void parentTools.get(NATIVE_SUPERVISOR_TOOL_NAME)!.execute("pending", { action: "pending" });
+							await parentTools.get(NATIVE_SUPERVISOR_TOOL_NAME)!.execute("pending", { action: "pending" });
 							return parent.pending.size > 0;
-						}, "B's escalation to A");
+						}, "B's escalation to A", signal);
 						const [ask] = parent.pending.values();
 						assert.equal(ask!.agent, "coordinator");
 						assert.notEqual(ask!.id, cRequest);
@@ -1178,10 +1179,12 @@ describe("supervisor ask registration", () => {
 	});
 });
 
-async function waitForCondition(condition: () => boolean, description: string): Promise<void> {
+async function waitForCondition(condition: () => boolean | Promise<boolean>, description: string, signal?: AbortSignal): Promise<void> {
 	const deadline = Date.now() + 2000;
-	while (!condition()) {
-		if (Date.now() > deadline) assert.fail(`Timed out waiting for ${description}`);
+	for (;;) {
+		if (signal?.aborted) throw new Error(`Stopped waiting for ${description}`, { cause: signal.reason });
+		if (await condition()) return;
+		if (!signal && Date.now() > deadline) assert.fail(`Timed out waiting for ${description}`);
 		await new Promise((resolve) => setTimeout(resolve, 10));
 	}
 }

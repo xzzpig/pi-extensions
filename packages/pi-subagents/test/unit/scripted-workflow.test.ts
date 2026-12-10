@@ -3420,13 +3420,16 @@ describe("scripted workflow runtime", () => {
 		assert.deepEqual(result.emits, [{ ok: true, values: [1, "two", null] }]);
 	});
 
-	it("terminates scripts and aborts an in-flight child at the controller timeout", async () => {
+	it("terminates scripts and aborts an in-flight child at the controller timeout", { timeout: 10_000 }, async (t) => {
+		t.mock.timers.enable({ apis: ["setTimeout"] });
 		let childAborted = false;
 		await assert.rejects(
 			runWorkflowScript({
 				script: `await runs.run("slow", { agent: "worker", task: "wait" });`,
 				timeoutMs: 500,
+				signal: t.signal,
 				launch(_key, _params, signal) {
+					queueMicrotask(() => t.mock.timers.tick(500));
 					return new Promise((_resolve, reject) => signal.addEventListener("abort", () => {
 						childAborted = true;
 						reject(signal.reason);

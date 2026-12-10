@@ -998,17 +998,22 @@ describe("nested external-job follow-up", () => {
 	async function runFollowUp(followUpDir: string): Promise<void> {
 		const followUpId = path.basename(followUpDir);
 		cleanup.push(followUpDir, path.join(RESULTS_DIR, `${followUpId}.json`), nestedResultsPath(route.rootRunId, followUpId));
-		const deadline = Date.now() + 10_000;
+		const startupDeadline = performance.now() + 60_000;
+		let completionDeadline: number | undefined;
 		for (;;) {
 			serviceExternalJobBridgeRequests(followUpDir);
+			if (followUps.length > 0) completionDeadline ??= performance.now() + 10_000;
 			const status = readStatus(followUpDir);
 			const runnerId = status?.processTerminal?.runnerProcessInstanceId;
 			const terminal = runnerId ? readProcessTerminal(followUpDir, { runId: followUpId, runnerProcessInstanceId: runnerId }) : undefined;
-			if (followUps.length > 0 && status && !isActiveAsyncState(status.state) && terminal?.state === "observed"
-				&& terminal.instances?.some((instance) => instance.kind === "runner" && instance.processInstanceId === runnerId && instance.exitCode === 0)) return;
-			if (Date.now() >= deadline) {
+			const runner = terminal?.state === "observed"
+				? terminal.instances?.find((instance) => instance.kind === "runner" && instance.processInstanceId === runnerId)
+				: undefined;
+			if (followUps.length > 0 && status && !isActiveAsyncState(status.state) && runner?.exitCode === 0) return;
+			if ((runner && runner.exitCode !== 0) || performance.now() >= (completionDeadline ?? startupDeadline)) {
 				const stderrPath = path.join(followUpDir, "runner.stderr.log");
-				assert.fail(`Timed out waiting for the external-job follow-up to finish; status=${JSON.stringify(status)}; terminal=${JSON.stringify(terminal)}; stderr=${fs.existsSync(stderrPath) ? fs.readFileSync(stderrPath, "utf-8") : "missing"}`);
+				const phase = completionDeadline === undefined ? "waiting for the first provider follow-up request" : "waiting for follow-up completion";
+				assert.fail(`External-job follow-up failed while ${phase}; status=${JSON.stringify(status)}; terminal=${JSON.stringify(terminal)}; stderr=${fs.existsSync(stderrPath) ? fs.readFileSync(stderrPath, "utf-8") : "missing"}`);
 			}
 			await new Promise((resolve) => setTimeout(resolve, 25));
 		}
