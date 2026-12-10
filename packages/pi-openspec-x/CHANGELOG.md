@@ -4,6 +4,7 @@
 
 - Show the current OpenSpec change and its phase in the optional Starline status pill. Click for the full change ID, the current revision’s review verdict, and any confirmed blocker. `/opsx:flow status` remains available without Starline.
 - Use Goal-X 0.12.10 or newer within the supported range for immediate refresh on native goal focus changes.
+- Planning instructions now make the existing implementation gate explicit: only an independent `OKAY` for the current plan revision allows the user to start `/opsx:flow implement`. After a complete review returns `ITERATE` or `REJECT`, the tool tells the planner to fix the blockers and resubmit in the same turn, rather than offering to implement an unapproved plan. The plugin does not automatically dispatch another review.
 
 ## 0.3.4 — 2026-12-09
 

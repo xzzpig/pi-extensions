@@ -203,8 +203,12 @@ export function registerNativePlanReviewTool(
           result.kind === "gap"
             ? `Advisory only; does not authorize implementation.\n${result.summary}\n${result.findings.map((line) => `- ${line}`).join("\n")}`
             : `Independent verdict: ${result.verdict}.\n${result.summary}\n${result.issues.map((line) => `- ${line}`).join("\n")}`;
+        const nextStep =
+          decision && decision.verdict !== "OKAY"
+            ? "\n\nOPSX next step: Fix the actual blockers and check the affected artifacts for consistency, then call `opsx_review_spec` with `kind=review` on the revised plan before ending this turn. Do not ask whether to re-review or offer to implement the unapproved plan. If a required user decision or another concrete blocker prevents progress, explain what is needed instead. `/opsx:flow implement` cannot start without a confirmed independent `OKAY` for the current plan revision. Passing strict validation, an older revision's `OKAY`, or user consent is not a substitute."
+            : "";
         return {
-          content: [{ type: "text", text: content }],
+          content: [{ type: "text", text: content + nextStep }],
           details: {
             result,
             ...(decision

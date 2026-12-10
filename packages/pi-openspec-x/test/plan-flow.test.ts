@@ -12,5 +12,14 @@ describe("renderPlanModeContract", () => {
       /approval dialog|opsx_plan_(?:verdict|gap_analysis)/,
     );
     expect(contract).toContain("Do not implement code");
+    expect(contract).toContain(
+      "`/opsx:flow implement` cannot start without a confirmed independent `OKAY` for the current plan revision",
+    );
+    expect(contract).toContain(
+      "Passing strict validation, an older revision's `OKAY`, or user consent is not a substitute",
+    );
+    expect(contract).toContain(
+      "Even after `OKAY`, only the user explicitly starts implementation",
+    );
   });
 });

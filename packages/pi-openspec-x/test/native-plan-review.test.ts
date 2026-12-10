@@ -268,9 +268,15 @@ test("abort cancels the exact native request and ignores a late result", async (
   expect(fs.existsSync(path.join(project, ".pi"))).toBe(false);
 });
 
-test.each(["completed", "failed", "cancelled"] as const)(
-  "closes the complete-review display on %s without marking gap analysis as reviewing",
-  async (terminal) => {
+test.each([
+  ["completed", "OKAY"],
+  ["completed", "ITERATE"],
+  ["completed", "REJECT"],
+  ["failed", "ITERATE"],
+  ["cancelled", "REJECT"],
+] as const)(
+  "closes the review display and returns appropriate guidance for %s / %s",
+  async (terminal, verdict) => {
     files();
     const phases: string[] = [];
     const { events } = transport((request, reply) => {
@@ -284,7 +290,17 @@ test.each(["completed", "failed", "cancelled"] as const)(
         });
       } else {
         expect(phases).toEqual(["reviewing"]);
-        reply({ status: terminal });
+        reply({
+          status: terminal,
+          result: {
+            kind: "structured",
+            value: {
+              summary: "Native review summary",
+              verdict,
+              issues: verdict === "OKAY" ? [] : ["Missing acceptance test"],
+            },
+          },
+        });
       }
     });
     const registerTool = vi.fn<ExtensionAPI["registerTool"]>();
@@ -318,7 +334,19 @@ test.each(["completed", "failed", "cancelled"] as const)(
     const ctx = {
       sessionManager: { getSessionId: () => "fixture", getBranch: () => [] },
     } as unknown as ExtensionToolContext;
-    await tool.execute("gap", { kind: "gap" }, undefined, undefined, ctx);
+    const gap = await tool.execute(
+      "gap",
+      { kind: "gap" },
+      undefined,
+      undefined,
+      ctx,
+    );
+    expect(gap.content[0]).toMatchObject({
+      text: expect.stringContaining("Advisory only"),
+    });
+    expect(gap.content[0]).not.toMatchObject({
+      text: expect.stringContaining("OPSX next step:"),
+    });
     const run = tool.execute(
       "review",
       { kind: "review" },
@@ -326,8 +354,49 @@ test.each(["completed", "failed", "cancelled"] as const)(
       undefined,
       ctx,
     );
-    if (terminal === "completed") await run;
-    else await expect(run).rejects.toThrow();
+    const { revisionHash } = readPlanRevision(project, changeId);
+    if (terminal === "completed") {
+      const review = await run;
+      const issues = verdict === "OKAY" ? [] : ["Missing acceptance test"];
+      expect(review.details).toMatchObject({
+        result: { verdict, summary: "Native review summary", issues },
+        revisionHash,
+      });
+      expect(review.content[0]).toMatchObject({
+        text: expect.stringContaining(
+          `Independent verdict: ${verdict}.\nNative review summary`,
+        ),
+      });
+      if (verdict === "OKAY") {
+        expect(review.content[0]).not.toMatchObject({
+          text: expect.stringContaining("OPSX next step:"),
+        });
+      } else {
+        expect(review.content[0]).toMatchObject({
+          text: expect.stringContaining(
+            "- Missing acceptance test\n\nOPSX next step:",
+          ),
+        });
+        expect(review.content[0]).toMatchObject({
+          text: expect.stringContaining(
+            "call `opsx_review_spec` with `kind=review` on the revised plan before ending this turn",
+          ),
+        });
+        expect(review.content[0]).toMatchObject({
+          text: expect.stringContaining(
+            "`/opsx:flow implement` cannot start without a confirmed independent `OKAY` for the current plan revision",
+          ),
+        });
+      }
+      expect(
+        projectRecords(project).readReview(changeId, revisionHash)?.verdict,
+      ).toBe(verdict);
+    } else {
+      await expect(run).rejects.toThrow();
+      expect(
+        projectRecords(project).readReview(changeId, revisionHash),
+      ).toBeUndefined();
+    }
     expect(phases).toEqual(["reviewing", "finished"]);
   },
 );
