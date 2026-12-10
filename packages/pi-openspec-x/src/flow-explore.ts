@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import { randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import type {
@@ -78,24 +79,13 @@ async function readExploreFocus(pi: ExtensionAPI, ctx: ExtensionContext) {
   return { before, assertCurrent, readControl, control, focus };
 }
 
-async function prepareUnfocusedExplore(
-  pi: ExtensionAPI,
+async function confirmUnfocus(
+  current: NonNullable<Awaited<ReturnType<typeof readExploreFocus>>>,
   ctx: ExtensionContext,
   acquire: () => Promise<void>,
 ): Promise<boolean> {
-  const current = await readExploreFocus(pi, ctx);
-  if (!current?.focus) {
-    await acquire();
-    current?.assertCurrent();
-    if (
-      current &&
-      (current.readControl() !== current.control ||
-        current.control.getFocus?.() !== null)
-    )
-      throw new Error("Goal-X focus changed; retry OpenSpec explore.");
-    return true;
-  }
   const { before, assertCurrent, readControl, control, focus } = current;
+  if (!focus) throw new Error("Goal-X focus changed; retry OpenSpec explore.");
   if (!ctx.hasUI || typeof ctx.ui.select !== "function")
     throw new Error(
       "A Goal-X goal is focused. Run /goal-unfocus manually, then retry explore.",
@@ -154,9 +144,32 @@ function assertExplorePolicy(
     );
 }
 
+// Keep launch identity through Pi's asynchronous input pipeline and across
+// session rebinds without marking the text or matching a later identical prompt.
+const userLaunch = new AsyncLocalStorage<{
+  entry: ExploreEntry;
+  before: ReturnType<typeof exploreContext>;
+  service: NonNullable<ExploreEntry["service"]>;
+  claimed?: boolean;
+}>();
+
 /** Keep the Sandbox profile and workflow guard scoped to this exploration. */
 export function registerFlowExplore(pi: ExtensionAPI) {
   const entries = new Map<string, ExploreEntry>();
+
+  async function acquire(
+    entry: ExploreEntry,
+    service: NonNullable<ExploreEntry["service"]>,
+  ) {
+    assertExplorePolicy(pi, { ...entry, service }, true);
+    entry.previousProfile = service.getProfile();
+    entry.service = service;
+    const result = await service.setProfile(EXPLORE_PROFILE);
+    if (!result.ok)
+      throw new Error(
+        result.message ?? "Sandbox refused the exploration profile.",
+      );
+  }
 
   function release(
     entry: ExploreEntry,
@@ -189,30 +202,69 @@ export function registerFlowExplore(pi: ExtensionAPI) {
     }));
   }
 
+  function releaseWhenIdle(entry: ExploreEntry, ctx: ExtensionContext) {
+    void entry.waitForIdle().then(async () => {
+      if (entries.get(entry.id) === entry) await release(entry, ctx);
+    });
+  }
+
+  pi.on("input", (event, ctx) => {
+    const launch = userLaunch.getStore();
+    if (
+      event.source === "extension" &&
+      launch &&
+      !launch.claimed &&
+      !isDeepStrictEqual(launch.before, exploreContext(ctx))
+    )
+      return { action: "handled" };
+  });
+
   pi.on("before_agent_start", async (event, ctx) => {
-    const entry = entries.get(sessionId(ctx));
-    const isExplore =
-      "message" in event && event.message.customType === EXPLORE_INPUT;
-    if (!isExplore) {
-      if (entry && (entry.selecting || !(await release(entry, ctx))))
+    const pending = userLaunch.getStore();
+    const launch =
+      event.messageType === "user" && !pending?.claimed ? pending : undefined;
+    const custom =
+      "message" in event && event.message.customType === EXPLORE_INPUT
+        ? event.message
+        : undefined;
+    const active = entries.get(sessionId(ctx));
+    if (!launch && !custom) {
+      if (active && (active.selecting || !(await release(active, ctx))))
         ctx.abort();
       return;
     }
-    if (
-      !entry ||
-      !("message" in event) ||
-      event.message.details !== entry.token
-    ) {
+    const entry = launch?.entry ?? active;
+    if (!entry || (custom && custom.details !== entry.token)) {
       ctx.abort();
       return;
     }
+    if (launch) launch.claimed = true;
     try {
+      if (launch) {
+        if (active || !isDeepStrictEqual(launch.before, exploreContext(ctx)))
+          throw new Error("Session or branch changed; retry OpenSpec explore.");
+        entries.set(entry.id, entry);
+        releaseWhenIdle(entry, ctx);
+      }
       const current = await readExploreFocus(pi, ctx);
       if (current?.focus || entries.get(entry.id) !== entry || entry.release)
         throw new Error(
           "Session or Goal-X focus changed before OpenSpec explore could start.",
         );
+      if (launch) {
+        // Claim the profile only after input hooks and authentication succeed.
+        await acquire(entry, launch.service);
+        if (!isDeepStrictEqual(launch.before, exploreContext(ctx)))
+          throw new Error("Session or branch changed; retry OpenSpec explore.");
+        if (
+          current &&
+          (current.readControl() !== current.control ||
+            current.control.getFocus?.() !== null)
+        )
+          throw new Error("Goal-X focus changed; retry OpenSpec explore.");
+      }
       assertExplorePolicy(pi, entry);
+      entry.selecting = false;
       entry.started = true;
       return { systemPrompt: `${event.systemPrompt}\n\n${INSTRUCTIONS}` };
     } catch (error) {
@@ -279,19 +331,24 @@ export function registerFlowExplore(pi: ExtensionAPI) {
           throw new Error("Session or branch changed; retry OpenSpec explore.");
       };
       try {
-        const ready = await prepareUnfocusedExplore(pi, ctx, async () => {
+        const current = await readExploreFocus(pi, ctx);
+        if (!current?.focus) {
+          const service = await loadVersionedSandboxService(entry.id);
+          assertReadyToStart();
+          assertExplorePolicy(pi, { ...entry, service }, true);
+          entries.delete(entry.id);
+          userLaunch.run({ entry, before, service }, () => {
+            pi.sendUserMessage(topic);
+          });
+          return;
+        }
+        // Goal-X can only unfocus while Pi is idle. Preserve the confirmed
+        // handoff (including Sandbox acquisition before unfocus) for this path.
+        const ready = await confirmUnfocus(current, ctx, async () => {
           assertReadyToStart();
           const service = await loadVersionedSandboxService(entry.id);
           assertReadyToStart();
-          // Do not take ownership before confirming that the existing Sandbox is active.
-          assertExplorePolicy(pi, { ...entry, service }, true);
-          entry.previousProfile = service.getProfile();
-          entry.service = service;
-          const result = await service.setProfile(EXPLORE_PROFILE);
-          if (!result.ok)
-            throw new Error(
-              result.message ?? "Sandbox refused the exploration profile.",
-            );
+          await acquire(entry, service);
           assertReadyToStart();
           assertExplorePolicy(pi, entry);
         });
@@ -310,9 +367,7 @@ export function registerFlowExplore(pi: ExtensionAPI) {
           { triggerTurn: true },
         );
         // Native startup can fail before any lifecycle hook fires.
-        void entry.waitForIdle().then(async () => {
-          if (entries.get(entry.id) === entry) await release(entry, ctx);
-        });
+        releaseWhenIdle(entry, ctx);
       } catch (error) {
         entry.selecting = false;
         await release(entry, ctx);

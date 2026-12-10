@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
@@ -112,6 +113,8 @@ async function grantNativeSessionWrite(
 
 test.each([
   "explore",
+  "explore-input-handled",
+  "explore-auth-failed",
   "explore-temp-default",
   "explore-named-override",
   "explore-profile-changed",
@@ -337,7 +340,9 @@ test.each([
       const reviewRequests: SubagentDelegationRequest[] = [];
       runtime.registerProvider("fixture-create", {
         api: "fixture-create",
-        ...(scenario === "auth-retry" ? {} : { apiKey: "local-only" }),
+        ...(scenario === "auth-retry" || scenario === "explore-auth-failed"
+          ? {}
+          : { apiKey: "local-only" }),
         baseUrl: "http://127.0.0.1:1/not-used",
         models: [
           {
@@ -425,6 +430,12 @@ test.each([
             import("@earendil-works/pi-coding-agent").ExtensionAPI["sendMessage"]
           >[0]
         | undefined;
+      let userDelivery: Promise<void> | undefined;
+      let replayUser:
+        | ((
+            next: Pick<typeof sdk.AgentSession.prototype, "sendUserMessage">,
+          ) => Promise<void>)
+        | undefined;
       const loaderOptions = {
         noExtensions: true,
         noSkills: true,
@@ -495,21 +506,40 @@ test.each([
                 send(message, options);
               };
             }
+            if (scenario === "explore-input-handled") {
+              pi.on("input", (event) => {
+                if (event.source === "extension") return { action: "handled" };
+              });
+            }
+            if (explores || scenario === "activation-lost") {
+              pi.sendUserMessage = (content, options) => {
+                if (scenario === "explore-switch-before-delivery") {
+                  const runInLaunch = AsyncLocalStorage.snapshot();
+                  replayUser = (next) =>
+                    runInLaunch(() => next.sendUserMessage(content, options));
+                } else {
+                  // Observe completion of Pi's fire-and-forget user submission.
+                  userDelivery = host.session.sendUserMessage(content, options);
+                }
+              };
+            }
             if (
               scenario === "switched" ||
               scenario === "explore-switch-before-delivery"
             ) {
               const switchingExplore =
                 scenario === "explore-switch-before-delivery";
-              const launchType = switchingExplore
-                ? "pi-openspec-x/explore-input"
-                : "pi-openspec-x/plan-create-start";
-              const send = pi.sendMessage.bind(pi);
-              pi.sendMessage = (message, options) => {
-                if (!replay && message.customType === launchType)
-                  replay = message;
-                else send(message, options);
-              };
+              if (!switchingExplore) {
+                const send = pi.sendMessage.bind(pi);
+                pi.sendMessage = (message, options) => {
+                  if (
+                    !replay &&
+                    message.customType === "pi-openspec-x/plan-create-start"
+                  )
+                    replay = message;
+                  else send(message, options);
+                };
+              }
               pi.registerCommand("fixture-switch", {
                 description:
                   "Replace the session before delivering the old launch input.",
@@ -519,7 +549,7 @@ test.each([
                     ? await loadVersionedSandboxService(oldId)
                     : undefined;
                   expect(sandbox?.getProfile()).toBe(
-                    switchingExplore ? "opsx-explore" : undefined,
+                    switchingExplore ? "operator" : undefined,
                   );
                   const result = await ctx.newSession({
                     withSession: async (next) => {
@@ -529,8 +559,13 @@ test.each([
                       expect(next.sessionManager.getSessionId()).not.toBe(
                         oldId,
                       );
-                      expect(replay).toBeDefined();
-                      await next.sendMessage(replay!, { triggerTurn: true });
+                      if (switchingExplore) {
+                        expect(replayUser).toBeDefined();
+                        await replayUser!(next);
+                      } else {
+                        expect(replay).toBeDefined();
+                        await next.sendMessage(replay!, { triggerTurn: true });
+                      }
                     },
                   });
                   expect(result.cancelled).toBe(false);
@@ -579,6 +614,16 @@ test.each([
                 implementationAttempts++;
                 throw new Error("Unexpected implementation start");
               },
+            });
+            pi.on("before_agent_start", (event) => {
+              if (scenario === "explore" && "prompt" in event)
+                return {
+                  message: {
+                    customType: "fixture-first-prompt-memory",
+                    content: `Memory for: ${event.prompt}`,
+                    display: false,
+                  },
+                };
             });
             pi.on("before_agent_start", (event, ctx) => {
               starts.push(
@@ -698,11 +743,6 @@ test.each([
         },
         { cwd, agentDir, sessionManager: manager },
       );
-      // Simulate a startup still held by the host until the session changes.
-      let finishDelivery: (() => void) | undefined;
-      const delivery = new Promise<void>((resolve) => {
-        finishDelivery = resolve;
-      });
       const bind = (session: typeof host.session) =>
         session.bindExtensions({
           mode: "print",
@@ -712,11 +752,7 @@ test.each([
           },
           commandContextActions: {
             newSession: (options) => host.newSession(options),
-            waitForIdle: () =>
-              scenario === "explore-switch-before-delivery" &&
-              session.sessionManager === manager
-                ? delivery
-                : session.waitForIdle(),
+            waitForIdle: () => session.waitForIdle(),
             fork: (id, options) => host.fork(id, options),
             navigateTree: (id, options) => session.navigateTree(id, options),
             switchSession: (file, options) => host.switchSession(file, options),
@@ -766,6 +802,7 @@ test.each([
             },
           });
           expect(result.cancelled).toBe(false);
+          await userDelivery;
           expect(calls).toBe(1);
           expect(
             manager
@@ -791,6 +828,7 @@ test.each([
             host.session,
           );
           await host.session.prompt("/opsx:flow explore Path  with  spacing?");
+          await userDelivery;
           await host.session.waitForIdle();
           expect(
             fs.readFileSync(path.join(cwd, GRANTED_EXPLORE_FILE), "utf8"),
@@ -826,6 +864,7 @@ test.each([
           // Finish the planner's first round with no tools, but keep its mode.
           const exploreRequests = requests.splice(0);
           await host.session.prompt("/opsx:flow plan new-change");
+          await userDelivery;
           await host.session.waitForIdle();
           expect(planning?.()).toBe("new-change");
           expect(providerPolicies).toEqual(["opsx-planner"]);
@@ -836,6 +875,7 @@ test.each([
           requests.push(...exploreRequests);
           // The first provider call was the planner's idle response.
           await host.session.prompt("/opsx:flow explore Path  with  spacing?");
+          await userDelivery;
           await host.session.waitForIdle();
           expect(starts.at(-1)).toBe("Path  with  spacing?");
           expect(providerPolicies.slice(1)).toEqual(
@@ -957,17 +997,40 @@ test.each([
           expect(errors).toEqual([]);
           return;
         }
+        if (
+          scenario === "explore-input-handled" ||
+          scenario === "explore-auth-failed"
+        ) {
+          const before = sandbox!.getPolicySnapshot();
+          const topic = "Path  with  spacing?";
+          await host.session.prompt(`/opsx:flow explore ${topic}`);
+          if (scenario === "explore-auth-failed") {
+            await expect(userDelivery).rejects.toThrow(/No API key found/);
+            await runtime.setRuntimeApiKey("fixture-create", "local-only");
+          } else {
+            await userDelivery;
+          }
+          expect(calls).toBe(0);
+          expect(starts).toEqual([]);
+          expect(sandbox!.getPolicySnapshot()).toEqual(before);
+          requests.length = 0;
+          await host.session.prompt(topic);
+          expect(starts).toEqual([topic]);
+          expect(providerPolicies).toEqual(["operator"]);
+          expect(errors).toEqual([]);
+          return;
+        }
         let prompt = "/opsx:flow plan";
         if (explores) prompt = "/opsx:flow explore Path  with  spacing?";
         else if (scenario === "ordinary") prompt = "Ordinary discussion.";
         else if (scenario === "named-review")
           prompt = "/opsx:flow plan new-change";
         await host.session.prompt(prompt);
+        await userDelivery;
         await host.session.waitForIdle();
         if (scenario === "explore-switch-before-delivery") {
           expect(calls).toBe(0);
           await host.session.prompt("/fixture-switch");
-          finishDelivery?.();
           await host.session.waitForIdle();
           expect(calls).toBe(0);
           expect(fs.existsSync(path.join(cwd, "exploration-wrote"))).toBe(
@@ -1031,6 +1094,7 @@ test.each([
           );
           expect((await sandbox!.setProfile(undefined)).ok).toBe(true);
           await host.session.prompt("/opsx:flow explore Explicit retry");
+          await userDelivery;
           await host.session.waitForIdle();
           expect(starts).toEqual(["Path  with  spacing?", "Explicit retry"]);
           expect(sandbox!.getProfile()).toBeUndefined();
@@ -1069,6 +1133,7 @@ test.each([
             true,
           );
           await host.session.prompt("/opsx:flow plan new-change");
+          await userDelivery;
           await host.session.waitForIdle();
           expect(planning?.()).toBe("new-change");
           return;
@@ -1111,6 +1176,22 @@ test.each([
         if (explores) {
           expect(calls, JSON.stringify(manager.getBranch())).toBeGreaterThan(0);
           expect(starts).toEqual(["Path  with  spacing?"]);
+          if (scenario === "explore") {
+            const sessions = await sdk.SessionManager.list(
+              cwd,
+              path.join(cwd, "sessions"),
+            );
+            expect(sessions).toMatchObject([
+              { firstMessage: "Path  with  spacing?" },
+            ]);
+            expect(manager.getBranch()).toContainEqual(
+              expect.objectContaining({
+                type: "custom_message",
+                customType: "fixture-first-prompt-memory",
+                content: "Memory for: Path  with  spacing?",
+              }),
+            );
+          }
           expect(providerPolicies[0]).toBe("opsx-explore");
           expect(results[0]).toMatchObject({ tool: "bash", error: false });
           const transcript = JSON.stringify(manager.getBranch());
@@ -1126,7 +1207,6 @@ test.each([
             expect(transcript).toContain("requires effective Sandbox");
         }
       } finally {
-        finishDelivery?.();
         await host.session.extensionRunner.emit({
           type: "session_shutdown",
           reason: "quit",
