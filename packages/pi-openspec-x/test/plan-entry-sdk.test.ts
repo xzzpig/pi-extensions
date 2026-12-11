@@ -3371,3 +3371,237 @@ test.each([
   },
   25_000,
 );
+
+test("review and gap tool usage survive Pi host execution and session reopening", async () => {
+  const cwd = fs.realpathSync(
+    fs.mkdtempSync(path.join(os.tmpdir(), "opsx-usage-host-")),
+  );
+  try {
+    const changeId = "usage-change";
+    const change = path.join(cwd, "openspec", "changes", changeId);
+    fs.mkdirSync(path.join(change, "specs"), { recursive: true });
+    for (const f of ["proposal.md", "design.md", "tasks.md", "specs/test.md"])
+      fs.writeFileSync(path.join(change, f), `${f}\n`);
+    const agentDir = path.join(cwd, "agent");
+    fs.mkdirSync(agentDir);
+    const manager = sdk.SessionManager.create(cwd, path.join(cwd, "sessions"));
+    const runtime = await sdk.ModelRuntime.create({
+      refreshOnCreate: false,
+      allowModelNetwork: false,
+      authPath: path.join(agentDir, "auth.json"),
+      modelsPath: null,
+      modelsStorePath: path.join(agentDir, "models.json"),
+    });
+    let calls = 0;
+    runtime.registerProvider("usage-fixture", {
+      api: "usage-fixture",
+      apiKey: "fixture",
+      baseUrl: "http://127.0.0.1:1/unused",
+      models: [
+        {
+          id: "local",
+          name: "Fixture",
+          reasoning: false,
+          api: "usage-fixture",
+          input: ["text"],
+          output: ["text" as const],
+          cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+          contextWindow: 64000,
+          maxTokens: 512,
+        },
+      ],
+      streamSimple(model) {
+        const kind = ["gap", "review"][calls++];
+        const message: AssistantMessage = {
+          role: "assistant",
+          api: model.api,
+          provider: model.provider,
+          model: model.id,
+          content: kind
+            ? [
+                {
+                  type: "toolCall",
+                  id: `call-${kind}`,
+                  name: "opsx_review_spec",
+                  arguments: { kind },
+                },
+              ]
+            : [{ type: "text", text: "done" }],
+          usage: {
+            input: 0,
+            output: 0,
+            cacheRead: 0,
+            cacheWrite: 0,
+            totalTokens: 0,
+            cost: {
+              input: 0,
+              output: 0,
+              cacheRead: 0,
+              cacheWrite: 0,
+              total: 0,
+            },
+          },
+          stopReason: kind ? "toolUse" : "stop",
+          timestamp: Date.now(),
+        };
+        const stream = createAssistantMessageEventStream();
+        stream.push({
+          type: "done",
+          reason: message.stopReason as "toolUse" | "stop",
+          message,
+        });
+        stream.end(message);
+        return stream;
+      },
+    });
+    const loader = new sdk.DefaultResourceLoader({
+      cwd,
+      agentDir,
+      noExtensions: true,
+      noSkills: true,
+      noContextFiles: true,
+      noPromptTemplates: true,
+      noThemes: true,
+      extensionFactories: [
+        (pi) => {
+          registerNativePlanReviewTool(pi, {
+            planning: () => ({
+              changeId,
+              project: cwd,
+              mode: "plan",
+              token: "fixture",
+              assertCurrent() {},
+            }),
+          });
+          registerSupervisorResponderEventListener(pi, () =>
+            manager.getSessionId(),
+          );
+          pi.on("session_start", () => {
+            pi.setActiveTools(["opsx_review_spec"]);
+          });
+          pi.events.on(SUBAGENT_DELEGATION_REQUEST_EVENT, (value) => {
+            const req = value as SubagentDelegationRequest;
+            pi.events.emit(SUBAGENT_DELEGATION_RESPONSE_EVENT, {
+              requestId: req.requestId,
+              ownerRunId: req.ownerRunId,
+              nodeId: req.nodeId,
+              runId: `run-${req.agent}`,
+              status: "completed",
+              exitCode: 0,
+              agent: req.agent,
+              usage: {
+                input: 11,
+                output: 12,
+                cacheRead: 13,
+                cacheWrite: 14,
+                cost: 0.42,
+                turns: 1,
+              },
+              result: {
+                kind: "structured",
+                value:
+                  req.agent === "opsx-gap-analysis"
+                    ? { summary: "Gap", findings: [] }
+                    : { summary: "Approved", verdict: "OKAY", issues: [] },
+              },
+            });
+          });
+        },
+      ],
+    });
+    await loader.reload();
+    const model = runtime.getModel("usage-fixture", "local");
+    if (!model) throw new Error("missing fixture model");
+    const { session } = await sdk.createAgentSession({
+      cwd,
+      agentDir,
+      modelRuntime: runtime,
+      sessionManager: manager,
+      resourceLoader: loader,
+      model,
+      tools: ["opsx_review_spec"],
+      settingsManager: sdk.SettingsManager.inMemory({
+        retry: { enabled: false },
+        compaction: { enabled: false },
+      }),
+    });
+    try {
+      await session.bindExtensions({
+        mode: "print",
+        abortHandler: () => {
+          void session.abort();
+        },
+        onError: (e) => {
+          throw new Error(e.error);
+        },
+      });
+      await session.prompt("Run both reviews");
+      const assertEntries = (
+        entries: ReturnType<typeof manager.getEntries>,
+      ) => {
+        const results = entries.filter(
+          (e) =>
+            e.type === "message" &&
+            e.message.role === "toolResult" &&
+            e.message.toolName === "opsx_review_spec",
+        );
+        expect(results).toHaveLength(2);
+        for (const entry of results) {
+          if (entry.type !== "message" || entry.message.role !== "toolResult")
+            throw new Error("bad result");
+          expect(
+            entry.message.isError,
+            JSON.stringify(entry.message.content),
+          ).toBe(false);
+          expect(entry.message.usage).toMatchObject({
+            input: 11,
+            output: 12,
+            cacheRead: 13,
+            cacheWrite: 14,
+            totalTokens: 50,
+            cost: { total: 0.42 },
+          });
+          expect(entry.message.isError).toBe(false);
+        }
+      };
+      assertEntries(manager.getEntries());
+      expect(session.getSessionStats()).toMatchObject({
+        tokens: { input: 22, output: 24, cacheRead: 26, cacheWrite: 28 },
+        cost: 0.84,
+      });
+      const file = manager.getSessionFile();
+      if (!file) throw new Error("missing session file");
+      const reopened = sdk.SessionManager.open(file);
+      assertEntries(reopened.getEntries());
+      const { session: restored } = await sdk.createAgentSession({
+        cwd,
+        agentDir,
+        modelRuntime: runtime,
+        sessionManager: reopened,
+        resourceLoader: loader,
+        model,
+        tools: ["opsx_review_spec"],
+        settingsManager: sdk.SettingsManager.inMemory({
+          retry: { enabled: false },
+          compaction: { enabled: false },
+        }),
+      });
+      try {
+        expect(restored.getSessionStats()).toMatchObject({
+          tokens: { input: 22, output: 24, cacheRead: 26, cacheWrite: 28 },
+          cost: 0.84,
+        });
+      } finally {
+        restored.dispose();
+      }
+      const { revisionHash } = readPlanRevision(cwd, changeId);
+      expect(
+        projectRecords(cwd).readReview(changeId, revisionHash)?.verdict,
+      ).toBe("OKAY");
+    } finally {
+      session.dispose();
+    }
+  } finally {
+    fs.rmSync(cwd, { recursive: true, force: true });
+  }
+}, 30000);

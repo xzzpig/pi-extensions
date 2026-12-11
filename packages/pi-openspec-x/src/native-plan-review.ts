@@ -110,6 +110,35 @@ function record(value: unknown): Record<string, unknown> | undefined {
     return value as Record<string, unknown>;
 }
 
+function terminalUsage(value: unknown) {
+  const usage = record(record(value)?.usage);
+  if (!usage) return undefined;
+  const { input, output, cacheRead, cacheWrite, cost } = usage;
+  if (
+    ![input, output, cacheRead, cacheWrite, cost].every(
+      (item) => typeof item === "number" && Number.isFinite(item) && item >= 0,
+    )
+  )
+    return undefined;
+  const [i, o, r, w, c] = [
+    input,
+    output,
+    cacheRead,
+    cacheWrite,
+    cost,
+  ] as number[];
+  const totalTokens = i + o + r + w;
+  if (!Number.isFinite(totalTokens)) return undefined;
+  return {
+    input: i,
+    output: o,
+    cacheRead: r,
+    cacheWrite: w,
+    totalTokens,
+    cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: c },
+  };
+}
+
 function validatedText(value: unknown): string {
   if (typeof value === "string" && value.trim() && value.length <= TEXT_LIMIT)
     return value;
@@ -388,19 +417,17 @@ export async function runNativePlanReview(
         "Plan changed during the native review; request a new review.",
       );
   }
-  const result = decodeTerminal(
-    input.kind,
-    request.agent,
-    await awaitTerminal(
-      events,
-      request,
-      terminalTimeoutMs,
-      assertSubmittedVersion,
-      input.signal,
-      supervision,
-      input.kind === "review" ? input.onProgress : undefined,
-    ),
+  const terminal = await awaitTerminal(
+    events,
+    request,
+    terminalTimeoutMs,
+    assertSubmittedVersion,
+    input.signal,
+    supervision,
+    input.kind === "review" ? input.onProgress : undefined,
   );
+  const result = decodeTerminal(input.kind, request.agent, terminal);
+  const usage = terminalUsage(terminal);
   input.assertCurrent();
   if (input.signal?.aborted)
     throw new Error("Native plan review was cancelled.");
@@ -418,7 +445,7 @@ export async function runNativePlanReview(
       findings: result.findings,
       source,
     });
-    return { result };
+    return { result, usage };
   }
   if (!version) throw new Error("Cannot determine the reviewed plan version.");
   assertSubmittedVersion();
@@ -431,5 +458,5 @@ export async function runNativePlanReview(
     ...(input.replanId ? { replanId: input.replanId } : {}),
   };
   records.writeReview(decision);
-  return { result, decision };
+  return { result, decision, usage };
 }

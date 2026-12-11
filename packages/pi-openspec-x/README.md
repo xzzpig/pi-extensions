@@ -41,6 +41,8 @@ Tab 只补全第一个参数，例如 `/opsx:flow imp`。不执行命令、不�
 
 完整计划审查（`opsx_review_spec` 的 `kind="review"`）在前台运行，由同一次工具调用返回裁决。主界面显示 change、已用时间和审查员当前工具；展开工具输出可查看最近几行。用 `/subagents-fleet` 查看该运行的详细记录，记录由 Subagents 保存在其运行目录，不属于 OpenSpec 工件。
 
+`gap` 和 `review` 成功终态提供的有效用量会作为工具结果 usage 计入 Pi 会话统计；费用总额采用子运行报告值，实际账单以供应商为准。缺失、无效用量以及取消、超时或失败的运行不保证完整计费，旧会话不会回填。`/subagent-cost` 的子代理分项不保证列出 OPSX 审查。
+
 完整计划审查默认给审查员 600 秒执行时间。可在全局 `<agentDir>/pi-openspec-x.json` 或项目 `.pi/pi-openspec-x.json` 设置，例如：
 
 ```json

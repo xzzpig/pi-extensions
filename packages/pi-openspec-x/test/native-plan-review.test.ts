@@ -1147,3 +1147,90 @@ test("does not start an answer session for a question-free review", async () => 
   );
   expect(answer).not.toHaveBeenCalled();
 });
+
+test.each(["gap", "review"] as const)(
+  "forwards only correlated %s terminal usage to the tool result",
+  async (kind) => {
+    files();
+    const usage = {
+      input: 11,
+      output: 12,
+      cacheRead: 13,
+      cacheWrite: 14,
+      cost: 0.42,
+      turns: 2,
+    };
+    const { events } = transport((request, reply) => {
+      const result =
+        kind === "gap"
+          ? { kind: "structured", value: { summary: "Gap", findings: [] } }
+          : approved;
+      reply({ requestId: "foreign", usage: { ...usage, input: 999 }, result });
+      reply({ usage, result });
+      reply({ usage: { ...usage, input: 999 }, result });
+    });
+    const registerTool = vi.fn<ExtensionAPI["registerTool"]>();
+    registerNativePlanReviewTool(
+      {
+        events,
+        registerTool: (tool) =>
+          registerTool(
+            tool as unknown as Parameters<ExtensionAPI["registerTool"]>[0],
+          ),
+      },
+      {
+        planning: () => ({
+          changeId,
+          project,
+          mode: "plan",
+          token: "fixture",
+          assertCurrent: current,
+        }),
+      },
+    );
+    const tool = registerTool.mock.calls[0]![0];
+    const ctx = {
+      sessionManager: { getSessionId: () => "fixture", getBranch: () => [] },
+    } as unknown as ExtensionToolContext;
+    const progress = vi.fn();
+    const result = await tool.execute(
+      "call",
+      { kind },
+      undefined,
+      progress,
+      ctx,
+    );
+    expect(result.usage).toEqual({
+      input: 11,
+      output: 12,
+      cacheRead: 13,
+      cacheWrite: 14,
+      totalTokens: 50,
+      cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0.42 },
+    });
+    for (const [partial] of progress.mock.calls)
+      expect(partial).not.toHaveProperty("usage");
+  },
+);
+
+test.each([
+  undefined,
+  {},
+  { input: 1, output: 2, cacheRead: 3, cacheWrite: 4, cost: -1 },
+  { input: NaN, output: 2, cacheRead: 3, cacheWrite: 4, cost: 1 },
+])(
+  "omits invalid or missing usage without invalidating the verdict",
+  async (usage) => {
+    files();
+    const { events } = transport((_request, reply) => reply({ usage }));
+    const result = await runNativePlanReview(events, {
+      kind: "review",
+      supervisor: { sessionId: "fixture" },
+      project,
+      changeId,
+      assertCurrent: current,
+    });
+    expect(result.usage).toBeUndefined();
+    expect(result.decision?.verdict).toBe("OKAY");
+  },
+);

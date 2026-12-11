@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.7 — 2026-12-11
+
+- Count reported gap analysis and plan review subagent usage in Pi session totals through the native tool result. Missing or invalid usage is not invented; cancelled, failed, or timed-out runs may be incomplete and earlier sessions are not backfilled.
+
 ## 0.3.6 — 2026-12-11
 
 - `/opsx:flow plan`, `plan --agent`, and `implement` can omit the change ID. They use the current OPSX flow or a verified Goal-X binding; otherwise, Pi asks you to choose an unarchived change in the current project, even if there is only one. OPSX does not remember the last selection after reopening a session.

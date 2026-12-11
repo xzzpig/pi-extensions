@@ -162,36 +162,39 @@ export function registerNativePlanReviewTool(
               }
             : undefined;
         showProgress?.();
-        const { result, decision } = await runNativePlanReview(pi.events, {
-          ...scope,
-          kind,
-          signal,
-          onProgress: showProgress,
-          assertCurrent() {
-            scope.assertCurrent();
-            if (kind === "review") assertBridgePolicy();
-            const branch = ctx.sessionManager.getBranch();
-            if (
-              ctx.sessionManager.getSessionId() !== id ||
-              !prefix.every((entryId, i) => branch[i]?.id === entryId)
-            )
-              throw new Error(
-                "The plan review branch changed; request a new review.",
-              );
+        const { result, decision, usage } = await runNativePlanReview(
+          pi.events,
+          {
+            ...scope,
+            kind,
+            signal,
+            onProgress: showProgress,
+            assertCurrent() {
+              scope.assertCurrent();
+              if (kind === "review") assertBridgePolicy();
+              const branch = ctx.sessionManager.getBranch();
+              if (
+                ctx.sessionManager.getSessionId() !== id ||
+                !prefix.every((entryId, i) => branch[i]?.id === entryId)
+              )
+                throw new Error(
+                  "The plan review branch changed; request a new review.",
+                );
+            },
+            supervisor:
+              kind === "review"
+                ? {
+                    sessionId: id,
+                    confirmsReply: (reply) =>
+                      confirmsNativeReviewReply(
+                        ctx.sessionManager.getBranch(),
+                        reply,
+                      ),
+                    answer: captureReviewAnswer(ctx),
+                  }
+                : undefined,
           },
-          supervisor:
-            kind === "review"
-              ? {
-                  sessionId: id,
-                  confirmsReply: (reply) =>
-                    confirmsNativeReviewReply(
-                      ctx.sessionManager.getBranch(),
-                      reply,
-                    ),
-                  answer: captureReviewAnswer(ctx),
-                }
-              : undefined,
-        });
+        );
         if (decision)
           publishLifecycle(pi.events, {
             type: "review_verdict",
@@ -209,6 +212,7 @@ export function registerNativePlanReviewTool(
             : "";
         return {
           content: [{ type: "text", text: content + nextStep }],
+          ...(usage ? { usage } : {}),
           details: {
             result,
             ...(decision
