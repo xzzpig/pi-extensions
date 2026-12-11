@@ -43,8 +43,11 @@ the smoke test uses Pi 1.5.2 rather than the latest 1.x. Its separate host-peer
 checks use `OPSX_TEST_SDK_ENTRY` if provided; otherwise the release command
 installs the same fixed SDK in a temporary directory and removes it afterward.
 For host-peer tests that create real changes, the workflow installs OpenSpec CLI
-1.14.3 under `/tmp` and adds it to `PATH`. GitHub's `RUNNER_TEMP` is under `/home`,
-which the planner sandbox hides. This keeps the tests sandboxed without changing
+2.2.0 under `/tmp` and adds it to `PATH`. This is the single CI and release test
+baseline, not a runtime version restriction. At runtime, other versions are used
+if their actual CLI commands and outputs satisfy the relevant contracts; they
+are not part of ongoing regression testing. GitHub's `RUNNER_TEMP` is under
+`/home`, which the planner sandbox hides. This keeps the tests sandboxed without changing
 package peer contracts or disabling npm peer checks. Behavior tests requiring
 models or interactive TUI remain separate from this unattended package-startup
 smoke.

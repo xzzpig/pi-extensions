@@ -7,7 +7,11 @@ import type {
 } from "@earendil-works/pi-coding-agent";
 import { obj, str } from "@earendil-works/pi-schema";
 import { resolveProjectRoot, validateChangeId } from "./change-paths.ts";
-import { resolveOpenspecBinary, runOpenspecJson } from "./cli.ts";
+import {
+  requireProjectChangeList,
+  resolveOpenspecBinary,
+  runOpenspecJson,
+} from "./cli.ts";
 import { sandboxBashRegistered } from "./sandbox-profiles.ts";
 import type { registerPlanEntry } from "./plan-entry.ts";
 
@@ -123,14 +127,11 @@ async function invokeCreation({
   assertPolicy,
   markCreated,
 }: CliCreation) {
-  const listing = await runOpenspecJson<{
-    root?: { path?: string };
-    changes?: unknown[];
-  }>(["list", "--json"], { cwd: project, signal });
-  if (listing.root?.path !== project || !Array.isArray(listing.changes))
-    throw new Error(
-      "OpenSpec CLI did not resolve the current project as its planning root.",
-    );
+  const listing = await runOpenspecJson<unknown>(["list", "--json"], {
+    cwd: project,
+    signal,
+  });
+  requireProjectChangeList(listing, project);
   const binary = resolveOpenspecBinary();
   if (!binary || !sandboxBashRegistered(pi))
     throw new Error(

@@ -195,21 +195,21 @@ describe("skills cache", () => {
     // stops it from taking effect mid-session.
     resetSkillsFreezeForTests();
     const upgraded = await ensureOpenspecSkills({
-      env: fakeCliEnv(makeFakeCliDir({ version: "1.14.4" })),
+      env: fakeCliEnv(makeFakeCliDir({ version: "99.0.0-rc.1" })),
       agentDir,
     });
 
-    expect(upgraded.version).toBe("1.14.4");
+    expect(upgraded.version).toBe("99.0.0-rc.1");
     expect(upgraded.cacheHit).toBe(false);
     expect(path.dirname(upgraded.skillsDir)).toBe(
-      path.join(agentDir, "cache", "pi-openspec-x", "skills", "1.14.4"),
+      path.join(agentDir, "cache", "pi-openspec-x", "skills", "99.0.0-rc.1"),
     );
     expect(
       fs.readFileSync(
         path.join(upgraded.skillsDir, "openspec-explore", "SKILL.md"),
         "utf-8",
       ),
-    ).toContain('generatedBy: "1.14.4"');
+    ).toContain('generatedBy: "99.0.0-rc.1"');
     // The old version's cache is left untouched.
     expect(fs.existsSync(first.skillsDir)).toBe(true);
   });

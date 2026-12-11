@@ -60,7 +60,7 @@ jobs:
           # The planner sandbox hides /home, which contains RUNNER_TEMP.
           prefix=$(mktemp -d /tmp/pi-openspec-cli.XXXXXX)
           npm install --prefix "$prefix" --no-audit --no-fund \
-            --registry https://registry.npmjs.org @fission-ai/openspec@1.14.3
+            --registry https://registry.npmjs.org @fission-ai/openspec@2.2.0
           "$prefix/node_modules/.bin/openspec" --version
           printf '%s\n' "$prefix/node_modules/.bin" >> "$GITHUB_PATH"
       - run: pnpm install --frozen-lockfile

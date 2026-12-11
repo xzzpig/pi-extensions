@@ -11,7 +11,7 @@ import {
   type ChangeReadPaths,
 } from "./change-paths.ts";
 import { OpenspecQueryScope } from "./cli-query.ts";
-import { runOpenspecJson } from "./cli.ts";
+import { requireProjectChangeList, runOpenspecJson } from "./cli.ts";
 import { describeError } from "./dependencies.ts";
 import {
   readSessionPosition,
@@ -37,13 +37,8 @@ function activeDirectory(project: string, id: string) {
   if (paths.exists) return paths;
 }
 
-function parseCandidates(project: string, list: unknown) {
-  if (!record(list) || !record(list.root) || list.root.path !== project)
-    throw new Error(
-      "OpenSpec CLI did not resolve the current project as its planning root.",
-    );
-  if (!Array.isArray(list.changes))
-    throw new Error("OpenSpec CLI returned an invalid change list.");
+function parseCandidates(project: string, payload: unknown) {
+  const list = requireProjectChangeList(payload, project);
   const wrappers = new Set<string>();
   if (list.warnings !== undefined) {
     if (!Array.isArray(list.warnings))

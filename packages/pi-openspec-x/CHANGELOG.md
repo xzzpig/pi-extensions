@@ -2,6 +2,7 @@
 
 ## 0.3.7 — 2026-12-11
 
+- Use OpenSpec CLI capabilities instead of a runtime version allowlist. OpenSpec 2.2.0 is the CI and release test baseline; other versions can run when their command outputs satisfy the relevant contracts. Change selection now distinguishes a missing OpenSpec root from a mismatched project root or invalid CLI output.
 - Count reported gap analysis and plan review subagent usage in Pi session totals through the native tool result. Missing or invalid usage is not invented; cancelled, failed, or timed-out runs may be incomplete and earlier sessions are not backfilled.
 
 ## 0.3.6 — 2026-12-11

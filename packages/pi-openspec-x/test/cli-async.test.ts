@@ -137,15 +137,11 @@ test("already-cancelled queries never start the CLI", async () => {
   });
 });
 
-async function fakeOpenspec(source: string, scriptedVersion = false) {
+async function fakeOpenspec(source: string) {
   const { cwd } = await fixture(source);
-  // Most scenarios exercise a real command after the version preflight.
-  const versionProbe = scriptedVersion
-    ? ""
-    : "if (process.argv[2] === '--version') { console.log('1.14.3'); process.exit(0); }";
   await fs.writeFile(
     path.join(cwd, "openspec"),
-    `#!${process.execPath}\n${versionProbe}\n${source}\n`,
+    `#!${process.execPath}\n${source}\n`,
     { mode: 0o755 },
   );
   return { cwd, env: { PATH: cwd } };
@@ -229,7 +225,6 @@ test.skipIf(process.platform === "win32")(
     if (key === 'version-calls') console.log('1.14.3');
     else console.log(JSON.stringify(n === 2 ? {artifacts:[{}]} : {artifacts:[], n}));
   `,
-      true,
     );
     const options = { ...base, scope: new OpenspecQueryScope() };
     await expect(probeOpenspecVersion(options)).rejects.toMatchObject({

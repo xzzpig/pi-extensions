@@ -213,7 +213,7 @@ test("a version containing a path cannot create cache directories", async () => 
     signal: null,
   });
   await expect(ensureOpenspecSkills({ ...options, runImpl })).rejects.toThrow(
-    /Unsupported OpenSpec CLI version/,
+    /did not return a safe semantic version/,
   );
   expect(fs.existsSync(parent)).toBe(false);
   expect(fs.existsSync(path.join(options.agentDir, "cache"))).toBe(false);

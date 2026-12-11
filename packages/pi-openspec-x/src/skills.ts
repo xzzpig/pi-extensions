@@ -306,11 +306,6 @@ function skillResult(
   };
 }
 
-// The CLI's version is untrusted text until it is a bounded single safe semver
-// component. Supported-series policy is distinct from path validation.
-const SAFE_SEMVER =
-  /^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/;
-
 async function prepareSkills(
   agentDir: string,
   options: EnsureOpenspecSkillsOptions,
@@ -319,8 +314,6 @@ async function prepareSkills(
   // path. Re-discovery of the same session takes the verified freeze path.
   const query = { ...options, scope: new OpenspecQueryScope() };
   const version = await probeOpenspecVersion(query);
-  if (version.length > 100 || !SAFE_SEMVER.test(version))
-    throw new Error("OpenSpec CLI did not return a safe semantic version.");
   const schemas = await listOpenspecSchemas(query);
   const schema =
     schemas.find((entry) => entry.name === "spec-driven") ?? schemas[0];

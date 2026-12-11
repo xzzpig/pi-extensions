@@ -6,6 +6,7 @@ import {
   OpenspecCliExitError,
   OpenspecCliMissingError,
   OpenspecJsonParseError,
+  OpenspecProjectMissingError,
   getOpenspecArtifactInstructions,
   listOpenspecSchemas,
   listOpenspecTemplates,
@@ -167,8 +168,11 @@ describe("runOpenspecJson (spawn mocked)", () => {
         runImpl,
       }),
     ).toEqual({ ok: true });
-    const [, args] = runImpl.mock.calls[1] as [string, string[], unknown];
-    expect(args).toEqual(["list", "--json"]);
+    expect(runImpl).toHaveBeenCalledExactlyOnceWith(
+      expect.any(String),
+      ["list", "--json"],
+      expect.any(Object),
+    );
   });
 
   test("non-zero exit raises OpenspecCliExitError with code and stderr", async () => {
@@ -186,6 +190,23 @@ describe("runOpenspecJson (spawn mocked)", () => {
       expect(exitError.stderr).toBe("boom");
       expect(exitError.args).toEqual(["list", "--json"]);
     }
+  });
+
+  test("the structured no-root diagnostic is distinct from ordinary command failures", async () => {
+    const { env } = makeDummyBinaryDir();
+    const runImpl = jsonRunner(() =>
+      fakeSpawnResult({
+        status: 1,
+        stdout: JSON.stringify({
+          root: null,
+          changes: [],
+          status: [{ code: "no_openspec_root" }],
+        }),
+      }),
+    );
+    await expect(
+      runOpenspecJson(["list", "--json"], { env, runImpl }),
+    ).rejects.toThrow(OpenspecProjectMissingError);
   });
 
   test("bad JSON raises OpenspecJsonParseError carrying the raw stdout", async () => {
@@ -206,15 +227,11 @@ describe("runOpenspecJson (spawn mocked)", () => {
 });
 
 describe("openspec CLI integration (real spawn, fake binary)", () => {
-  test.each(["1.14.2", "1.15.0", "2.0.0", "1.14.3-rc.1"])(
-    "refuses unsupported %s before running any JSON operation",
+  test.each(["1.13.0", "2.2.0", "99.0.0-rc.1", "../unsafe"])(
+    "uses valid schema output without consulting the CLI version (%s)",
     async (version) => {
-      const options = {
-        env: fakeCliEnv(makeFakeCliDir({ version, schemasExitCode: 3 })),
-      };
-      await expect(listOpenspecSchemas(options)).rejects.toThrow(
-        /Unsupported OpenSpec CLI version .*requires >=1\.14\.3 <1\.15\.0/,
-      );
+      const options = { env: fakeCliEnv(makeFakeCliDir({ version })) };
+      await expect(listOpenspecSchemas(options)).resolves.toEqual(FAKE_SCHEMAS);
     },
   );
   test("version, schemas, and templates round-trip end to end", async () => {

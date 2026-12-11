@@ -17,7 +17,6 @@ import { createHash } from "node:crypto";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import {
-  CliProcessTerminatedError,
   runCliProcess,
   type CliProcessOptions,
   type CliProcessResult,
@@ -69,6 +68,16 @@ export class OpenspecCliExitError extends Error {
     this.exitCode = exitCode;
     this.signal = signal;
     this.stderr = detail;
+  }
+}
+
+/** The CLI reports that the working directory has no OpenSpec root. */
+export class OpenspecProjectMissingError extends Error {
+  constructor() {
+    super(
+      "No OpenSpec root found from the current directory. Run `openspec init` if you want to initialize this project.",
+    );
+    this.name = "OpenspecProjectMissingError";
   }
 }
 
@@ -234,6 +243,13 @@ function successfulOutput(
     );
   }
   if (result.status !== 0) {
+    // With no project, list --json reports a structured diagnostic and exits 1.
+    if (
+      args[0] === "list" &&
+      args.includes("--json") &&
+      reportsMissingProject(result.stdout)
+    )
+      throw new OpenspecProjectMissingError();
     throw new OpenspecCliExitError(
       args,
       result.status,
@@ -253,13 +269,6 @@ export async function runOpenspecJson<T>(
   args: readonly string[],
   options: OpenspecCliOptions = {},
 ): Promise<T> {
-  const generation = (options.scope ?? defaultQueries).signal;
-  await probeOpenspecVersion(options);
-  if (generation.aborted)
-    throw new CliProcessTerminatedError(
-      "aborted",
-      "OpenSpec query was cancelled.",
-    );
   const status = args[0] === "status" && args.includes("--json");
   const stdout = await executeOpenspec(
     args,
@@ -307,7 +316,9 @@ export function resetOpenspecVersionCacheForTests(): void {
   defaultQueries.invalidate();
 }
 
-const SUPPORTED_OPENSPEC_RANGE = ">=1.14.3 <1.15.0";
+// Version is a cache path component, not a capability or support check.
+const SAFE_SEMVER =
+  /^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/;
 
 function validateOpenspecVersion(output: string): void {
   const version = output.trim();
@@ -318,17 +329,11 @@ function validateOpenspecVersion(output: string): void {
       null,
       "openspec --version produced empty output",
     );
-  const match =
-    /^1\.14\.(0|[1-9]\d{0,14})(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/.exec(
-      version,
-    );
-  if (version.length > 128 || !match || Number(match[1]) < 3)
-    throw new Error(
-      `Unsupported OpenSpec CLI version ${JSON.stringify(version.slice(0, 128))}; this extension requires ${SUPPORTED_OPENSPEC_RANGE}.`,
-    );
+  if (version.length > 100 || !SAFE_SEMVER.test(version))
+    throw new Error("OpenSpec CLI did not return a safe semantic version.");
 }
 
-/** Only a supported version is cached in the current scope. */
+/** Cache only a valid cache label; JSON operations don't require this probe. */
 export async function probeOpenspecVersion(
   options: OpenspecCliOptions = {},
 ): Promise<string> {
@@ -359,6 +364,45 @@ interface OpenspecTemplateInfo {
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function reportsMissingProject(stdout: string): boolean {
+  let value: unknown;
+  try {
+    value = JSON.parse(stdout);
+  } catch {
+    // Ordinary command failures can have non-JSON stdout.
+    return false;
+  }
+  return (
+    isRecord(value) &&
+    value.root === null &&
+    Array.isArray(value.status) &&
+    value.status.some(
+      (entry) => isRecord(entry) && entry.code === "no_openspec_root",
+    )
+  );
+}
+
+/** Validate the portion of `list --json` common to selecting and creating changes. */
+export function requireProjectChangeList(value: unknown, project: string) {
+  if (isRecord(value) && value.root === null)
+    throw new OpenspecProjectMissingError();
+  if (
+    !isRecord(value) ||
+    !isRecord(value.root) ||
+    typeof value.root.path !== "string" ||
+    !Array.isArray(value.changes)
+  )
+    throw new OpenspecJsonParseError(
+      ["list", "--json"],
+      "expected a project root path and a change list",
+    );
+  if (value.root.path !== project)
+    throw new Error(
+      "OpenSpec CLI did not resolve the current project as its planning root.",
+    );
+  return { changes: value.changes, warnings: value.warnings };
 }
 
 function typeOf(value: unknown): string {

@@ -236,10 +236,14 @@ test("query project mismatch, malformed list and CLI failure do not open a picke
   const f = fixture();
   f.query
     .mockResolvedValueOnce({ root: { path: "/another-project" }, changes: [] })
+    .mockResolvedValueOnce({ root: null, changes: [] })
+    .mockResolvedValueOnce({ root: { path: cwd } })
     .mockResolvedValueOnce({ root: { path: cwd }, changes: [{ bad: "field" }] })
     .mockRejectedValueOnce(new Error("CLI timeout"));
   for (const cause of [
     "planning root",
+    "No OpenSpec root found",
+    "expected a project root path and a change list",
     "invalid change-list entry",
     "CLI timeout",
   ]) {
