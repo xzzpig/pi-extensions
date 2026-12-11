@@ -36,6 +36,7 @@ type FittingTaskWidgetOptions = {
   };
   expanded: boolean;
   auditFailure?: boolean;
+  compactRejection?: boolean;
   priorTaskWindow?: { budget: number; hideIndicators: boolean };
   blockerPreview?: (rows: number) => string[];
   blockerPreviewCap?: number;
@@ -57,6 +58,8 @@ export function renderFittingTaskWidget(
   options: FittingTaskWidgetOptions,
 ): string[] {
   const cap = taskWidgetCap(options);
+  if (options.compactRejection)
+    return options.render(0, true, 0, false, undefined, cap);
   const lines = fitTaskWidget(options, cap);
   const controls = options.controls();
   if (!options.blockerPreview || !controls) return lines;
@@ -81,6 +84,58 @@ export function renderFittingTaskWidget(
   lines.splice(firstDetail, 0, ...preview);
   controls.line += preview.length;
   return trimOptionalDetails(options, lines, previewCap);
+}
+
+/** Route keys that reach an ordinary destination before its first paint. */
+export function measureDestinationTaskRows(
+  options: Pick<
+    FittingTaskWidgetOptions,
+    | "width"
+    | "reserve"
+    | "expanded"
+    | "auditFailure"
+    | "header"
+    | "taskLines"
+    | "controls"
+    | "render"
+  > & {
+    terminalRows: number;
+    taskReserve: number;
+    renderOrdinary: FittingTaskWidgetOptions["render"];
+  },
+): number | undefined {
+  const sticky = {
+    stickyCap: undefined,
+    stickyRegime: undefined,
+    stickyTerminalRows: undefined,
+  };
+  const priorTaskWindow = options.auditFailure
+    ? measureOrdinaryTaskWindow({
+        ...options,
+        render: options.renderOrdinary,
+        cap: Math.max(1, options.terminalRows - options.taskReserve),
+      })
+    : undefined;
+  let fittedRows: number | undefined;
+  const lines = renderFittingTaskWidget({
+    ...options,
+    sticky,
+    regime: "destination",
+    priorTaskWindow:
+      priorTaskWindow?.budget === undefined
+        ? undefined
+        : { ...priorTaskWindow, budget: priorTaskWindow.budget },
+    render: (rows, ...args) => {
+      fittedRows = rows;
+      return options.render(rows, ...args);
+    },
+  });
+  const paintedRows = Math.min(
+    lines.length,
+    Math.max(1, options.terminalRows - options.reserve),
+  );
+  if (![...options.taskLines()].some((row) => row < paintedRows)) return 0;
+  return fittedRows;
 }
 
 function taskWidgetCap(options: FittingTaskWidgetOptions) {

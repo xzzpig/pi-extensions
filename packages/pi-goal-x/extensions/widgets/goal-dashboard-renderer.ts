@@ -1,3 +1,4 @@
+import { renderCompactAuditRejection } from "./fork-compact-audit-rejection.ts";
 import type { DashboardFooterKeys } from "../fork-dashboard-key-routes.ts";
 import { blockerPreviewRows, blockerSummary } from "./fork-goal-blocker-preview.ts";
 import { fitCurrentTaskDetails, goalAuditFailureStatusRows, inlineInferredTaskTitle, INFERRED_TASK_NOTE } from "./fork-goal-audit-failure.ts";
@@ -306,6 +307,9 @@ export function renderCompactDashboard(
 	const spec = specFor(mode);
 	const inner = safeWidth - 2;
 	const lines: string[] = [];
+
+	if (opts.controlsLine && model.auditFailure?.compactRejectionFindings)
+		return renderCompactAuditRejection(model, model.auditFailure, theme, width, statusLine(theme, model), opts.controlsLine, opts.footerKeys);
 
 	const statusHeader = model.auditFailure?.minimumLayout === "status-header";
 	if (!statusHeader) lines.push(boxHeader(theme, safeWidth, `${accent(theme, "pi-goal-x")} ${frame(theme, `─ ${model.title}`)}`));

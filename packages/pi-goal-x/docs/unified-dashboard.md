@@ -87,6 +87,16 @@ When every top-level task is done, the current line reads
 `Current  All tasks complete`. With `disableTasks` enabled the task rows are
 omitted entirely.
 
+After the short audit result card disappears, a rejected audit takes priority
+in the interactive compact dashboard if every task and subtask is complete or
+skipped. Instead of task rows, the panel shows the rejection and up to three
+blockers or scope questions identified in the recorded report's findings list.
+If the list cannot be recognized, it shows a reason summary. Space permitting,
+a task count and any separate current goal blocker remain visible. Use the
+same expand control or shortcut to see the task tree and a report preview;
+`/goal-status verbose` shows the full report. Runtime errors, unresolved tasks,
+and a live audit checklist retain their usual layouts.
+
 ## Expanded mode
 
 `Ctrl+Shift+T` expands the same component:

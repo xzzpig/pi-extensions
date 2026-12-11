@@ -8,9 +8,9 @@ import { AuditDashboardMouse, auditTerminalRows } from "./fork-audit-mouse.ts";
 import { TaskTreeView, type TaskTreeProjection } from "./fork-task-tree-view.ts";
 import { TaskTreeMouse } from "./fork-task-tree-mouse.ts";
 import { handleTaskWidgetMouse, taskWidgetMouseSignature, taskWidgetSourceSignature } from "./fork-task-widget-mouse.ts";
-import { dashboardDockChildren, renderFittingTaskWidget, measureOrdinaryTaskWindow } from "./fork-task-widget-layout.ts";
+import { dashboardDockChildren, renderFittingTaskWidget, measureOrdinaryTaskWindow, measureDestinationTaskRows } from "./fork-task-widget-layout.ts";
 import { blockerPreviewRows } from "./fork-goal-blocker-preview.ts";
-import type { AuditFailureMinimumLayout, GoalAuditFailure } from "./fork-goal-audit-failure.ts";
+import { compactAuditRejectionFindings, prefersCompactAuditRejection, type AuditFailureMinimumLayout, type GoalAuditFailure } from "./fork-goal-audit-failure.ts";
 import type { Theme, ThemeColor } from "@earendil-works/pi-coding-agent";
 import type { Component, TUI, TuiMouseEvent, TuiMouseEventResult } from "@earendil-works/pi-tui";
 import { visibleWidth } from "@earendil-works/pi-tui";
@@ -416,6 +416,7 @@ export class GoalWidgetComponent implements Component {
 	private taskRowBudget: number | undefined;
 	private lastOrdinaryTaskWindow?: { key: string; renderer: TUI; budget: number; hideIndicators: boolean };
 	private hideTaskIndicators = false;
+	private rejectionProjection?: { goalId: string; report: string; rows: readonly string[] };
 	private taskHeaderLine: number | undefined;
 	private taskLineMap = new Map<number, DashboardTaskNode>();
 
@@ -483,7 +484,7 @@ export class GoalWidgetComponent implements Component {
 			return this.auditMouse.handle(event, { enabled: this.auditMouseLifecycle === lifecycle && isCurrent(), identity, width: this.lastRenderWidth, geometry: this.auditViewport.geometry, isCurrent, toggle: () => { this.onToggleExpanded(); this.tui.requestRender(); }, scroll: (delta) => { this.auditViewport.scroll(delta, () => this.tui.requestRender()); } });
 		}
 		this.auditMouse.clear();
-		return handleTaskWidgetMouse({ event, mouse: this.taskMouse, enabled: !!goal && !audit && !this.getAuditResult() && goal.id === this.taskGoalId && this.taskSourceSignature === taskWidgetSourceSignature(goal, this.getExpanded()), width: this.lastRenderWidth, signature: this.taskMouseSignature, rows: this.taskLineMap, controls: this.taskControls, taskArea: this.taskArea,
+		return handleTaskWidgetMouse({ event, mouse: this.taskMouse, enabled: !!goal && !audit && !this.getAuditResult() && !!this.rejectionProjection === this.isCompactRejection(goal, this.ordinaryAuditFailure(goal)) && goal.id === this.taskGoalId && this.taskSourceSignature === taskWidgetSourceSignature(goal, this.getExpanded()), width: this.lastRenderWidth, signature: this.taskMouseSignature, rows: this.taskLineMap, controls: this.taskControls, taskArea: this.taskArea,
 			act: (action) => { if (action.kind === "task") this.taskView.toggle(action.id); else if (action.kind === "follow") this.taskView.resetFollow(); else this.onToggleExpanded(); this.tui.requestRender(); },
 			scroll: (delta) => { const mode = this.getExpanded() ? "expanded" : "compact"; const rows = this.taskRowBudget ?? (mode === "expanded" ? expandedTaskViewportRows(this.lastRenderWidth) : compactTaskViewportRows(this.lastRenderWidth)); this.taskView.scroll(mode, rows, delta); this.tui.requestRender(); },
 		});
@@ -578,24 +579,30 @@ export class GoalWidgetComponent implements Component {
 		// so the dock height / buffer line count stop changing and the
 		// terminal stops jumping to the bottom.
 		const goal = this.getGoal();
-		const failure = goal && goal.status !== "complete" && !this.getAuditResult() && !this.getAuditorProgress() ? this.getAuditFailure(goal.id) : undefined;
+		const failure = this.ordinaryAuditFailure(goal);
+		const compactRejection = this.isCompactRejection(goal, failure);
+		if (!compactRejection || !goal || !failure) this.rejectionProjection = undefined;
+		else if (this.rejectionProjection?.goalId !== goal.id || this.rejectionProjection.report !== failure.report)
+			this.rejectionProjection = { goalId: goal.id, report: failure.report, rows: compactAuditRejectionFindings(failure.report) };
 		const blocker = this.getExpanded() && goal?.status === "blocked" ? goal.pauseReason : undefined;
 		const taskReserve = this.measureDockReserve(width, false) ?? WIDGET_HEIGHT_RESERVE;
 		const reserve = failure ? this.measureDockReserve(width, true) ?? taskReserve : taskReserve;
 		const blockerPreviewCap = blocker && terminalRows ? Math.max(1, terminalRows - (this.measureDockReserve(width, true) ?? taskReserve)) : undefined;
 		const ordinaryRegime = this.stableHeightRegime();
-		const regime = ordinaryRegime + (failure ? `|audit-failure:${this.lastRenderWidth}` : "") + (blocker ? `|blocker:${this.lastRenderWidth}` : "");
+		const regime = ordinaryRegime + (failure ? `|audit-failure:${this.lastRenderWidth}` : "") + (blocker ? `|blocker:${this.lastRenderWidth}` : "") + (compactRejection ? "|compact-rejection" : "");
 		const taskWindowKey = JSON.stringify([ordinaryRegime, taskWidgetSourceSignature(goal, this.getExpanded()), this.lastRenderWidth, terminalRows, taskReserve]);
-		if (failure || blocker) this.reconcileOrdinaryTaskWindow(width, terminalRows, taskReserve, taskWindowKey);
+		if (!compactRejection && (failure || blocker)) this.reconcileOrdinaryTaskWindow(width, terminalRows, taskReserve, taskWindowKey);
 		const prior = this.lastOrdinaryTaskWindow;
 		const priorTaskWindow = (failure || blocker) && prior?.key === taskWindowKey && prior.renderer === this.lastHostFrame.renderer ? prior : undefined;
 		const sameAuditLatch = this.stableHeightState.stickyRegime === regime && this.stableHeightState.stickyTerminalRows === terminalRows && this.stableHeightState.stickyReserve === reserve;
 		this.auditViewport.maxRows = Math.max(1, sameAuditLatch ? (this.stableHeightState.stickyCap ?? (terminalRows ?? 24) - reserve - 1) : (terminalRows ?? 24) - reserve - 1);
 		this.taskHeaderLine = undefined;
 		this.clearTaskGeometry();
-		const natural = renderFittingTaskWidget({ width, terminalRows, reserve, taskReserve, regime, sticky: this.stableHeightState, expanded: this.getExpanded(), auditFailure: !!failure, priorTaskWindow, blockerPreviewCap, blockerPreview: blocker ? (rows) => blockerPreviewRows(blocker, width - 3, rows, this.getSettings().commands).map((row) => boxLine(this.theme, width, this.theme.fg("muted", row))) : undefined, header: () => this.taskHeaderLine, taskLines: () => this.taskLineMap.keys(), controls: () => this.taskControls, render: (budget, hideIndicators, previewRows, shareStatusRow, minimumLayout, rowCap) => { this.taskRowBudget = budget; this.hideTaskIndicators = hideIndicators; return this.renderNatural(width, failure, previewRows, shareStatusRow, minimumLayout, !failure && !blocker, rowCap); } });
-		if (failure || blocker) this.commitTaskOffsets(this.lastRenderWidth, this.taskRowBudget !== 0);
-		else if (this.taskHeaderLine !== undefined && this.taskRowBudget !== undefined) this.lastOrdinaryTaskWindow = { key: taskWindowKey, renderer: this.lastHostFrame.renderer, budget: this.taskRowBudget, hideIndicators: this.hideTaskIndicators };
+		// A trial viewport can be wider than the final list and must not clamp pending compact scroll.
+		const fitOffsets = !this.getExpanded() || !!failure || !!blocker;
+		const natural = renderFittingTaskWidget({ width, terminalRows, reserve, taskReserve, regime, sticky: this.stableHeightState, expanded: this.getExpanded(), auditFailure: !!failure, compactRejection, priorTaskWindow, blockerPreviewCap, blockerPreview: blocker ? (rows) => blockerPreviewRows(blocker, width - 3, rows, this.getSettings().commands).map((row) => boxLine(this.theme, width, this.theme.fg("muted", row))) : undefined, header: () => this.taskHeaderLine, taskLines: () => this.taskLineMap.keys(), controls: () => this.taskControls, render: (budget, hideIndicators, previewRows, shareStatusRow, minimumLayout, rowCap) => { this.taskRowBudget = budget; this.hideTaskIndicators = hideIndicators; return this.renderNatural(width, failure, previewRows, shareStatusRow, minimumLayout, !fitOffsets, rowCap); } });
+		if (fitOffsets) this.commitTaskOffsets(this.lastRenderWidth, this.taskRowBudget !== 0);
+		if (!failure && !blocker && this.taskHeaderLine !== undefined && this.taskRowBudget !== undefined) this.lastOrdinaryTaskWindow = { key: taskWindowKey, renderer: this.lastHostFrame.renderer, budget: this.taskRowBudget, hideIndicators: this.hideTaskIndicators };
 		// Reserve adapted to the actual dock chrome (status + editor + footer +
 		// pending): the widget's block plus the chrome must never exceed the
 		// terminal, or the chat's appended lines and the status line land above
@@ -604,7 +611,7 @@ export class GoalWidgetComponent implements Component {
 		for (const line of this.taskLineMap.keys()) if (line >= rendered.length) this.taskLineMap.delete(line);
 		if (this.taskControls && this.taskControls.line >= rendered.length) this.taskControls = undefined;
 		if (this.taskArea) this.taskArea.last = Math.min(this.taskArea.last, (this.taskControls?.line ?? rendered.length) - 1);
-		const taskSignature = taskWidgetMouseSignature({ width: this.lastRenderWidth, rows: this.taskLineMap, controls: this.taskControls, taskArea: this.taskArea }, [this.taskGoalId, this.taskSourceSignature, terminalRows]);
+		const taskSignature = taskWidgetMouseSignature({ width: this.lastRenderWidth, rows: this.taskLineMap, controls: this.taskControls, taskArea: this.taskArea }, [this.taskGoalId, this.taskSourceSignature, terminalRows, compactRejection]);
 		if (this.taskMouseSignature !== taskSignature) this.taskMouse.clear();
 		this.taskMouseSignature = taskSignature;
 		this.auditViewport.clipGeometry(rendered.length);
@@ -624,8 +631,8 @@ export class GoalWidgetComponent implements Component {
 	 * bottom. Returns undefined (→ the static WIDGET_HEIGHT_RESERVE fallback)
 	 * when the TUI exposes no measurable dock (mock TUIs, headless).
 	 */
-	private measureDockReserve(width: number, auditFailure: boolean): number | undefined {
-		const top = dashboardDockChildren(auditFailure ? this.lastHostFrame?.renderer ?? this.tui : this.tui, auditFailure);
+	private measureDockReserve(width: number, auditFailure: boolean, renderer = this.lastHostFrame?.renderer): number | undefined {
+		const top = dashboardDockChildren(auditFailure ? renderer ?? this.tui : this.tui, auditFailure);
 		if (!Array.isArray(top) || top.length < 2) return undefined;
 		// Locate the dock list and the widget's own container:
 		// regular mode — top-level [document, pending, status, widgetAbove,
@@ -688,6 +695,14 @@ export class GoalWidgetComponent implements Component {
 		this.expandedScrollOffset = this.taskView.offset("expanded", this.taskRowBudget ?? expandedTaskViewportRows(width), commit);
 	}
 
+	private ordinaryAuditFailure(goal: GoalWidgetRecord | null): GoalAuditFailure | undefined {
+		return goal && goal.status !== "complete" && !this.getAuditResult() && !this.getAuditorProgress() ? this.getAuditFailure(goal.id) : undefined;
+	}
+
+	private isCompactRejection(goal: GoalWidgetRecord | null, failure: GoalAuditFailure | undefined): boolean {
+		return !this.getExpanded() && prefersCompactAuditRejection(goal?.taskList?.tasks, this.getSettings().disableTasks, failure);
+	}
+
 	/** The current widget branch rendered unbounded (no terminal-height bound). */
 	private renderNatural(width: number, failure?: GoalAuditFailure, extraRows = 0, shareStatusRow = false, minimumLayout?: AuditFailureMinimumLayout, commitOffset = !failure, rowCap?: number): string[] {
 		const settings = this.getSettings();
@@ -713,7 +728,7 @@ export class GoalWidgetComponent implements Component {
 			idleContinuationBackoff: settings.idleContinuationBackoff,
 			commands: settings.commands,
 		}) : null;
-		if (model && failure) model.auditFailure = { failure, extraRows, shareStatusRow, minimumLayout, rowCap, commands: settings.commands };
+		if (model && failure) model.auditFailure = { failure, extraRows, shareStatusRow, minimumLayout, rowCap, commands: settings.commands, compactRejectionFindings: this.rejectionProjection?.rows };
 		const projection = this.taskView.update(model?.goalId, model?.currentTask?.id, model?.taskTree ?? []);
 		this.taskHeaderLine = undefined;
 		this.taskControls = undefined;
@@ -782,9 +797,12 @@ export class GoalWidgetComponent implements Component {
 	 * list. Returns true when the key was consumed.
 	 */
 	handleCompactScrollKey(key: "up" | "down" | "pageUp" | "pageDown" | "home" | "end"): boolean {
-		if (this.getExpanded() || this.getAuditorProgress() || this.hasHiddenFailureTaskViewport()) return false;
+		if (this.getExpanded() || this.getAuditorProgress() || this.getAuditResult()) return false;
 		const settings = this.getSettings();
 		const goal = this.getGoal();
+		const failure = this.ordinaryAuditFailure(goal);
+		if (this.isCompactRejection(goal, failure)) return false;
+		if (!this.rejectionProjection && this.hasHiddenFailureTaskViewport()) return false;
 		const model = goal ? deriveGoalDashboardModel(goal as GoalRecord | null, {
 			focused: true,
 			otherOpenGoals: Math.max(0, this.getOpenGoalCount() - 1),
@@ -794,9 +812,10 @@ export class GoalWidgetComponent implements Component {
 			idleContinuationBackoff: settings.idleContinuationBackoff,
 			commands: settings.commands,
 		}) : null;
-		const list = this.taskView.update(model?.goalId, model?.currentTask?.id, model?.taskTree ?? []).rows;
-		const rows = this.taskRowBudget ?? compactTaskViewportRows(this.lastRenderWidth);
-		if (list.length <= rows) return false;
+		const projection = this.taskView.update(model?.goalId, model?.currentTask?.id, model?.taskTree ?? []);
+		const list = projection.rows;
+		const rows = (this.rejectionProjection && model ? this.restoredTaskRows(model, projection, failure) : this.taskRowBudget) ?? compactTaskViewportRows(this.lastRenderWidth);
+		if ((this.rejectionProjection && rows === 0) || list.length <= rows) return false;
 		let offset = this.taskView.offset("compact", rows);
 		const previous = offset;
 		if (key === "up") offset -= 1;
@@ -823,7 +842,7 @@ export class GoalWidgetComponent implements Component {
 	handleNavigationKey(key: "up" | "down" | "pageUp" | "pageDown" | "home" | "end"): boolean {
 		if (!this.getExpanded()) return false;
 		if (this.getAuditorProgress()) return this.auditViewport.navigate(key, () => this.tui.requestRender());
-		if (this.hasHiddenFailureTaskViewport()) return false;
+		if (this.getAuditResult() || (!this.rejectionProjection && this.hasHiddenFailureTaskViewport())) return false;
 		const settings = this.getSettings();
 		const goal = this.getGoal();
 		const model = goal ? deriveGoalDashboardModel(goal as GoalRecord | null, {
@@ -835,9 +854,11 @@ export class GoalWidgetComponent implements Component {
 			idleContinuationBackoff: settings.idleContinuationBackoff,
 			commands: settings.commands,
 		}) : null;
-		const list = this.taskView.update(model?.goalId, model?.currentTask?.id, model?.taskTree ?? []).rows;
+		const projection = this.taskView.update(model?.goalId, model?.currentTask?.id, model?.taskTree ?? []);
+		const list = projection.rows;
 		if (list.length === 0) return false;
-		const rows = this.taskRowBudget ?? expandedTaskViewportRows(this.lastRenderWidth);
+		const rows = (this.rejectionProjection && model ? this.restoredTaskRows(model, projection, this.ordinaryAuditFailure(goal)) : this.taskRowBudget) ?? expandedTaskViewportRows(this.lastRenderWidth);
+		if (this.rejectionProjection && rows === 0) return false;
 		const maxO = maxScrollOffset(list.length, rows);
 		if (maxO <= 0) return true;
 		let offset = this.taskView.offset("expanded", rows);
@@ -853,6 +874,31 @@ export class GoalWidgetComponent implements Component {
 		this.expandedScrollOffset = this.taskView.scroll("expanded", rows, offset - previous);
 		this.tui.requestRender();
 		return true;
+	}
+
+	private restoredTaskRows(model: GoalDashboardModel, projection: TaskTreeProjection, failure: GoalAuditFailure | undefined): number {
+		const { rows: terminalRows, columns, renderer } = dashboardHostFrame(this.tui, this);
+		const width = columns !== undefined && columns !== this.lastHostFrame?.columns ? columns : this.lastRenderWidth;
+		const expanded = this.getExpanded();
+		const maximum = expanded ? expandedTaskViewportRows(width) : compactTaskViewportRows(width);
+		if (!terminalRows) return maximum;
+		const taskReserve = this.measureDockReserve(width, false) ?? WIDGET_HEIGHT_RESERVE;
+		const reserve = failure ? this.measureDockReserve(width, true, renderer) ?? taskReserve : taskReserve;
+		let header: number | undefined, controls: TaskFooterControls | undefined;
+		const taskLines: number[] = [];
+		// Run the same fitter with local hit geometry and read-only offsets.
+		const render = (reason: GoalAuditFailure | undefined, budget: number | undefined, hideIndicators: boolean, extraRows = 0, shareStatusRow?: boolean, minimumLayout?: AuditFailureMinimumLayout, rowCap?: number) => {
+			header = undefined; controls = undefined; taskLines.length = 0;
+			const view = reason ? { ...model, auditFailure: { failure: reason, extraRows, shareStatusRow, minimumLayout, rowCap, commands: this.getSettings().commands } } : model;
+			const options = { taskRows: projection.rows, expandedTasks: projection.expanded, hideTaskIndicators: hideIndicators,
+				taskHeader: (line: number) => { header = line; }, taskLine: (_node: DashboardTaskNode, line: number) => { taskLines.push(line); },
+				scrollOffset: this.taskView.offset(expanded ? "expanded" : "compact", budget ?? maximum, false), controlsLine: (line: TaskFooterControls) => { controls = line; } };
+			return expanded ? renderExpandedDashboard(view, this.theme, width, { ...options, rows: budget })
+				: renderCompactDashboard(view, this.theme, width, { ...options, taskRowBudget: budget });
+		};
+		return measureDestinationTaskRows({ width, terminalRows, taskReserve, reserve, expanded, auditFailure: !!failure,
+			header: () => header, controls: () => controls, taskLines: () => taskLines,
+			render: render.bind(this, failure), renderOrdinary: render.bind(this, undefined) }) ?? maximum;
 	}
 
 	private hasHiddenFailureTaskViewport(): boolean {

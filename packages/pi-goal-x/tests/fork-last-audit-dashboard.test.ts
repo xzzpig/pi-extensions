@@ -1,15 +1,24 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { visibleWidth } from "@earendil-works/pi-tui";
+import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { dispatchDashboardKey } from "../extensions/fork-dashboard-key-routes.ts";
 import { createGoal } from "../extensions/goal-record.ts";
+import { DEFAULT_GOAL_KEYBINDINGS } from "../extensions/goal-settings.ts";
+import type { GoalCore } from "../extensions/goal-state.ts";
 import { buildGoalStatusText } from "../extensions/goal-status.ts";
 import type { GoalLedgerEvent } from "../extensions/goal-ledger.ts";
 import {
   GoalWidgetComponent,
   type AuditResultView,
   type AuditorWidgetProgress,
+  renderGoalWidgetLines,
 } from "../extensions/widgets/goal-widget.ts";
-import type { GoalAuditFailure } from "../extensions/widgets/fork-goal-audit-failure.ts";
+import {
+  compactAuditRejectionFindings,
+  prefersCompactAuditRejection,
+  type GoalAuditFailure,
+} from "../extensions/widgets/fork-goal-audit-failure.ts";
 import { createMockTheme, createMockTUI } from "./tui-test-utils.ts";
 
 const at = "2026-11-20T12:00:00Z";
@@ -37,12 +46,14 @@ function createDashboard(terminalRows = 42, taskCount = 1, activityCount = 0) {
       | GoalAuditFailure
       | undefined,
     expanded: false,
+    disableTasks: false,
   };
   const { tui } = createMockTUI({ terminalRows });
   const widget = new GoalWidgetComponent({
     tui,
     theme: createMockTheme(),
     getGoal: () => state.goal,
+    getSettings: () => ({ disableTasks: state.disableTasks }),
     getLedgerEvents: () =>
       Array.from({ length: activityCount }, (_, index) => ({
         type: "task_complete",
@@ -61,25 +72,108 @@ function createDashboard(terminalRows = 42, taskCount = 1, activityCount = 0) {
   return { widget, state, tui };
 }
 
-test("normal dashboard retains the failed outcome after result-card expiry, without altering task geometry", () => {
+test("compact rejection requires a nonempty, enabled and fully settled task tree", () => {
+  const { state } = createDashboard(42, 2);
+  const tasks = state.goal.taskList!.tasks;
+  tasks[1]!.status = "skipped";
+  tasks[0]!.lightweightSubtasks = true;
+  tasks[0]!.subtasks = [{ id: "child", title: "Child", status: "pending" }];
+  assert.equal(
+    prefersCompactAuditRejection(tasks, false, state.failure),
+    false,
+  );
+  tasks[0]!.subtasks[0]!.status = "complete";
+  assert.equal(prefersCompactAuditRejection(tasks, false, state.failure), true);
+  assert.equal(prefersCompactAuditRejection(tasks, true, state.failure), false);
+  assert.equal(prefersCompactAuditRejection([], false, state.failure), false);
+  assert.equal(
+    prefersCompactAuditRejection(undefined, false, state.failure),
+    false,
+  );
+  assert.equal(prefersCompactAuditRejection(tasks, false, undefined), false);
+  assert.equal(
+    prefersCompactAuditRejection(tasks, false, {
+      ...state.failure!,
+      verdict: "error",
+    }),
+    false,
+  );
+});
+
+test("project at most three tagged findings in report order, even after a long preface", () => {
+  assert.deepEqual(
+    compactAuditRejectionFindings(
+      "长前言".repeat(3000) +
+        "\r\n\r\nFindings:\r\n" +
+        "- [ADVISORY] Optional\r\n- [BLOCKER] \x1b[31m缺少\x1b[0m日志。\x07\r\n" +
+        "- [SCOPE_QUESTION] Which source?\r\n- [BLOCKER] Third\r\n- [BLOCKER] Fourth\r\n",
+    ),
+    ["缺少日志。", "Which source?", "Third"],
+  );
+  assert.deepEqual(
+    compactAuditRejectionFindings(
+      "Findings:\n- [SCOPE_QUESTION] Which source?",
+    ),
+    ["Which source?"],
+  );
+  assert.deepEqual(
+    compactAuditRejectionFindings(
+      "Body text\n\nFindings:\n- [BLOCKER] Labeled tail",
+    ),
+    ["Labeled tail"],
+  );
+  assert.equal(
+    compactAuditRejectionFindings(
+      `Findings:\n- [BLOCKER] ${"x".repeat(5000)}`,
+    )[0],
+    `${"x".repeat(4096)}…`,
+  );
+});
+
+test("ambiguous or unsupported report tails fall back to the summary", () => {
+  for (const report of [
+    "Legacy explanation.",
+    "Body label [BLOCKER] is not a finding.",
+    "Findings:\n- [ADVISORY] Optional",
+    "Findings:\n- [BLOCKER] First\n\nFindings:\n- [BLOCKER] Second",
+    "Findings:\n- [BLOCKER] First\n  continued text",
+    "Findings:\n- [BLOCKER] First\n\nClosing prose",
+    "Findings:\n- [BLOCKER] First\n\n- [BLOCKER] Second",
+    "Findings:\n- [BLOCKER] First\n- [OTHER] Second",
+    "Findings:\n- [BLOCKER]  ",
+    "Body\nFindings:\n- [BLOCKER] Non-delimited",
+    "  Findings:\n- [BLOCKER] Indented heading",
+  ])
+    assert.deepEqual(compactAuditRejectionFindings(report), [], report);
+});
+
+test("expiry prioritizes findings until the task tree is explicitly expanded", () => {
   const { widget, state } = createDashboard();
   const width = 90;
   assert.match(widget.render(width).join("\n"), /CHANGES REQUIRED/);
+  state.failure = {
+    ...state.failure!,
+    report:
+      "Missing test evidence.\n复现实验缺少输出。\n\nFindings:\n- [BLOCKER] Missing SDK trace\n- [SCOPE_QUESTION] Which release?",
+  };
   state.result = null;
   const compact = widget.render(width);
   const summary = compact.findIndex((line) =>
-    line.includes("Last audit rejected: Missing test evidence."),
+    line.includes("Last audit rejected: Missing SDK trace"),
   );
-  const tasks = compact.findIndex((line) => line.includes("Tasks ·"));
-  assert.ok(summary > 0 && tasks > summary, compact.join("\n"));
-  assert.match(compact.join("\n"), /✓.*Verified task/);
+  assert.ok(summary > 0, compact.join("\n"));
+  assert.match(compact.join("\n"), /Which release\?/);
+  assert.doesNotMatch(
+    compact.join("\n"),
+    /✓.*Verified task|All tasks complete/,
+  );
   assert.equal(
     compact.filter((line) => line.includes("Last audit rejected")).length,
     1,
   );
   assert.doesNotMatch(compact.join("\n"), /\/goal-status verbose/);
   const footer = compact.findIndex((line) => line.includes("[展开]"));
-  assert.ok(footer > tasks);
+  assert.ok(footer > summary);
   const x = visibleWidth(compact[footer]!.split("[展开]")[0]!) + 1;
   const gesture = {
     button: "left" as const,
@@ -100,9 +194,363 @@ test("normal dashboard retains the failed outcome after result-card expiry, with
   });
   const expanded = widget.render(width).join("\n");
   assert.match(expanded, /复现实验缺少输出。/);
-  assert.match(expanded, /\/goal-status verbose/);
+  assert.match(expanded, /Last audit rejected: Missing test evidence/);
   assert.match(expanded, /\[收起\]/);
   assert.match(expanded, /✓.*Verified task/);
+  state.expanded = false;
+  assert.deepEqual(widget.render(width), compact);
+});
+
+test("compact rejection stays bounded and preserves separate goal and audit blockers", () => {
+  const { widget, state, tui } = createDashboard(22, 9);
+  state.goal.status = "blocked";
+  state.goal.pauseReason = "Awaiting repository access";
+  state.result = null;
+  state.failure = {
+    ...state.failure!,
+    report:
+      "Details.\n\nFindings:\n- [BLOCKER] 补齐日志\n- [BLOCKER] 第二项\n- [BLOCKER] 第三项",
+  };
+  for (const [width, rows] of [
+    [80, 22],
+    [80, 11],
+    [80, 10],
+    [35, 9],
+    [30, 8],
+    [35, 7],
+    [80, 22],
+  ] as const) {
+    (tui.terminal as { rows: number }).rows = rows;
+    const lines = widget.render(width);
+    assert.ok(lines.length <= rows - 6);
+    assert.ok(lines.every((line) => visibleWidth(line) <= width));
+    const text = lines.join("\n");
+    assert.match(text, /(?:rejected|Reject(?:ed)?): 补/);
+    if (width === 30) assert.match(text, /\bblocked · Reject(?:ed)?: 补/);
+    assert.doesNotMatch(text, /Verified task|任务区空间不足|回到当前|scroll/i);
+    if (rows >= 9) assert.match(text, /Blocker  Awaiting repository/);
+    else assert.doesNotMatch(text, /Blocker  |Awaiting repository access/);
+    assert.equal(text.includes("第二项"), rows >= 10);
+    assert.equal(text.includes("第三项"), rows >= 11);
+    assert.equal(text.includes("Tasks 9/9"), rows >= 22);
+    if (rows === 11) {
+      assert.match(lines[0]!, /goal: blocked · Last audit rejected/);
+      assert.doesNotMatch(text, /pi-goal-x/);
+    }
+    assert.equal(text.includes("[展开]"), rows >= 8);
+    assert.deepEqual(widget.render(width), lines);
+  }
+});
+
+test("continuation findings use their full rows even when the first shares the status", () => {
+  const { widget, state } = createDashboard(10);
+  state.result = null;
+  state.failure = {
+    ...state.failure!,
+    report:
+      "Findings:\n- [BLOCKER] Missing evidence\n- [SCOPE_QUESTION] Which release matches the trace?\n- [BLOCKER] 保存审计日志以便独立复验",
+  };
+  const lines = widget.render(40);
+  assert.equal(lines.length, 4);
+  assert.ok(lines.every((line) => visibleWidth(line) <= 40));
+  assert.match(lines[0]!, /goal: active · Reject/);
+  assert.match(lines[1]!, /Which release matches the trace\?/);
+  assert.match(lines[2]!, /保存审计日志以便独立复验/);
+  assert.match(lines[3]!, /\[展开\]/);
+});
+
+test("26-column dock fits the actual goal state and an ASCII or CJK reason prefix", () => {
+  for (const status of ["active", "blocked", "paused"] as const) {
+    const { widget, state } = createDashboard(8);
+    state.goal.status = status;
+    state.goal.stopReason = "agent";
+    state.goal.pauseReason = "Separate current reason";
+    state.result = null;
+    for (const reason of ["Missing trace", "补齐日志"]) {
+      state.failure = {
+        ...state.failure!,
+        report: `Summary.\n\nFindings:\n- [BLOCKER] ${reason}`,
+      };
+      const lines = widget.render(26);
+      assert.equal(lines.length, 2);
+      assert.ok(lines.every((line) => visibleWidth(line) <= 26));
+      assert.match(
+        lines[0]!,
+        new RegExp(`\\b${status} · Reject(?:ed)?: ?${reason[0]}`),
+      );
+      assert.match(lines[1]!, /\[展开\]/);
+    }
+  }
+});
+
+test("an 18-column rejection uses the whole reason row rather than an unreadable status fragment", () => {
+  const { widget, state } = createDashboard(8);
+  state.goal.status = "blocked";
+  state.goal.pauseReason = "Separate current block";
+  state.result = null;
+  state.failure = {
+    ...state.failure!,
+    report: "Summary.\n\nFindings:\n- [BLOCKER] 补齐日志与证据",
+  };
+  const lines = widget.render(18);
+  assert.equal(lines.length, 2);
+  assert.ok(lines.every((line) => visibleWidth(line) <= 18));
+  assert.match(lines[0]!, /Reject(?:ed)?: 补齐/);
+  assert.doesNotMatch(lines[0]!, /·|blocked|goal:/);
+  assert.match(lines[1]!, /\[展开\]/);
+});
+
+test("13-column dock keeps a rejection label, whole CJK reason glyph and usable expand hit", () => {
+  const width = 13,
+    height = 8;
+  const { widget, state } = createDashboard(height);
+  state.result = null;
+  state.failure = {
+    ...state.failure!,
+    report: "Summary.\n\nFindings:\n- [BLOCKER] 补齐日志",
+  };
+  for (const [columns, label] of [
+    [11, "✗"],
+    [12, "Reject:"],
+    [13, "Reject:"],
+  ] as const) {
+    const lines = widget.render(columns);
+    assert.equal(lines.length, 2);
+    assert.ok(lines.every((line) => visibleWidth(line) <= columns));
+    assert.ok(lines[0]!.includes(`${label}补`), lines[0]);
+  }
+  const lines = widget.render(width);
+  assert.match(lines[1]!, /\[展开\]/);
+  const x = visibleWidth(lines[1]!.split("[展开]")[0]!) + 1;
+  const click = {
+    button: "left" as const,
+    x,
+    y: 1,
+    screenX: x,
+    screenY: 1,
+    height,
+    width,
+    shift: false,
+    alt: false,
+    ctrl: false,
+    clickCount: 1,
+  };
+  assert.equal(widget.handleMouse({ ...click, type: "press" }), undefined);
+  assert.deepEqual(widget.handleMouse({ ...click, type: "click" }), {
+    handled: true,
+  });
+  assert.equal(state.expanded, true);
+});
+
+test("22 columns fit the full blocked state and one reason glyph without reserving an ellipsis", () => {
+  const { widget, state } = createDashboard(8);
+  state.goal.status = "blocked";
+  state.goal.pauseReason = "等待访问";
+  state.result = null;
+  state.failure = {
+    ...state.failure!,
+    report: "Findings:\n- [BLOCKER] 补齐日志",
+  };
+  const lines = widget.render(22);
+  assert.equal(lines.length, 2);
+  assert.ok(lines.every((line) => visibleWidth(line) <= 22));
+  assert.match(lines[0]!, /blocked · Reject:补/);
+  assert.match(lines[1]!, /\[展开\]/);
+});
+
+test("14-column compact dock preserves separate audit and current blocker reason prefixes", () => {
+  const { widget, state } = createDashboard(9);
+  state.goal.status = "blocked";
+  state.goal.pauseReason = "等待访问";
+  state.result = null;
+  state.failure = {
+    ...state.failure!,
+    report: "Findings:\n- [BLOCKER] 补齐日志",
+  };
+  const lines = widget.render(14);
+  assert.equal(lines.length, 3);
+  assert.ok(lines.every((line) => visibleWidth(line) <= 14));
+  assert.match(lines[0]!, /Reject: ?补/);
+  assert.doesNotMatch(lines[0]!, /等/);
+  assert.match(lines[1]!, /Blocker:等/);
+  assert.doesNotMatch(lines[1]!, /补/);
+  assert.match(lines[2]!, /\[展开\]/);
+});
+
+test("old task gestures are rejected and compact list keys and wheel are not consumed", () => {
+  const width = 100,
+    height = 42;
+  const { widget, state } = createDashboard(height, 10);
+  state.goal.taskList!.tasks[0]!.subtasks = [
+    { id: "child", title: "Completed child", status: "complete" },
+  ];
+  state.result = null;
+  const failure = state.failure;
+  state.failure = undefined;
+  const old = widget.render(width);
+  const y = old.findIndex((row) => row.includes("✓ t1 "));
+  assert.ok(y >= 0, old.join("\n"));
+  const mouse = {
+    button: "left" as const,
+    x: 4,
+    y,
+    screenX: 4,
+    screenY: y,
+    width,
+    height,
+    shift: false,
+    ctrl: false,
+    alt: false,
+    clickCount: 1,
+  };
+  assert.equal(widget.handleMouse({ ...mouse, type: "press" }), undefined);
+  state.failure = failure;
+  // Stale input must also be rejected before the render is delivered.
+  assert.equal(widget.handleMouse({ ...mouse, type: "click" }), undefined);
+  assert.equal(widget.handleCompactScrollKey("end"), false);
+  const compact = widget.render(width);
+  assert.doesNotMatch(compact.join("\n"), /Verified task|more task|scroll/);
+  assert.equal(
+    widget.handleMouse({
+      ...mouse,
+      type: "wheel",
+      button: "none",
+      wheelDelta: 3,
+    }),
+    undefined,
+  );
+  assert.equal(widget.handleCompactScrollKey("home"), false);
+  const settings = {
+    keybindings: {
+      dashboard: {
+        ...DEFAULT_GOAL_KEYBINDINGS.dashboard,
+        toggleExpand: "ctrl+t" as const,
+      },
+    },
+  };
+  const core = {
+    state: { goal: state.goal },
+    isDashboardExpanded: () => state.expanded,
+    toggleDashboardExpanded: () => {
+      state.expanded = !state.expanded;
+    },
+  } as unknown as GoalCore;
+  const ctx = { isIdle: () => true } as ExtensionContext;
+  assert.equal(dispatchDashboardKey("\x14", settings, core, ctx), "consume");
+  assert.equal(
+    widget.handleNavigationKey("end"),
+    true,
+    "destination owns navigation before repaint",
+  );
+  const expanded = widget.render(width).join("\n");
+  assert.match(expanded, /✓ t10\b/);
+  assert.match(expanded, /✓.*Verified task/);
+  assert.doesNotMatch(expanded, /Completed child/);
+  assert.equal(dispatchDashboardKey("\x14", settings, core, ctx), "consume");
+  assert.deepEqual(widget.render(width), compact);
+});
+
+test("expanding before paint uses the fitted two-, three- and four-row failure layouts", () => {
+  for (const height of [8, 9, 10]) {
+    const { widget, state } = createDashboard(height, 2);
+    state.result = null;
+    assert.match(widget.render(80).join("\n"), /\[展开\]/);
+    state.expanded = true;
+    assert.equal(widget.handleNavigationKey("end"), height >= 9);
+    const text = widget.render(80).join("\n");
+    assert.equal(/✓ t2\b/.test(text), height >= 9);
+    assert.match(text, /\[收起\]/);
+  }
+});
+
+test("after a width change, pre-paint expanded End reveals the last task on the first paint", () => {
+  const { widget, state, tui } = createDashboard(42, 30);
+  state.result = null;
+  const terminal = Object.assign(tui.terminal, { columns: 130 });
+  const compact = widget.render(130).join("\n");
+  assert.match(compact, /Last audit rejected/);
+  assert.doesNotMatch(compact, /Verified task/);
+  terminal.columns = 56;
+  state.expanded = true;
+  assert.equal(widget.handleNavigationKey("end"), true);
+  const firstExpanded = widget.render(56).join("\n");
+  assert.match(firstExpanded, /✓ t30\b/);
+  assert.match(firstExpanded, /\[收起\]/);
+});
+
+test("compact list shortcuts recover before paint after leaving rejection mode", () => {
+  for (const count of [1, 12]) {
+    const { widget, state } = createDashboard(42, count);
+    state.result = null;
+    assert.match(widget.render(100).join("\n"), /Last audit rejected/);
+    assert.equal(widget.handleCompactScrollKey("end"), false);
+    state.failure = undefined;
+    assert.equal(widget.handleCompactScrollKey("end"), count > 1);
+    const ordinary = widget.render(100).join("\n");
+    assert.match(ordinary, /Verified task/);
+    if (count > 1) assert.match(ordinary, /✓ t12\b/);
+  }
+});
+
+test("before repaint, restored compact routing uses the measured one-row dock, not the width maximum", () => {
+  for (const warm of [false, true]) {
+    const { widget, state } = createDashboard(13, 2);
+    state.result = null;
+    const failure = state.failure;
+    if (warm) {
+      state.failure = undefined;
+      const baseline = widget.render(80).join("\n");
+      assert.match(baseline, /✓ t1/);
+      assert.doesNotMatch(baseline, /✓ t2/);
+      state.failure = failure;
+    }
+    const compact = widget.render(80).join("\n");
+    assert.match(compact, /Last audit rejected/);
+    assert.doesNotMatch(compact, /Verified task/);
+    state.failure = undefined;
+    assert.equal(widget.handleCompactScrollKey("down"), true);
+    for (let redraw = 0; redraw < 3; redraw++) {
+      const restored = widget.render(80).join("\n");
+      assert.match(restored, /✓ t2/);
+      assert.doesNotMatch(restored, /✓ t1/);
+    }
+  }
+});
+
+test("live retry checklist replaces a rendered compact rejection", () => {
+  const { widget, state } = createDashboard();
+  state.result = null;
+  state.failure = {
+    ...state.failure!,
+    report:
+      "Previous audit detail.\n\nFindings:\n- [BLOCKER] Earlier missing trace",
+  };
+  const previous = widget.render(90).join("\n");
+  assert.match(previous, /Last audit rejected: Earlier missing trace/);
+  assert.doesNotMatch(previous, /Verified task/);
+  state.progress = {
+    attemptId: "next-audit",
+    phase: "running",
+    elapsedMs: 0,
+    recentOutput: [],
+    checks: [
+      {
+        id: "retry-check",
+        label: "Inspect the newly recorded trace",
+        source: "extra",
+        state: "running",
+      },
+    ],
+  };
+  const retry = widget.render(90).join("\n");
+  assert.match(retry, /Independent completion audit/);
+  assert.match(retry, /Inspect the newly recorded trace/);
+  assert.match(retry, /\[展开清单\]/);
+  assert.doesNotMatch(
+    retry,
+    /Last audit rejected|Earlier missing trace|Verified task/,
+  );
+  assert.equal(state.expanded, false);
 });
 
 test("retry shows its own checklist; normal mode distinguishes errors and respects dock bounds", () => {
@@ -139,6 +587,27 @@ test("retry shows its own checklist; normal mode distinguishes errors and respec
     autoContinue: false,
   });
   assert.doesNotMatch(widget.render(65).join("\n"), /Last audit error|Timeout/);
+});
+
+test("priority layout is live-only and requires settled visible tasks", () => {
+  const { state, widget } = createDashboard();
+  state.result = null;
+  state.disableTasks = true;
+  assert.doesNotMatch(widget.render(90).join("\n"), /Verified task|Tasks 1\/1/);
+  state.disableTasks = false;
+  state.goal.taskList!.tasks[0]!.subtasks = [
+    { id: "child", title: "Pending descendant", status: "pending" },
+  ];
+  assert.match(widget.render(90).join("\n"), /▸ child .*Pending descendant/);
+  state.goal.taskList!.tasks[0]!.subtasks[0]!.status = "skipped";
+  assert.doesNotMatch(
+    widget.render(90).join("\n"),
+    /Verified task|Pending descendant/,
+  );
+  assert.match(
+    renderGoalWidgetLines(state.goal, createMockTheme(), 90).join("\n"),
+    /✓.*Verified task/,
+  );
 });
 
 test("verbose audit status preserves the complete report and labels a previous attempt", () => {
@@ -222,7 +691,7 @@ test("80×24: with one spare row, expanded preview exposes more findings rather 
 test("80×12: adding the failure leaves the previously visible footer clickable", () => {
   const { widget, state } = createDashboard(12);
   state.result = null;
-  const failure = state.failure;
+  const failure = { ...state.failure!, verdict: "error" as const };
   state.failure = undefined;
   const withoutFailure = widget.render(80);
   const footer = withoutFailure.findIndex((line) => line.includes("[展开]"));
@@ -234,7 +703,7 @@ test("80×12: adding the failure leaves the previously visible footer clickable"
   assert.match(withFailure[footer]!, /\[展开\]/);
   assert.match(
     withFailure.join("\n"),
-    /Last audit rejected: Missing test evidence/,
+    /Last audit error: Missing test evidence/,
   );
   assert.match(withFailure.join("\n"), /✓.*Verified task/);
   const gesture = {
@@ -315,6 +784,7 @@ test("35×12: the shared row preserves goal status, both failure kinds and the f
       historical: false,
       report: "SDK trace missing",
     };
+    state.expanded = true;
     const lines = widget.render(35);
     assert.ok(lines.every((line) => visibleWidth(line) <= 35));
     const statusLine = lines.find((line) => line.includes("goal: active"));
@@ -324,7 +794,7 @@ test("35×12: the shared row preserves goal status, both failure kinds and the f
       verdict === "error" ? /Audit error: S/ : /Rejected: SDK/,
     );
     assert.match(lines.join("\n"), /✓.*Verified task/);
-    assert.match(lines.at(-1)!, /\[展开\]/);
+    assert.match(lines.at(-1)!, /\[收起\]/);
   }
 });
 
@@ -351,7 +821,7 @@ test("80×24: expanded audit gets report rows before long verification details",
 test("80×15: audit summary does not create a scrollable compact task window", () => {
   const { widget, state } = createDashboard(15, 2);
   state.result = null;
-  const failure = state.failure;
+  const failure = { ...state.failure!, verdict: "error" as const };
   state.failure = undefined;
   const withoutFailure = widget.render(80).join("\n");
   assert.match(withoutFailure, /✓ t2/);
@@ -360,7 +830,7 @@ test("80×15: audit summary does not create a scrollable compact task window", (
   const withFailure = widget.render(80).join("\n");
   assert.match(withFailure, /✓ t1/);
   assert.match(withFailure, /✓ t2/);
-  assert.match(withFailure, /Last audit rejected: Missing test evidence/);
+  assert.match(withFailure, /Last audit error: Missing test evidence/);
   assert.match(withFailure, /\[展开\]/);
   assert.doesNotMatch(withFailure, /more task/);
   assert.equal(widget.handleCompactScrollKey("up"), false);
@@ -374,7 +844,7 @@ test("compact task visibility, scroll ownership and visible footer stay compatib
         state.result = null;
         state.goal.verificationContract =
           "Optionally verify more evidence. ".repeat(10);
-        const failure = state.failure;
+        const failure = { ...state.failure!, verdict: "error" as const };
         state.failure = undefined;
         const baseline = widget.render(width);
         const baselineScroll = widget.handleCompactScrollKey("home");
@@ -482,7 +952,7 @@ test("a failure with measured host spacer preserves the baseline task window and
       ],
     });
     state.result = null;
-    const failure = state.failure;
+    const failure = { ...state.failure!, verdict: "error" as const };
     state.failure = undefined;
     const baseline = widget.render(80).join("\n");
     assert.equal(/✓ t2/.test(baseline), height === 15);
@@ -492,7 +962,7 @@ test("a failure with measured host spacer preserves the baseline task window and
     for (let frame = 0; frame < 3; frame++) {
       const lines = widget.render(80);
       const text = lines.join("\n");
-      assert.match(text, /Last audit rejected: Missing test evidence/);
+      assert.match(text, /Last audit error: Missing test evidence/);
       assert.match(text, /✓ t1/);
       assert.equal(/✓ t2/.test(text), height === 15);
       assert.equal(widget.handleCompactScrollKey("up"), false);
@@ -527,6 +997,7 @@ test("equal-height resize relatches the failure layout and keeps the footer clic
   const height = 18;
   const { widget, state, tui } = createDashboard(height, 10);
   state.result = null;
+  state.failure = { ...state.failure!, verdict: "error" };
   const terminal = { rows: height, columns: 35 };
   Object.assign(tui, {
     terminal,
@@ -540,7 +1011,7 @@ test("equal-height resize relatches the failure layout and keeps the footer clic
     terminal.columns = width;
     const first = widget.render(width);
     assert.ok(first.length <= 11);
-    assert.match(first.join("\n"), /Last audit rejected|Rejected/);
+    assert.match(first.join("\n"), /Last audit error|Audit error/);
     assert.match(first.join("\n"), /✓ t1/);
     const y = first.findIndex((line) => line.includes("[展开]"));
     assert.ok(y >= 0, `${width}: ${first.join("\n")}`);
@@ -716,7 +1187,7 @@ test("result-card expiry carries forward the stable ordinary viewport and scroll
     [1, true],
   ] as const) {
     const { widget, state, tui } = createDashboard(15, 2);
-    const failure = state.failure;
+    const failure = { ...state.failure!, verdict: "error" as const };
     const result = state.result;
     state.result = null;
     state.failure = undefined;
@@ -748,7 +1219,7 @@ test("result-card expiry carries forward the stable ordinary viewport and scroll
     state.result = null;
     for (let frame = 0; frame < 3; frame++) {
       const after = widget.render(80).join("\n");
-      assert.match(after, /Last audit rejected/);
+      assert.match(after, /Last audit error/);
       assert.match(after, /[✓▸] t1/);
       assert.doesNotMatch(after, /✓ t2/);
       assert.match(after, /\[展开\]/);
@@ -765,7 +1236,7 @@ test("minimum compact failure layout keeps its last task and does not swallow sc
     [13, 2, false],
   ] as const) {
     const { widget, state, tui } = createDashboard(height);
-    const failure = state.failure;
+    const failure = { ...state.failure!, verdict: "error" as const };
     const result = state.result;
     state.failure = undefined;
     state.result = null;
@@ -797,7 +1268,7 @@ test("minimum compact failure layout keeps its last task and does not swallow sc
     for (let frame = 0; frame < 3; frame++) {
       const text = widget.render(80).join("\n");
       assert.match(text, /[✓▸] t1/);
-      assert.match(text, /Last audit rejected/);
+      assert.match(text, /Last audit error/);
       assert.match(text, /\[展开\]/);
       assert.doesNotMatch(text, /任务区空间不足/);
       assert.equal(widget.handleCompactScrollKey("down"), false);
@@ -880,7 +1351,7 @@ for (const entry of [
       const cold = entry === "cold recovery";
       const { widget, state, tui } = createDashboard(cold ? 15 : 42, 2);
       const terminal = { rows: cold ? 15 : 42, columns: cold ? 80 : 130 };
-      const failure = state.failure;
+      const failure = { ...state.failure!, verdict: "error" as const };
       state.failure = cold && showFailure ? failure : undefined;
       state.result = null;
       Object.assign(tui, {
@@ -929,6 +1400,7 @@ test("narrow status header preserves the audit kind and some reason text", () =>
         const { widget, state, tui } = createDashboard(13, 2);
         state.result = null;
         state.expanded = expanded;
+        if (!expanded && verdict === "disapproved") continue;
         state.failure = {
           verdict,
           report: "SDK trace absent.",
@@ -970,6 +1442,7 @@ for (const [chromeRows, siblingRows] of [
       for (const expanded of [false, true]) {
         const { widget, state, tui } = createDashboard(height, 2);
         state.result = null;
+        state.failure = { ...state.failure!, verdict: "error" };
         state.expanded = expanded;
         Object.assign(tui, {
           children: [
@@ -986,7 +1459,7 @@ for (const [chromeRows, siblingRows] of [
         });
         const lines = widget.render(width);
         assert.equal(lines.length, rows);
-        assert.match(lines[0]!, /goal: active · Last audit rejected/);
+        assert.match(lines[0]!, /goal: active · Last audit error/);
         if (rows === 3) assert.match(lines[1]!, /✓ t1/);
         else assert.doesNotMatch(lines.join("\n"), /✓ t1|任务区空间不足/);
         const button = expanded ? "[收起]" : "[展开]";

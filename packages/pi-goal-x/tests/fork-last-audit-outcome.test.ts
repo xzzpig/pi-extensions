@@ -20,6 +20,9 @@ import {
   type GoalAuditEvent,
 } from "../extensions/fork-goal-audit-history.ts";
 import { buildLedgerIndex } from "../extensions/goal-ledger-index.ts";
+import { createGoal } from "../extensions/goal-record.ts";
+import { GoalWidgetComponent } from "../extensions/widgets/goal-widget.ts";
+import { createMockTheme, createMockTUI } from "./tui-test-utils.ts";
 
 const at = "2026-11-20T12:00:00Z";
 const start = (auditId: string, goalId = "g"): GoalAuditEvent => ({
@@ -102,6 +105,90 @@ test("approval and explicit skips supersede failures, even after a new start", (
       undefined,
     );
   }
+});
+
+test("ordinary widget follows the current goal's effective rejection across attempts", () => {
+  const makeGoal = (title: string) => {
+    const goal = createGoal({
+      objective: title,
+      sisyphus: false,
+      autoContinue: false,
+    });
+    goal.taskList = {
+      tasks: [{ id: "task", title, status: "complete" }],
+      blockCompletion: false,
+      proposedAt: at,
+    };
+    return goal;
+  };
+  const left = makeGoal("Left task caption"),
+    right = makeGoal("Right task caption");
+  const rejection = (attempt: string, goalId: string, detail: string) =>
+    result(
+      attempt,
+      "disapproved",
+      `Report preface.\n\nFindings:\n- [BLOCKER] ${detail}`,
+      goalId,
+    );
+  const events = [
+    start("a", left.id),
+    rejection("a", left.id, "First rejection evidence"),
+    rejection("b", right.id, "Other goal evidence"),
+  ];
+  let focus = left;
+  const widget = new GoalWidgetComponent({
+    ...createMockTUI({ terminalRows: 30 }),
+    theme: createMockTheme(),
+    getGoal: () => focus,
+    getAuditFailure: (id) => goalAuditFailure(buildLedgerIndex(events).get(id)),
+  });
+  const compact = () => widget.render(95).slice(1).join("\n");
+  assert.match(compact(), /Last audit rejected: First rejection evidence/);
+  assert.doesNotMatch(compact(), /Left task caption|Other goal evidence/);
+  events.push(
+    start("c", left.id),
+    rejection("a", left.id, "Late result must not win"),
+  );
+  assert.match(compact(), /Last audit rejected: First rejection evidence/);
+  assert.doesNotMatch(compact(), /Late result/);
+  events.push(rejection("c", left.id, "Replacement rejection evidence"));
+  assert.match(
+    compact(),
+    /Last audit rejected: Replacement rejection evidence/,
+  );
+  focus = right;
+  assert.match(compact(), /Last audit rejected: Other goal evidence/);
+  assert.doesNotMatch(compact(), /Replacement rejection evidence/);
+  focus = left;
+  events.push(
+    start("d", left.id),
+    result("d", "error", "Runtime error rationale", left.id),
+  );
+  assert.match(compact(), /Last audit error: Runtime error rationale/);
+  assert.match(compact(), /✓.*Left task caption/);
+  events.push(start("e", left.id), rejection("e", left.id, "Before approval"));
+  const beforeApproval = compact();
+  assert.match(beforeApproval, /Last audit rejected: Before approval/);
+  assert.doesNotMatch(beforeApproval, /Left task caption/);
+  events.push(
+    start("f", left.id),
+    result("f", "approved", "Approved", left.id),
+  );
+  assert.doesNotMatch(compact(), /Before approval|Last audit/);
+  assert.match(compact(), /✓.*Left task caption/);
+  events.push(start("g", left.id), rejection("g", left.id, "Before skip"));
+  const beforeSkip = compact();
+  assert.match(beforeSkip, /Last audit rejected: Before skip/);
+  assert.doesNotMatch(beforeSkip, /Left task caption/);
+  events.push({
+    type: "audit_skipped",
+    goalId: left.id,
+    auditId: "g",
+    reason: "user_aborted",
+    at,
+  });
+  assert.doesNotMatch(compact(), /Before skip|Last audit/);
+  assert.match(compact(), /✓.*Left task caption/);
 });
 
 test("bounded runtime audit history survives old checkpoints, cold replay and in-process append", (t) => {

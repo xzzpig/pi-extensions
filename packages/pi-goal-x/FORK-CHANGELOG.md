@@ -39,6 +39,12 @@ The previous mixed log placed the following fork baseline-capture notes under up
 - The auditor's tool whitelist, its `structured_output` verdict contract, the
   completion transaction, and the dashboard phase semantics are unchanged.
 
+## [0.12.12] - 2026-12-11
+
+### Fork changes
+
+- When all tasks and subtasks are settled but completion audit is rejected, the collapsed dashboard shows the rejection and its blockers instead of completed task rows. Expand it to see the tasks and report preview.
+
 ## [0.12.11] - 2026-12-10
 
 ### Fork changes
