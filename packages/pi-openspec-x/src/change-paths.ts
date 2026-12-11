@@ -109,16 +109,21 @@ export interface ChangeReadPaths {
   readonly projectRoot: string;
   readonly changeId: string;
   readonly directory: string;
+  readonly exists: boolean;
   assertCurrent(): void;
   file(relative: string): string;
   readText(relative: string, maxBytes?: number): string;
 }
-export function resolveProjectRoot(project: string): string {
+export function readProjectDirectory(project: string) {
   const requested = path.resolve(project);
   const stat = fs.lstatSync(requested);
   if (stat.isSymbolicLink() || !stat.isDirectory())
     throw new UnsafeChangePathError("Project root must be a real directory.");
-  return fs.realpathSync(requested);
+  return { root: fs.realpathSync(requested), dev: stat.dev, ino: stat.ino };
+}
+
+export function resolveProjectRoot(project: string): string {
+  return readProjectDirectory(project).root;
 }
 export function prepareChangeDirectory(project: string, id: string) {
   const changeId = validateChangeId(id);
@@ -196,6 +201,7 @@ export function resolveChangePaths(
     projectRoot,
     changeId,
     directory,
+    exists: chain.at(-1)?.stat !== undefined,
     assertCurrent,
     file,
     readText(relative: string, maxBytes = 4 * 1024 * 1024) {

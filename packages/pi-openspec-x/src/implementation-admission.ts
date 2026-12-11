@@ -11,7 +11,7 @@ type AdmissionContext = Pick<
 >;
 type ProjectContext = Pick<ExtensionContext, "cwd" | "sessionManager">;
 
-export function parseImplementationRequest(args: string) {
+export function parseImplementationArguments(args: string) {
   let mode: ImplementationChoice | undefined, changeId: string | undefined;
   for (const token of args.trim().split(/\s+/).filter(Boolean)) {
     if (token === "--agent" || token === "--direct") {
@@ -22,6 +22,11 @@ export function parseImplementationRequest(args: string) {
       changeId = validateChangeId(token);
     }
   }
+  return { changeId, mode };
+}
+
+export function parseImplementationRequest(args: string) {
+  const { changeId, mode } = parseImplementationArguments(args);
   if (!changeId)
     throw new Error(
       "Usage: /opsx:flow implement [--agent|--direct] <change-id>",

@@ -8,11 +8,13 @@ import type {
 } from "@earendil-works/pi-coding-agent";
 import {
   describeError,
-  loadGoalWorkflowControlFacet,
   loadVersionedSandboxService,
   readAppliedSandboxPolicy,
-  readGoalWorkflowService,
 } from "./dependencies.ts";
+import {
+  readGoalFocus,
+  readSessionPosition as exploreContext,
+} from "./project-flow-status.ts";
 
 import { EXPLORE_PROFILE, sandboxBashRegistered } from "./sandbox-profiles.ts";
 import { CREATE_PLAN_CHANGE } from "./plan-create.ts";
@@ -34,7 +36,7 @@ const INSTRUCTIONS = [
   "OpenSpec exploration: discuss the supplied topic. Clarify requirements, non-goals, and observable acceptance criteria.",
   "Bash queries such as git diff are available under Sandbox. Prefer inspection; Sandbox decides file access and its native session grants survive this exploration. A file permission does not authorize creating or reviewing a change, starting implementation, delegating, or changing a goal.",
   "Do not create an OpenSpec change during exploration, even if Sandbox permits writing to openspec/.",
-  "When the user is ready to turn the discussion into a specification, point them to /opsx:flow plan.",
+  "When the user is ready to turn the discussion into a specification, point them to /opsx:flow plan and have them select Create a new change if there is no current change.",
 ].join("\n");
 
 const sessionId = (ctx: ExtensionContext) => ctx.sessionManager.getSessionId();
@@ -42,41 +44,8 @@ const sessionId = (ctx: ExtensionContext) => ctx.sessionManager.getSessionId();
 const KEEP_FOCUS = "Keep focus; do not explore";
 const UNFOCUS_AND_EXPLORE = "Unfocus and continue exploring";
 
-function exploreContext(ctx: ExtensionContext) {
-  return {
-    sessionId: sessionId(ctx),
-    sessionFile: ctx.sessionManager.getSessionFile(),
-    leafId: ctx.sessionManager.getLeafId(),
-    cwd: ctx.cwd,
-  };
-}
-
-async function readExploreFocus(pi: ExtensionAPI, ctx: ExtensionContext) {
-  const goalXVisible =
-    pi.getAllTools().some(({ name }) => name === "update_goal") ||
-    pi.getCommands().some(({ name }) => name === "goal-unfocus");
-  const before = exploreContext(ctx);
-  const assertCurrent = () => {
-    if (!isDeepStrictEqual(before, exploreContext(ctx)))
-      throw new Error("Session or branch changed; retry OpenSpec explore.");
-  };
-  const peer = await loadGoalWorkflowControlFacet().catch((error) => {
-    if (goalXVisible) throw error;
-    return undefined;
-  });
-  assertCurrent();
-  // A loaded Goal-X session can own a focus even if the host excluded its tools.
-  if (
-    !peer ||
-    (!goalXVisible && !peer.getGoalWorkflowControl(before.sessionId))
-  )
-    return;
-  const readControl = () => readGoalWorkflowService(peer, before.sessionId);
-  const control = readControl();
-  const focus = control.getFocus?.();
-  if (focus === undefined)
-    throw new Error("Cannot confirm Goal-X focus for OpenSpec explore.");
-  return { before, assertCurrent, readControl, control, focus };
+function readExploreFocus(pi: ExtensionAPI, ctx: ExtensionContext) {
+  return readGoalFocus(pi, ctx, "OpenSpec explore");
 }
 
 async function confirmUnfocus(

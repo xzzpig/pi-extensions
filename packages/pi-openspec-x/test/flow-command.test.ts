@@ -11,6 +11,11 @@ function fixture(exploring = false) {
     Parameters<ExtensionAPI["registerCommand"]>[1]
   >();
   const sendMessage = vi.fn();
+  const selectChange =
+    vi.fn<
+      NonNullable<Parameters<typeof registerFlowCommand>[1]["selectChange"]>
+    >();
+  const isIdle = vi.fn(() => true);
   const isActivePlan = vi.fn(
     (_ctx: ExtensionCommandContext, _changeId: string) => false,
   );
@@ -32,6 +37,7 @@ function fixture(exploring = false) {
       explore,
       exploring: () => exploring,
       planNew,
+      selectChange,
       plan,
       implement,
       status,
@@ -41,13 +47,19 @@ function fixture(exploring = false) {
     },
   );
   const notify = vi.fn();
-  const ctx = { ui: { notify } } as unknown as ExtensionCommandContext;
+  const ctx = {
+    hasUI: true,
+    ui: { notify },
+    isIdle,
+  } as unknown as ExtensionCommandContext;
   return {
     commands,
     sendMessage,
     isActivePlan,
     explore,
     planNew,
+    selectChange,
+    isIdle,
     plan,
     implement,
     status,
@@ -87,7 +99,7 @@ it("does not turn active exploration into planning or implementation", async () 
   expect(f.status).toHaveBeenCalledOnce();
 });
 
-it("distinguishes exploration, bare plan and named plan without choosing an existing change", async () => {
+it("creates only after the explicit new selection; an explicit ID skips selection", async () => {
   const f = fixture();
   await f.run("explore  a  b\nsecond line  ");
   expect(f.explore).toHaveBeenCalledExactlyOnceWith(
@@ -95,10 +107,20 @@ it("distinguishes exploration, bare plan and named plan without choosing an exis
     f.ctx,
   );
   await f.run("plan  ");
+  expect(f.planNew).not.toHaveBeenCalled();
+  f.selectChange.mockResolvedValueOnce({
+    kind: "new",
+    assertCurrent: () => {},
+  });
+  await f.run("plan  ");
   expect(f.planNew).toHaveBeenCalledExactlyOnceWith(f.ctx);
   expect(f.plan).not.toHaveBeenCalled();
   await f.run("plan change-a");
   expect(f.plan).toHaveBeenCalledExactlyOnceWith("change-a", f.ctx, false);
+  expect(f.selectChange.mock.calls).toEqual([
+    [f.ctx, true],
+    [f.ctx, true],
+  ]);
 });
 
 it.each([
@@ -106,11 +128,12 @@ it.each([
   "explore  \n  ",
   "plan ../../other",
   "plan change-a extra",
-  "plan --agent",
   "plan --agent --agent change-a",
   "plan --direct change-a",
   "plan --agent ../other",
   "implement --agent --direct change-a",
+  "implement --unknown",
+  "implement --direct a b",
   "resume ../other",
   "cancel change-a extra",
   "rollback change-a",
@@ -122,6 +145,7 @@ it.each([
   await f.run(input);
   for (const action of [
     f.explore,
+    f.selectChange,
     f.planNew,
     f.plan,
     f.implement,
@@ -177,6 +201,9 @@ it("routes bare and named status without a session message; resume is never infe
   expect(f.resume).not.toHaveBeenCalled();
   await f.run("resume change-a");
   expect(f.resume).toHaveBeenLastCalledWith(f.ctx, "change-a");
+  await f.run("cancel");
+  expect(f.cancel).toHaveBeenLastCalledWith(f.ctx, undefined);
+  expect(f.selectChange).not.toHaveBeenCalled();
 });
 
 it("registered completion has no command, notification or model side effects", async () => {
@@ -222,3 +249,113 @@ it.each([false, true])(
     expect(f.status).not.toHaveBeenCalled();
   },
 );
+
+it("reuses the implicit target for planning status, agent planning and both implementation modes", async () => {
+  const f = fixture();
+  const assertCurrent = vi.fn();
+  f.selectChange.mockResolvedValue({
+    kind: "existing",
+    changeId: "change-a",
+    assertCurrent,
+  });
+  f.isActivePlan.mockReturnValue(true);
+  await f.run("plan");
+  expect(f.status).toHaveBeenCalledWith(f.ctx, "change-a");
+  expect(f.plan).not.toHaveBeenCalled();
+  await f.run("plan --agent");
+  expect(f.plan).toHaveBeenCalledExactlyOnceWith("change-a", f.ctx, true);
+  for (const suffix of [" --direct", " --agent", ""]) {
+    await f.run(`implement${suffix}`);
+    expect(f.implement).toHaveBeenLastCalledWith(
+      `${suffix.trimStart()} change-a`.trim(),
+      f.ctx,
+    );
+  }
+  expect(assertCurrent).toHaveBeenCalledTimes(5);
+  expect(f.selectChange.mock.calls.map(([, allowNew]) => allowNew)).toEqual([
+    true,
+    false,
+    false,
+    false,
+    false,
+  ]);
+  expect(f.planNew).not.toHaveBeenCalled();
+  expect(f.notify).toHaveBeenCalledWith("OpenSpec implement: change-a", "info");
+});
+
+it("rejects unnamed agent planning before any selection when busy", async () => {
+  const f = fixture();
+  f.isIdle.mockReturnValue(false);
+  await f.run("plan --agent");
+  expect(f.notify).toHaveBeenCalledExactlyOnceWith(
+    expect.stringContaining("Pi is busy"),
+    "error",
+  );
+  expect(f.selectChange).not.toHaveBeenCalled();
+  expect(f.plan).not.toHaveBeenCalled();
+  expect(f.sendMessage).not.toHaveBeenCalled();
+});
+
+it("does not dispatch an implicit selection that is no longer current", async () => {
+  const f = fixture();
+  f.selectChange.mockResolvedValue({
+    kind: "existing",
+    changeId: "change-a",
+    assertCurrent() {
+      throw new Error("stale selection");
+    },
+  });
+  await f.run("implement --direct");
+  expect(f.implement).not.toHaveBeenCalled();
+  expect(f.notify).toHaveBeenCalledWith(
+    expect.stringContaining("stale selection"),
+    "error",
+  );
+  expect(f.sendMessage).not.toHaveBeenCalled();
+});
+
+it("reports headless agent-planning refusals without querying or starting on busy", async () => {
+  const f = fixture();
+  Object.assign(f.ctx, { hasUI: false });
+  f.isIdle.mockReturnValue(false);
+  const stderr = vi.spyOn(process.stderr, "write").mockReturnValue(true);
+  try {
+    await f.run("plan --agent");
+    expect(stderr).toHaveBeenCalledExactlyOnceWith(
+      expect.stringContaining("Pi is busy"),
+    );
+  } finally {
+    stderr.mockRestore();
+  }
+  expect(f.selectChange).not.toHaveBeenCalled();
+  expect(f.notify).not.toHaveBeenCalled();
+  expect(f.plan).not.toHaveBeenCalled();
+  expect(f.sendMessage).not.toHaveBeenCalled();
+});
+
+it("displays an existing planner's status in headless mode without starting again", async () => {
+  const f = fixture();
+  Object.assign(f.ctx, { hasUI: false });
+  f.selectChange.mockResolvedValue({
+    kind: "existing",
+    changeId: "change-a",
+    assertCurrent() {},
+  });
+  f.isActivePlan.mockReturnValue(true);
+  f.status.mockResolvedValue(
+    "OpenSpec change-a: planning; independent review OKAY.",
+  );
+  const stderr = vi.spyOn(process.stderr, "write").mockReturnValue(true);
+  try {
+    await f.run("plan");
+    expect(stderr).toHaveBeenLastCalledWith(
+      "OpenSpec change-a: planning; independent review OKAY.\n",
+    );
+  } finally {
+    stderr.mockRestore();
+  }
+  expect(f.plan).not.toHaveBeenCalled();
+  expect(f.notify).not.toHaveBeenCalled();
+  expect(f.status).toHaveBeenCalledExactlyOnceWith(f.ctx, "change-a");
+  expect(f.sendMessage).not.toHaveBeenCalled();
+});

@@ -9,7 +9,8 @@ import {
   completeFlowCommand,
   FLOW_SUBCOMMANDS,
 } from "./flow-command-completion.ts";
-import { parseImplementationRequest } from "./implementation-admission.ts";
+import type { registerFlowChangeSelection } from "./flow-change-selection.ts";
+import { parseImplementationArguments } from "./implementation-admission.ts";
 
 export const OPSX_FLOW_COMMAND_NAME = "opsx:flow";
 export const FLOW_COMMAND_NOTICE = "pi-openspec-x/flow-command-notice";
@@ -23,6 +24,7 @@ interface FlowActions {
   exploring?(ctx: ExtensionCommandContext): boolean;
   explore?(topic: string, ctx: ExtensionCommandContext): void | Promise<void>;
   planNew?(ctx: ExtensionCommandContext): void | Promise<void>;
+  selectChange?: ReturnType<typeof registerFlowChangeSelection>;
   isActivePlan?(ctx: ExtensionCommandContext, changeId: string): boolean;
   plan(
     changeId: string,
@@ -46,25 +48,22 @@ function parseFlowCommand(args: string) {
   const rest = body?.trim().split(/\s+/u).filter(Boolean) ?? [];
   const [id] = rest;
   if (kind === "plan") {
-    if (!id) return { kind: "plan-new" } as const;
     const ids = rest.filter((value) => value !== "--agent");
-    if (ids.length !== 1 || rest.length > 2 || ids[0].startsWith("--"))
-      throw new Error("Usage: /opsx:flow plan [--agent] <change-id>");
+    const flagCount = rest.length - ids.length;
+    const usage = "Usage: /opsx:flow plan [--agent] [change-id]";
+    if (ids.length > 1 || flagCount > 1) throw new Error(usage);
     try {
       return {
         kind,
-        changeId: validateChangeId(ids[0]),
-        agentPlanning: rest.length === 2,
+        changeId: ids.length ? validateChangeId(ids[0]) : undefined,
+        agentPlanning: flagCount === 1,
       } as const;
     } catch (error) {
-      throw new Error(
-        `${describeError(error)} Usage: /opsx:flow plan [--agent] <change-id>`,
-      );
+      throw new Error(`${describeError(error)} ${usage}`);
     }
   }
   if (kind === "implement") {
-    const { mode, changeId } = parseImplementationRequest(rest.join(" "));
-    return { kind, args: mode ? `--${mode} ${changeId}` : changeId } as const;
+    return { kind, ...parseImplementationArguments(rest.join(" ")) } as const;
   }
   if (
     (kind === "status" || kind === "resume" || kind === "cancel") &&
@@ -77,6 +76,83 @@ function parseFlowCommand(args: string) {
   throw new Error(FLOW_USAGE);
 }
 
+function readStatus(
+  actions: FlowActions,
+  ctx: ExtensionCommandContext,
+  changeId?: string,
+) {
+  if (!actions.status) throw new Error("OpenSpec status is unavailable.");
+  return actions.status(ctx, changeId);
+}
+
+function assertNotExploring(
+  actions: FlowActions,
+  ctx: ExtensionCommandContext,
+) {
+  if (actions.exploring?.(ctx))
+    throw new Error(
+      "Finish OpenSpec exploration before starting or changing a flow.",
+    );
+}
+
+type TargetedCommand = Extract<
+  ReturnType<typeof parseFlowCommand>,
+  { kind: "plan" | "implement" }
+>;
+
+async function runTargeted(
+  command: TargetedCommand,
+  ctx: ExtensionCommandContext,
+  actions: FlowActions,
+  show: (text: string, level: "info" | "error") => void,
+) {
+  let { changeId } = command;
+  if (!changeId) {
+    const agentPlanning = command.kind === "plan" && command.agentPlanning;
+    if (agentPlanning && !ctx.isIdle())
+      throw new Error(
+        "Pi is busy. Wait for the current operation to finish, then retry plan --agent.",
+      );
+    if (!actions.selectChange)
+      throw new Error(
+        "OpenSpec change selection is unavailable. Pass an explicit change ID.",
+      );
+    const allowNew = command.kind === "plan" && !agentPlanning;
+    let selection;
+    try {
+      selection = await actions.selectChange(ctx, allowNew);
+      if (!selection) return;
+      assertNotExploring(actions, ctx);
+      // This re-read must be synchronous at the handoff, not a resolved
+      // snapshot from before the selection promise settled.
+      selection.assertCurrent();
+    } catch (error) {
+      show(`OpenSpec flow command refused: ${describeError(error)}`, "error");
+      return;
+    }
+    if (selection.kind === "new") {
+      if (!allowNew || !actions.planNew)
+        throw new Error("OpenSpec change creation is unavailable.");
+      await actions.planNew(ctx);
+      return;
+    }
+    changeId = selection.changeId;
+    show(`OpenSpec ${command.kind}: ${changeId}`, "info");
+  }
+  if (command.kind === "implement") {
+    await actions.implement(
+      command.mode ? `--${command.mode} ${changeId}` : changeId,
+      ctx,
+    );
+    return;
+  }
+  if (command.agentPlanning || !actions.isActivePlan?.(ctx, changeId)) {
+    const started = await actions.plan(changeId, ctx, command.agentPlanning);
+    if (started !== false) return;
+  }
+  show(await readStatus(actions, ctx, changeId), "info");
+}
+
 export function registerFlowCommand(
   pi: Pick<ExtensionAPI, "registerCommand" | "sendMessage">,
   actions: FlowActions,
@@ -87,28 +163,30 @@ export function registerFlowCommand(
     description: "Inspect or manage the current OpenSpec flow.",
     getArgumentCompletions: completeFlowCommand,
     async handler(args, ctx) {
+      const headlessTargeted =
+        !ctx.hasUI && /^(?:plan|implement)(?:\s|$)/u.test(args.trimStart());
+      // Pi's text output has no UI and does not emit custom messages. Use stderr
+      // so diagnostics are visible without polluting stdout or the model context.
+      const headlessOutput = (text: string) =>
+        process.stderr.write(`${text}\n`);
       let agentPlanning = false;
+      let named = false;
       try {
         const command = parseFlowCommand(args);
         agentPlanning = command.kind === "plan" && command.agentPlanning;
+        named = "changeId" in command && command.changeId !== undefined;
         if (command.kind === "explore") {
           if (!actions.explore)
             throw new Error("OpenSpec explore is unavailable.");
           await actions.explore(command.topic, ctx);
           return;
         }
-        if (command.kind !== "status" && actions.exploring?.(ctx))
-          throw new Error(
-            "Finish OpenSpec exploration before starting or changing a flow.",
-          );
-        if (command.kind === "plan-new") {
-          if (!actions.planNew)
-            throw new Error("OpenSpec change creation is unavailable.");
-          await actions.planNew(ctx);
-          return;
-        }
-        if (command.kind === "implement") {
-          await actions.implement(command.args, ctx);
+        if (command.kind !== "status") assertNotExploring(actions, ctx);
+        if (command.kind === "plan" || command.kind === "implement") {
+          await runTargeted(command, ctx, actions, (text, level) => {
+            if (ctx.hasUI) ctx.ui.notify(text, level);
+            else headlessOutput(text);
+          });
           return;
         }
         if (command.kind === "resume" || command.kind === "cancel") {
@@ -118,20 +196,8 @@ export function registerFlowCommand(
           notice(await manage(ctx, command.changeId));
           return;
         }
-        if (
-          command.kind === "plan" &&
-          (command.agentPlanning ||
-            !actions.isActivePlan?.(ctx, command.changeId))
-        ) {
-          const started = await actions.plan(
-            command.changeId,
-            ctx,
-            command.agentPlanning,
-          );
-          if (started !== false) return;
-        }
-        if (!actions.status) throw new Error("OpenSpec status is unavailable.");
-        const text = await actions.status(
+        const text = await readStatus(
+          actions,
           ctx,
           "changeId" in command ? command.changeId : undefined,
         );
@@ -141,8 +207,10 @@ export function registerFlowCommand(
         );
       } catch (error) {
         const reason = `OpenSpec flow command refused: ${describeError(error)}`;
-        // A queued transcript notice would not report a busy refusal immediately.
-        if (agentPlanning) ctx.ui.notify(reason, "error");
+        if (headlessTargeted && (!named || agentPlanning))
+          headlessOutput(reason);
+        // A transcript notice would wait for the busy turn to settle.
+        else if (agentPlanning) ctx.ui.notify(reason, "error");
         else notice(reason);
       }
     },

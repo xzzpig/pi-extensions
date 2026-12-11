@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.6 — 2026-12-11
+
+- `/opsx:flow plan`, `plan --agent`, and `implement` can omit the change ID. They use the current OPSX flow or a verified Goal-X binding; otherwise, Pi asks you to choose an unarchived change in the current project, even if there is only one. OPSX does not remember the last selection after reopening a session.
+- **Breaking:** Bare `/opsx:flow plan` no longer creates a change immediately. With no current association, select **Create a new change** to start the existing naming and planning flow. Esc cancels without starting anything.
+- Explicit IDs still work. Selecting a change does not bypass review, implementation mode selection, or Goal-X confirmation.
+
 ## 0.3.5 — 2026-12-09
 
 - Show the current OpenSpec change and its phase in the optional Starline status pill. Click for the full change ID, the current revision’s review verdict, and any confirmed blocker. `/opsx:flow status` remains available without Starline.

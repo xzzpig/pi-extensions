@@ -9,6 +9,7 @@ import type {
 } from "@earendil-works/pi-coding-agent";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import {
+  parseImplementationArguments,
   parseImplementationRequest,
   prepareImplementation,
 } from "../src/implementation-admission.ts";
@@ -136,6 +137,32 @@ test("the default native goal pool must be readable before ruling out an existin
     syncBuiltinESMExports();
   }
   expect(hasOpenBinding(ctx, candidates)).toBe(false);
+});
+
+test("command parsing permits an omitted ID; admission still requires it", async () => {
+  expect(parseImplementationArguments("")).toEqual({
+    changeId: undefined,
+    mode: undefined,
+  });
+  expect(parseImplementationArguments("--direct")).toEqual({
+    changeId: undefined,
+    mode: "direct",
+  });
+  expect(parseImplementationArguments("change-a --agent")).toEqual({
+    changeId,
+    mode: "agent",
+  });
+  expect(() => parseImplementationRequest("--direct")).toThrow(/Usage:/);
+  const ctx = context();
+  await expect(
+    prepareImplementation(`--direct ${changeId}`, ctx),
+  ).rejects.toThrow(/no confirmed independent OKAY/);
+  decision();
+  await expect(
+    prepareImplementation(`--direct ${changeId}`, ctx),
+  ).resolves.toMatchObject({ changeId, mode: "direct" });
+  await expect(prepareImplementation(changeId, ctx)).resolves.toBeUndefined();
+  expect(ctx.ui.select).not.toHaveBeenCalled();
 });
 
 test.each(["--direct --agent", "--agent --agent"])(

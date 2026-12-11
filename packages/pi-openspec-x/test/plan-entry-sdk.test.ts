@@ -51,7 +51,11 @@ import { registerFlowCommand } from "../src/flow-command.ts";
 import { registerFlowExplore } from "../src/flow-explore.ts";
 import { readPlanRevision } from "../src/plan-revision.ts";
 import { projectRecords } from "../src/project-records.ts";
-import { createProjectFlowStatus } from "../src/project-flow-status.ts";
+import { registerFlowChangeSelection } from "../src/flow-change-selection.ts";
+import {
+  createCurrentChangeReader,
+  createProjectFlowStatus,
+} from "../src/project-flow-status.ts";
 
 function launchObjective(messages: unknown[]): string {
   for (const value of messages) {
@@ -1888,6 +1892,10 @@ test.each([
               const readStatus = createProjectFlowStatus(entry);
               registerFlowCommand(pi, {
                 explore: registerFlowExplore(pi).start,
+                selectChange: registerFlowChangeSelection(
+                  pi,
+                  createCurrentChangeReader(pi, entry),
+                ),
                 async plan(id, ctx, agentPlanning) {
                   if (
                     inventory &&
@@ -2717,8 +2725,28 @@ test.each([
               "- [ ] 1.2 Follow the new design\n",
             );
             const previousBinding = records.readBinding(goalId);
-            await session.prompt(implement);
-            expect(transcript()).toContain("no confirmed independent OKAY");
+            const implicitImplement = "/opsx:flow implement";
+            const beforeUnreviewed = calls;
+            const branchBeforeUnreviewed = manager.getLeafId();
+            const stderr = vi
+              .spyOn(process.stderr, "write")
+              .mockReturnValue(true);
+            runner.setUIContext(undefined, "print");
+            expect(runner.hasUI()).toBe(false);
+            try {
+              await session.prompt(implicitImplement);
+              expect(stderr).toHaveBeenCalledWith(
+                "OpenSpec implement: change-a\n",
+              );
+              expect(stderr).toHaveBeenLastCalledWith(
+                expect.stringContaining("no confirmed independent OKAY"),
+              );
+            } finally {
+              runner.setUIContext(ui, "print");
+              stderr.mockRestore();
+            }
+            expect(calls).toBe(beforeUnreviewed);
+            expect(manager.getLeafId()).toBe(branchBeforeUnreviewed);
             expect(records.readBinding(goalId)).toEqual(previousBinding);
             finalAuditRevision = readPlanRevision(cwd, "change-a").revisionHash;
             records.writeReview({
@@ -2734,13 +2762,13 @@ test.each([
               ...(mode === "agent" ? { scope: "delegation" } : {}),
             });
             await session.prompt(
-              `/opsx:flow implement --${mode === "agent" ? "direct" : "agent"} change-a`,
+              `/opsx:flow implement --${mode === "agent" ? "direct" : "agent"}`,
             );
             expect(transcript()).toContain(
               "same change and implementation mode",
             );
             expect(records.readBinding(goalId)).toEqual(previousBinding);
-            await session.prompt(implement);
+            await session.prompt(implicitImplement);
             expect(transcript()).toContain(
               "Independent review does not cover this replan",
             );
@@ -2758,7 +2786,7 @@ test.each([
                   runId: "run",
                 },
               });
-              await session.prompt(implement);
+              await session.prompt(implicitImplement);
               expect(transcript()).toContain(
                 "No current OKAY covering delegation",
               );
@@ -2826,10 +2854,11 @@ test.each([
             let callsAtConfirmation = calls;
             const revise = async (
               selectRevision: (title: string) => Promise<string>,
+              command = implicitImplement,
             ) => {
               runner.setUIContext({ ...ui, select: selectRevision }, "rpc");
               try {
-                await session.prompt("/opsx:flow implement change-a");
+                await session.prompt(command);
               } finally {
                 runner.setUIContext(ui, "print");
               }
@@ -2881,7 +2910,7 @@ test.each([
               const fsyncOriginal = mutableFs.fsyncSync;
               const archiveDirectory = path.join(goalDir, "archived");
               let archiveSyncFailures = 0;
-              const interruptArchive = async () => {
+              const interruptArchive = async (command?: string) => {
                 const fault = vi
                   .spyOn(mutableFs, "fsyncSync")
                   .mockImplementation((fd) => {
@@ -2899,7 +2928,7 @@ test.each([
                   });
                 syncBuiltinESMExports();
                 try {
-                  await revise(confirmRevision);
+                  await revise(confirmRevision, command);
                 } finally {
                   fault.mockRestore();
                   syncBuiltinESMExports();
@@ -2965,8 +2994,9 @@ test.each([
               } finally {
                 fs.writeFileSync(editedDesign, approvedDesign);
               }
+              // Cold recovery without focus still requires an explicit choice of change.
               confirmRevision.mockClear();
-              await interruptArchive();
+              await interruptArchive(implement);
               expect(confirmRevision).not.toHaveBeenCalled();
               expect(archiveSyncFailures).toBe(2);
               expect(control.getIdentity()).toBeUndefined();
@@ -2978,7 +3008,7 @@ test.each([
               confirmRevision.mockClear();
               fillSuccessorGuardSlots = true;
               try {
-                await revise(confirmRevision);
+                await revise(confirmRevision, implement);
                 expect(fixtureGuards).toHaveLength(32);
               } finally {
                 fillSuccessorGuardSlots = false;

@@ -1,9 +1,15 @@
-import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { isDeepStrictEqual } from "node:util";
+import type {
+  ExtensionAPI,
+  ExtensionContext,
+} from "@earendil-works/pi-coding-agent";
 import {
   describeError,
   goalXAvailability,
+  loadGoalWorkflowControlFacet,
   loadGoalWorkflowPeerFacet,
   readGoalWorkflowService,
+  type GoalWorkflowControl,
 } from "./dependencies.ts";
 import type { registerPlanEntry } from "./plan-entry.ts";
 import { readPlanRevision } from "./plan-revision.ts";
@@ -25,7 +31,64 @@ export interface ProjectFlowSnapshot {
     | { kind: "unavailable"; reason: string };
 }
 
-async function focusedBinding(ctx: ExtensionContext) {
+export function readSessionPosition(ctx: ExtensionContext) {
+  return {
+    sessionId: ctx.sessionManager.getSessionId(),
+    sessionFile: ctx.sessionManager.getSessionFile(),
+    leafId: ctx.sessionManager.getLeafId(),
+    cwd: ctx.cwd,
+  };
+}
+
+type GoalFocus = ReturnType<NonNullable<GoalWorkflowControl["getFocus"]>>;
+
+async function prepareGoalFocus(
+  pi: Pick<ExtensionAPI, "getAllTools" | "getCommands">,
+  ctx: ExtensionContext,
+  operation: string,
+) {
+  const goalXVisible = () =>
+    pi.getAllTools().some(({ name }) => name === "update_goal") ||
+    pi.getCommands().some(({ name }) => name === "goal-unfocus");
+  const before = readSessionPosition(ctx);
+  const assertCurrent = () => {
+    if (!isDeepStrictEqual(before, readSessionPosition(ctx)))
+      throw new Error(`Session or branch changed; retry ${operation}.`);
+  };
+  const peer = await loadGoalWorkflowControlFacet().then(
+    (facet) => ({ facet }),
+    (error: unknown) => ({ error }),
+  );
+  assertCurrent();
+  return () => {
+    assertCurrent();
+    if ("error" in peer) {
+      if (goalXVisible()) throw peer.error;
+      return;
+    }
+    // A loaded Goal-X may own focus even when its tools are hidden by the host.
+    if (!goalXVisible() && !peer.facet.getGoalWorkflowControl(before.sessionId))
+      return;
+    const readControl = () =>
+      readGoalWorkflowService(peer.facet, before.sessionId);
+    const control = readControl();
+    const focus = control.getFocus?.();
+    if (focus === undefined)
+      throw new Error(`Cannot confirm Goal-X focus for ${operation}.`);
+    return { before, assertCurrent, readControl, control, focus };
+  };
+}
+
+/** undefined return means Goal-X is not loaded; null focus means no focused goal. */
+export async function readGoalFocus(
+  pi: Pick<ExtensionAPI, "getAllTools" | "getCommands">,
+  ctx: ExtensionContext,
+  operation: string,
+) {
+  return (await prepareGoalFocus(pi, ctx, operation))();
+}
+
+async function displayedGoalIdentity(ctx: ExtensionContext) {
   if (!goalXAvailability().available) return;
   const sid = ctx.sessionManager.getSessionId();
   const leaf = ctx.sessionManager.getLeafId();
@@ -38,8 +101,78 @@ async function focusedBinding(ctx: ExtensionContext) {
       "Context changed while reading status; retry in the current session.",
     );
   if (!peer.getGoalWorkflowControl(sid)) return;
-  const focused = readGoalWorkflowService(peer, sid).getIdentity();
-  if (focused) return projectRecords(ctx.cwd).readBinding(focused.goalId);
+  return readGoalWorkflowService(peer, sid).getIdentity();
+}
+
+function projectBinding(ctx: ExtensionContext, focus: GoalFocus) {
+  return focus ? projectRecords(ctx.cwd).readBinding(focus.goalId) : undefined;
+}
+
+async function readDisplayedAssociation(
+  entry: ActivityReader,
+  ctx: ExtensionContext,
+) {
+  const activity = entry.observeActivity(ctx);
+  if (activity) return { activity };
+  const focus = await displayedGoalIdentity(ctx);
+  // Planning may have started while loading the optional Goal-X peer.
+  const latest = entry.observeActivity(ctx);
+  return latest
+    ? { activity: latest }
+    : { binding: projectBinding(ctx, focus) };
+}
+
+export function createCurrentChangeReader(
+  pi: Pick<ExtensionAPI, "getAllTools" | "getCommands">,
+  entry: ActivityReader,
+) {
+  function unavailable(error: unknown) {
+    return new Error(
+      `Cannot resolve the current OpenSpec change: ${describeError(error)} Use an explicit change ID or fix the underlying issue and retry.`,
+      { cause: error },
+    );
+  }
+  return async (ctx: ExtensionContext) => {
+    // Load the async peer once. Each read, including the one at dispatch,
+    // then observes live state synchronously without another promise boundary.
+    let readFocus: Awaited<ReturnType<typeof prepareGoalFocus>> | undefined;
+    try {
+      if (!entry.observeActivity(ctx))
+        readFocus = await prepareGoalFocus(
+          pi,
+          ctx,
+          "OpenSpec change selection",
+        );
+    } catch (error) {
+      throw unavailable(error);
+    }
+    return () => {
+      try {
+        const activity = entry.observeActivity(ctx);
+        if (activity)
+          return {
+            kind: "activity" as const,
+            changeId: activity.changeId,
+            token: activity.token,
+          };
+        if (!readFocus)
+          throw new Error("The active OpenSpec flow changed during selection.");
+        const focus = readFocus()?.focus;
+        const binding =
+          focus?.status !== "complete" ? projectBinding(ctx, focus) : undefined;
+        if (binding)
+          return {
+            kind: "binding" as const,
+            changeId: binding.changeId,
+            focus,
+            binding,
+          };
+        return { kind: "none" as const, focus };
+      } catch (error) {
+        throw unavailable(error);
+      }
+    };
+  };
 }
 
 function readCurrentReview(
@@ -71,10 +204,7 @@ export function createProjectFlowSnapshot(entry: ActivityReader) {
     ctx: ExtensionContext,
     requested?: string,
   ): Promise<ProjectFlowSnapshot | undefined> {
-    let activity = entry.observeActivity(ctx);
-    const binding = activity ? undefined : await focusedBinding(ctx);
-    // Planning may have started while loading the optional Goal-X peer.
-    activity ??= entry.observeActivity(ctx);
+    const { activity, binding } = await readDisplayedAssociation(entry, ctx);
     const changeId = requested ?? activity?.changeId ?? binding?.changeId;
     if (!changeId) return;
     const replanId =

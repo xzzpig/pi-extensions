@@ -6,12 +6,17 @@ import {
   createAssistantMessageEventStream,
   type AssistantMessage,
 } from "@earendil-works/pi-ai";
-import { expect, test } from "vitest";
+import { expect, test, vi } from "vitest";
 import { obj, str } from "@earendil-works/pi-schema";
 import { createGoalCore } from "../../pi-goal-x/extensions/goal-state.ts";
 import { registerGoalCommands } from "../../pi-goal-x/extensions/goal-commands.ts";
 import { registerGoalEvents } from "../../pi-goal-x/extensions/goal-events.ts";
 import { getGoalWorkflowControl } from "../../pi-goal-x/extensions/goal-workflow-control.ts";
+import { registerFlowChangeSelection } from "../src/flow-change-selection.ts";
+import {
+  createCurrentChangeReader,
+  createProjectFlowStatus,
+} from "../src/project-flow-status.ts";
 import { registerFlowCommand } from "../src/flow-command.ts";
 import { getSandboxService } from "../../pi-sandbox/src/service.ts";
 import { buildSandboxProfiles } from "../src/sandbox-profiles.ts";
@@ -608,6 +613,15 @@ test.each([
               explore: explore.start,
               exploring: explore.isInProgress,
               planNew: registerPlanCreate(pi, planner),
+              selectChange: registerFlowChangeSelection(
+                pi,
+                createCurrentChangeReader(pi, planner),
+              ),
+              isActivePlan: (ctx, id) => {
+                const activity = planner.observeActivity(ctx);
+                return activity?.mode === "plan" && activity.changeId === id;
+              },
+              status: createProjectFlowStatus(planner),
               plan: (id, ctx, agentPlanning) =>
                 planner.start(id, ctx, undefined, agentPlanning),
               implement: () => {
@@ -743,8 +757,10 @@ test.each([
         },
         { cwd, agentDir, sessionManager: manager },
       );
-      const bind = (session: typeof host.session) =>
-        session.bindExtensions({
+      let dismissPicker = scenario === "success";
+      const pickerNotifications: string[] = [];
+      const bind = async (session: typeof host.session) => {
+        await session.bindExtensions({
           mode: "print",
           onError: (error) => errors.push(error.error),
           abortHandler: () => {
@@ -761,6 +777,35 @@ test.each([
             },
           },
         });
+        if (
+          !explores &&
+          scenario !== "ordinary" &&
+          scenario !== "named-review"
+        ) {
+          const runner = session.extensionRunner;
+          runner.setUIContext(
+            {
+              ...runner.getUIContext(),
+              notify: (text) => {
+                pickerNotifications.push(text);
+              },
+              async select(title, options) {
+                expect(title).toBe("Select an OpenSpec change");
+                expect(options.slice(0, 2)).toEqual([
+                  "Cancel",
+                  "Create a new change",
+                ]);
+                if (dismissPicker) {
+                  dismissPicker = false;
+                  return undefined;
+                }
+                return "Create a new change";
+              },
+            },
+            "rpc",
+          );
+        }
+      };
       host.setRebindSession(bind);
       try {
         await bind(host.session);
@@ -1020,6 +1065,17 @@ test.each([
           expect(errors).toEqual([]);
           return;
         }
+        if (scenario === "success") {
+          await host.session.prompt("/opsx:flow plan");
+          await host.session.waitForIdle();
+          expect(dismissPicker).toBe(false);
+          expect(calls).toBe(0);
+          expect(starts).toEqual([]);
+          expect(fs.existsSync(directory)).toBe(false);
+          expect(JSON.stringify(manager.getBranch())).not.toContain(
+            "pi-openspec-x/plan-create-start",
+          );
+        }
         let prompt = "/opsx:flow plan";
         if (explores) prompt = "/opsx:flow explore Path  with  spacing?";
         else if (scenario === "ordinary") prompt = "Ordinary discussion.";
@@ -1028,6 +1084,18 @@ test.each([
         await host.session.prompt(prompt);
         await userDelivery;
         await host.session.waitForIdle();
+        if (scenario === "no-root") {
+          expect(calls).toBe(0);
+          expect(starts).toEqual([]);
+          expect(fs.existsSync(changes)).toBe(false);
+          expect(pickerNotifications).toContainEqual(
+            expect.stringContaining("OpenSpec flow command refused"),
+          );
+          expect(JSON.stringify(manager.getBranch())).not.toContain(
+            "OpenSpec flow command refused",
+          );
+          return;
+        }
         if (scenario === "explore-switch-before-delivery") {
           expect(calls).toBe(0);
           await host.session.prompt("/fixture-switch");
@@ -1120,6 +1188,27 @@ test.each([
               body,
             );
           if (scenario === "named-review") return;
+          const runner = host.session.extensionRunner;
+          const originalUI = runner.getUIContext();
+          const before = calls;
+          const branch = manager.getLeafId();
+          const stderr = vi
+            .spyOn(process.stderr, "write")
+            .mockReturnValue(true);
+          runner.setUIContext(undefined, "print");
+          expect(runner.hasUI()).toBe(false);
+          try {
+            await host.session.prompt("/opsx:flow plan");
+            await host.session.waitForIdle();
+            expect(stderr).toHaveBeenLastCalledWith(
+              "OpenSpec new-change: planning; independent review OKAY.\n",
+            );
+          } finally {
+            runner.setUIContext(originalUI, "rpc");
+            stderr.mockRestore();
+          }
+          expect(calls).toBe(before);
+          expect(manager.getLeafId()).toBe(branch);
         }
         if (scenario === "activation-lost") {
           expect(results.at(-1)).toMatchObject({

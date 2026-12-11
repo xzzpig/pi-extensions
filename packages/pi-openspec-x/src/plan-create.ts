@@ -14,7 +14,7 @@ import type { registerPlanEntry } from "./plan-entry.ts";
 export const CREATE_PLAN_CHANGE = "opsx_create_plan_change";
 const CREATION_READ_TOOLS = new Set(["read", "grep", "find", "ls"]);
 const START = "pi-openspec-x/plan-create-start";
-const INSTRUCTIONS = `Start formal OpenSpec planning from this conversation. If essential requirements are unclear, ask the user and stop; after clarification the user must explicitly run /opsx:flow plan again. Otherwise propose one lowercase kebab-case change ID and call ${CREATE_PLAN_CHANGE} with it. Do not create a directory yourself or reuse an existing change. Continue planning and request independent review in this same run only after the tool confirms the bound planner. Do not start implementation or a Goal-X goal.`;
+const INSTRUCTIONS = `Start formal OpenSpec planning from this conversation. If essential requirements are unclear, ask the user and stop; after clarification the user must explicitly run /opsx:flow plan and select Create a new change again. Otherwise propose one lowercase kebab-case change ID and call ${CREATE_PLAN_CHANGE} with it. Do not create a directory yourself or reuse an existing change. Continue planning and request independent review in this same run only after the tool confirms the bound planner. Do not start implementation or a Goal-X goal.`;
 
 type Planner = Pick<
   ReturnType<typeof registerPlanEntry>,
@@ -226,7 +226,7 @@ export function registerPlanCreate(pi: ExtensionAPI, planner: Planner) {
     name: CREATE_PLAN_CHANGE,
     label: "Create OpenSpec plan",
     description:
-      "Create and bind one new OpenSpec change. Only the current explicit /opsx:flow plan without an ID can authorize this tool.",
+      "Create and bind one new OpenSpec change. Only explicitly selecting Create a new change in /opsx:flow plan can authorize this tool.",
     parameters: obj({ changeId: str() }),
     async execute(toolCallId, { changeId }, signal, _update, ctx) {
       const id = sid(ctx);
@@ -244,7 +244,7 @@ export function registerPlanCreate(pi: ExtensionAPI, planner: Planner) {
           !isCurrent(ctx, permit)
         )
           throw new Error(
-            "OpenSpec creation request expired. Explicitly retry /opsx:flow plan.",
+            "OpenSpec creation request expired. Retry /opsx:flow plan and select Create a new change.",
           );
       };
       const change = validateChangeId(changeId);
@@ -280,7 +280,9 @@ export function registerPlanCreate(pi: ExtensionAPI, planner: Planner) {
   });
   return (ctx: ExtensionContext) => {
     if (!ctx.isIdle())
-      throw new Error("Pi is busy. Wait, then retry /opsx:flow plan.");
+      throw new Error(
+        "Pi is busy. Wait, then retry /opsx:flow plan and select Create a new change.",
+      );
     planner.assertCanCreate(ctx);
     const id = sid(ctx);
     const permit: Permit = {

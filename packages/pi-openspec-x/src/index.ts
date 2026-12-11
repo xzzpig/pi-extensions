@@ -12,6 +12,7 @@ import {
 } from "./dependencies.ts";
 import { createResourcesDiscoverHandler } from "./discover.ts";
 import { registerOpsxAuditorResolver } from "./final-gate.ts";
+import { registerFlowChangeSelection } from "./flow-change-selection.ts";
 import { registerFlowCommand } from "./flow-command.ts";
 import { registerFlowExplore } from "./flow-explore.ts";
 import { registerImplementationEntry } from "./implementation-entry.ts";
@@ -22,6 +23,7 @@ import { registerProjectFlowCancel } from "./project-flow-cancel.ts";
 import { registerCancelSubagentInventory } from "./cancel-subagent-inventory.ts";
 import { registerFlowStatusPill } from "./flow-status-pill.ts";
 import {
+  createCurrentChangeReader,
   createProjectFlowSnapshot,
   createProjectFlowStatus,
 } from "./project-flow-status.ts";
@@ -55,6 +57,10 @@ export default async function piOpenspecX(pi: ExtensionAPI) {
     explore: explore.start,
     exploring: explore.isInProgress,
     planNew: registerPlanCreate(pi, runtime),
+    selectChange: registerFlowChangeSelection(
+      pi,
+      createCurrentChangeReader(pi, runtime),
+    ),
     isActivePlan: (ctx, changeId) => {
       const observed = runtime.observeActivity(ctx);
       return observed?.mode === "plan" && observed.changeId === changeId;
