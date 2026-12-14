@@ -1,22 +1,59 @@
 {
-	"name": "@sion10032/pi-sessions",
-	"version": "0.2.0",
-	"description": "Browse, archive, restore and resume pi sessions, including their subagent sessions",
-	"keywords": ["pi-package", "pi-extension", "session", "archive", "resume"],
+	"name": "@xzzpig/pi-sessions",
+	"version": "0.1.0",
+	"description": "Browse, archive, restore and resume pi sessions, including their subagent sessions; local fork of Sion10032/pi-sessions with sidecar archive metadata and progressive, on-demand session loading.",
 	"license": "MIT",
+	"author": "xzzpig (fork of Sion10032/pi-extensions)",
 	"repository": {
 		"type": "git",
-		"url": "git+https://github.com/Sion10032/pi-extensions.git",
-		"directory": "packages/pi-sessions"
+		"url": "git+https://github.com/xzzpig/pi-extensions.git"
 	},
+	"homepage": "https://github.com/Sion10032/pi-extensions#readme",
+	"bugs": "https://github.com/xzzpig/pi-extensions/issues",
+	"keywords": [
+		"pi-package",
+		"pi-extension",
+		"session",
+		"archive",
+		"resume"
+	],
 	"type": "module",
-	"engines": { "node": ">=22.19" },
-	"files": ["src", "THIRD_PARTY_NOTICES.md"],
-	"pi": { "extensions": ["./src/index.ts"] },
-	"peerDependencies": {
-		"@earendil-works/pi-coding-agent": "*",
-		"@earendil-works/pi-tui": "*",
-		"typebox": "*"
+	"engines": {
+		"node": ">=22.19"
 	},
-	"publishConfig": { "access": "public" }
+	"publishConfig": {
+		"access": "public"
+	},
+	"pi": {
+		"changelogPath": "./FORK-CHANGELOG.md",
+		"extensions": [
+			"./src/index.ts"
+		]
+	},
+	"files": [
+		"FORK.md",
+		"FORK-CHANGELOG.md",
+		"src",
+		"README.md",
+		"LICENSE",
+		"THIRD_PARTY_NOTICES.md"
+	],
+	"scripts": {
+		"test": "node --test test/*.test.ts test/fork/*.test.ts",
+		"test:oracle": "bash scripts/setup-baseline.sh && node --test test/fork/oracle/*.test.ts",
+		"typecheck": "tsc --noEmit",
+		"bench": "node bench/session-load.bench.ts"
+	},
+	"peerDependencies": {
+		"@earendil-works/pi-coding-agent": ">=1.4.0 <2",
+		"@earendil-works/pi-tui": ">=1.4.0 <2",
+		"typebox": "^1.3.11"
+	},
+	"devDependencies": {
+		"@earendil-works/pi-coding-agent": "1.4.0",
+		"@earendil-works/pi-tui": "1.4.0",
+		"@types/node": "catalog:",
+		"typebox": "^1.3.11",
+		"typescript": "catalog:"
+	}
 }

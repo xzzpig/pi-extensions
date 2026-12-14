@@ -52,6 +52,11 @@ packages/pi-context-cap
 # Upstream-derived subtree with upstream formatting; check fork-only files explicitly.
 packages/pi-tidy
 
+# Upstream-derived subtree with upstream's own formatting (tabs); check fork-only
+# files explicitly.
+packages/pi-sessions
+packages/pi-sessions/.baseline/
+
 # Upstream-derived support library kept at upstream bytes (restoring them is not
 # prettier-clean); check the package via its own toolchain.
 packages/sandbox-runtime
@@ -67,3 +72,6 @@ packages/sandbox-runtime
 .zprofile
 .zshrc
 artifacts/
+
+# Generated OpenSpec review and binding artifacts are runtime state.
+.pi/opsx/

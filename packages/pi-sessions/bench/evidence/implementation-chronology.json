@@ -1,0 +1,1221 @@
+{
+  "source": "Original session tool calls and results; timestamps UTC. Includes creation of lite scanner, two-tree catalog and guarded operations, then plan, equivalence fixture and sidecar module.",
+  "events": [
+    {
+      "timestamp": "2026-12-11T02:20:46.529Z",
+      "toolCall": {
+        "type": "toolCall",
+        "id": "call_35918b05193d47a38eaf90acdaa85b82|fc_0c3b7dc972b3776a016b1b5dc8486887d09be825ec20b10362",
+        "name": "write",
+        "arguments": {
+          "path": "packages/pi-sessions/src/fork/lite-session-info.ts",
+          "content": "import { constants, closeSync, openSync, readSync, realpathSync, statSync } from \"node:fs\";\nimport { open } from \"node:fs/promises\";\nimport { resolve } from \"node:path\";\nimport { noteRead } from \"./io-probe.ts\";\n\nexport type RawId = string | number | boolean | null | undefined;\nexport interface LiteSessionInfo {\n\tpath: string;\n\tid: RawId;\n\tidPresent: boolean;\n\tcwd: string;\n\tname?: string;\n\tparentSessionPath?: string | null;\n\tcreated: Date;\n\tmodified: Date;\n\tmessageCount: number;\n\tfirstMessage?: string;\n\tfirstEntryId?: string;\n\tuncertifiableTail: boolean;\n\tidentity: { realPath: string; dev: number; ino: number; size: number; mtimeMs: number };\n\tstats: { retainedMessageTextChars: number };\n}\n\nconst cache = new Map<string, LiteSessionInfo>();\nlet nextScan = 0;\nexport function clearLiteCache(): void { cache.clear(); }\nexport function forgetScanCache(paths: string | string[]): void {\n\tfor (const path of typeof paths === \"string\" ? [paths] : paths) cache.delete(resolve(path));\n}\n\n/** Preserve upstream's bounded, decoded-length retry semantics without its stale cache. */\nexport function readFirstEntryId(path: string): string | undefined {\n\tlet fd: number | undefined;\n\ttry {\n\t\tif (!statSync(path).isFile()) return undefined;\n\t\tfd = openSync(path, constants.O_RDONLY | constants.O_NONBLOCK);\n\t\tfor (const length of [16 * 1024, 256 * 1024, 4 * 1024 * 1024]) {\n\t\t\tconst buf = Buffer.alloc(length);\n\t\t\tconst n = readSync(fd, buf, 0, length, 0);\n\t\t\tnoteRead({ path, kind: \"firstEntry\", offset: 0, length: n });\n\t\t\tconst text = buf.subarray(0, n).toString(\"utf8\");\n\t\t\tconst lines = text.split(\"\\n\");\n\t\t\tlet retry = false;\n\t\t\tfor (let i = 1; i < lines.length; i++) {\n\t\t\t\tconst line = lines[i]!.trim();\n\t\t\t\tif (!line) continue;\n\t\t\t\ttry {\n\t\t\t\t\tconst entry = JSON.parse(line);\n\t\t\t\t\treturn entry.type !== \"session\" && typeof entry.id === \"string\" ? entry.id : undefined;\n\t\t\t\t} catch {\n\t\t\t\t\tretry = text.length === length && i === lines.length - 1;\n\t\t\t\t}\n\t\t\t\tbreak;\n\t\t\t}\n\t\t\tif (!retry) break;\n\t\t}\n\t} catch { return undefined; }\n\tfinally { if (fd !== undefined) closeSync(fd); }\n\treturn undefined;\n}\n\nexport type HeaderProbe = { kind: \"session\"; id: RawId } | { kind: \"other\" } | { kind: \"unknown\" };\nexport function hasSessionHeader(path: string): HeaderProbe {\n\tlet fd: number | undefined;\n\ttry {\n\t\tconst st = statSync(path);\n\t\tif (!st.isFile()) return { kind: \"other\" };\n\t\tfd = openSync(path, constants.O_RDONLY | constants.O_NONBLOCK);\n\t\tconst buffer = Buffer.alloc(4096);\n\t\tconst n = readSync(fd, buffer, 0, buffer.length, 0);\n\t\tnoteRead({ path, kind: \"header\" });\n\t\tconst newline = buffer.subarray(0, n).indexOf(10);\n\t\tif (newline < 0 && n === buffer.length && st.size > n) return { kind: \"unknown\" };\n\t\tconst entry = JSON.parse(buffer.subarray(0, newline < 0 ? n : newline).toString(\"utf8\"));\n\t\treturn entry.type === \"session\" ? { kind: \"session\", id: entry.id } : { kind: \"other\" };\n\t} catch { return { kind: \"other\" }; }\n\tfinally { if (fd !== undefined) closeSync(fd); }\n}\n\n/** Return raw SDK-shaped metadata without accumulating a full-text corpus. */\nexport async function readLiteSessionInfo(path: string, options: { signal?: AbortSignal; fresh?: boolean; requestId?: string } = {}): Promise<LiteSessionInfo | undefined> {\n\toptions.signal?.throwIfAborted();\n\tconst key = resolve(path);\n\tlet identity: LiteSessionInfo[\"identity\"];\n\ttry {\n\t\tconst stat = statSync(key);\n\t\tif (!stat.isFile()) return undefined;\n\t\tidentity = { realPath: realpathSync(key), dev: stat.dev, ino: stat.ino, size: stat.size, mtimeMs: stat.mtimeMs };\n\t} catch { return undefined; }\n\tconst prior = cache.get(key);\n\tif (!options.fresh && prior && Object.keys(identity).every((k) => identity[k as keyof typeof identity] === prior.identity[k as keyof typeof identity])) return prior;\n\tif (options.fresh) cache.delete(key);\n\tconst scanId = String(++nextScan);\n\tconst requestId = options.requestId ?? scanId;\n\tnoteRead({ path: key, kind: \"scan\", requestId, scanId });\n\tlet handle: Awaited<ReturnType<typeof open>> | undefined;\n\ttry {\n\t\thandle = await open(identity.realPath, constants.O_RDONLY | constants.O_NONBLOCK | constants.O_NOFOLLOW);\n\t\tconst opened = await handle.stat();\n\t\tif (!opened.isFile() || opened.dev !== identity.dev || opened.ino !== identity.ino) return undefined;\n\t\tconst buffer = Buffer.alloc(64 * 1024);\n\t\tconst decoder = new TextDecoder();\n\t\tlet pending = \"\";\n\t\tlet header: Record<string, any> | undefined;\n\t\tlet name: string | undefined;\n\t\tlet count = 0;\n\t\tlet firstMessage: string | undefined;\n\t\tlet lastActivity: number | undefined;\n\t\tlet invalid = false;\n\t\tlet badTail = false;\n\t\tconst consume = (line: string, tail: boolean): void => {\n\t\t\tif (!line.trim()) return;\n\t\t\tlet entry: any;\n\t\t\ttry { entry = JSON.parse(line); } catch { if (tail) badTail = true; return; }\n\t\t\tif (!entry || typeof entry !== \"object\") return;\n\t\t\tif (!header) {\n\t\t\t\tif (entry.type !== \"session\") { invalid = true; return; }\n\t\t\t\theader = entry;\n\t\t\t\treturn;\n\t\t\t}\n\t\t\tif (entry.type === \"session_info\") {\n\t\t\t\tif (entry.name != null && typeof entry.name !== \"string\") { invalid = true; return; }\n\t\t\t\tname = entry.name?.trim() || undefined;\n\t\t\t}\n\t\t\tif (entry.type !== \"message\") return;\n\t\t\tcount++;\n\t\t\tconst message = entry.message;\n\t\t\tif (!message || typeof message !== \"object\") { invalid = true; return; }\n\t\t\tif (!(\"content\" in message) || (message.role !== \"user\" && message.role !== \"assistant\")) return;\n\t\t\tconst timestamp = typeof message.timestamp === \"number\" ? message.timestamp : Date.parse(entry.timestamp);\n\t\t\tif (!Number.isNaN(timestamp)) lastActivity = Math.max(lastActivity ?? 0, timestamp);\n\t\t\tconst content = message.content;\n\t\t\tif (typeof content !== \"string\" && !Array.isArray(content)) { invalid = true; return; }\n\t\t\tif (Array.isArray(content) && content.some((part) => part === null || typeof part !== \"object\")) { invalid = true; return; }\n\t\t\tif (!firstMessage && message.role === \"user\") {\n\t\t\t\tconst text = typeof content === \"string\" ? content : content.filter((part) => part.type === \"text\").map((part) => part.text).join(\" \");\n\t\t\t\tif (text) firstMessage = text.slice(0, 4096);\n\t\t\t}\n\t\t};\n\t\twhile (true) {\n\t\t\toptions.signal?.throwIfAborted();\n\t\t\tnoteRead({ path: key, kind: \"readStart\", requestId, scanId });\n\t\t\tconst { bytesRead } = await handle.read(buffer, 0, buffer.length, null);\n\t\t\tnoteRead({ path: key, kind: \"readBlock\", requestId, scanId, bytesRead });\n\t\t\toptions.signal?.throwIfAborted();\n\t\t\tif (bytesRead === 0) break;\n\t\t\tpending += decoder.decode(buffer.subarray(0, bytesRead), { stream: true });\n\t\t\tlet at: number;\n\t\t\twhile ((at = pending.indexOf(\"\\n\")) >= 0) {\n\t\t\t\tconsume(pending.slice(0, at), false);\n\t\t\t\tpending = pending.slice(at + 1);\n\t\t\t\tif (invalid) return undefined;\n\t\t\t}\n\t\t}\n\t\tpending += decoder.decode();\n\t\tif (pending) consume(pending, true);\n\t\tif (invalid || !header) return undefined;\n\t\tconst rawId = header.id;\n\t\tif (rawId != null && typeof rawId !== \"string\" && typeof rawId !== \"number\" && typeof rawId !== \"boolean\") return undefined;\n\t\tif (typeof rawId === \"number\" && !Number.isFinite(rawId)) return undefined;\n\t\tif (header.parentSession != null && typeof header.parentSession !== \"string\") return undefined;\n\t\tconst headerTime = typeof header.timestamp === \"string\" ? new Date(header.timestamp).getTime() : NaN;\n\t\tconst info: LiteSessionInfo = {\n\t\t\tpath: key, id: rawId, idPresent: Object.hasOwn(header, \"id\"), cwd: typeof header.cwd === \"string\" ? header.cwd : \"\", name,\n\t\t\tparentSessionPath: header.parentSession, created: new Date(header.timestamp),\n\t\t\tmodified: typeof lastActivity === \"number\" && lastActivity > 0 ? new Date(lastActivity) : !Number.isNaN(headerTime) ? new Date(headerTime) : new Date(identity.mtimeMs),\n\t\t\tmessageCount: count, firstMessage, firstEntryId: readFirstEntryId(key), uncertifiableTail: badTail, identity,\n\t\t\tstats: { retainedMessageTextChars: firstMessage?.length ?? 0 },\n\t\t};\n\t\tconst after = await handle.stat();\n\t\tconst current = statSync(key);\n\t\tif (current.dev !== identity.dev || current.ino !== identity.ino || realpathSync(key) !== identity.realPath) return undefined;\n\t\tif (after.size === identity.size && after.mtimeMs === identity.mtimeMs) cache.set(key, info);\n\t\treturn info;\n\t} catch (error) {\n\t\toptions.signal?.throwIfAborted();\n\t\treturn undefined;\n\t} finally { await handle?.close(); }\n}\n"
+        }
+      }
+    },
+    {
+      "timestamp": "2026-12-11T02:21:06.220Z",
+      "toolResult": {
+        "role": "toolResult",
+        "toolCallId": "call_35918b05193d47a38eaf90acdaa85b82|fc_0c3b7dc972b3776a016b1b5dc8486887d09be825ec20b10362",
+        "toolName": "write",
+        "content": [
+          {
+            "type": "text",
+            "text": "Successfully wrote to packages/pi-sessions/src/fork/lite-session-info.ts"
+          }
+        ],
+        "isError": false,
+        "durationMs": 5795,
+        "timestamp": 1796955666198
+      }
+    },
+    {
+      "timestamp": "2026-12-11T05:27:26.237Z",
+      "toolCall": {
+        "type": "toolCall",
+        "id": "call_30d801a6798141bca8472414481f901e|fc_0c3b7dc972b3776a016b1b898168b887d0b8f605d1127fd4b2",
+        "name": "write",
+        "arguments": {
+          "path": "packages/pi-sessions/src/fork/session-catalog.ts",
+          "content": "import { constants, closeSync, fstatSync, openSync, readdirSync, realpathSync, statSync } from \"node:fs\";\nimport { basename, dirname, isAbsolute, join, relative, resolve, sep } from \"node:path\";\nimport type { SessionInfo } from \"@earendil-works/pi-coding-agent\";\nimport { archiveRoot, cwdDirName, sessionIdFromFile, sessionsRoot, twinPaths, underRoot } from \"../paths.ts\";\nimport type { ArchiveFilter, Scope, SessionRecord, SessionRelation } from \"../types.ts\";\nimport { hasSessionHeader, readFirstEntryId, readLiteSessionInfo, type LiteSessionInfo, type RawId } from \"./lite-session-info.ts\";\nimport { noteRead } from \"./io-probe.ts\";\n\nexport interface CatalogRecord extends SessionRecord {\n  rawId: RawId;\n  titleText: string;\n  physicalIdentity: LiteSessionInfo[\"identity\"];\n}\nexport interface CatalogProgress { loaded: number; total: number; phase: \"live\" | \"archive\" }\nexport interface CatalogOptions {\n  sources?: readonly (\"live\" | \"archive\")[];\n  archiveFilter?: ArchiveFilter;\n  signal?: AbortSignal;\n  onProgress?: (records: CatalogRecord[], progress: CatalogProgress) => void;\n}\ntype Tree = \"live\" | \"archive\";\n\nfunction within(root: string, path: string): boolean {\n  const part = relative(root, path);\n  return part === \"\" || (!isAbsolute(part) && part !== \"..\" && !part.startsWith(`..${sep}`));\n}\n\n/** Resolve missing roots against an existing ancestor without following dangling links. */\nfunction resolvedProspective(path: string): string {\n  const suffix: string[] = [];\n  let current = resolve(path);\n  while (true) {\n    try { return join(realpathSync(current), ...suffix.reverse()); }\n    catch (error) {\n      if ((error as NodeJS.ErrnoException).code !== \"ENOENT\") throw error;\n      const parent = dirname(current);\n      if (parent === current) throw error;\n      suffix.push(basename(current));\n      current = parent;\n    }\n  }\n}\n\nexport function assertDistinctSessionRoots(): void {\n  const live = resolvedProspective(sessionsRoot());\n  const archived = resolvedProspective(archiveRoot());\n  if (within(live, archived) || within(archived, live)) {\n    throw new Error(\"Session roots overlap; session discovery is disabled\");\n  }\n}\n\n/** Only enumerate a verified directory descriptor, not a re-resolved alias. */\nfunction safeEntries(dir: string, root: string): ReturnType<typeof readdirSync> {\n  let fd: number | undefined;\n  try {\n    const rootPath = realpathSync(root);\n    const physical = realpathSync(dir);\n    if (!within(rootPath, physical)) return [];\n    fd = openSync(physical, constants.O_RDONLY | constants.O_NONBLOCK | constants.O_NOFOLLOW | constants.O_DIRECTORY);\n    if (!fstatSync(fd).isDirectory() || !within(rootPath, realpathSync(`/proc/self/fd/${fd}`))) return [];\n    noteRead({ path: dir, kind: \"readdir\" });\n    return readdirSync(`/proc/self/fd/${fd}`, { withFileTypes: true });\n  } catch { return []; }\n  finally { if (fd !== undefined) closeSync(fd); }\n}\n\nfunction compareInfo(a: LiteSessionInfo, b: LiteSessionInfo): number {\n  const av = Number.isNaN(a.modified.getTime()) ? -Infinity : a.modified.getTime();\n  const bv = Number.isNaN(b.modified.getTime()) ? -Infinity : b.modified.getTime();\n  if (av !== bv) return av > bv ? -1 : 1;\n  return a.identity.realPath.localeCompare(b.identity.realPath) || a.path.localeCompare(b.path);\n}\n\nfunction toRecord(raw: LiteSessionInfo, archived: boolean, relation: SessionRelation | undefined): CatalogRecord {\n  const titleText = raw.firstMessage ?? \"\";\n  const info: SessionInfo = {\n    path: raw.path,\n    id: String(raw.id ?? sessionIdFromFile(raw.path)),\n    cwd: raw.cwd,\n    name: raw.name,\n    parentSessionPath: raw.parentSessionPath ?? undefined,\n    created: raw.created,\n    modified: raw.modified,\n    messageCount: raw.messageCount,\n    firstMessage: raw.firstMessage ?? \"(no messages)\",\n    allMessagesText: titleText,\n  };\n  return { info, archived, archiveDate: info.modified, relation, rawId: raw.id, titleText, physicalIdentity: raw.identity };\n}\n\nexport class SessionCatalog {\n  private readonly entries = new Map<string, LiteSessionInfo[]>();\n  private readonly membership = new Map<Tree, string[]>();\n\n  forget(paths: readonly string[]): void {\n    const targetDirs = new Set(paths.map((path) => resolve(dirname(path))));\n    for (const [key, infos] of this.entries) {\n      const [, slug] = key.split(\"\\0\");\n      const root = key.startsWith(\"live\\0\") ? sessionsRoot() : archiveRoot();\n      let physical: string | undefined;\n      try { physical = realpathSync(join(root, slug!)); } catch { /* removed directory */ }\n      if (targetDirs.has(resolve(join(root, slug!))) || (physical && targetDirs.has(physical)) || infos.some((info) => paths.some((path) => resolve(path) === info.path || resolve(path) === info.identity.realPath))) this.entries.delete(key);\n    }\n  }\n\n  private slugs(tree: Tree, root: string): string[] {\n    const cached = this.membership.get(tree);\n    if (cached) return cached;\n    const dirs = safeEntries(root, root).filter((entry) => {\n      if (entry.isDirectory()) return true;\n      if (tree !== \"live\" || !entry.isSymbolicLink()) return false;\n      try { return statSync(join(root, entry.name)).isDirectory() && within(realpathSync(root), realpathSync(join(root, entry.name))); } catch { return false; }\n    }).map((entry) => entry.name).sort();\n    this.membership.set(tree, dirs);\n    return dirs;\n  }\n\n  async load(scope: Scope, cwd: string, options: CatalogOptions = {}): Promise<CatalogRecord[]> {\n    assertDistinctSessionRoots();\n    const sources = options.sources ?? [\"live\", \"archive\"];\n    const loaded: { tree: Tree; slug: string; info: LiteSessionInfo }[] = [];\n    const infos = (): CatalogRecord[] => this.merge(loaded, options.archiveFilter);\n    for (const tree of sources) {\n      options.signal?.throwIfAborted();\n      const root = tree === \"live\" ? sessionsRoot() : archiveRoot();\n      const slugs = scope === \"current\" ? [cwdDirName(cwd)] : this.slugs(tree, root);\n      for (const slug of slugs) {\n        options.signal?.throwIfAborted();\n        const key = `${tree}\\0${slug}`;\n        let items = this.entries.get(key);\n        if (!items) {\n          items = [];\n          const directory = join(root, slug);\n          const files = safeEntries(directory, root).filter((entry) => entry.name.endsWith(\".jsonl\") && !entry.name.endsWith(\"_transcript.jsonl\") && !entry.name.includes(\".superseded-\")).map((entry) => join(directory, entry.name)).sort();\n          for (const [index, file] of files.entries()) {\n            options.signal?.throwIfAborted();\n            const info = await readLiteSessionInfo(file, { signal: options.signal, root });\n            if (info) { items.push(info); loaded.push({ tree, slug, info }); }\n            if ((index + 1) % 32 === 0 || index + 1 === files.length) {\n              options.onProgress?.(infos(), { loaded: index + 1, total: files.length, phase: tree });\n              await new Promise<void>((done) => setImmediate(done));\n            }\n          }\n          options.signal?.throwIfAborted();\n          this.entries.set(key, items);\n        } else {\n          loaded.push(...items.map((info) => ({ tree, slug, info })));\n          options.onProgress?.(infos(), { loaded: items.length, total: items.length, phase: tree });\n        }\n      }\n    }\n    options.signal?.throwIfAborted();\n    return infos();\n  }\n\n  private merge(rows: { tree: Tree; slug: string; info: LiteSessionInfo }[], filter?: ArchiveFilter): CatalogRecord[] {\n    const ordered = [...rows].sort((a, b) => a.tree !== b.tree ? (a.tree === \"live\" ? -1 : 1) : a.slug.localeCompare(b.slug) || compareInfo(a.info, b.info));\n    const facts = new Map(ordered.map((row) => [resolve(row.info.path), row.info]));\n    const seen = new Set<RawId>();\n    const result: CatalogRecord[] = [];\n    for (const row of ordered) {\n      const raw = row.info;\n      if (raw.id && seen.has(raw.id)) continue;\n      if (row.tree === \"archive\" && filter === \"archived\") {\n        const twin = twinPaths(raw.path)[1];\n        if (twin) {\n          try {\n            const live = realpathSync(sessionsRoot());\n            const target = realpathSync(twin);\n            if (target !== raw.identity.realPath && within(live, target)) {\n              const header = hasSessionHeader(twin, sessionsRoot());\n              if (header.kind === \"session\" && header.id && raw.id && header.id === raw.id) continue;\n            }\n          } catch { /* A missing or inaccessible twin is not a reason to hide a row. */ }\n        }\n      }\n      if (raw.id) seen.add(raw.id);\n      let relation: SessionRelation | undefined;\n      if (raw.parentSessionPath) {\n        const parent = twinPaths(raw.parentSessionPath).find((path) => {\n          try { return statSync(path).isFile(); } catch { return false; }\n        });\n        if (!parent) relation = \"subagent\";\n        else {\n          const parentId = facts.get(resolve(parent))?.firstEntryId ?? readFirstEntryId(parent);\n          relation = raw.firstEntryId === parentId ? \"fork\" : \"subagent\";\n        }\n      }\n      result.push(toRecord(raw, row.tree === \"archive\", relation));\n    }\n    return result.sort((a, b) => b.info.modified.getTime() - a.info.modified.getTime());\n  }\n}\n"
+        }
+      }
+    },
+    {
+      "timestamp": "2026-12-11T05:27:43.790Z",
+      "toolResult": {
+        "role": "toolResult",
+        "toolCallId": "call_30d801a6798141bca8472414481f901e|fc_0c3b7dc972b3776a016b1b898168b887d0b8f605d1127fd4b2",
+        "toolName": "write",
+        "content": [
+          {
+            "type": "text",
+            "text": "Successfully wrote to packages/pi-sessions/src/fork/session-catalog.ts"
+          },
+          {
+            "type": "text",
+            "text": "\n\n\n\u23f3 Pending runners (reported at turn end): lsp, oxlint, biome-check-json\n"
+          }
+        ],
+        "isError": false,
+        "durationMs": 6156,
+        "timestamp": 1796966863766
+      }
+    },
+    {
+      "timestamp": "2026-12-11T06:02:09.381Z",
+      "toolCall": {
+        "type": "toolCall",
+        "id": "call_e38cf4024545464ea8f88d64c8c73f13|fc_0c3b7dc972b3776a016b1b91d746c087d08207f529730a35bd",
+        "name": "edit",
+        "arguments": {
+          "path": "packages/pi-sessions/src/sessions.ts",
+          "edits": [
+            {
+              "oldText": "import type {\n\tArchiveFilter,",
+              "newText": "import { SessionCatalog } from \"./fork/session-catalog.ts\";\nimport type {\n\tArchiveFilter,"
+            },
+            {
+              "oldText": "export interface LoadSessionsOptions {\n\tsignal?: AbortSignal;",
+              "newText": "export interface LoadSessionsOptions {\n\tsignal?: AbortSignal;\n\tsources?: readonly (\"live\" | \"archive\")[];\n\tarchiveFilter?: ArchiveFilter;\n\tcatalog?: SessionCatalog;"
+            },
+            {
+              "oldText": "\tconst { signal, onProgress } = options;\n\tconst cwdDir = cwdDirName(cwd);\n\tconst index = readIndex();\n\tlet live: SessionInfo[] = [];\n\tlet archived: SessionInfo[] = [];\n\n\tconst publish = (progress: LoadProgress): void => {\n\t\tif (!onProgress) return;\n\t\tonProgress(toRecords([...live, ...archived], index).sort(byModified), progress);\n\t};\n\n\tconst liveProgress: ListProgress = (loaded, total, partial) => {\n\t\tif (partial === undefined) return;\n\t\tlive = [...partial];\n\t\tpublish({ loaded, total, phase: \"live\" });\n\t};\n\n\tsignal?.throwIfAborted();\n\tif (scope === \"current\") {\n\t\tlive = await listAllInDir(join(sessionsRoot(), cwdDir), liveProgress, signal);\n\t} else {\n\t\ttry {\n\t\t\tlive = await SessionManager.listAll(liveProgress, signal);\n\t\t} catch {\n\t\t\tsignal?.throwIfAborted();\n\t\t\tlive = [];\n\t\t}\n\t}\n\tpublish({ loaded: live.length, total: live.length, phase: \"live\" });\n\n\tconst dirs = scope === \"current\" ? [join(archiveRoot(), cwdDir)] : archiveDirs();\n\tfor (const [dirIndex, dir] of dirs.entries()) {\n\t\tsignal?.throwIfAborted();\n\t\tarchived = [...archived, ...await listAllInDir(dir, undefined, signal)];\n\t\tpublish({ loaded: dirIndex + 1, total: dirs.length, phase: \"archive\" });\n\t}\n\n\tsignal?.throwIfAborted();\n\treturn toRecords([...live, ...archived], index).sort(byModified);",
+              "newText": "\treturn (options.catalog ?? new SessionCatalog()).load(scope, cwd, options);"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "timestamp": "2026-12-11T06:02:17.257Z",
+      "toolResult": {
+        "role": "toolResult",
+        "toolCallId": "call_e38cf4024545464ea8f88d64c8c73f13|fc_0c3b7dc972b3776a016b1b91d746c087d08207f529730a35bd",
+        "toolName": "edit",
+        "content": [
+          {
+            "type": "text",
+            "text": "Successfully replaced 3 block(s) in packages/pi-sessions/src/sessions.ts."
+          },
+          {
+            "type": "text",
+            "text": "\n\n\ud83d\udd34 STOP \u2014 6 issue(s) must be fixed:\n  L26: Identifier 'cwdDirName' is imported but never used. (no-unused-vars)\n      \u2192 cwdDirName,\n      \ud83d\udca1 Consider removing this import.\n  L40: Identifier 'readIndex' is imported but never used. (no-unused-vars)\n      \u2192 readIndex,\n      \ud83d\udca1 Consider removing this import.\n  L91: Function 'listAllInDir' is declared but never used. (no-unused-vars)\n      \u2192 async function listAllInDir(\n      \ud83d\udca1 Consider removing this declaration.\n  L108: Function 'archiveDirs' is declared but never used. (no-unused-vars)\n      \u2192 function archiveDirs(): string[] {\n      \ud83d\udca1 Consider removing this declaration.\n  L158: Function 'toRecords' is declared but never used. (no-unused-vars)\n      \u2192 function toRecords(infos: readonly SessionInfo[], index: Record<string, IndexEntry>): SessionRecord[] {\n      \ud83d\udca1 Consider removing this declaration.\n  L184: Function 'byModified' is declared but never used. (no-unused-vars)\n      \u2192 function byModified(a: SessionRecord, b: SessionRecord): number {\n      \ud83d\udca1 Consider removing this declaration.\n"
+          }
+        ],
+        "details": {
+          "diff": "     ...\n  39 import {\n  40 \treadIndex,\n  41 \ttype IndexEntry,\n  42 } from \"./state.ts\";\n+ 43 import { SessionCatalog } from \"./fork/session-catalog.ts\";\n  43 import type {\n  44 \tArchiveFilter,\n  45 \tScope,\n  46 \tSessionRecord,\n     ...\n  75 }\n  76 \n  77 export interface LoadSessionsOptions {\n  78 \tsignal?: AbortSignal;\n+ 80 \tsources?: readonly (\"live\" | \"archive\")[];\n+ 81 \tarchiveFilter?: ArchiveFilter;\n+ 82 \tcatalog?: SessionCatalog;\n  79 \t/** Called with the merged records after each batch; safe to render directly. */\n  80 \tonProgress?: (records: SessionRecord[], progress: LoadProgress) => void;\n  81 }\n  82 \n     ...\n 195 \tscope: Scope,\n 196 \tcwd: string,\n 197 \toptions: LoadSessionsOptions = {},\n 198 ): Promise<SessionRecord[]> {\n-199 \tconst { signal, onProgress } = options;\n-200 \tconst cwdDir = cwdDirName(cwd);\n-201 \tconst index = readIndex();\n-202 \tlet live: SessionInfo[] = [];\n-203 \tlet archived: SessionInfo[] = [];\n-204 \n-205 \tconst publish = (progress: LoadProgress): void => {\n-206 \t\tif (!onProgress) return;\n-207 \t\tonProgress(toRecords([...live, ...archived], index).sort(byModified), progress);\n-208 \t};\n-209 \n-210 \tconst liveProgress: ListProgress = (loaded, total, partial) => {\n-211 \t\tif (partial === undefined) return;\n-212 \t\tlive = [...partial];\n-213 \t\tpublish({ loaded, total, phase: \"live\" });\n-214 \t};\n-215 \n-216 \tsignal?.throwIfAborted();\n-217 \tif (scope === \"current\") {\n-218 \t\tlive = await listAllInDir(join(sessionsRoot(), cwdDir), liveProgress, signal);\n-219 \t} else {\n-220 \t\ttry {\n-221 \t\t\tlive = await SessionManager.listAll(liveProgress, signal);\n-222 \t\t} catch {\n-223 \t\t\tsignal?.throwIfAborted();\n-224 \t\t\tlive = [];\n-225 \t\t}\n-226 \t}\n-227 \tpublish({ loaded: live.length, total: live.length, phase: \"live\" });\n-228 \n-229 \tconst dirs = scope === \"current\" ? [join(archiveRoot(), cwdDir)] : archiveDirs();\n-230 \tfor (const [dirIndex, dir] of dirs.entries()) {\n-231 \t\tsignal?.throwIfAborted();\n-232 \t\tarchived = [...archived, ...await listAllInDir(dir, undefined, signal)];\n-233 \t\tpublish({ loaded: dirIndex + 1, total: dirs.length, phase: \"archive\" });\n-234 \t}\n-235 \n-236 \tsignal?.throwIfAborted();\n-237 \treturn toRecords([...live, ...archived], index).sort(byModified);\n+203 \treturn (options.catalog ?? new SessionCatalog()).load(scope, cwd, options);\n 238 }\n 239 \n 240 /**\n 241  * Apply the picker's filters: archive state first (by default only live\n     ...",
+          "patch": "--- packages/pi-sessions/src/sessions.ts\n+++ packages/pi-sessions/src/sessions.ts\n@@ -39,8 +39,9 @@\n import {\n \treadIndex,\n \ttype IndexEntry,\n } from \"./state.ts\";\n+import { SessionCatalog } from \"./fork/session-catalog.ts\";\n import type {\n \tArchiveFilter,\n \tScope,\n \tSessionRecord,\n@@ -75,8 +76,11 @@\n }\n \n export interface LoadSessionsOptions {\n \tsignal?: AbortSignal;\n+\tsources?: readonly (\"live\" | \"archive\")[];\n+\tarchiveFilter?: ArchiveFilter;\n+\tcatalog?: SessionCatalog;\n \t/** Called with the merged records after each batch; safe to render directly. */\n \tonProgress?: (records: SessionRecord[], progress: LoadProgress) => void;\n }\n \n@@ -195,47 +199,9 @@\n \tscope: Scope,\n \tcwd: string,\n \toptions: LoadSessionsOptions = {},\n ): Promise<SessionRecord[]> {\n-\tconst { signal, onProgress } = options;\n-\tconst cwdDir = cwdDirName(cwd);\n-\tconst index = readIndex();\n-\tlet live: SessionInfo[] = [];\n-\tlet archived: SessionInfo[] = [];\n-\n-\tconst publish = (progress: LoadProgress): void => {\n-\t\tif (!onProgress) return;\n-\t\tonProgress(toRecords([...live, ...archived], index).sort(byModified), progress);\n-\t};\n-\n-\tconst liveProgress: ListProgress = (loaded, total, partial) => {\n-\t\tif (partial === undefined) return;\n-\t\tlive = [...partial];\n-\t\tpublish({ loaded, total, phase: \"live\" });\n-\t};\n-\n-\tsignal?.throwIfAborted();\n-\tif (scope === \"current\") {\n-\t\tlive = await listAllInDir(join(sessionsRoot(), cwdDir), liveProgress, signal);\n-\t} else {\n-\t\ttry {\n-\t\t\tlive = await SessionManager.listAll(liveProgress, signal);\n-\t\t} catch {\n-\t\t\tsignal?.throwIfAborted();\n-\t\t\tlive = [];\n-\t\t}\n-\t}\n-\tpublish({ loaded: live.length, total: live.length, phase: \"live\" });\n-\n-\tconst dirs = scope === \"current\" ? [join(archiveRoot(), cwdDir)] : archiveDirs();\n-\tfor (const [dirIndex, dir] of dirs.entries()) {\n-\t\tsignal?.throwIfAborted();\n-\t\tarchived = [...archived, ...await listAllInDir(dir, undefined, signal)];\n-\t\tpublish({ loaded: dirIndex + 1, total: dirs.length, phase: \"archive\" });\n-\t}\n-\n-\tsignal?.throwIfAborted();\n-\treturn toRecords([...live, ...archived], index).sort(byModified);\n+\treturn (options.catalog ?? new SessionCatalog()).load(scope, cwd, options);\n }\n \n /**\n  * Apply the picker's filters: archive state first (by default only live\n",
+          "firstChangedLine": 43
+        },
+        "isError": false,
+        "durationMs": 445,
+        "timestamp": 1796968937244
+      }
+    },
+    {
+      "timestamp": "2026-12-11T06:57:28.895Z",
+      "toolCall": {
+        "type": "toolCall",
+        "id": "call_1c1737a2a6fb4020a8296487c754c3ee|fc_0c3b7dc972b3776a016b1b9ec9ed7c87d0ae92431c8ae74506",
+        "name": "edit",
+        "arguments": {
+          "path": "packages/pi-sessions/src/archive.ts",
+          "edits": [
+            {
+              "oldText": "\treadHeader,\n",
+              "newText": ""
+            },
+            {
+              "oldText": "import { clearPending, readIndex, writeIndex } from \"./state.ts\";",
+              "newText": "import { clearPending, readIndex, writeIndex } from \"./state.ts\";\nimport { readSafeHeader as readHeader } from \"./fork/safe-header.ts\";\nimport { assertDistinctSessionRoots } from \"./fork/session-catalog.ts\";\nimport { safeJoinTarget, sameFile, twinInTree } from \"./fork/file-identity.ts\";\nimport { forgetScanCache } from \"./fork/lite-session-info.ts\";"
+            },
+            {
+              "oldText": "\tif (underRoot(sessionsRoot(), file) === undefined) return [];\n\tconst source = resolve(file);\n\tconst protect = protectedKeys(options.protect);\n\tif (protect.has(source)) return [];",
+              "newText": "\ttry { assertDistinctSessionRoots(); } catch { return []; }\n\tif (underRoot(sessionsRoot(), file) === undefined || twinInTree(file, sessionsRoot()).kind !== \"inside\") return [];\n\tconst source = resolve(file);\n\tconst protect = protectedKeys(options.protect);\n\tif (protect.has(source) || (options.protect ?? []).some((path) => sameFile(path, source))) return [];"
+            },
+            {
+              "oldText": "\t\tlet archived: string;\n\t\ttry {\n\t\t\tarchived = moveSessionFile(sessionFile, join(archivedDir, basename(sessionFile)), now);",
+              "newText": "\t\tlet archived: string;\n\t\ttry {\n\t\t\tconst target = safeJoinTarget(archivedDir, basename(sessionFile), archiveRoot());\n\t\t\tif (target.kind === \"unsafe\") continue;\n\t\t\tarchived = moveSessionFile(sessionFile, target.path, now);\n\t\t\tforgetScanCache([sessionFile, archived]);"
+            },
+            {
+              "oldText": "\tif (!isArchived(file)) return [];\n\tconst source = resolve(file);\n\tconst protect = protectedKeys(options.protect);\n\tif (protect.has(source)) return [];",
+              "newText": "\ttry { assertDistinctSessionRoots(); } catch { return []; }\n\tif (!isArchived(file) || twinInTree(file, archiveRoot()).kind !== \"inside\") return [];\n\tconst source = resolve(file);\n\tconst protect = protectedKeys(options.protect);\n\tif (protect.has(source) || (options.protect ?? []).some((path) => sameFile(path, source))) return [];"
+            },
+            {
+              "oldText": "\t\tconst target = join(liveDir, basename(sessionFile));\n\t\tif (existsSync(target)) {",
+              "newText": "\t\tconst checked = safeJoinTarget(liveDir, basename(sessionFile), sessionsRoot());\n\t\tif (checked.kind === \"unsafe\") { if (position === 0) return []; continue; }\n\t\tconst target = checked.path;\n\t\tif (existsSync(target)) {"
+            },
+            {
+              "oldText": "\t\tmoved.push(target);\n\t\tmoveCompanions(archivedDir, liveDir, sessionFile);",
+              "newText": "\t\tmoved.push(target);\n\t\tforgetScanCache([sessionFile, target]);\n\t\tmoveCompanions(archivedDir, liveDir, sessionFile);"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "timestamp": "2026-12-11T06:57:35.889Z",
+      "toolResult": {
+        "role": "toolResult",
+        "toolCallId": "call_1c1737a2a6fb4020a8296487c754c3ee|fc_0c3b7dc972b3776a016b1b9ec9ed7c87d0ae92431c8ae74506",
+        "toolName": "edit",
+        "content": [
+          {
+            "type": "text",
+            "text": "Successfully replaced 7 block(s) in packages/pi-sessions/src/archive.ts."
+          },
+          {
+            "type": "text",
+            "text": "\n\n\n\u23f3 Pending runners (reported at turn end): lsp\n\n\n\u26a0 complexity vs origin/main: restoreSessionFile cc new\u219217 (\u226515); archiveSessionFile cc new\u219215 (\u226515)"
+          }
+        ],
+        "details": {
+          "diff": "     ...\n  31 import {\n  32 \tarchiveRoot,\n  33 \thasArchiveTag,\n  34 \tisArchived,\n- 35 \treadHeader,\n  36 \tsessionIdFromFile,\n  37 \tsessionsRoot,\n  38 \tstripArchiveTag,\n  39 \ttwinPaths,\n  40 \tunderRoot,\n  41 } from \"./paths.ts\";\n  42 import { clearPending, readIndex, writeIndex } from \"./state.ts\";\n+ 42 import { readSafeHeader as readHeader } from \"./fork/safe-header.ts\";\n+ 43 import { assertDistinctSessionRoots } from \"./fork/session-catalog.ts\";\n+ 44 import { safeJoinTarget, sameFile, twinInTree } from \"./fork/file-identity.ts\";\n+ 45 import { forgetScanCache } from \"./fork/lite-session-info.ts\";\n  43 \n  44 function parentSessionId(metaFile: string): string | undefined {\n  45 \ttry {\n  46 \t\treturn JSON.parse(readFileSync(metaFile, \"utf8\")).parentSessionId;\n     ...\n 276  * would vanish from `/resume`. A protected ancestor does not block the move,\n 277  * so archiving a child of the live session still archives that child.\n 278  */\n 279 export function archiveSessionFile(file: string, options: ArchiveOptions = {}): string[] {\n-280 \tif (underRoot(sessionsRoot(), file) === undefined) return [];\n+283 \ttry { assertDistinctSessionRoots(); } catch { return []; }\n+284 \tif (underRoot(sessionsRoot(), file) === undefined || twinInTree(file, sessionsRoot()).kind !== \"inside\") return [];\n 281 \tconst source = resolve(file);\n 282 \tconst protect = protectedKeys(options.protect);\n-283 \tif (protect.has(source)) return [];\n+287 \tif (protect.has(source) || (options.protect ?? []).some((path) => sameFile(path, source))) return [];\n 284 \tconst dir = dirname(source);\n 285 \tconst archivedDir = join(archiveRoot(), basename(dir));\n 286 \tconst now = options.now ?? new Date();\n 287 \tconst archivedAt = now.toISOString();\n     ...\n 291 \tfor (const [position, sessionFile] of sessionFiles.entries()) {\n 292 \t\tconst header = readHeader(sessionFile);\n 293 \t\tlet archived: string;\n 294 \t\ttry {\n-295 \t\t\tarchived = moveSessionFile(sessionFile, join(archivedDir, basename(sessionFile)), now);\n+299 \t\t\tconst target = safeJoinTarget(archivedDir, basename(sessionFile), archiveRoot());\n+300 \t\t\tif (target.kind === \"unsafe\") continue;\n+301 \t\t\tarchived = moveSessionFile(sessionFile, target.path, now);\n+302 \t\t\tforgetScanCache([sessionFile, archived]);\n 296 \t\t} catch (error) {\n 297 \t\t\tif (position === 0) throw error;\n 298 \t\t\tcontinue;\n 299 \t\t}\n     ...\n 320  * exists is skipped. A protected file inside the subtree is left in the\n 321  * archive, while a protected ancestor does not block the restore.\n 322  */\n 323 export function restoreSessionFile(file: string, options: RestoreOptions = {}): string[] {\n-324 \tif (!isArchived(file)) return [];\n+331 \ttry { assertDistinctSessionRoots(); } catch { return []; }\n+332 \tif (!isArchived(file) || twinInTree(file, archiveRoot()).kind !== \"inside\") return [];\n 325 \tconst source = resolve(file);\n 326 \tconst protect = protectedKeys(options.protect);\n-327 \tif (protect.has(source)) return [];\n+335 \tif (protect.has(source) || (options.protect ?? []).some((path) => sameFile(path, source))) return [];\n 328 \tconst archivedDir = dirname(source);\n 329 \tconst liveDir = join(sessionsRoot(), basename(archivedDir));\n 330 \tconst index = readIndex();\n 331 \tconst moved: string[] = [];\n 332 \tconst sessionFiles = movableFiles([source, ...descendantFiles(archivedDir, source)], archivedDir, protect);\n 333 \tfor (const [position, sessionFile] of sessionFiles.entries()) {\n-334 \t\tconst target = join(liveDir, basename(sessionFile));\n+342 \t\tconst checked = safeJoinTarget(liveDir, basename(sessionFile), sessionsRoot());\n+343 \t\tif (checked.kind === \"unsafe\") { if (position === 0) return []; continue; }\n+344 \t\tconst target = checked.path;\n 335 \t\tif (existsSync(target)) {\n 336 \t\t\tif (position === 0) return [];\n 337 \t\t\tcontinue;\n 338 \t\t}\n     ...\n 343 \t\t\tif (position === 0) throw error;\n 344 \t\t\tcontinue;\n 345 \t\t}\n 346 \t\tmoved.push(target);\n+357 \t\tforgetScanCache([sessionFile, target]);\n 347 \t\tmoveCompanions(archivedDir, liveDir, sessionFile);\n 348 \t\tstripLegacyTag(target);\n 349 \t\tfor (const key of Object.keys(index)) {\n 350 \t\t\tif (resolve(join(archiveRoot(), key)) === sessionFile) delete index[key];\n     ...",
+          "patch": "--- packages/pi-sessions/src/archive.ts\n+++ packages/pi-sessions/src/archive.ts\n@@ -31,16 +31,19 @@\n import {\n \tarchiveRoot,\n \thasArchiveTag,\n \tisArchived,\n-\treadHeader,\n \tsessionIdFromFile,\n \tsessionsRoot,\n \tstripArchiveTag,\n \ttwinPaths,\n \tunderRoot,\n } from \"./paths.ts\";\n import { clearPending, readIndex, writeIndex } from \"./state.ts\";\n+import { readSafeHeader as readHeader } from \"./fork/safe-header.ts\";\n+import { assertDistinctSessionRoots } from \"./fork/session-catalog.ts\";\n+import { safeJoinTarget, sameFile, twinInTree } from \"./fork/file-identity.ts\";\n+import { forgetScanCache } from \"./fork/lite-session-info.ts\";\n \n function parentSessionId(metaFile: string): string | undefined {\n \ttry {\n \t\treturn JSON.parse(readFileSync(metaFile, \"utf8\")).parentSessionId;\n@@ -276,12 +279,13 @@\n  * would vanish from `/resume`. A protected ancestor does not block the move,\n  * so archiving a child of the live session still archives that child.\n  */\n export function archiveSessionFile(file: string, options: ArchiveOptions = {}): string[] {\n-\tif (underRoot(sessionsRoot(), file) === undefined) return [];\n+\ttry { assertDistinctSessionRoots(); } catch { return []; }\n+\tif (underRoot(sessionsRoot(), file) === undefined || twinInTree(file, sessionsRoot()).kind !== \"inside\") return [];\n \tconst source = resolve(file);\n \tconst protect = protectedKeys(options.protect);\n-\tif (protect.has(source)) return [];\n+\tif (protect.has(source) || (options.protect ?? []).some((path) => sameFile(path, source))) return [];\n \tconst dir = dirname(source);\n \tconst archivedDir = join(archiveRoot(), basename(dir));\n \tconst now = options.now ?? new Date();\n \tconst archivedAt = now.toISOString();\n@@ -291,9 +295,12 @@\n \tfor (const [position, sessionFile] of sessionFiles.entries()) {\n \t\tconst header = readHeader(sessionFile);\n \t\tlet archived: string;\n \t\ttry {\n-\t\t\tarchived = moveSessionFile(sessionFile, join(archivedDir, basename(sessionFile)), now);\n+\t\t\tconst target = safeJoinTarget(archivedDir, basename(sessionFile), archiveRoot());\n+\t\t\tif (target.kind === \"unsafe\") continue;\n+\t\t\tarchived = moveSessionFile(sessionFile, target.path, now);\n+\t\t\tforgetScanCache([sessionFile, archived]);\n \t\t} catch (error) {\n \t\t\tif (position === 0) throw error;\n \t\t\tcontinue;\n \t\t}\n@@ -320,19 +327,22 @@\n  * exists is skipped. A protected file inside the subtree is left in the\n  * archive, while a protected ancestor does not block the restore.\n  */\n export function restoreSessionFile(file: string, options: RestoreOptions = {}): string[] {\n-\tif (!isArchived(file)) return [];\n+\ttry { assertDistinctSessionRoots(); } catch { return []; }\n+\tif (!isArchived(file) || twinInTree(file, archiveRoot()).kind !== \"inside\") return [];\n \tconst source = resolve(file);\n \tconst protect = protectedKeys(options.protect);\n-\tif (protect.has(source)) return [];\n+\tif (protect.has(source) || (options.protect ?? []).some((path) => sameFile(path, source))) return [];\n \tconst archivedDir = dirname(source);\n \tconst liveDir = join(sessionsRoot(), basename(archivedDir));\n \tconst index = readIndex();\n \tconst moved: string[] = [];\n \tconst sessionFiles = movableFiles([source, ...descendantFiles(archivedDir, source)], archivedDir, protect);\n \tfor (const [position, sessionFile] of sessionFiles.entries()) {\n-\t\tconst target = join(liveDir, basename(sessionFile));\n+\t\tconst checked = safeJoinTarget(liveDir, basename(sessionFile), sessionsRoot());\n+\t\tif (checked.kind === \"unsafe\") { if (position === 0) return []; continue; }\n+\t\tconst target = checked.path;\n \t\tif (existsSync(target)) {\n \t\t\tif (position === 0) return [];\n \t\t\tcontinue;\n \t\t}\n@@ -343,8 +353,9 @@\n \t\t\tif (position === 0) throw error;\n \t\t\tcontinue;\n \t\t}\n \t\tmoved.push(target);\n+\t\tforgetScanCache([sessionFile, target]);\n \t\tmoveCompanions(archivedDir, liveDir, sessionFile);\n \t\tstripLegacyTag(target);\n \t\tfor (const key of Object.keys(index)) {\n \t\t\tif (resolve(join(archiveRoot(), key)) === sessionFile) delete index[key];\n",
+          "firstChangedLine": 35
+        },
+        "isError": false,
+        "durationMs": 687,
+        "timestamp": 1796972255861
+      }
+    },
+    {
+      "timestamp": "2026-12-11T09:18:27.219Z",
+      "toolCall": {
+        "type": "toolCall",
+        "id": "call_ccdb25593f5d4e5ab49125a6bf3e9ef9|fc_0c3b7dc972b3776a016b1bbfdff52c87d0a4282a0778777ebd",
+        "name": "bash",
+        "arguments": {
+          "command": "pnpm --filter @xzzpig/pi-sessions run typecheck && pnpm --filter @xzzpig/pi-sessions exec node --test test/fork/operation-safety.test.ts",
+          "timeout": 180
+        }
+      }
+    },
+    {
+      "timestamp": "2026-12-11T09:20:58.466Z",
+      "toolResult": {
+        "role": "toolResult",
+        "toolCallId": "call_ccdb25593f5d4e5ab49125a6bf3e9ef9|fc_0c3b7dc972b3776a016b1bbfdff52c87d0a4282a0778777ebd",
+        "toolName": "bash",
+        "content": [
+          {
+            "type": "text",
+            "text": "$ tsc --noEmit\n\u2714 primitives refuse file aliases and cross-tree source directories (33.298923ms)\n\u2714 restore refuses missing target behind an unsafe slug alias (58.716476ms)\n\u2714 different identity twins are not deleted together (33.858052ms)\n\u2714 escaping artifact directory refuses archive and delete before touching files (29.159016ms)\n\u2714 deleting an unrelated archive twin preserves the live pending request (19.050718ms)\n\u2714 protected companion refuses archive and delete before moving a session (44.75485ms)\n\u2714 continuation retry removes an already-appended fragment without duplication (15.846358ms)\n\u2714 conflicting replay with the same entry ID is retained without superseding (15.442832ms)\n\u2714 partial trash records removed session and failed remainder exactly once (35.016018ms)\n\u2714 children of a different-ID archived twin are not descendants of the live file (73.523576ms)\n\u2714 current session via directory alias defers archiving and uses current rename (339.297939ms)\n\u2714 direct rename refuses a file symlink and mismatched live twins cannot resume (26.513245ms)\n\u2714 FIFO archive destination refuses without consuming the source (113.047583ms)\n\u2714 restore rejects a protected companion before moving any files (15.884085ms)\n\u2714 delete notification counts sessions rather than transcript companions (40.092294ms)\n\u2714 a FIFO selected as a session is refused without being moved or opened (44.018954ms)\n\u2139 tests 16\n\u2139 suites 0\n\u2139 pass 16\n\u2139 fail 0\n\u2139 cancelled 0\n\u2139 skipped 0\n\u2139 todo 0\n\u2139 duration_ms 15187.245758\n"
+          }
+        ],
+        "isError": false,
+        "durationMs": 133808,
+        "timestamp": 1796980858426
+      }
+    },
+    {
+      "timestamp": "2026-12-11T10:39:46.695Z",
+      "toolCall": {
+        "type": "toolCall",
+        "id": "call_f97f9640cc174e2c967cef0ead8281b5|fc_0c3b7dc972b3776a016b1bd2f0232887d084a96ea5afbea538",
+        "name": "update_goal_task",
+        "arguments": {
+          "updates": [
+            {
+              "task_id": "task-13",
+              "status": "complete",
+              "evidence": "Guarded primitives and mutation scopes; 33 safety fixtures, full suite 260 tests and typecheck pass."
+            },
+            {
+              "task_id": "task-14",
+              "status": "start"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "timestamp": "2026-12-11T10:39:48.087Z",
+      "toolResult": {
+        "role": "toolResult",
+        "toolCallId": "call_f97f9640cc174e2c967cef0ead8281b5|fc_0c3b7dc972b3776a016b1bd2f0232887d084a96ea5afbea538",
+        "toolName": "update_goal_task",
+        "content": [
+          {
+            "type": "text",
+            "text": "task-13 complete; task-14 start. 13/39 tasks complete."
+          }
+        ],
+        "details": {
+          "version": 3,
+          "goal": {
+            "id": "mxiazuhl-25yf6u",
+            "objective": "Implement the OpenSpec change \"session-catalog\".\nReviewed specification: 0e3ccaa13980a00fa24111d60e97d8b0ab135b6e886004292897f0b8702b224d.\nImplementation mode: direct.\nLaunch identity: bc20368f-aa10-428a-8403-d9b5d34f6a3d.\nRead the reviewed proposal, design, specs and tasks. Verify your work and use Goal-X to track tasks. Goal-X's independent opsx-reviewer audits the actual execution window before completion. Treat user self-checks as delivery reminders, not user approval.",
+            "status": "active",
+            "autoContinue": true,
+            "usage": {
+              "tokensUsed": 5724362,
+              "activeSeconds": 31840
+            },
+            "sisyphus": false,
+            "createdAt": "2026-12-11T01:24:47.001Z",
+            "updatedAt": "2026-12-11T10:39:47.451Z",
+            "activePath": ".pi/goals/active_goal_2026121109244700_mxiazuhl-25yf6u.md",
+            "revision": 458,
+            "scheduler": {
+              "version": 1,
+              "owner": "01a25ac0-84d7-71eb-96af-3c91d9aade01",
+              "generation": "54e69006-a6e9-40bf-83ce-e2ac3099bcf5",
+              "used": 3,
+              "phase": "running",
+              "repairUsed": false,
+              "decision": {
+                "kind": "ready",
+                "purpose": "recovery"
+              },
+              "dispatch": {
+                "id": "04ea61fa-0d07-4180-8fe5-4ba3ace649b8",
+                "kind": "recovery",
+                "claimedAt": 1796963852485
+              }
+            },
+            "taskList": {
+              "tasks": [
+                {
+                  "id": "1.1",
+                  "title": "\u4ee5 `git subtree split` \u6d3e\u751f\u5206\u652f\u5bfc\u5165 `packages/pi-sessions`\uff08squash\uff0c`upstreamCommit=5f49f02df6aa4fc99d3828e9adea6429b11b3251`\u3001`upstreamPath=packages/pi-sessions`\uff09\uff0c\u5199 `subtrees/pi-sessions.json` \u5e76\u8bbe\u7f6e `remote.upstream-pi-sessions.pi-ref=main`",
+                  "status": "complete",
+                  "completedAt": "2026-12-11T01:37:51.870Z",
+                  "evidence": "Subtree merge c9a13757fd; metadata records upstream SHA and pi-ref is main."
+                },
+                {
+                  "id": "1.2",
+                  "title": "\u5b8c\u6210\u4ed3\u5e93\u4fa7\u9002\u914d\uff1a\u5305\u540d `@xzzpig/pi-sessions`\u3001`pi.changelogPath`\u3001`files` \u5141\u8bb8\u6e05\u5355\u3001`tsconfig.json`\u3001`versions.json`\u3001\u6839 README \u5305\u8868\u3001`.prettierignore`\u3001`FORK-CHANGELOG.md`",
+                  "status": "complete",
+                  "completedAt": "2026-12-11T01:37:51.871Z",
+                  "evidence": "Workspace package, manifest, tsconfig, changelog, version and root integration present."
+                },
+                {
+                  "id": "1.3",
+                  "title": "**SDK \u5bf9\u9f50\uff08\u5148\u4e8e\u4efb\u4f55\u57fa\u7ebf\u7eff\u68c0\u67e5\uff09**:",
+                  "status": "complete",
+                  "completedAt": "2026-12-11T01:44:55.249Z",
+                  "evidence": "pnpm install succeeded; package-local coding-agent and tui both resolve to 1.4.0."
+                },
+                {
+                  "id": "1.4",
+                  "title": "\u5728\u4e0a\u8ff0 1.4.0 \u73af\u5883\u4e0b\u8dd1**\u4e0a\u6e38\u65e2\u6709\u6d4b\u8bd5**\uff08`pnpm --filter @xzzpig/pi-sessions exec node --test test/*.test.ts`\uff09\u4e0e `typecheck`\uff0c\u786e\u8ba4\u5bfc\u5165\u57fa\u7ebf\u4e3a\u7eff\uff08\u6b64\u524d\u4e0d\u5f97\u4f9d\u8d56 1.1.0 \u7684\u7ed3\u679c\uff09\uff1b\u786e\u8ba4 `direnv reload` \u63a5\u53d7\u8bb0\u5f55\u3002\u6b64\u6b65\u4e0d\u8dd1 `test/fork/*`\u3001`test/fork/oracle/*` \u4e0e bench\uff08\u6587\u4ef6\u5c1a\u4e0d\u5b58\u5728\uff09",
+                  "status": "complete",
+                  "completedAt": "2026-12-11T01:48:42.677Z",
+                  "evidence": "SDK 1.4.0 upstream suite: 186 pass; typecheck and direnv reload succeeded."
+                },
+                {
+                  "id": "1.5",
+                  "title": "\u628a `packages/pi-sessions/.baseline/` \u52a0\u8fdb `.gitignore` \u4e0e `.prettierignore`",
+                  "status": "complete",
+                  "completedAt": "2026-12-11T01:53:25.410Z",
+                  "evidence": "Baseline path explicitly added to gitignore and prettierignore."
+                },
+                {
+                  "id": "1.6",
+                  "title": "**\u57fa\u7ebf oracle \u4e0e\u95e8\u7981\u5206\u79bb**\uff1a\u65b0\u589e fork-only `packages/pi-sessions/scripts/setup-baseline.sh`\uff1a",
+                  "status": "complete",
+                  "completedAt": "2026-12-11T01:58:10.443Z",
+                  "evidence": "setup-baseline ran twice; clean pinned worktree and both loaders resolve same 1.4.0 SDK."
+                },
+                {
+                  "id": "2.0",
+                  "title": "**\u5148\u5efa\u5171\u4eab\u8eab\u4efd/\u5f52\u5c5e helper**\uff08\u540e\u7eed\u4efb\u52a1\u7684\u4f9d\u8d56\uff09:",
+                  "status": "complete",
+                  "completedAt": "2026-12-11T02:08:18.245Z",
+                  "evidence": "Identity and isolated mutation scope modules added; fork identity tests and typecheck pass."
+                },
+                {
+                  "id": "2.1",
+                  "title": "\u65b0\u589e `src/fork/atomic-write.ts`\uff08`writeFileAtomic`\uff0c\u4e34\u65f6\u540d\u5e26 `pid` \u4e0e\u81ea\u589e\u5e8f\u53f7\uff09\u4e0e `src/fork/io-probe.ts`\uff08`noteRead(path, kind, detail?)`\uff0c\u9ed8\u8ba4\u7a7a\u5b9e\u73b0\uff1bkind \u4e3a `readdir|stat|header|firstEntry|scan|readStart|readBlock`\uff1b`firstEntry` \u7684 detail \u5fc5\u542b\u5b9e\u9645\u8bfb\u53d6 offset/length\uff1b\u6bcf\u6b21\u6b63\u6587\u626b\u63cf\u542f\u52a8\u53d1\u4e00\u4e2a scan\u3001\u6bcf\u6b21\u5b9e\u9645\u8bfb\u53d6\u5757\u53d1 readStart \u548c\u5b8c\u6210\u65f6 readBlock\uff08\u4e24\u4e8b\u4ef6\u5747\u9644 request ID\uff0creadBlock \u9644\u5b9e\u9645 bytesRead\uff0c\u9694\u79bb\u540c\u8def\u5f84\u4e0d\u540c\u8bf7\u6c42\uff09\uff1bbenchmark \u7684\u6d41\u5f0f\u626b\u63cf\u6b21\u6570\u6570 scan\uff0c\u4e0d\u6570 readBlock\uff09\u3002",
+                  "status": "complete",
+                  "completedAt": "2026-12-11T02:15:49.841Z",
+                  "evidence": "Atomic write and typed IO probe implemented; helper tests and typecheck pass."
+                },
+                {
+                  "id": "2.2",
+                  "title": "\u65b0\u589e `src/fork/lite-session-info.ts`:",
+                  "status": "complete",
+                  "completedAt": "2026-12-11T05:23:33.235Z",
+                  "evidence": "Lite scanner, probes, cache and bounded reader; 15 scanner tests plus typecheck pass."
+                },
+                {
+                  "id": "2.3",
+                  "title": "\u65b0\u589e `src/fork/session-catalog.ts`\uff0c**\u4e24\u68f5\u6811\u90fd\u652f\u6301**\uff08\u5f52\u6863\u6811\u672c\u9636\u6bb5\u4ecd\u7528\u8f7b\u91cf\u626b\u63cf\uff09\uff1a\u6309 `(tree, cwdSlug)` \u679a\u4e3e\u4e0e\u7f13\u5b58\u3001\u6309 id/\u8def\u5f84\u53bb\u91cd\uff08\u6d3b\u8dc3\u4f18\u5148\uff09\u3001**\u5b9e\u73b0 `archived` \u7684\u540c id \u5b6a\u751f\u9690\u85cf\u89c4\u5219**\uff08`hasSessionHeader(twin)` \u4e14 `id` \u76f8\u540c\u624d\u8df3\u8fc7\uff09\u3001\u5206\u6279 `onProgress` \u53d1\u5e03\u3001\u54cd\u5e94 `AbortSignal`\uff1b\u53d1\u5e03\u96c6\u5408\u53ea\u53d6\u672c\u6b21\u8bf7\u6c42\u952e\u7684\u5e76\u96c6\uff1b",
+                  "status": "complete",
+                  "completedAt": "2026-12-11T06:01:17.503Z",
+                  "evidence": "Catalog with tree-scoped discovery, progress, identity/dedup and cache; 14 fork tests and typecheck pass."
+                },
+                {
+                  "id": "2.4",
+                  "title": "`sessions.ts:loadSessions()` \u63a5\u7f1d\uff1a\u65b0\u589e\u53ef\u9009 `sources` \u9009\u9879\uff0c**\u4e0d\u4f20\u65f6\u884c\u4e3a\u4e0e\u4e0a\u6e38\u4e00\u81f4\uff08\u4e24\u68f5\u6811\uff09**\uff0c\u4fdd\u8bc1 `test/sessions.test.ts` \u4e0e\u65e2\u6709\u8c03\u7528\u65b9\u4fdd\u6301\u7eff\uff1bpicker \u4f20\u663e\u5f0f `sources`\u3002\u6d4b\u8bd5\uff1a`current \u2192 all` \u53ea\u52a0\u8f7d\u7f3a\u5c11\u7684\u5b50\u76ee\u5f55\u3001`all \u2192 current` \u65e0\u65b0 `readdir`\u3002\uff08A2\u3001A3\uff09",
+                  "status": "complete",
+                  "completedAt": "2026-12-11T06:10:07.688Z",
+                  "evidence": "loadSessions delegates to catalog; 14 upstream sessions tests, 15 fork catalog tests and typecheck pass."
+                },
+                {
+                  "id": "2.5",
+                  "title": "\u63a5\u7ebf `commands.ts` \u4e0e picker\uff1aTUI \u5206\u652f\u4e0d\u518d await \u5168\u91cf\u52a0\u8f7d\u5373\u6253\u5f00 picker\uff0c`tab`/`ctrl+t` \u89e6\u53d1\u6309\u9700\u8865\u8f7d\uff0c\u5173\u95ed\u6216\u5207\u6362\u4e2d\u6b62\u52a0\u8f7d\uff1b",
+                  "status": "complete",
+                  "completedAt": "2026-12-11T06:50:02.144Z",
+                  "evidence": "Mounted progressive picker, cancellable scoped loading, invalidation consumer; 5 live picker tests, upstream suite and typecheck pass."
+                },
+                {
+                  "id": "task-13",
+                  "title": "2.6a **\u6267\u884c\u4fa7\u7684\u5f52\u5c5e/\u76ee\u6807\u9632\u62a4**\uff08\u5148\u4e8e\u6240\u6709\u4f9d\u8d56\u5b83\u7684\u6d4b\u8bd5\uff09\uff1a\u628a `src/fork/file-identity.ts` \u4e0e `mutation-log.ts` \u63a5\u8fdb `archive.ts`\uff08\u5f52\u6863\u4e0e\u6062\u590d\u7684\u76ee\u6807\u7528 `safeJoinTarget()`\u3001twin \u7528 `twinInTree()`\uff09\u3001**`archive.ts:movableFiles()`/`moveCompanions()` \u63a5\u53d7\u5e76\u5e94\u7528\u4fdd\u62a4\u5217\u8868**\uff08\u53d7\u4fdd\u62a4\u4f34\u751f\u6587\u4ef6\u4f7f\u5f52\u6863/\u6062\u590d\u62d2\u7edd\uff0c",
+                  "status": "complete",
+                  "completedAt": "2026-12-11T10:39:47.442Z",
+                  "evidence": "Guarded primitives and mutation scopes; 33 safety fixtures, full suite 260 tests and typecheck pass."
+                },
+                {
+                  "id": "task-14",
+                  "title": "2.6b \u518d\u63a5 `src/fork/subtree-plan.ts`\uff08`planSubtree(recordPath, kind, protect, currentSessionPath)`\uff09\uff1a\u6309\u64cd\u4f5c\u7c7b\u578b\u5b9e\u73b0\u4e0e\u6267\u884c\u76f8\u540c\u7684\u89c4\u5219\uff0c",
+                  "status": "pending"
+                },
+                {
+                  "id": "task-15",
+                  "title": "2.6c **\u8ba1\u5212\u2194\u6267\u884c\u7b49\u4ef7\u6d4b\u8bd5**\uff08\u5728 2.6a/2.6b \u4e4b\u540e\uff09\uff1a\u6062\u590d\u4e0e\u5220\u9664\u7ed9\u51fa\u4e0d\u540c\u7ed3\u679c\uff1b\u8de8 cwd \u5df2\u52a0\u8f7d\u5b50\u4f1a\u8bdd\u4e0d\u8bef\u62d2\uff1b`plan.paths` \u4e0e\u64cd\u4f5c\u5b9e\u9645\u5904\u7406\u7684\u4f1a\u8bdd\u6587\u4ef6\u96c6\u5408\uff08\u5220\u9664\u524d\u8bb0\u5f55\u7684 session \u5206\u7c7b\u4e0e\u7269\u7406\u8eab\u4efd\u96c6\u5408\u3001\u5f52\u6863/\u6062\u590d\u6620\u56de\u7269\u7406\u6e90\uff09\u76f8\u7b49\uff1b`.superseded-*` \u4e0e\u4f34\u751f `*_transcript.jsonl` \u4e0d\u8ba1\u5165\uff1b\u53d7\u4fdd\u62a4\u7684\u4f34\u751f\u6587\u4ef6\u4f7f\u8ba1\u5212\u4e0e\u64cd\u4f5c\u90fd\u62d2\u7edd\u4e14\u4e0d\u8ba1\u5165\uff1b\u7ecf\u522b\u540d\u9009\u4e2d\u5f53\u524d\u4f1a\u8bdd\u65f6\u786e\u8ba4\u884c\u4e3a `deferred` \u4e14 `deferArchive()` \u771f\u7684\u8bb0\u4e0b pending\u3001\u6587\u4ef6\u672a\u79fb\u52a8\uff1b\u786e\u8ba4\u540e\u78c1\u76d8\u53d8\u5316\u65f6\u901a\u77e5\u62a5\u544a\u771f\u5b9e\u6570\u91cf\uff1b\u9a71\u52a8\u771f\u5b9e picker \u65ad\u8a00\u786e\u8ba4\u884c\u6587\u5b57\uff1b\u52a0\u8f7d\u4e2d\u62d2\u7edd\uff1b**\u7b26\u53f7\u94fe\u63a5 `.jsonl` \u88ab\u9009\u4e2d\u65f6\u5728\u786e\u8ba4\u4e3a `invalid-destination` \u4e14\u6267\u884c\u65f6\u540c\u6837\u62d2\u7edd\u3001\u4e0d\u5199 pending\uff1b\u800c\u7ecf\u76ee\u5f55\u522b\u540d\u9009\u4e2d\u5f53\u524d\u4f1a\u8bdd\u4ecd\u6b63\u5e38 `deferred` \u5e76\u8bb0\u4e0b pending**\uff08\u4e24\u79cd\u60c5\u5f62\u5728\u786e\u8ba4\u4e0e\u6267\u884c\u5404\u65ad\u8a00\u4e00\u6b21\uff09\uff1b**\u5171\u4eab\u524d\u7f6e\u68c0\u67e5\u786e\u5b9e\u5728\u524d**\uff1a\u786e\u8ba4\u4e0e\u6267\u884c\u4e24\u4fa7\u90fd\u8c03\u7528 **2.6a \u5df2\u5b9e\u73b0**\u7684\u90a3\u4e00\u5957\uff08\u53d7\u4fdd\u62a4\u5206\u652f\u5148\u6392\u9664\u3001\u4f34\u751f\u6574\u4f53\u62d2\u7edd\u540e\u7f6e\uff09\uff0c **\u540c\u6811\u76ee\u6807\u94fe\u63a5\u786e\u8ba4**\uff1a`sessions/A\u2192sessions/B` \u4e14 B/x \u7f3a\u5931\uff0c\u786e\u8ba4\u4e0e\u6267\u884c\u90fd\u62d2\u7edd\uff0c\u6e90\u76ee\u6807\u548c sidecar \u4e0d\u53d8\u3002 **FIFO \u771f\u5b9e\u786e\u8ba4**\uff1a\u4e24\u4e2a no-writer FIFO \u90bb\u5c45\u548c metadata fixture \u7ecf disk planFor \u6709\u754c\u8fd4\u56de\u4e14\u96f6 content open\u3002 **\u8ba1\u5212\u4e0e\u6267\u884c\u5185\u5bb9\u7ea7\u4f8b\u5916**\uff1a\u5b8c\u5168\u91cd\u653e\u53ca\u7a97\u53e3\u5916\u51b2\u7a81\u4e24 fixture \u8ba1\u5212\u5747 ok\uff1b\u524d\u8005\u6267\u884c\u5904\u7406\u7247\u6bb5\uff0c\u540e\u8005\u4fdd\u7559\u53cc\u65b9\u5e76\u5728 primitive result \u8bb0\u5f55\u5185\u5bb9\u51b2\u7a81\uff0c\u4e0d\u65ad\u8a00\u96c6\u5408\u76f8\u7b49\uff1b\u901a\u77e5\u5728 3.4 shutdown \u6d4b\u3002 **A14 \u6b67\u4e49 ID**\uff1a\u7a97\u53e3\u5916\u7f3a\u5931\u3001\u7a7a\u6216\u91cd\u590d ID \u7684\u6709\u6548\u94fe fixture \u8ba1\u5212\u5019\u9009\u4f46\u6267\u884c\u62d2\u7edd\uff0c\u53cc\u65b9\u4e0d\u53d8\u5e76\u5728 result \u8bb0\u5f55\u51b2\u7a81\uff1b\u901a\u77e5\u5728 3.4 shutdown \u6d4b\uff0c\u4e0d\u8981\u6c42\u96c6\u5408\u76f8\u7b49\u3002 **\u7269\u7406 twin \u5019\u9009**\uff1alive alias\u2192real \u4e0e archive/real/x \u540c\u771f\u503c ID\uff0c\u786e\u8ba4\u6570\u91cf\u4e3a 2\uff0c\u6267\u884c\u5220\u9664\u4e24\u6587\u4ef6\u4e14\u5176\u4ed6\u4e0d\u52a8\uff1b\u6bd4\u8f83\u7269\u7406\u6765\u6e90\u3002 **\u63d0\u793a\u524d refusal**\uff1a\u771f\u5b9e picker \u7684 archiveSelected/deleteSelected \u5bf9 invalid-destination \u6216 live-exists \u663e\u793a\u8ba1\u5212\u5177\u4f53\u539f\u56e0\u3001\u4e0d\u5c55\u793a\u786e\u8ba4\u6570\u91cf\u3001\u4e0d\u6267\u884c\u64cd\u4f5c\u3002 **\u5f53\u524d\u4e0a\u4e0b\u6587\u533a\u5206**\uff1a\u540c path/kind/protect\uff0c\u4f20\u771f\u5b9e currentSessionPath \u5219 deferred\uff0c\u975e\u5f53\u524d\u4fdd\u62a4\u6839\u5219 refused:protected\uff1b\u8ba1\u5212\u53ca\u6267\u884c\u5404\u9a8c\u8bc1\u3002 **torn \u8ba1\u5212\u4f8b\u5916**\uff1a2.6c \u53ea\u65ad\u8a00\u6709\u754c\u8ba1\u5212\u5019\u9009\uff1b\u6267\u884c\u62d2\u7edd\u5728 3.4 \u539f\u8bed\u843d\u5730\u540e\u9a8c\u8bc1\uff0c\u771f\u5b9e shutdown \u63d0\u793a\u4ea6\u5728 3.4\uff1b\u4e0d\u9002\u7528\u96c6\u5408\u76f8\u7b49\u3002 **\u786c\u94fe\u63a5\u96c6\u5408**\uff1alive \u4e0e archive \u53cc pathname \u540c inode\uff0c\u8ba1\u5212\u4e0e\u5b9e\u9645\u5747\u4ee5\u89c4\u8303 pathname + dev/ino \u6bd4\u8f83\uff0c\u4e0d\u538b\u7f29\u4e3a\u5355 inode\uff1b\u786e\u8ba4\u548c\u901a\u77e5\u6570 2\uff0c\u9010\u4e00\u65ad\u8a00\u4e24\u8def\u5f84\u88ab\u5220\u3002 **deferred \u6839\u91cd\u9a8c**\uff1a\u786e\u8ba4\u6253\u5f00\u540e\u8ba9 archive \u6839\u6307\u5411 sessions\uff0c\u4fdd\u6301\u9009\u4e2d\u8eab\u4efd\uff1b\u786e\u8ba4\u62d2\u7edd\u4e14 pending \u4e0d\u53d8\u3002 **gated \u8ba1\u5212\u786e\u8ba4**\uff1a2.6a \u7684 FIFO \u66ff\u6362\u4e0e\u7956\u5148\u91cd\u5b9a\u5411 fixture \u5728\u771f\u5b9e disk planFor \u63a5\u7ebf\u540e\u91cd\u8dd1\uff0c\u786e\u8ba4\u6709\u754c\u4e14\u66ff\u6362\u76ee\u6807\u96f6\u8bfb\u53d6\u3002",
+                  "status": "pending"
+                },
+                {
+                  "id": "3.1",
+                  "title": "\u65b0\u589e `src/fork/archive-sidecar.ts`:",
+                  "status": "pending"
+                },
+                {
+                  "id": "3.2",
+                  "title": "catalog \u5f52\u6863\u6811\u6539\u4e3a sidecar \u4f18\u5148\uff1a\u5f52\u6863\u884c\u6539\u8bfb sidecar\uff1b\u7236 `firstEntryId` \u5728\u201c\u5df2\u52a0\u8f7d\u540c\u8def\u5f84\u8bb0\u5f55\u201d\u4e0e `readFirstEntryId()` \u4e4b\u95f4\u63d2\u5165\u201c\u6743\u5a01\u7236\u8def\u5f84\u7684 sidecar\u201d\u4e00\u7ea7\uff0c`firstEntryId: null` \u89c6\u4e3a\u5df2\u77e5\u7a7a\u503c\u3001\u4e0d\u56de\u9000\u8bfb JSONL\uff0c**\u5b57\u6bb5\u7f3a\u5931\u65f6\uff1a\u5c5e\u4e8e\u672c\u6b21\u8bf7\u6c42\u5219\u91cd\u5efa\uff0c",
+                  "status": "pending"
+                },
+                {
+                  "id": "task-18",
+                  "title": "3.2b \u5b6a\u751f id \u8fb9\u754c\uff1araw id \u4e24\u4fa7**\u4e25\u683c\u76f8\u7b49**\uff08\u8df3\u8fc7\u5f52\u6863\u884c\uff09\u3001\u4e24\u4fa7\u90fd\u7f3a\u5931\uff08\u4fdd\u7559\uff09\u3001\u4e24\u4fa7\u90fd\u4e3a\u7a7a\u4e32\uff08\u4fdd\u7559\uff09\u3001\u4e00\u4fa7\u6709\u503c\u4e00\u4fa7\u7f3a\u5931\uff08\u4fdd\u7559\uff09\u56db\u79cd\u5939\u5177\uff0c**\u53e6\u52a0\u6570\u503c vs \u6570\u503c\u76f8\u7b49\uff08`7` \u4e0e `7` \u2192 \u5f52\u6863\u884c\u88ab\u6291\u5236\uff09\u4e0e\u6570\u503c vs \u5b57\u7b26\u4e32\u4e0d\u7b49\uff08`7` \u4e0e `\"7\"` \u2192 \u4e24\u884c\u90fd\u4fdd\u7559\uff09**\uff0c\u5747\u5728\u51b7\u52a0\u8f7d\u4e0e\u6709\u6548 sidecar \u70ed\u52a0\u8f7d\u4e24\u6761\u8def\u5f84\u4e0a\u65ad\u8a00\uff08\u6291\u5236\u5224\u636e\u662f `rawId` \u4e25\u683c\u76f8\u7b49\uff0c",
+                  "status": "pending"
+                },
+                {
+                  "id": "task-19",
+                  "title": "3.2c \u91cd\u65b0\u6253\u5f00\u7684 I/O\uff1a\u9884\u70ed\u540e\u65b0\u5efa catalog \u91cd\u5f00\uff0c\u65ad\u8a00\u2460\u672a\u53d8\u5316\u7684\u6d3b\u8dc3\u4f1a\u8bdd\u4e0d\u91cd\u89e3\u6790\u2461\u6709\u6548 sidecar \u7684\u5f52\u6863\u4f1a\u8bdd\u4e0d\u89e3\u6790\u2462\u5220\u9664 sidecar \u6216\u8ba9\u6307\u7eb9\u8fc7\u671f\u7684\u5f52\u6863\u4f1a\u8bdd\u88ab\u91cd\u5efa\u4e00\u6b21\u3002",
+                  "status": "pending"
+                },
+                {
+                  "id": "task-20",
+                  "title": "3.2d \u672a\u843d\u76d8\u91cd\u8bd5\uff1a\u6784\u9020\u201c\u626b\u63cf\u671f\u95f4\u6587\u4ef6\u5728\u53d8\u201d\u4e0e\u201csidecar \u5199\u5165\u5931\u8d25\u201d\u4e24\u79cd\u60c5\u5f62\uff0c\u65ad\u8a00\u884c\u4ecd\u53ef\u89c1\u4e14\u8bb0\u5165 `pendingWrites`\uff1b**\u540c\u4e00 picker \u5185\u5207\u8d70\u518d\u5207\u56de**\uff1a\u53ea\u5bf9\u8be5\u6587\u4ef6\u91cd\u65b0\u626b\u63cf\u5e76\u8865\u5199\uff0c\u4e0d\u91cd\u65b0\u679a\u4e3e\u76ee\u5f55\u3001\u4e0d\u626b\u5176\u5b83\u6587\u4ef6\uff1b**\u6696\u91cd\u8bd5\u540c\u6837\u662f\u4e24\u6b21\u626b\u63cf\u9884\u7b97**\uff1a\u6784\u9020\u4e00\u4e2a\u5728\u7b2c\u4e00\u6b21\u91cd\u626b\u65f6\u4ecd\u5728\u53d8\u3001\u7b2c\u4e8c\u6b21\u91cd\u626b\u65f6\u5df2\u7a33\u5b9a\u7684\u5f85\u5199\u6587\u4ef6\uff0c",
+                  "status": "pending"
+                },
+                {
+                  "id": "3.3",
+                  "title": "\u7b5b\u9009\u77e9\u9635\u56de\u5f52 `test/fork/filter-matrix.test.ts`:",
+                  "status": "pending"
+                },
+                {
+                  "id": "task-22",
+                  "title": "3.3b \u7f13\u5b58\u5931\u6548\u7c92\u5ea6\uff08**\u5168\u90e8\u4e3a\u6ce8\u5165\u7ed3\u679c\u5c42\u65ad\u8a00**\uff0c\u771f\u5b9e\u64cd\u4f5c\u7248\u5728 3.4\uff09\uff1a\u5bf9\u5f52\u6863/\u6062\u590d/\u91cd\u547d\u540d/\u5220\u9664\u7684\u8fd4\u56de\u7ed3\u679c\u6ce8\u5165\u540e\uff0c\u65ad\u8a00\u53ea\u6709\u53d7\u5f71\u54cd\u76ee\u5f55\u5bf9\u5e94\u7684 `(tree, cwdSlug)` \u952e\u88ab\u91cd\u65b0\u679a\u4e3e\uff0c\u5176\u5b83\u5df2\u7f13\u5b58\u76ee\u5f55\u96f6\u65b0 `readdir`\u3001\u96f6\u6d41\u5f0f\u626b\u63cf\uff1b**\u8de8 cwd \u5173\u7cfb\u81ea\u6108**\u2014\u2014\u5220\u9664 cwd A \u7684\u7236\u4f1a\u8bdd\u540e\uff0c",
+                  "status": "pending"
+                },
+                {
+                  "id": "3.4",
+                  "title": "\u751f\u547d\u5468\u671f\u63a5\u7f1d\uff08\u5f52\u6863/\u6062\u590d/\u5220\u9664 + \u51b2\u7a81\uff09\uff1a\u5b9e\u73b0\"\u76ee\u6807\u4f4d\u7f6e\u590d\u7528\u4e0d\u53d8\u91cf\"\u2014\u2014\u5f52\u6863\u79fb\u52a8\u524d\u5148\u6e05\u9664\u76ee\u6807\u8def\u5f84\u6b8b\u7559\u7684 sidecar\uff08\u76ee\u6807\u7531 `safeJoinTarget()` \u8ba1\u7b97\uff0c\u975e\u6cd5\u5219\u62d2\u7edd\uff09\uff1b\u6bcf\u4e2a\u6539\u540d\u6b65\u9aa4\u90fd `recordTouched()`\uff1b\u5f52\u6863\u79fb\u52a8\u540e\u5199 sidecar\uff08\u542b\u6d3e\u751f\u4f1a\u8bdd\u771f\u5b9e\u540d\u79f0\uff0c",
+                  "status": "pending"
+                },
+                {
+                  "id": "3.5",
+                  "title": "\u91cd\u547d\u540d\u65f6\u7684 sidecar \u91cd\u5efa\uff1a\u5148\u4fdd\u5b58 archivedAt \u5e76\u5220\u9664\u65e7 sidecar\uff08\u5220\u9664\u5931\u8d25\u62d2\u7edd\u4fee\u6539\uff09\uff0c\u6210\u529f\u540e\u8c03\u7528 `rebuildSidecar(path, { archivedAt: \u65e7\u503c })` \u539f\u5b50\u91cd\u5199\uff1b\u91cd\u5199\u5931\u8d25\u4fdd\u6301\u65e7 sidecar \u4e0d\u5b58\u5728\uff0cpicker \u7528\u65b0\u540d\u79f0\u5373\u65f6\u66f4\u65b0\u5185\u5b58\u8bb0\u5f55\u3002\u6d4b\u8bd5\uff1a\u91cd\u5efa\u6210\u529f\u65f6 `archivedAt` \u4e0d\u53d8\u4e14 `name` \u4e3a\u65b0\u503c\u3001\u4e0b\u6b21\u52a0\u8f7d\u76f4\u63a5\u8bfb sidecar \u4e0d\u518d\u626b\u63cf\uff1b",
+                  "status": "pending"
+                },
+                {
+                  "id": "3.6",
+                  "title": "\u94fe\u5f0f\u56de\u5f52 `test/fork/lifecycle-sidecar.test.ts`\uff1a\u5f52\u6863 \u2192 \u91cd\u547d\u540d \u2192 \u6062\u590d \u2192 \u5220\u9664\u5168\u94fe\uff08\u5728 3.5 \u4e4b\u540e\u624d\u53ef\u5199\uff09\uff0c\u65ad\u8a00\u6bcf\u6b65\u7684 sidecar \u5185\u5bb9\u3001fingerprint \u4e0e `index.json` \u4e0d\u53d8\u3002\uff08A8\uff09",
+                  "status": "pending"
+                },
+                {
+                  "id": "3.7",
+                  "title": "\u66f4\u65b0\u88ab\u6709\u610f\u53d6\u4ee3\u7684\u4e0a\u6e38\u6d4b\u8bd5\u65ad\u8a00\uff1a`test/archive.test.ts`\u3001`test/delete.test.ts` \u7684 index \u65ad\u8a00\u6539\u4e3a sidecar \u65ad\u8a00 + `index.json` \u672a\u88ab\u4fee\u6539\uff1b\u5176\u4f59\u7528\u4f8b\u4e0d\u6539\uff1b\u540c\u6b65\u767b\u8bb0\u8fdb `reapplyOnSync`\u3002\uff08A13\uff09",
+                  "status": "pending"
+                },
+                {
+                  "id": "4.1",
+                  "title": "`picker-state.ts` \u589e\u52a0 `fullText` \u4e0e `toggleFullText()`\uff1b`picker.ts` \u663e\u793a `Text: Title | Full`\uff0c\u5b9e\u73b0\u4e24\u6761**\u4e0e\u547d\u4e2d\u6570\u91cf\u65e0\u5173**\u7684\u7b49\u4ef7\u5f00\u5173:",
+                  "status": "pending"
+                },
+                {
+                  "id": "4.2",
+                  "title": "\u65b0\u589e `src/fork/full-text.ts`\uff1a\u6b63\u6587\u5b58\u5728 `Map<path, { size, mtimeMs, realpath, dev, ino, text }>` \u91cc\uff0c**\u4e0d\u6302\u5230 `SessionInfo` \u4e0a**\uff1b\u6bcf\u6b21 catalog \u53d1\u5e03\u4ec5\u5f53\u7f13\u5b58\u8eab\u4efd\u3001\u53d1\u5e03\u8eab\u4efd\u3001\u5f53\u524d fd \u8eab\u4efd\u53ca path/size/mtime \u5747\u5339\u914d\u65f6\u628a\u547d\u4e2d\u6b63\u6587\u8d34\u5230\u65b0\u7684 `info`\uff08\u672a\u547d\u4e2d\u4e14 Full \u5f00\u542f\u5219\u63d0\u4ea4\u626b\u63cf\uff09\uff0c\u6307\u7eb9\u4e0d\u5339\u914d\u6216\u8def\u5f84\u6d88\u5931\u7684\u8868\u9879\u4e22\u5f03\uff1b",
+                  "status": "pending"
+                },
+                {
+                  "id": "4.3",
+                  "title": "\u751f\u4ea7\u63a5\u7ebf\uff1a`commands.ts:pickInTui()` \u628a `fullText` \u5f00\u5173\u3001\u67e5\u8be2\u6e05\u7a7a\u3001\u8fdf\u5230\u6279\u6b21\u3001\u5207\u6362 scope/filter\u3001\u5173\u95ed picker \u63a5\u5230\u5168\u6587\u626b\u63cf\u751f\u547d\u5468\u671f\uff08\u72ec\u7acb `textController`\u3001\u5355\u8c03 `token`\u3001`record.titleText` \u6062\u590d\uff09\uff1b",
+                  "status": "pending"
+                },
+                {
+                  "id": "4.4",
+                  "title": "picker \u7ea7\u95e8\u63a7\u96c6\u6210\u6d4b\u8bd5 `test/fork/full-text.test.ts`\uff1aFull \u7ed3\u679c\u5728\u626b\u63cf\u5b8c\u6210\u524d\u53ef\u89c1\u3001\u8fdf\u5230 catalog \u6279\u6b21\u88ab\u7eb3\u5165\u3001\u5207\u6362 scope/filter \u4e0e\u5173\u95ed\u65f6\u4e2d\u6b62\u4e14\u65e7 token \u7ed3\u679c\u88ab\u4e22\u5f03\u3001\u5173\u95ed\u540e\u4e0d\u89e6\u53d1\u4efb\u4f55\u641c\u7d22\u4e5f\u80fd\u91ca\u653e\u6b63\u6587\uff08\u65ad\u8a00 `allMessagesText` \u4e0e\u5bf9\u8c61\u8eab\u4efd\u5747\u56de\u9000\uff0c\u4e14\u56de\u9000\u503c\u4e3a `record.titleText`\uff09\uff1b **Full \u540c\u6811\u522b\u540d\u91cd\u5b9a\u5411\u56de\u5f52**\uff1a\u53d1\u5e03 alias\u2192A\uff0c\u6539\u6307 B\uff08\u540c size/mtime\u3001\u72ec\u6709\u6b63\u6587\uff09\uff0c\u5f00\u542f Full \u540e B \u7684\u6b63\u6587\u4e0d\u5f97\u547d\u4e2d A \u884c\uff1b\u8bfb\u53d6\u524d\u4e0e\u53d1\u5e03\u7ed3\u679c\u524d\u6821\u9a8c\u6355\u83b7\u7684 realpath/dev/ino\uff0c\u4e0d\u8981\u6c42 catalog \u91cd\u626b\u3002 **Full \u5b9e\u9645\u8bfb\u53d6\u53d6\u6d88**\uff1a\u591a\u5757 gated Full \u626b\u63cf\u4e2d\u5206\u522b\u5173\u95ed Full\u3001\u5207\u8303\u56f4\uff1babort \u540e\u8be5\u8bf7\u6c42\u65e0\u65b0 `readStart`\uff0c\u6700\u591a\u4e00\u4e2a\u5728\u9014 readBlock \u53ef\u5b8c\u6210\u5e76\u4e22\u5f03 \u4e14\u65e0\u8fdf\u5230\u7ed3\u679c\uff1b\u4ec5\u5173\u95ed Full \u65f6\u76ee\u5f55\u52a0\u8f7d\u7ee7\u7eed\u3002 **current \u6587\u4ef6\u522b\u540d I/O**\uff1acurrent(A) \u53ef\u8bfb\u53d6\u6240\u9009 A/y\u2192\u540c\u6811 B/x \u7684 Full \u6b63\u6587\u4f46\u7edd\u4e0d\u679a\u4e3e B\uff1b\u6539\u6307\u8de8\u6811\u540e\u901a\u8fc7\u4efb\u4e00\u8def\u5f84\u5747\u96f6\u5185\u5bb9\u8bfb\u3002 **Full \u70ed\u547d\u4e2d\u8eab\u4efd**\uff1a\u9884\u70ed alias \u6307\u5411\u65e7 inode \u7684\u6b63\u6587\uff0c\u91cd\u6307\u540c\u6811\u540c\u6307\u7eb9\u65b0 inode \u540e\u6539\u540d\u666e\u901a\u5144\u5f1f\u89e6\u53d1\u540c\u8303\u56f4 reload\uff1b\u65e7\u6b63\u6587\u4e0d\u5f97\u9644\u7ed9\u65b0\u884c\uff0c\u672a\u6539\u53d8\u5144\u5f1f\u4ecd\u590d\u7528\u6b63\u6587\uff1b\u6761\u76ee\u5b58\u5e76\u6bd4\u5bf9 realpath/dev/ino\u3002 **\u9a8c\u8bc1\u540e\u6253\u5f00\u524d\u7684 retarget**\uff1agated \u5c06 alias \u6539\u6307\u8de8\u6811\u76ee\u6807\uff1bopen \u5df2\u6279\u51c6\u7269\u7406\u8def\u5f84\u5e76 fstat \u5339\u914d\u540e\u624d\u8bfb\uff0c\u65ad\u8a00\u88ab\u6392\u9664\u6587\u4ef6\u96f6\u5185\u5bb9 read\u3002 **\u7269\u7406\u76ee\u6807 FIFO \u7ade\u6001**\uff1a\u9a8c\u8bc1\u540e\u3001open \u524d\u5c06\u7269\u7406\u76ee\u6807\u6362\u4e3a\u65e0\u5199\u7aef FIFO\uff1b\u4ee5 O_NONBLOCK/O_NOFOLLOW \u6253\u5f00\u5e76\u5728\u9996\u8bfb\u524d fstat\uff0c\u751f\u4ea7 Full \u6709\u754c\u7ed3\u675f\uff0c\u96f6 content read\u3001\u65e0\u8fdf\u5230\u7ed3\u679c\u3002 **\u5e73\u53f0\u53ca\u72ec\u7acb\u884c**\uff1a\u652f\u6301\u5b89\u5168\u6253\u5f00\u7684\u5bbf\u4e3b\u9a8c\u8bc1\u6b63\u6587\u547d\u4e2d\u4e0e FIFO \u5b89\u5168\uff1b\u7f3a\u6807\u5fd7\u65f6\u663e\u5f0f\u62d2\u7edd\u5e76\u63d0\u793a\u3002current(A)+all \u4e2d\u65e0\u6548 alias \u6307\u5411\u7684 archive \u76ee\u6807\u82e5\u4e5f\u4f5c\u4e3a\u72ec\u7acb\u8303\u56f4\u5185\u884c\u53d1\u5e03\uff0c\u53ef\u7531\u72ec\u7acb\u884c\u8bfb\u53d6\u547d\u4e2d\uff0c\u4f46\u4e0d\u4ee3\u8868\u65e0\u6548 alias \u8bfb\u53d6\u3002 **\u65e0\u53d8\u5316 Full**\uff1a3.4 \u96f6\u5b57\u8282\u5931\u8d25\u4e0e\u91cd\u590d unlink \u5931\u8d25\u4e0d\u6e05 Full \u6216 bump epoch\uff1b**\u7956\u5148\u8fc1\u79fb\u7ade\u6001**\uff1a\u9a8c\u8bc1\u4e0e open \u95f4\u5c06\u76ee\u5f55\u79fb\u5230\u5f52\u6863\u6811\u5e76\u5c06\u539f\u8def\u5f84\u6539\u4e3a\u6307\u5411\u5b83\u7684\u94fe\u63a5\uff0c\u65ad\u8a00\u62d2\u7edd\u4e14 excluded \u76ee\u6807\u96f6\u8bfb\u53d6\u3002 **\u65e0 fd-path Full \u62d2\u7edd**\uff1a\u5728 4.2/4.3 \u751f\u4ea7\u8def\u5f84\u63a5\u7ebf\u540e\u9a8c\u8bc1 capability-negative \u5bbf\u4e3b\u660e\u786e\u63d0\u793a\u5e76\u62d2\u7edd\u3002 **catalog-only abort**\uff1a\u76ee\u5f55\u4e0e Full \u5747\u5728\u9014\u65f6\u4ec5 abort catalog \u8bf7\u6c42\uff0cFull \u7684 signal \u4e0d\u88ab\u4e2d\u6b62\uff0c\u540c\u4e00 range \u6700\u7ec8\u53d1\u5e03\u6b63\u6587\u547d\u4e2d\uff1b\u5206\u522b\u9a8c\u8bc1\u4e0e\u5173\u95ed Full\u3001\u5207\u8303\u56f4\u4e0d\u540c\u3002 **\u771f\u5b9e picker \u6e05\u7a7a\u67e5\u8be2**\uff1aFull \u8bfb\u5728\u9014\u65f6\u64e6\u9664\u975e\u7a7a\u67e5\u8be2\uff0c\u65ad\u8a00\u9000\u51fa\u5230 Title\u3001\u6b63\u6587\u8868\u6e05\u7a7a\u3001\u65e0\u8fdf\u5230\u7ed3\u679c\uff0c\u800c\u72ec\u7acb catalog \u52a0\u8f7d\u4e0d\u88ab\u4e2d\u6b62\u3002 **\u5e76\u53d1\u53d6\u6d88**\uff1a\u540c range \u4e24\u4e2a scanId \u5404\u6709\u4e00\u4e2a\u5728\u9014 read\uff0c\u53d6\u6d88\u540e\u5141\u8bb8\u5404\u81ea\u5b8c\u6210\u4e00\u6b21\u5e76\u4e22\u5f03\uff0c\u6574\u4e2a range \u65e0\u65b0 readStart/\u65e0\u8fdf\u5230\u53d1\u5e03\u3002 **rename \u4e09\u5c42\u5931\u6548**\uff1aactive SDK \u540c\u6307\u7eb9\u5199\u540e throw \u2192 uncertain \u6e05 Full \u5e76 bump epoch\uff1b\u4ec5 SDK \u524d\u65e0\u526f\u4f5c\u7528\u9884\u68c0\u5931\u8d25\u4fdd\u7559\u6b63\u6587\u548c epoch\u3002 **\u53ef\u8fbe\u7eed\u5199 fixture**\uff1a\u771f\u5b9e picker \u5148 Full \u9884\u70ed archive \u6b63\u6587\u5e76\u65ad\u8a00 cache \u547d\u4e2d\uff0c\u518d\u901a\u8fc7 session_shutdown \u7684\u771f\u5b9e archiveSessionFile(fragment) \u8c03\u7528\u89e6\u53d1 detailed \u5408\u5e76\uff0c\u9a8c\u8bc1\u8be5\u5206\u652f\u88ab\u8c03\u7528\u4e14\u771f\u5b9e mutation result \u5230\u8fbe\u540c\u4e00 picker consumer\uff1b\u96f6\u5b57\u8282\u65e0\u53d8\u5316\u4fdd\u7559\u6b63\u6587\uff0c\u5b9e\u9645\u8ffd\u52a0/\u90e8\u5206\u5931\u8d25\u6309\u51b3\u7b56\u5931\u6548\u3002 **current rename inside-SDK**\uff1ahost stub \u5728 setSessionName \u5185\u7acb\u5373 throw \u65f6\u4e3a mutationUncertain \u5e76\u5931\u6548 Full/bump epoch\uff1bSDK \u524d\u65e0\u526f\u4f5c\u7528\u9884\u68c0\u5931\u8d25\u624d\u4fdd\u7559\u3002 **\u6839\u522b\u540d\u771f\u5b9e Full**\uff1aFull \u5df2\u63a5\u7ebf\u7684 picker \u5728 sessions\u2192archive \u65f6\u663e\u5f0f\u62d2\u7edd\u5e76\u63d0\u793a\u3001\u76ee\u6807\u96f6\u679a\u4e3e\u96f6\u5185\u5bb9\u8bfb\uff1b\u4e0d\u80fd\u7528 Full \u6309\u952e\u65e0\u6548\u679c\u6216\u7a7a\u7ed3\u679c\u5145\u6570\u3002 **Full \u76ee\u5f55\u72ec\u53d8\u4f8b\u5916**\uff1a\u5df2\u5b58\u5728\u7a7a slug\u3001\u9996\u6b21 rename \u524d\u5931\u8d25\u65e0\u53d8\u5316\u65f6\u4fdd\u7559\u5168\u90e8\u7f13\u5b58/epoch\uff1b\u65b0\u5efa slug \u540e\u9996\u6b21 rename \u5931\u8d25\u53ea\u5237\u65b0\u76ee\u6807\u6839/slug\uff0c\u4e0d\u6e05\u672a\u53d8\u5316\u6765\u6e90\u6b63\u6587\uff1b\u5b9e\u9645\u6587\u4ef6\u53d8\u5316 partial \u624d\u6309\u7269\u7406\u8eab\u4efd\u4fdd\u5b88\u6e05\u3002 **\u6210\u529f\u540c\u6307\u7eb9 live \u5199**\uff1a3.5 \u751f\u4ea7\u5199 fixture \u9884\u70ed Full\uff0cassert touched live inode \u540e\u65e7\u6b63\u6587\u4e0d\u590d\u7528\u3002 **\u5d4c\u5957 shutdown \u751f\u4ea7\u5931\u6548\u6295\u9012**\uff1a3.5 \u7684 resume/shutdown \u4e24\u4e2a\u771f\u5b9e operation ID \u53ea\u9a8c\u8bc1\u9694\u79bb\u4e0e\u901a\u77e5\uff1b\u53e6\u7528\u4ecd\u6302\u8f7d\u7684\u72ec\u7acb\u771f\u5b9e picker \u6216\u751f\u4ea7\u5171\u4eab consumer \u9a8c\u8bc1\u539f\u8bed result \u6295\u9012\u4e00\u6b21\uff0c\u5173\u95ed\u7684 initiating picker \u4e0d\u63a5\u6536\u3002",
+                  "status": "pending"
+                },
+                {
+                  "id": "4.5",
+                  "title": "\u641c\u7d22\u8bed\u4e49\u5bf9\u7167\u6d4b\u8bd5\uff1a\u89e3\u6790\u3001\u975e\u6cd5\u6b63\u5219\u3001\u6392\u5e8f\u5c42\u7ea7\u5728\u4e24\u79cd\u6a21\u5f0f\u4e0b\u4e00\u81f4\uff1b\u53d7\u63a7\u8bed\u6599\u4e0b\u77ed\u8bed\u4e2d\u6bb5\u547d\u4e2d\u4ec5 Full \u547d\u4e2d\uff1b`re:` \u951a\u5b9a\u7b49\u9884\u671f\u5dee\u5f02\u663e\u5f0f\u65ad\u8a00\u3002\uff08A10\uff09",
+                  "status": "pending"
+                },
+                {
+                  "id": "5.1",
+                  "title": "\u65b0\u589e `packages/pi-sessions/bench/session-load.bench.ts`\uff08\u65e0 `--tree`\uff0c\u81ea\u5df1\u8dd1\u4e24\u4fa7\uff09\uff1a**\u57fa\u7ebf worktree \u653e `packages/pi-sessions/.baseline`**\uff1b\u542f\u52a8\u65f6\u5148\u8dd1 `scripts/setup-baseline.sh`\uff0c",
+                  "status": "pending"
+                },
+                {
+                  "id": "5.2",
+                  "title": "\u65b0\u589e fork-only `packages/pi-sessions/FORK.md`:",
+                  "status": "pending"
+                },
+                {
+                  "id": "5.3",
+                  "title": "\u5b9a\u7a3f `FORK-CHANGELOG.md` \u4e0e `subtrees/pi-sessions.json`\uff1a\u5220\u9664\u5176\u4e2d\u5df2\u8fc7\u65f6\u7684 `search.ts` \u63a5\u7f1d\u6761\u76ee\uff1b",
+                  "status": "pending"
+                },
+                {
+                  "id": "6.1",
+                  "title": "\u8fd0\u884c `pnpm --filter @xzzpig/pi-sessions run typecheck`\u3001`pnpm --filter @xzzpig/pi-sessions test`\u3001**`pnpm --filter @xzzpig/pi-sessions run test:oracle`**\u3001`pnpm exec prettier --check .`\u3002\uff08A13\uff09",
+                  "status": "pending"
+                },
+                {
+                  "id": "6.2",
+                  "title": "\u8fd0\u884c `.agents/skills/pi-fork-divergence/scripts/audit-fork-divergence.sh pi-sessions`\uff08\u8981\u6c42 `checked` \u975e\u96f6\u3001`undeclared=0`\u3001`deleted=0`",
+                  "status": "pending"
+                },
+                {
+                  "id": "6.3",
+                  "title": "\u6253\u5305",
+                  "verificationContract": "`pnpm run publish:pack`\uff08\u6216\u7b49\u4ef7 pack\uff09\u786e\u8ba4 `FORK.md`\u3001`FORK-CHANGELOG.md`\u3001`README.md`\u3001`LICENSE`\u3001`THIRD_PARTY_NOTICES.md`\u3001`src/` \u90fd\u5728\u4ea7\u7269\u4e2d\u3002",
+                  "status": "pending"
+                },
+                {
+                  "id": "6.4",
+                  "title": "\u7528\u8bb0\u5f55\u7684\u4e0a\u6e38\u63d0\u4ea4\u8dd1\u4e24\u4fa7 benchmark \u5e76\u6309\u95e8\u7981\u65ad\u8a00:",
+                  "status": "pending"
+                },
+                {
+                  "id": "6.5",
+                  "title": "\u6c47\u603b\u6027\u80fd\u5bf9\u7167\u8868\u3001\u6d4b\u8bd5\u8f93\u51fa\u4e0e\u5ba1\u8ba1\u7ed3\u679c\uff1b\u786e\u8ba4\u672a\u6539\u52a8 Pi \u6838\u5fc3\u3001\u672a\u65b0\u589e\u4f9d\u8d56\u4e0e\u914d\u7f6e\u9879\u3001\u65e2\u6709\u5f52\u6863\u6587\u4ef6\u4ecd\u53ef\u76f4\u63a5\u4f7f\u7528\uff1b\u786e\u8ba4\u5b89\u5168\u80fd\u529b\u5145\u5206\u65f6\u975e TUI \u8def\u5f84\u517c\u5bb9\uff0c\u7f3a fd-path \u65f6\u771f\u5b9e `runSessions` select/print fallback fixture\uff08live + \u65e0 sidecar \u65e7 archive\uff09\u63d0\u793a\u4e14\u96f6\u7981\u6b62\u5185\u5bb9\u8bfb\u53d6\uff0c\u4e0d\u8981\u6c42\u5c55\u793a\u65e0\u6cd5\u5b89\u5168\u8bfb\u53d6\u7684\u884c\uff1b\u786e\u8ba4 `/undo`\u3001`/archive` \u5ef6\u8fdf\u5f52\u6863\u8bed\u4e49\u672a\u53d8\u3002",
+                  "status": "pending"
+                }
+              ],
+              "blockCompletion": true,
+              "proposedAt": "2026-12-11T01:27:33.424Z"
+            },
+            "currentTaskId": "task-14"
+          }
+        },
+        "isError": false,
+        "durationMs": 90,
+        "timestamp": 1796985588065
+      }
+    },
+    {
+      "timestamp": "2026-12-11T10:52:17.642Z",
+      "toolCall": {
+        "type": "toolCall",
+        "id": "call_f14bdafed14d4fd88f420ddc029dff6c|fc_0c3b7dc972b3776a016b1bd5ce029087d0bfde3d601c54aa4c",
+        "name": "write",
+        "arguments": {
+          "path": "packages/pi-sessions/src/fork/subtree-plan.ts",
+          "content": "import { existsSync, realpathSync, statSync } from \"node:fs\";\nimport { basename, dirname, join, resolve } from \"node:path\";\nimport { descendantFiles, movableFiles, protectedKeys } from \"../archive.ts\";\nimport { archiveRoot, isArchived, sessionsRoot } from \"../paths.ts\";\nimport { hasProtectedCompanion, safeCompanionTargets, safeCompanions } from \"./companions.ts\";\nimport { regularSession, safeJoinTarget, sameFile } from \"./file-identity.ts\";\nimport { physicalTwinCandidates } from \"./physical-twins.ts\";\nimport { assertDistinctSessionRoots } from \"./session-catalog.ts\";\n\nexport type OperationKind = \"archive\" | \"restore\" | \"delete\";\nexport type SubtreePlan =\n  | { kind: \"ok\"; sessions: number; twins: number; paths: string[] }\n  | { kind: \"refused\"; reason: \"current\" | \"protected\" | \"live-exists\" | \"invalid-destination\" }\n  | { kind: \"deferred\" };\nconst refused = (reason: \"current\" | \"protected\" | \"live-exists\" | \"invalid-destination\"): SubtreePlan => ({kind:\"refused\",reason});\n\n/** Disk-derived confirmation using the same discovery and companion guards as execution. */\nexport function planSubtree(recordPath: string, kind: OperationKind, protect: readonly string[] = [], currentSessionPath?: string): SubtreePlan {\n  try {\n    assertDistinctSessionRoots();\n    const file=resolve(recordPath), archived=isArchived(file), tree=archived ? archiveRoot() : sessionsRoot();\n    if (!regularSession(file,tree) || (kind === \"archive\" && archived) || (kind === \"restore\" && !archived)) return refused(\"invalid-destination\");\n    const current=currentSessionPath !== undefined && sameFile(file,currentSessionPath);\n    if (current && kind === \"archive\") return {kind:\"deferred\"};\n    if (current) return refused(\"current\");\n    const keys=protectedKeys(protect);\n    if (keys.has(file) || protect.some(path=>sameFile(path,file))) return refused(\"protected\");\n    const dir=dirname(file), physicalDir=realpathSync(dir);\n    let files=[file,...descendantFiles(dir,file)];\n    let twins=0;\n    let targetDir: string | undefined;\n    if (kind === \"delete\") {\n      files=[...new Set(files.flatMap(path=>physicalTwinCandidates(path).filter(existsSync)))];\n      twins=files.length - new Set([file,...descendantFiles(dir,file)].map(p=>resolve(p))).size;\n      if(files.some(path=>keys.has(resolve(path)) || protect.some(p=>sameFile(p,path)))) return refused(\"protected\");\n    } else {\n      files=movableFiles(files,dir,keys);\n      targetDir=join(kind === \"archive\" ? archiveRoot() : sessionsRoot(),basename(physicalDir));\n    }\n    const accepted:string[]=[];\n    for(const [index,path] of files.entries()) {\n      const sourceTree=isArchived(path)?archiveRoot():sessionsRoot();\n      const companions=safeCompanions(dirname(path),path,sourceTree);\n      if (!companions) return refused(\"invalid-destination\");\n      if(hasProtectedCompanion(companions,protect)) return refused(\"protected\");\n      if (targetDir) {\n        const targetRoot=kind === \"archive\" ? archiveRoot() : sessionsRoot();\n        if(!safeCompanionTargets(companions,dirname(path),targetDir,targetRoot)) return refused(\"invalid-destination\");\n        const target=safeJoinTarget(targetDir,basename(path),targetRoot);\n        if(target.kind === \"unsafe\") return refused(\"invalid-destination\");\n        if(target.kind === \"inside\") {\n          if (kind === \"restore\") { if(index === 0) return refused(\"live-exists\"); continue; }\n          if(!statSync(target.path).isFile()) return refused(\"invalid-destination\");\n        }\n      }\n      accepted.push(realpathSync(path));\n    }\n    return {kind:\"ok\",sessions:accepted.length,twins:Math.max(0,twins),paths:accepted};\n  } catch { return refused(\"invalid-destination\"); }\n}\n"
+        }
+      }
+    },
+    {
+      "timestamp": "2026-12-11T10:52:25.792Z",
+      "toolResult": {
+        "role": "toolResult",
+        "toolCallId": "call_f14bdafed14d4fd88f420ddc029dff6c|fc_0c3b7dc972b3776a016b1bd5ce029087d0bfde3d601c54aa4c",
+        "toolName": "write",
+        "content": [
+          {
+            "type": "text",
+            "text": "Successfully wrote to packages/pi-sessions/src/fork/subtree-plan.ts"
+          },
+          {
+            "type": "text",
+            "text": "\n\n\n\u23f3 Pending runners (reported at turn end): lsp\n"
+          }
+        ],
+        "isError": false,
+        "durationMs": 950,
+        "timestamp": 1796986345730
+      }
+    },
+    {
+      "timestamp": "2026-12-11T11:09:23.557Z",
+      "toolCall": {
+        "type": "toolCall",
+        "id": "call_517d77e16c9748df94d7c57647112cda|fc_0c3b7dc972b3776a016b1bd9dd00d087d090faf73862f5241c",
+        "name": "update_goal_task",
+        "arguments": {
+          "updates": [
+            {
+              "task_id": "task-14",
+              "status": "complete",
+              "evidence": "Disk-backed plan wired into picker; operation-set, refusal, enumeration tests and 56 picker/command tests pass."
+            },
+            {
+              "task_id": "task-15",
+              "status": "start"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "timestamp": "2026-12-11T11:09:24.755Z",
+      "toolResult": {
+        "role": "toolResult",
+        "toolCallId": "call_517d77e16c9748df94d7c57647112cda|fc_0c3b7dc972b3776a016b1bd9dd00d087d090faf73862f5241c",
+        "toolName": "update_goal_task",
+        "content": [
+          {
+            "type": "text",
+            "text": "task-14 complete; task-15 start. 14/39 tasks complete."
+          }
+        ],
+        "details": {
+          "version": 3,
+          "goal": {
+            "id": "mxiazuhl-25yf6u",
+            "objective": "Implement the OpenSpec change \"session-catalog\".\nReviewed specification: 0e3ccaa13980a00fa24111d60e97d8b0ab135b6e886004292897f0b8702b224d.\nImplementation mode: direct.\nLaunch identity: bc20368f-aa10-428a-8403-d9b5d34f6a3d.\nRead the reviewed proposal, design, specs and tasks. Verify your work and use Goal-X to track tasks. Goal-X's independent opsx-reviewer audits the actual execution window before completion. Treat user self-checks as delivery reminders, not user approval.",
+            "status": "active",
+            "autoContinue": true,
+            "usage": {
+              "tokensUsed": 6075998,
+              "activeSeconds": 33530
+            },
+            "sisyphus": false,
+            "createdAt": "2026-12-11T01:24:47.001Z",
+            "updatedAt": "2026-12-11T11:09:24.216Z",
+            "activePath": ".pi/goals/active_goal_2026121109244700_mxiazuhl-25yf6u.md",
+            "revision": 501,
+            "scheduler": {
+              "version": 1,
+              "owner": "01a25ac0-84d7-71eb-96af-3c91d9aade01",
+              "generation": "54e69006-a6e9-40bf-83ce-e2ac3099bcf5",
+              "used": 3,
+              "phase": "running",
+              "repairUsed": false,
+              "decision": {
+                "kind": "ready",
+                "purpose": "recovery"
+              },
+              "dispatch": {
+                "id": "04ea61fa-0d07-4180-8fe5-4ba3ace649b8",
+                "kind": "recovery",
+                "claimedAt": 1796963852485
+              }
+            },
+            "taskList": {
+              "tasks": [
+                {
+                  "id": "1.1",
+                  "title": "\u4ee5 `git subtree split` \u6d3e\u751f\u5206\u652f\u5bfc\u5165 `packages/pi-sessions`\uff08squash\uff0c`upstreamCommit=5f49f02df6aa4fc99d3828e9adea6429b11b3251`\u3001`upstreamPath=packages/pi-sessions`\uff09\uff0c\u5199 `subtrees/pi-sessions.json` \u5e76\u8bbe\u7f6e `remote.upstream-pi-sessions.pi-ref=main`",
+                  "status": "complete",
+                  "completedAt": "2026-12-11T01:37:51.870Z",
+                  "evidence": "Subtree merge c9a13757fd; metadata records upstream SHA and pi-ref is main."
+                },
+                {
+                  "id": "1.2",
+                  "title": "\u5b8c\u6210\u4ed3\u5e93\u4fa7\u9002\u914d\uff1a\u5305\u540d `@xzzpig/pi-sessions`\u3001`pi.changelogPath`\u3001`files` \u5141\u8bb8\u6e05\u5355\u3001`tsconfig.json`\u3001`versions.json`\u3001\u6839 README \u5305\u8868\u3001`.prettierignore`\u3001`FORK-CHANGELOG.md`",
+                  "status": "complete",
+                  "completedAt": "2026-12-11T01:37:51.871Z",
+                  "evidence": "Workspace package, manifest, tsconfig, changelog, version and root integration present."
+                },
+                {
+                  "id": "1.3",
+                  "title": "**SDK \u5bf9\u9f50\uff08\u5148\u4e8e\u4efb\u4f55\u57fa\u7ebf\u7eff\u68c0\u67e5\uff09**:",
+                  "status": "complete",
+                  "completedAt": "2026-12-11T01:44:55.249Z",
+                  "evidence": "pnpm install succeeded; package-local coding-agent and tui both resolve to 1.4.0."
+                },
+                {
+                  "id": "1.4",
+                  "title": "\u5728\u4e0a\u8ff0 1.4.0 \u73af\u5883\u4e0b\u8dd1**\u4e0a\u6e38\u65e2\u6709\u6d4b\u8bd5**\uff08`pnpm --filter @xzzpig/pi-sessions exec node --test test/*.test.ts`\uff09\u4e0e `typecheck`\uff0c\u786e\u8ba4\u5bfc\u5165\u57fa\u7ebf\u4e3a\u7eff\uff08\u6b64\u524d\u4e0d\u5f97\u4f9d\u8d56 1.1.0 \u7684\u7ed3\u679c\uff09\uff1b\u786e\u8ba4 `direnv reload` \u63a5\u53d7\u8bb0\u5f55\u3002\u6b64\u6b65\u4e0d\u8dd1 `test/fork/*`\u3001`test/fork/oracle/*` \u4e0e bench\uff08\u6587\u4ef6\u5c1a\u4e0d\u5b58\u5728\uff09",
+                  "status": "complete",
+                  "completedAt": "2026-12-11T01:48:42.677Z",
+                  "evidence": "SDK 1.4.0 upstream suite: 186 pass; typecheck and direnv reload succeeded."
+                },
+                {
+                  "id": "1.5",
+                  "title": "\u628a `packages/pi-sessions/.baseline/` \u52a0\u8fdb `.gitignore` \u4e0e `.prettierignore`",
+                  "status": "complete",
+                  "completedAt": "2026-12-11T01:53:25.410Z",
+                  "evidence": "Baseline path explicitly added to gitignore and prettierignore."
+                },
+                {
+                  "id": "1.6",
+                  "title": "**\u57fa\u7ebf oracle \u4e0e\u95e8\u7981\u5206\u79bb**\uff1a\u65b0\u589e fork-only `packages/pi-sessions/scripts/setup-baseline.sh`\uff1a",
+                  "status": "complete",
+                  "completedAt": "2026-12-11T01:58:10.443Z",
+                  "evidence": "setup-baseline ran twice; clean pinned worktree and both loaders resolve same 1.4.0 SDK."
+                },
+                {
+                  "id": "2.0",
+                  "title": "**\u5148\u5efa\u5171\u4eab\u8eab\u4efd/\u5f52\u5c5e helper**\uff08\u540e\u7eed\u4efb\u52a1\u7684\u4f9d\u8d56\uff09:",
+                  "status": "complete",
+                  "completedAt": "2026-12-11T02:08:18.245Z",
+                  "evidence": "Identity and isolated mutation scope modules added; fork identity tests and typecheck pass."
+                },
+                {
+                  "id": "2.1",
+                  "title": "\u65b0\u589e `src/fork/atomic-write.ts`\uff08`writeFileAtomic`\uff0c\u4e34\u65f6\u540d\u5e26 `pid` \u4e0e\u81ea\u589e\u5e8f\u53f7\uff09\u4e0e `src/fork/io-probe.ts`\uff08`noteRead(path, kind, detail?)`\uff0c\u9ed8\u8ba4\u7a7a\u5b9e\u73b0\uff1bkind \u4e3a `readdir|stat|header|firstEntry|scan|readStart|readBlock`\uff1b`firstEntry` \u7684 detail \u5fc5\u542b\u5b9e\u9645\u8bfb\u53d6 offset/length\uff1b\u6bcf\u6b21\u6b63\u6587\u626b\u63cf\u542f\u52a8\u53d1\u4e00\u4e2a scan\u3001\u6bcf\u6b21\u5b9e\u9645\u8bfb\u53d6\u5757\u53d1 readStart \u548c\u5b8c\u6210\u65f6 readBlock\uff08\u4e24\u4e8b\u4ef6\u5747\u9644 request ID\uff0creadBlock \u9644\u5b9e\u9645 bytesRead\uff0c\u9694\u79bb\u540c\u8def\u5f84\u4e0d\u540c\u8bf7\u6c42\uff09\uff1bbenchmark \u7684\u6d41\u5f0f\u626b\u63cf\u6b21\u6570\u6570 scan\uff0c\u4e0d\u6570 readBlock\uff09\u3002",
+                  "status": "complete",
+                  "completedAt": "2026-12-11T02:15:49.841Z",
+                  "evidence": "Atomic write and typed IO probe implemented; helper tests and typecheck pass."
+                },
+                {
+                  "id": "2.2",
+                  "title": "\u65b0\u589e `src/fork/lite-session-info.ts`:",
+                  "status": "complete",
+                  "completedAt": "2026-12-11T05:23:33.235Z",
+                  "evidence": "Lite scanner, probes, cache and bounded reader; 15 scanner tests plus typecheck pass."
+                },
+                {
+                  "id": "2.3",
+                  "title": "\u65b0\u589e `src/fork/session-catalog.ts`\uff0c**\u4e24\u68f5\u6811\u90fd\u652f\u6301**\uff08\u5f52\u6863\u6811\u672c\u9636\u6bb5\u4ecd\u7528\u8f7b\u91cf\u626b\u63cf\uff09\uff1a\u6309 `(tree, cwdSlug)` \u679a\u4e3e\u4e0e\u7f13\u5b58\u3001\u6309 id/\u8def\u5f84\u53bb\u91cd\uff08\u6d3b\u8dc3\u4f18\u5148\uff09\u3001**\u5b9e\u73b0 `archived` \u7684\u540c id \u5b6a\u751f\u9690\u85cf\u89c4\u5219**\uff08`hasSessionHeader(twin)` \u4e14 `id` \u76f8\u540c\u624d\u8df3\u8fc7\uff09\u3001\u5206\u6279 `onProgress` \u53d1\u5e03\u3001\u54cd\u5e94 `AbortSignal`\uff1b\u53d1\u5e03\u96c6\u5408\u53ea\u53d6\u672c\u6b21\u8bf7\u6c42\u952e\u7684\u5e76\u96c6\uff1b",
+                  "status": "complete",
+                  "completedAt": "2026-12-11T06:01:17.503Z",
+                  "evidence": "Catalog with tree-scoped discovery, progress, identity/dedup and cache; 14 fork tests and typecheck pass."
+                },
+                {
+                  "id": "2.4",
+                  "title": "`sessions.ts:loadSessions()` \u63a5\u7f1d\uff1a\u65b0\u589e\u53ef\u9009 `sources` \u9009\u9879\uff0c**\u4e0d\u4f20\u65f6\u884c\u4e3a\u4e0e\u4e0a\u6e38\u4e00\u81f4\uff08\u4e24\u68f5\u6811\uff09**\uff0c\u4fdd\u8bc1 `test/sessions.test.ts` \u4e0e\u65e2\u6709\u8c03\u7528\u65b9\u4fdd\u6301\u7eff\uff1bpicker \u4f20\u663e\u5f0f `sources`\u3002\u6d4b\u8bd5\uff1a`current \u2192 all` \u53ea\u52a0\u8f7d\u7f3a\u5c11\u7684\u5b50\u76ee\u5f55\u3001`all \u2192 current` \u65e0\u65b0 `readdir`\u3002\uff08A2\u3001A3\uff09",
+                  "status": "complete",
+                  "completedAt": "2026-12-11T06:10:07.688Z",
+                  "evidence": "loadSessions delegates to catalog; 14 upstream sessions tests, 15 fork catalog tests and typecheck pass."
+                },
+                {
+                  "id": "2.5",
+                  "title": "\u63a5\u7ebf `commands.ts` \u4e0e picker\uff1aTUI \u5206\u652f\u4e0d\u518d await \u5168\u91cf\u52a0\u8f7d\u5373\u6253\u5f00 picker\uff0c`tab`/`ctrl+t` \u89e6\u53d1\u6309\u9700\u8865\u8f7d\uff0c\u5173\u95ed\u6216\u5207\u6362\u4e2d\u6b62\u52a0\u8f7d\uff1b",
+                  "status": "complete",
+                  "completedAt": "2026-12-11T06:50:02.144Z",
+                  "evidence": "Mounted progressive picker, cancellable scoped loading, invalidation consumer; 5 live picker tests, upstream suite and typecheck pass."
+                },
+                {
+                  "id": "task-13",
+                  "title": "2.6a **\u6267\u884c\u4fa7\u7684\u5f52\u5c5e/\u76ee\u6807\u9632\u62a4**\uff08\u5148\u4e8e\u6240\u6709\u4f9d\u8d56\u5b83\u7684\u6d4b\u8bd5\uff09\uff1a\u628a `src/fork/file-identity.ts` \u4e0e `mutation-log.ts` \u63a5\u8fdb `archive.ts`\uff08\u5f52\u6863\u4e0e\u6062\u590d\u7684\u76ee\u6807\u7528 `safeJoinTarget()`\u3001twin \u7528 `twinInTree()`\uff09\u3001**`archive.ts:movableFiles()`/`moveCompanions()` \u63a5\u53d7\u5e76\u5e94\u7528\u4fdd\u62a4\u5217\u8868**\uff08\u53d7\u4fdd\u62a4\u4f34\u751f\u6587\u4ef6\u4f7f\u5f52\u6863/\u6062\u590d\u62d2\u7edd\uff0c",
+                  "status": "complete",
+                  "completedAt": "2026-12-11T10:39:47.442Z",
+                  "evidence": "Guarded primitives and mutation scopes; 33 safety fixtures, full suite 260 tests and typecheck pass."
+                },
+                {
+                  "id": "task-14",
+                  "title": "2.6b \u518d\u63a5 `src/fork/subtree-plan.ts`\uff08`planSubtree(recordPath, kind, protect, currentSessionPath)`\uff09\uff1a\u6309\u64cd\u4f5c\u7c7b\u578b\u5b9e\u73b0\u4e0e\u6267\u884c\u76f8\u540c\u7684\u89c4\u5219\uff0c",
+                  "status": "complete",
+                  "completedAt": "2026-12-11T11:09:24.214Z",
+                  "evidence": "Disk-backed plan wired into picker; operation-set, refusal, enumeration tests and 56 picker/command tests pass."
+                },
+                {
+                  "id": "task-15",
+                  "title": "2.6c **\u8ba1\u5212\u2194\u6267\u884c\u7b49\u4ef7\u6d4b\u8bd5**\uff08\u5728 2.6a/2.6b \u4e4b\u540e\uff09\uff1a\u6062\u590d\u4e0e\u5220\u9664\u7ed9\u51fa\u4e0d\u540c\u7ed3\u679c\uff1b\u8de8 cwd \u5df2\u52a0\u8f7d\u5b50\u4f1a\u8bdd\u4e0d\u8bef\u62d2\uff1b`plan.paths` \u4e0e\u64cd\u4f5c\u5b9e\u9645\u5904\u7406\u7684\u4f1a\u8bdd\u6587\u4ef6\u96c6\u5408\uff08\u5220\u9664\u524d\u8bb0\u5f55\u7684 session \u5206\u7c7b\u4e0e\u7269\u7406\u8eab\u4efd\u96c6\u5408\u3001\u5f52\u6863/\u6062\u590d\u6620\u56de\u7269\u7406\u6e90\uff09\u76f8\u7b49\uff1b`.superseded-*` \u4e0e\u4f34\u751f `*_transcript.jsonl` \u4e0d\u8ba1\u5165\uff1b\u53d7\u4fdd\u62a4\u7684\u4f34\u751f\u6587\u4ef6\u4f7f\u8ba1\u5212\u4e0e\u64cd\u4f5c\u90fd\u62d2\u7edd\u4e14\u4e0d\u8ba1\u5165\uff1b\u7ecf\u522b\u540d\u9009\u4e2d\u5f53\u524d\u4f1a\u8bdd\u65f6\u786e\u8ba4\u884c\u4e3a `deferred` \u4e14 `deferArchive()` \u771f\u7684\u8bb0\u4e0b pending\u3001\u6587\u4ef6\u672a\u79fb\u52a8\uff1b\u786e\u8ba4\u540e\u78c1\u76d8\u53d8\u5316\u65f6\u901a\u77e5\u62a5\u544a\u771f\u5b9e\u6570\u91cf\uff1b\u9a71\u52a8\u771f\u5b9e picker \u65ad\u8a00\u786e\u8ba4\u884c\u6587\u5b57\uff1b\u52a0\u8f7d\u4e2d\u62d2\u7edd\uff1b**\u7b26\u53f7\u94fe\u63a5 `.jsonl` \u88ab\u9009\u4e2d\u65f6\u5728\u786e\u8ba4\u4e3a `invalid-destination` \u4e14\u6267\u884c\u65f6\u540c\u6837\u62d2\u7edd\u3001\u4e0d\u5199 pending\uff1b\u800c\u7ecf\u76ee\u5f55\u522b\u540d\u9009\u4e2d\u5f53\u524d\u4f1a\u8bdd\u4ecd\u6b63\u5e38 `deferred` \u5e76\u8bb0\u4e0b pending**\uff08\u4e24\u79cd\u60c5\u5f62\u5728\u786e\u8ba4\u4e0e\u6267\u884c\u5404\u65ad\u8a00\u4e00\u6b21\uff09\uff1b**\u5171\u4eab\u524d\u7f6e\u68c0\u67e5\u786e\u5b9e\u5728\u524d**\uff1a\u786e\u8ba4\u4e0e\u6267\u884c\u4e24\u4fa7\u90fd\u8c03\u7528 **2.6a \u5df2\u5b9e\u73b0**\u7684\u90a3\u4e00\u5957\uff08\u53d7\u4fdd\u62a4\u5206\u652f\u5148\u6392\u9664\u3001\u4f34\u751f\u6574\u4f53\u62d2\u7edd\u540e\u7f6e\uff09\uff0c **\u540c\u6811\u76ee\u6807\u94fe\u63a5\u786e\u8ba4**\uff1a`sessions/A\u2192sessions/B` \u4e14 B/x \u7f3a\u5931\uff0c\u786e\u8ba4\u4e0e\u6267\u884c\u90fd\u62d2\u7edd\uff0c\u6e90\u76ee\u6807\u548c sidecar \u4e0d\u53d8\u3002 **FIFO \u771f\u5b9e\u786e\u8ba4**\uff1a\u4e24\u4e2a no-writer FIFO \u90bb\u5c45\u548c metadata fixture \u7ecf disk planFor \u6709\u754c\u8fd4\u56de\u4e14\u96f6 content open\u3002 **\u8ba1\u5212\u4e0e\u6267\u884c\u5185\u5bb9\u7ea7\u4f8b\u5916**\uff1a\u5b8c\u5168\u91cd\u653e\u53ca\u7a97\u53e3\u5916\u51b2\u7a81\u4e24 fixture \u8ba1\u5212\u5747 ok\uff1b\u524d\u8005\u6267\u884c\u5904\u7406\u7247\u6bb5\uff0c\u540e\u8005\u4fdd\u7559\u53cc\u65b9\u5e76\u5728 primitive result \u8bb0\u5f55\u5185\u5bb9\u51b2\u7a81\uff0c\u4e0d\u65ad\u8a00\u96c6\u5408\u76f8\u7b49\uff1b\u901a\u77e5\u5728 3.4 shutdown \u6d4b\u3002 **A14 \u6b67\u4e49 ID**\uff1a\u7a97\u53e3\u5916\u7f3a\u5931\u3001\u7a7a\u6216\u91cd\u590d ID \u7684\u6709\u6548\u94fe fixture \u8ba1\u5212\u5019\u9009\u4f46\u6267\u884c\u62d2\u7edd\uff0c\u53cc\u65b9\u4e0d\u53d8\u5e76\u5728 result \u8bb0\u5f55\u51b2\u7a81\uff1b\u901a\u77e5\u5728 3.4 shutdown \u6d4b\uff0c\u4e0d\u8981\u6c42\u96c6\u5408\u76f8\u7b49\u3002 **\u7269\u7406 twin \u5019\u9009**\uff1alive alias\u2192real \u4e0e archive/real/x \u540c\u771f\u503c ID\uff0c\u786e\u8ba4\u6570\u91cf\u4e3a 2\uff0c\u6267\u884c\u5220\u9664\u4e24\u6587\u4ef6\u4e14\u5176\u4ed6\u4e0d\u52a8\uff1b\u6bd4\u8f83\u7269\u7406\u6765\u6e90\u3002 **\u63d0\u793a\u524d refusal**\uff1a\u771f\u5b9e picker \u7684 archiveSelected/deleteSelected \u5bf9 invalid-destination \u6216 live-exists \u663e\u793a\u8ba1\u5212\u5177\u4f53\u539f\u56e0\u3001\u4e0d\u5c55\u793a\u786e\u8ba4\u6570\u91cf\u3001\u4e0d\u6267\u884c\u64cd\u4f5c\u3002 **\u5f53\u524d\u4e0a\u4e0b\u6587\u533a\u5206**\uff1a\u540c path/kind/protect\uff0c\u4f20\u771f\u5b9e currentSessionPath \u5219 deferred\uff0c\u975e\u5f53\u524d\u4fdd\u62a4\u6839\u5219 refused:protected\uff1b\u8ba1\u5212\u53ca\u6267\u884c\u5404\u9a8c\u8bc1\u3002 **torn \u8ba1\u5212\u4f8b\u5916**\uff1a2.6c \u53ea\u65ad\u8a00\u6709\u754c\u8ba1\u5212\u5019\u9009\uff1b\u6267\u884c\u62d2\u7edd\u5728 3.4 \u539f\u8bed\u843d\u5730\u540e\u9a8c\u8bc1\uff0c\u771f\u5b9e shutdown \u63d0\u793a\u4ea6\u5728 3.4\uff1b\u4e0d\u9002\u7528\u96c6\u5408\u76f8\u7b49\u3002 **\u786c\u94fe\u63a5\u96c6\u5408**\uff1alive \u4e0e archive \u53cc pathname \u540c inode\uff0c\u8ba1\u5212\u4e0e\u5b9e\u9645\u5747\u4ee5\u89c4\u8303 pathname + dev/ino \u6bd4\u8f83\uff0c\u4e0d\u538b\u7f29\u4e3a\u5355 inode\uff1b\u786e\u8ba4\u548c\u901a\u77e5\u6570 2\uff0c\u9010\u4e00\u65ad\u8a00\u4e24\u8def\u5f84\u88ab\u5220\u3002 **deferred \u6839\u91cd\u9a8c**\uff1a\u786e\u8ba4\u6253\u5f00\u540e\u8ba9 archive \u6839\u6307\u5411 sessions\uff0c\u4fdd\u6301\u9009\u4e2d\u8eab\u4efd\uff1b\u786e\u8ba4\u62d2\u7edd\u4e14 pending \u4e0d\u53d8\u3002 **gated \u8ba1\u5212\u786e\u8ba4**\uff1a2.6a \u7684 FIFO \u66ff\u6362\u4e0e\u7956\u5148\u91cd\u5b9a\u5411 fixture \u5728\u771f\u5b9e disk planFor \u63a5\u7ebf\u540e\u91cd\u8dd1\uff0c\u786e\u8ba4\u6709\u754c\u4e14\u66ff\u6362\u76ee\u6807\u96f6\u8bfb\u53d6\u3002",
+                  "status": "pending"
+                },
+                {
+                  "id": "3.1",
+                  "title": "\u65b0\u589e `src/fork/archive-sidecar.ts`:",
+                  "status": "pending"
+                },
+                {
+                  "id": "3.2",
+                  "title": "catalog \u5f52\u6863\u6811\u6539\u4e3a sidecar \u4f18\u5148\uff1a\u5f52\u6863\u884c\u6539\u8bfb sidecar\uff1b\u7236 `firstEntryId` \u5728\u201c\u5df2\u52a0\u8f7d\u540c\u8def\u5f84\u8bb0\u5f55\u201d\u4e0e `readFirstEntryId()` \u4e4b\u95f4\u63d2\u5165\u201c\u6743\u5a01\u7236\u8def\u5f84\u7684 sidecar\u201d\u4e00\u7ea7\uff0c`firstEntryId: null` \u89c6\u4e3a\u5df2\u77e5\u7a7a\u503c\u3001\u4e0d\u56de\u9000\u8bfb JSONL\uff0c**\u5b57\u6bb5\u7f3a\u5931\u65f6\uff1a\u5c5e\u4e8e\u672c\u6b21\u8bf7\u6c42\u5219\u91cd\u5efa\uff0c",
+                  "status": "pending"
+                },
+                {
+                  "id": "task-18",
+                  "title": "3.2b \u5b6a\u751f id \u8fb9\u754c\uff1araw id \u4e24\u4fa7**\u4e25\u683c\u76f8\u7b49**\uff08\u8df3\u8fc7\u5f52\u6863\u884c\uff09\u3001\u4e24\u4fa7\u90fd\u7f3a\u5931\uff08\u4fdd\u7559\uff09\u3001\u4e24\u4fa7\u90fd\u4e3a\u7a7a\u4e32\uff08\u4fdd\u7559\uff09\u3001\u4e00\u4fa7\u6709\u503c\u4e00\u4fa7\u7f3a\u5931\uff08\u4fdd\u7559\uff09\u56db\u79cd\u5939\u5177\uff0c**\u53e6\u52a0\u6570\u503c vs \u6570\u503c\u76f8\u7b49\uff08`7` \u4e0e `7` \u2192 \u5f52\u6863\u884c\u88ab\u6291\u5236\uff09\u4e0e\u6570\u503c vs \u5b57\u7b26\u4e32\u4e0d\u7b49\uff08`7` \u4e0e `\"7\"` \u2192 \u4e24\u884c\u90fd\u4fdd\u7559\uff09**\uff0c\u5747\u5728\u51b7\u52a0\u8f7d\u4e0e\u6709\u6548 sidecar \u70ed\u52a0\u8f7d\u4e24\u6761\u8def\u5f84\u4e0a\u65ad\u8a00\uff08\u6291\u5236\u5224\u636e\u662f `rawId` \u4e25\u683c\u76f8\u7b49\uff0c",
+                  "status": "pending"
+                },
+                {
+                  "id": "task-19",
+                  "title": "3.2c \u91cd\u65b0\u6253\u5f00\u7684 I/O\uff1a\u9884\u70ed\u540e\u65b0\u5efa catalog \u91cd\u5f00\uff0c\u65ad\u8a00\u2460\u672a\u53d8\u5316\u7684\u6d3b\u8dc3\u4f1a\u8bdd\u4e0d\u91cd\u89e3\u6790\u2461\u6709\u6548 sidecar \u7684\u5f52\u6863\u4f1a\u8bdd\u4e0d\u89e3\u6790\u2462\u5220\u9664 sidecar \u6216\u8ba9\u6307\u7eb9\u8fc7\u671f\u7684\u5f52\u6863\u4f1a\u8bdd\u88ab\u91cd\u5efa\u4e00\u6b21\u3002",
+                  "status": "pending"
+                },
+                {
+                  "id": "task-20",
+                  "title": "3.2d \u672a\u843d\u76d8\u91cd\u8bd5\uff1a\u6784\u9020\u201c\u626b\u63cf\u671f\u95f4\u6587\u4ef6\u5728\u53d8\u201d\u4e0e\u201csidecar \u5199\u5165\u5931\u8d25\u201d\u4e24\u79cd\u60c5\u5f62\uff0c\u65ad\u8a00\u884c\u4ecd\u53ef\u89c1\u4e14\u8bb0\u5165 `pendingWrites`\uff1b**\u540c\u4e00 picker \u5185\u5207\u8d70\u518d\u5207\u56de**\uff1a\u53ea\u5bf9\u8be5\u6587\u4ef6\u91cd\u65b0\u626b\u63cf\u5e76\u8865\u5199\uff0c\u4e0d\u91cd\u65b0\u679a\u4e3e\u76ee\u5f55\u3001\u4e0d\u626b\u5176\u5b83\u6587\u4ef6\uff1b**\u6696\u91cd\u8bd5\u540c\u6837\u662f\u4e24\u6b21\u626b\u63cf\u9884\u7b97**\uff1a\u6784\u9020\u4e00\u4e2a\u5728\u7b2c\u4e00\u6b21\u91cd\u626b\u65f6\u4ecd\u5728\u53d8\u3001\u7b2c\u4e8c\u6b21\u91cd\u626b\u65f6\u5df2\u7a33\u5b9a\u7684\u5f85\u5199\u6587\u4ef6\uff0c",
+                  "status": "pending"
+                },
+                {
+                  "id": "3.3",
+                  "title": "\u7b5b\u9009\u77e9\u9635\u56de\u5f52 `test/fork/filter-matrix.test.ts`:",
+                  "status": "pending"
+                },
+                {
+                  "id": "task-22",
+                  "title": "3.3b \u7f13\u5b58\u5931\u6548\u7c92\u5ea6\uff08**\u5168\u90e8\u4e3a\u6ce8\u5165\u7ed3\u679c\u5c42\u65ad\u8a00**\uff0c\u771f\u5b9e\u64cd\u4f5c\u7248\u5728 3.4\uff09\uff1a\u5bf9\u5f52\u6863/\u6062\u590d/\u91cd\u547d\u540d/\u5220\u9664\u7684\u8fd4\u56de\u7ed3\u679c\u6ce8\u5165\u540e\uff0c\u65ad\u8a00\u53ea\u6709\u53d7\u5f71\u54cd\u76ee\u5f55\u5bf9\u5e94\u7684 `(tree, cwdSlug)` \u952e\u88ab\u91cd\u65b0\u679a\u4e3e\uff0c\u5176\u5b83\u5df2\u7f13\u5b58\u76ee\u5f55\u96f6\u65b0 `readdir`\u3001\u96f6\u6d41\u5f0f\u626b\u63cf\uff1b**\u8de8 cwd \u5173\u7cfb\u81ea\u6108**\u2014\u2014\u5220\u9664 cwd A \u7684\u7236\u4f1a\u8bdd\u540e\uff0c",
+                  "status": "pending"
+                },
+                {
+                  "id": "3.4",
+                  "title": "\u751f\u547d\u5468\u671f\u63a5\u7f1d\uff08\u5f52\u6863/\u6062\u590d/\u5220\u9664 + \u51b2\u7a81\uff09\uff1a\u5b9e\u73b0\"\u76ee\u6807\u4f4d\u7f6e\u590d\u7528\u4e0d\u53d8\u91cf\"\u2014\u2014\u5f52\u6863\u79fb\u52a8\u524d\u5148\u6e05\u9664\u76ee\u6807\u8def\u5f84\u6b8b\u7559\u7684 sidecar\uff08\u76ee\u6807\u7531 `safeJoinTarget()` \u8ba1\u7b97\uff0c\u975e\u6cd5\u5219\u62d2\u7edd\uff09\uff1b\u6bcf\u4e2a\u6539\u540d\u6b65\u9aa4\u90fd `recordTouched()`\uff1b\u5f52\u6863\u79fb\u52a8\u540e\u5199 sidecar\uff08\u542b\u6d3e\u751f\u4f1a\u8bdd\u771f\u5b9e\u540d\u79f0\uff0c",
+                  "status": "pending"
+                },
+                {
+                  "id": "3.5",
+                  "title": "\u91cd\u547d\u540d\u65f6\u7684 sidecar \u91cd\u5efa\uff1a\u5148\u4fdd\u5b58 archivedAt \u5e76\u5220\u9664\u65e7 sidecar\uff08\u5220\u9664\u5931\u8d25\u62d2\u7edd\u4fee\u6539\uff09\uff0c\u6210\u529f\u540e\u8c03\u7528 `rebuildSidecar(path, { archivedAt: \u65e7\u503c })` \u539f\u5b50\u91cd\u5199\uff1b\u91cd\u5199\u5931\u8d25\u4fdd\u6301\u65e7 sidecar \u4e0d\u5b58\u5728\uff0cpicker \u7528\u65b0\u540d\u79f0\u5373\u65f6\u66f4\u65b0\u5185\u5b58\u8bb0\u5f55\u3002\u6d4b\u8bd5\uff1a\u91cd\u5efa\u6210\u529f\u65f6 `archivedAt` \u4e0d\u53d8\u4e14 `name` \u4e3a\u65b0\u503c\u3001\u4e0b\u6b21\u52a0\u8f7d\u76f4\u63a5\u8bfb sidecar \u4e0d\u518d\u626b\u63cf\uff1b",
+                  "status": "pending"
+                },
+                {
+                  "id": "3.6",
+                  "title": "\u94fe\u5f0f\u56de\u5f52 `test/fork/lifecycle-sidecar.test.ts`\uff1a\u5f52\u6863 \u2192 \u91cd\u547d\u540d \u2192 \u6062\u590d \u2192 \u5220\u9664\u5168\u94fe\uff08\u5728 3.5 \u4e4b\u540e\u624d\u53ef\u5199\uff09\uff0c\u65ad\u8a00\u6bcf\u6b65\u7684 sidecar \u5185\u5bb9\u3001fingerprint \u4e0e `index.json` \u4e0d\u53d8\u3002\uff08A8\uff09",
+                  "status": "pending"
+                },
+                {
+                  "id": "3.7",
+                  "title": "\u66f4\u65b0\u88ab\u6709\u610f\u53d6\u4ee3\u7684\u4e0a\u6e38\u6d4b\u8bd5\u65ad\u8a00\uff1a`test/archive.test.ts`\u3001`test/delete.test.ts` \u7684 index \u65ad\u8a00\u6539\u4e3a sidecar \u65ad\u8a00 + `index.json` \u672a\u88ab\u4fee\u6539\uff1b\u5176\u4f59\u7528\u4f8b\u4e0d\u6539\uff1b\u540c\u6b65\u767b\u8bb0\u8fdb `reapplyOnSync`\u3002\uff08A13\uff09",
+                  "status": "pending"
+                },
+                {
+                  "id": "4.1",
+                  "title": "`picker-state.ts` \u589e\u52a0 `fullText` \u4e0e `toggleFullText()`\uff1b`picker.ts` \u663e\u793a `Text: Title | Full`\uff0c\u5b9e\u73b0\u4e24\u6761**\u4e0e\u547d\u4e2d\u6570\u91cf\u65e0\u5173**\u7684\u7b49\u4ef7\u5f00\u5173:",
+                  "status": "pending"
+                },
+                {
+                  "id": "4.2",
+                  "title": "\u65b0\u589e `src/fork/full-text.ts`\uff1a\u6b63\u6587\u5b58\u5728 `Map<path, { size, mtimeMs, realpath, dev, ino, text }>` \u91cc\uff0c**\u4e0d\u6302\u5230 `SessionInfo` \u4e0a**\uff1b\u6bcf\u6b21 catalog \u53d1\u5e03\u4ec5\u5f53\u7f13\u5b58\u8eab\u4efd\u3001\u53d1\u5e03\u8eab\u4efd\u3001\u5f53\u524d fd \u8eab\u4efd\u53ca path/size/mtime \u5747\u5339\u914d\u65f6\u628a\u547d\u4e2d\u6b63\u6587\u8d34\u5230\u65b0\u7684 `info`\uff08\u672a\u547d\u4e2d\u4e14 Full \u5f00\u542f\u5219\u63d0\u4ea4\u626b\u63cf\uff09\uff0c\u6307\u7eb9\u4e0d\u5339\u914d\u6216\u8def\u5f84\u6d88\u5931\u7684\u8868\u9879\u4e22\u5f03\uff1b",
+                  "status": "pending"
+                },
+                {
+                  "id": "4.3",
+                  "title": "\u751f\u4ea7\u63a5\u7ebf\uff1a`commands.ts:pickInTui()` \u628a `fullText` \u5f00\u5173\u3001\u67e5\u8be2\u6e05\u7a7a\u3001\u8fdf\u5230\u6279\u6b21\u3001\u5207\u6362 scope/filter\u3001\u5173\u95ed picker \u63a5\u5230\u5168\u6587\u626b\u63cf\u751f\u547d\u5468\u671f\uff08\u72ec\u7acb `textController`\u3001\u5355\u8c03 `token`\u3001`record.titleText` \u6062\u590d\uff09\uff1b",
+                  "status": "pending"
+                },
+                {
+                  "id": "4.4",
+                  "title": "picker \u7ea7\u95e8\u63a7\u96c6\u6210\u6d4b\u8bd5 `test/fork/full-text.test.ts`\uff1aFull \u7ed3\u679c\u5728\u626b\u63cf\u5b8c\u6210\u524d\u53ef\u89c1\u3001\u8fdf\u5230 catalog \u6279\u6b21\u88ab\u7eb3\u5165\u3001\u5207\u6362 scope/filter \u4e0e\u5173\u95ed\u65f6\u4e2d\u6b62\u4e14\u65e7 token \u7ed3\u679c\u88ab\u4e22\u5f03\u3001\u5173\u95ed\u540e\u4e0d\u89e6\u53d1\u4efb\u4f55\u641c\u7d22\u4e5f\u80fd\u91ca\u653e\u6b63\u6587\uff08\u65ad\u8a00 `allMessagesText` \u4e0e\u5bf9\u8c61\u8eab\u4efd\u5747\u56de\u9000\uff0c\u4e14\u56de\u9000\u503c\u4e3a `record.titleText`\uff09\uff1b **Full \u540c\u6811\u522b\u540d\u91cd\u5b9a\u5411\u56de\u5f52**\uff1a\u53d1\u5e03 alias\u2192A\uff0c\u6539\u6307 B\uff08\u540c size/mtime\u3001\u72ec\u6709\u6b63\u6587\uff09\uff0c\u5f00\u542f Full \u540e B \u7684\u6b63\u6587\u4e0d\u5f97\u547d\u4e2d A \u884c\uff1b\u8bfb\u53d6\u524d\u4e0e\u53d1\u5e03\u7ed3\u679c\u524d\u6821\u9a8c\u6355\u83b7\u7684 realpath/dev/ino\uff0c\u4e0d\u8981\u6c42 catalog \u91cd\u626b\u3002 **Full \u5b9e\u9645\u8bfb\u53d6\u53d6\u6d88**\uff1a\u591a\u5757 gated Full \u626b\u63cf\u4e2d\u5206\u522b\u5173\u95ed Full\u3001\u5207\u8303\u56f4\uff1babort \u540e\u8be5\u8bf7\u6c42\u65e0\u65b0 `readStart`\uff0c\u6700\u591a\u4e00\u4e2a\u5728\u9014 readBlock \u53ef\u5b8c\u6210\u5e76\u4e22\u5f03 \u4e14\u65e0\u8fdf\u5230\u7ed3\u679c\uff1b\u4ec5\u5173\u95ed Full \u65f6\u76ee\u5f55\u52a0\u8f7d\u7ee7\u7eed\u3002 **current \u6587\u4ef6\u522b\u540d I/O**\uff1acurrent(A) \u53ef\u8bfb\u53d6\u6240\u9009 A/y\u2192\u540c\u6811 B/x \u7684 Full \u6b63\u6587\u4f46\u7edd\u4e0d\u679a\u4e3e B\uff1b\u6539\u6307\u8de8\u6811\u540e\u901a\u8fc7\u4efb\u4e00\u8def\u5f84\u5747\u96f6\u5185\u5bb9\u8bfb\u3002 **Full \u70ed\u547d\u4e2d\u8eab\u4efd**\uff1a\u9884\u70ed alias \u6307\u5411\u65e7 inode \u7684\u6b63\u6587\uff0c\u91cd\u6307\u540c\u6811\u540c\u6307\u7eb9\u65b0 inode \u540e\u6539\u540d\u666e\u901a\u5144\u5f1f\u89e6\u53d1\u540c\u8303\u56f4 reload\uff1b\u65e7\u6b63\u6587\u4e0d\u5f97\u9644\u7ed9\u65b0\u884c\uff0c\u672a\u6539\u53d8\u5144\u5f1f\u4ecd\u590d\u7528\u6b63\u6587\uff1b\u6761\u76ee\u5b58\u5e76\u6bd4\u5bf9 realpath/dev/ino\u3002 **\u9a8c\u8bc1\u540e\u6253\u5f00\u524d\u7684 retarget**\uff1agated \u5c06 alias \u6539\u6307\u8de8\u6811\u76ee\u6807\uff1bopen \u5df2\u6279\u51c6\u7269\u7406\u8def\u5f84\u5e76 fstat \u5339\u914d\u540e\u624d\u8bfb\uff0c\u65ad\u8a00\u88ab\u6392\u9664\u6587\u4ef6\u96f6\u5185\u5bb9 read\u3002 **\u7269\u7406\u76ee\u6807 FIFO \u7ade\u6001**\uff1a\u9a8c\u8bc1\u540e\u3001open \u524d\u5c06\u7269\u7406\u76ee\u6807\u6362\u4e3a\u65e0\u5199\u7aef FIFO\uff1b\u4ee5 O_NONBLOCK/O_NOFOLLOW \u6253\u5f00\u5e76\u5728\u9996\u8bfb\u524d fstat\uff0c\u751f\u4ea7 Full \u6709\u754c\u7ed3\u675f\uff0c\u96f6 content read\u3001\u65e0\u8fdf\u5230\u7ed3\u679c\u3002 **\u5e73\u53f0\u53ca\u72ec\u7acb\u884c**\uff1a\u652f\u6301\u5b89\u5168\u6253\u5f00\u7684\u5bbf\u4e3b\u9a8c\u8bc1\u6b63\u6587\u547d\u4e2d\u4e0e FIFO \u5b89\u5168\uff1b\u7f3a\u6807\u5fd7\u65f6\u663e\u5f0f\u62d2\u7edd\u5e76\u63d0\u793a\u3002current(A)+all \u4e2d\u65e0\u6548 alias \u6307\u5411\u7684 archive \u76ee\u6807\u82e5\u4e5f\u4f5c\u4e3a\u72ec\u7acb\u8303\u56f4\u5185\u884c\u53d1\u5e03\uff0c\u53ef\u7531\u72ec\u7acb\u884c\u8bfb\u53d6\u547d\u4e2d\uff0c\u4f46\u4e0d\u4ee3\u8868\u65e0\u6548 alias \u8bfb\u53d6\u3002 **\u65e0\u53d8\u5316 Full**\uff1a3.4 \u96f6\u5b57\u8282\u5931\u8d25\u4e0e\u91cd\u590d unlink \u5931\u8d25\u4e0d\u6e05 Full \u6216 bump epoch\uff1b**\u7956\u5148\u8fc1\u79fb\u7ade\u6001**\uff1a\u9a8c\u8bc1\u4e0e open \u95f4\u5c06\u76ee\u5f55\u79fb\u5230\u5f52\u6863\u6811\u5e76\u5c06\u539f\u8def\u5f84\u6539\u4e3a\u6307\u5411\u5b83\u7684\u94fe\u63a5\uff0c\u65ad\u8a00\u62d2\u7edd\u4e14 excluded \u76ee\u6807\u96f6\u8bfb\u53d6\u3002 **\u65e0 fd-path Full \u62d2\u7edd**\uff1a\u5728 4.2/4.3 \u751f\u4ea7\u8def\u5f84\u63a5\u7ebf\u540e\u9a8c\u8bc1 capability-negative \u5bbf\u4e3b\u660e\u786e\u63d0\u793a\u5e76\u62d2\u7edd\u3002 **catalog-only abort**\uff1a\u76ee\u5f55\u4e0e Full \u5747\u5728\u9014\u65f6\u4ec5 abort catalog \u8bf7\u6c42\uff0cFull \u7684 signal \u4e0d\u88ab\u4e2d\u6b62\uff0c\u540c\u4e00 range \u6700\u7ec8\u53d1\u5e03\u6b63\u6587\u547d\u4e2d\uff1b\u5206\u522b\u9a8c\u8bc1\u4e0e\u5173\u95ed Full\u3001\u5207\u8303\u56f4\u4e0d\u540c\u3002 **\u771f\u5b9e picker \u6e05\u7a7a\u67e5\u8be2**\uff1aFull \u8bfb\u5728\u9014\u65f6\u64e6\u9664\u975e\u7a7a\u67e5\u8be2\uff0c\u65ad\u8a00\u9000\u51fa\u5230 Title\u3001\u6b63\u6587\u8868\u6e05\u7a7a\u3001\u65e0\u8fdf\u5230\u7ed3\u679c\uff0c\u800c\u72ec\u7acb catalog \u52a0\u8f7d\u4e0d\u88ab\u4e2d\u6b62\u3002 **\u5e76\u53d1\u53d6\u6d88**\uff1a\u540c range \u4e24\u4e2a scanId \u5404\u6709\u4e00\u4e2a\u5728\u9014 read\uff0c\u53d6\u6d88\u540e\u5141\u8bb8\u5404\u81ea\u5b8c\u6210\u4e00\u6b21\u5e76\u4e22\u5f03\uff0c\u6574\u4e2a range \u65e0\u65b0 readStart/\u65e0\u8fdf\u5230\u53d1\u5e03\u3002 **rename \u4e09\u5c42\u5931\u6548**\uff1aactive SDK \u540c\u6307\u7eb9\u5199\u540e throw \u2192 uncertain \u6e05 Full \u5e76 bump epoch\uff1b\u4ec5 SDK \u524d\u65e0\u526f\u4f5c\u7528\u9884\u68c0\u5931\u8d25\u4fdd\u7559\u6b63\u6587\u548c epoch\u3002 **\u53ef\u8fbe\u7eed\u5199 fixture**\uff1a\u771f\u5b9e picker \u5148 Full \u9884\u70ed archive \u6b63\u6587\u5e76\u65ad\u8a00 cache \u547d\u4e2d\uff0c\u518d\u901a\u8fc7 session_shutdown \u7684\u771f\u5b9e archiveSessionFile(fragment) \u8c03\u7528\u89e6\u53d1 detailed \u5408\u5e76\uff0c\u9a8c\u8bc1\u8be5\u5206\u652f\u88ab\u8c03\u7528\u4e14\u771f\u5b9e mutation result \u5230\u8fbe\u540c\u4e00 picker consumer\uff1b\u96f6\u5b57\u8282\u65e0\u53d8\u5316\u4fdd\u7559\u6b63\u6587\uff0c\u5b9e\u9645\u8ffd\u52a0/\u90e8\u5206\u5931\u8d25\u6309\u51b3\u7b56\u5931\u6548\u3002 **current rename inside-SDK**\uff1ahost stub \u5728 setSessionName \u5185\u7acb\u5373 throw \u65f6\u4e3a mutationUncertain \u5e76\u5931\u6548 Full/bump epoch\uff1bSDK \u524d\u65e0\u526f\u4f5c\u7528\u9884\u68c0\u5931\u8d25\u624d\u4fdd\u7559\u3002 **\u6839\u522b\u540d\u771f\u5b9e Full**\uff1aFull \u5df2\u63a5\u7ebf\u7684 picker \u5728 sessions\u2192archive \u65f6\u663e\u5f0f\u62d2\u7edd\u5e76\u63d0\u793a\u3001\u76ee\u6807\u96f6\u679a\u4e3e\u96f6\u5185\u5bb9\u8bfb\uff1b\u4e0d\u80fd\u7528 Full \u6309\u952e\u65e0\u6548\u679c\u6216\u7a7a\u7ed3\u679c\u5145\u6570\u3002 **Full \u76ee\u5f55\u72ec\u53d8\u4f8b\u5916**\uff1a\u5df2\u5b58\u5728\u7a7a slug\u3001\u9996\u6b21 rename \u524d\u5931\u8d25\u65e0\u53d8\u5316\u65f6\u4fdd\u7559\u5168\u90e8\u7f13\u5b58/epoch\uff1b\u65b0\u5efa slug \u540e\u9996\u6b21 rename \u5931\u8d25\u53ea\u5237\u65b0\u76ee\u6807\u6839/slug\uff0c\u4e0d\u6e05\u672a\u53d8\u5316\u6765\u6e90\u6b63\u6587\uff1b\u5b9e\u9645\u6587\u4ef6\u53d8\u5316 partial \u624d\u6309\u7269\u7406\u8eab\u4efd\u4fdd\u5b88\u6e05\u3002 **\u6210\u529f\u540c\u6307\u7eb9 live \u5199**\uff1a3.5 \u751f\u4ea7\u5199 fixture \u9884\u70ed Full\uff0cassert touched live inode \u540e\u65e7\u6b63\u6587\u4e0d\u590d\u7528\u3002 **\u5d4c\u5957 shutdown \u751f\u4ea7\u5931\u6548\u6295\u9012**\uff1a3.5 \u7684 resume/shutdown \u4e24\u4e2a\u771f\u5b9e operation ID \u53ea\u9a8c\u8bc1\u9694\u79bb\u4e0e\u901a\u77e5\uff1b\u53e6\u7528\u4ecd\u6302\u8f7d\u7684\u72ec\u7acb\u771f\u5b9e picker \u6216\u751f\u4ea7\u5171\u4eab consumer \u9a8c\u8bc1\u539f\u8bed result \u6295\u9012\u4e00\u6b21\uff0c\u5173\u95ed\u7684 initiating picker \u4e0d\u63a5\u6536\u3002",
+                  "status": "pending"
+                },
+                {
+                  "id": "4.5",
+                  "title": "\u641c\u7d22\u8bed\u4e49\u5bf9\u7167\u6d4b\u8bd5\uff1a\u89e3\u6790\u3001\u975e\u6cd5\u6b63\u5219\u3001\u6392\u5e8f\u5c42\u7ea7\u5728\u4e24\u79cd\u6a21\u5f0f\u4e0b\u4e00\u81f4\uff1b\u53d7\u63a7\u8bed\u6599\u4e0b\u77ed\u8bed\u4e2d\u6bb5\u547d\u4e2d\u4ec5 Full \u547d\u4e2d\uff1b`re:` \u951a\u5b9a\u7b49\u9884\u671f\u5dee\u5f02\u663e\u5f0f\u65ad\u8a00\u3002\uff08A10\uff09",
+                  "status": "pending"
+                },
+                {
+                  "id": "5.1",
+                  "title": "\u65b0\u589e `packages/pi-sessions/bench/session-load.bench.ts`\uff08\u65e0 `--tree`\uff0c\u81ea\u5df1\u8dd1\u4e24\u4fa7\uff09\uff1a**\u57fa\u7ebf worktree \u653e `packages/pi-sessions/.baseline`**\uff1b\u542f\u52a8\u65f6\u5148\u8dd1 `scripts/setup-baseline.sh`\uff0c",
+                  "status": "pending"
+                },
+                {
+                  "id": "5.2",
+                  "title": "\u65b0\u589e fork-only `packages/pi-sessions/FORK.md`:",
+                  "status": "pending"
+                },
+                {
+                  "id": "5.3",
+                  "title": "\u5b9a\u7a3f `FORK-CHANGELOG.md` \u4e0e `subtrees/pi-sessions.json`\uff1a\u5220\u9664\u5176\u4e2d\u5df2\u8fc7\u65f6\u7684 `search.ts` \u63a5\u7f1d\u6761\u76ee\uff1b",
+                  "status": "pending"
+                },
+                {
+                  "id": "6.1",
+                  "title": "\u8fd0\u884c `pnpm --filter @xzzpig/pi-sessions run typecheck`\u3001`pnpm --filter @xzzpig/pi-sessions test`\u3001**`pnpm --filter @xzzpig/pi-sessions run test:oracle`**\u3001`pnpm exec prettier --check .`\u3002\uff08A13\uff09",
+                  "status": "pending"
+                },
+                {
+                  "id": "6.2",
+                  "title": "\u8fd0\u884c `.agents/skills/pi-fork-divergence/scripts/audit-fork-divergence.sh pi-sessions`\uff08\u8981\u6c42 `checked` \u975e\u96f6\u3001`undeclared=0`\u3001`deleted=0`",
+                  "status": "pending"
+                },
+                {
+                  "id": "6.3",
+                  "title": "\u6253\u5305",
+                  "verificationContract": "`pnpm run publish:pack`\uff08\u6216\u7b49\u4ef7 pack\uff09\u786e\u8ba4 `FORK.md`\u3001`FORK-CHANGELOG.md`\u3001`README.md`\u3001`LICENSE`\u3001`THIRD_PARTY_NOTICES.md`\u3001`src/` \u90fd\u5728\u4ea7\u7269\u4e2d\u3002",
+                  "status": "pending"
+                },
+                {
+                  "id": "6.4",
+                  "title": "\u7528\u8bb0\u5f55\u7684\u4e0a\u6e38\u63d0\u4ea4\u8dd1\u4e24\u4fa7 benchmark \u5e76\u6309\u95e8\u7981\u65ad\u8a00:",
+                  "status": "pending"
+                },
+                {
+                  "id": "6.5",
+                  "title": "\u6c47\u603b\u6027\u80fd\u5bf9\u7167\u8868\u3001\u6d4b\u8bd5\u8f93\u51fa\u4e0e\u5ba1\u8ba1\u7ed3\u679c\uff1b\u786e\u8ba4\u672a\u6539\u52a8 Pi \u6838\u5fc3\u3001\u672a\u65b0\u589e\u4f9d\u8d56\u4e0e\u914d\u7f6e\u9879\u3001\u65e2\u6709\u5f52\u6863\u6587\u4ef6\u4ecd\u53ef\u76f4\u63a5\u4f7f\u7528\uff1b\u786e\u8ba4\u5b89\u5168\u80fd\u529b\u5145\u5206\u65f6\u975e TUI \u8def\u5f84\u517c\u5bb9\uff0c\u7f3a fd-path \u65f6\u771f\u5b9e `runSessions` select/print fallback fixture\uff08live + \u65e0 sidecar \u65e7 archive\uff09\u63d0\u793a\u4e14\u96f6\u7981\u6b62\u5185\u5bb9\u8bfb\u53d6\uff0c\u4e0d\u8981\u6c42\u5c55\u793a\u65e0\u6cd5\u5b89\u5168\u8bfb\u53d6\u7684\u884c\uff1b\u786e\u8ba4 `/undo`\u3001`/archive` \u5ef6\u8fdf\u5f52\u6863\u8bed\u4e49\u672a\u53d8\u3002",
+                  "status": "pending"
+                }
+              ],
+              "blockCompletion": true,
+              "proposedAt": "2026-12-11T01:27:33.424Z"
+            },
+            "currentTaskId": "task-15"
+          }
+        },
+        "isError": false,
+        "durationMs": 6,
+        "timestamp": 1796987364743
+      }
+    },
+    {
+      "timestamp": "2026-12-11T11:49:38.729Z",
+      "toolCall": {
+        "type": "toolCall",
+        "id": "call_fdcf9934d6f5412a957fb722539fa5e6|fc_0c3b7dc972b3776a016b1be346ad4887d0a2b7db1c73edf91f",
+        "name": "bash",
+        "arguments": {
+          "command": "cat >> packages/pi-sessions/test/fork/subtree-plan.test.ts <<'EOF'\n\ntest(\"production delete log invalidates both physical and alias catalog keys\",async()=>{\n  const {symlinkSync}=await import(\"node:fs\"),{SessionCatalog}=await import(\"../../src/fork/session-catalog.ts\"),{invalidateCatalog}=await import(\"../../src/fork/catalog-invalidation.ts\"),{beginMutation}=await import(\"../../src/fork/mutation-log.ts\"),{cwdDirName}=await import(\"../../src/paths.ts\");\n  const dir=mkdtempSync(join(tmpdir(),\"delete-alias-catalog-\")),old=process.env.PI_CODING_AGENT_DIR;process.env.PI_CODING_AGENT_DIR=dir;\n  try {\n    const live=join(dir,\"sessions\"),physical=join(live,cwdDirName(\"/one\"),\"x.jsonl\"),alias=join(live,cwdDirName(\"/two\"));seed(physical,\"id\");symlinkSync(dirname(physical),alias);\n    const catalog=new SessionCatalog();assert.equal((await catalog.load(\"current\",\"/one\",{sources:[\"live\"]})).length,1);assert.equal((await catalog.load(\"current\",\"/two\",{sources:[\"live\"]})).length,1);\n    const mutation=beginMutation();const result=deleteSessionFile(join(alias,\"x.jsonl\"),{mutation,ops:{trash:()=>false,remove:p=>rmSync(p,{recursive:true,force:true})}});assert.equal(result.refused,false);\n    invalidateCatalog(catalog,mutation.endMutation(),[physical]);\n    assert.equal((await catalog.load(\"current\",\"/one\",{sources:[\"live\"]})).length,0);assert.equal((await catalog.load(\"current\",\"/two\",{sources:[\"live\"]})).length,0);\n  } finally {cleanup(dir,old);}\n});\nEOF\npnpm exec prettier --ignore-path /dev/null --write packages/pi-sessions/test/fork/subtree-plan.test.ts && pnpm --filter @xzzpig/pi-sessions exec node --test test/fork/subtree-plan.test.ts | tail -12",
+          "timeout": 120
+        }
+      }
+    },
+    {
+      "timestamp": "2026-12-11T11:50:14.536Z",
+      "toolResult": {
+        "role": "toolResult",
+        "toolCallId": "call_fdcf9934d6f5412a957fb722539fa5e6|fc_0c3b7dc972b3776a016b1be346ad4887d0a2b7db1c73edf91f",
+        "toolName": "bash",
+        "content": [
+          {
+            "type": "text",
+            "text": "packages/pi-sessions/test/fork/subtree-plan.test.ts 1181ms\n\u2714 injected disk plan takes precedence over stale loaded descendants and loading blocks actions (132.635924ms)\n\u2714 a .jsonl-named companion directory is not counted as another session (125.201415ms)\n\u2714 a same-name regular session is not mistaken for a companion (41.055153ms)\n\u2714 production delete log invalidates both physical and alias catalog keys (240.382926ms)\n\u2139 tests 20\n\u2139 suites 0\n\u2139 pass 20\n\u2139 fail 0\n\u2139 cancelled 0\n\u2139 skipped 0\n\u2139 todo 0\n\u2139 duration_ms 7080.849843\n"
+          }
+        ],
+        "isError": false,
+        "durationMs": 20997,
+        "timestamp": 1796989814487
+      }
+    },
+    {
+      "timestamp": "2026-12-11T12:03:32.410Z",
+      "toolCall": {
+        "type": "toolCall",
+        "id": "call_7b482cff65f34b3cac9025a0313a855b|fc_0c3b7dc972b3776a016b1be68711c887d08f8a88292e9a792c",
+        "name": "update_goal_task",
+        "arguments": {
+          "updates": [
+            {
+              "task_id": "task-15",
+              "status": "complete",
+              "evidence": "Plan/primitive parity and real picker race, protection, alias and partial-trash tests; full suite 300/300 passes."
+            },
+            {
+              "task_id": "3.1",
+              "status": "start"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "timestamp": "2026-12-11T12:03:33.922Z",
+      "toolResult": {
+        "role": "toolResult",
+        "toolCallId": "call_7b482cff65f34b3cac9025a0313a855b|fc_0c3b7dc972b3776a016b1be68711c887d08f8a88292e9a792c",
+        "toolName": "update_goal_task",
+        "content": [
+          {
+            "type": "text",
+            "text": "task-15 complete; 3.1 start. 15/39 tasks complete."
+          }
+        ],
+        "details": {
+          "version": 3,
+          "goal": {
+            "id": "mxiazuhl-25yf6u",
+            "objective": "Implement the OpenSpec change \"session-catalog\".\nReviewed specification: 0e3ccaa13980a00fa24111d60e97d8b0ab135b6e886004292897f0b8702b224d.\nImplementation mode: direct.\nLaunch identity: bc20368f-aa10-428a-8403-d9b5d34f6a3d.\nRead the reviewed proposal, design, specs and tasks. Verify your work and use Goal-X to track tasks. Goal-X's independent opsx-reviewer audits the actual execution window before completion. Treat user self-checks as delivery reminders, not user approval.",
+            "status": "active",
+            "autoContinue": true,
+            "usage": {
+              "tokensUsed": 6482988,
+              "activeSeconds": 36626
+            },
+            "sisyphus": false,
+            "createdAt": "2026-12-11T01:24:47.001Z",
+            "updatedAt": "2026-12-11T12:03:33.261Z",
+            "activePath": ".pi/goals/active_goal_2026121109244700_mxiazuhl-25yf6u.md",
+            "revision": 555,
+            "scheduler": {
+              "version": 1,
+              "owner": "01a25ac0-84d7-71eb-96af-3c91d9aade01",
+              "generation": "54e69006-a6e9-40bf-83ce-e2ac3099bcf5",
+              "used": 3,
+              "phase": "running",
+              "repairUsed": false,
+              "decision": {
+                "kind": "ready",
+                "purpose": "recovery"
+              },
+              "dispatch": {
+                "id": "04ea61fa-0d07-4180-8fe5-4ba3ace649b8",
+                "kind": "recovery",
+                "claimedAt": 1796963852485
+              }
+            },
+            "taskList": {
+              "tasks": [
+                {
+                  "id": "1.1",
+                  "title": "\u4ee5 `git subtree split` \u6d3e\u751f\u5206\u652f\u5bfc\u5165 `packages/pi-sessions`\uff08squash\uff0c`upstreamCommit=5f49f02df6aa4fc99d3828e9adea6429b11b3251`\u3001`upstreamPath=packages/pi-sessions`\uff09\uff0c\u5199 `subtrees/pi-sessions.json` \u5e76\u8bbe\u7f6e `remote.upstream-pi-sessions.pi-ref=main`",
+                  "status": "complete",
+                  "completedAt": "2026-12-11T01:37:51.870Z",
+                  "evidence": "Subtree merge c9a13757fd; metadata records upstream SHA and pi-ref is main."
+                },
+                {
+                  "id": "1.2",
+                  "title": "\u5b8c\u6210\u4ed3\u5e93\u4fa7\u9002\u914d\uff1a\u5305\u540d `@xzzpig/pi-sessions`\u3001`pi.changelogPath`\u3001`files` \u5141\u8bb8\u6e05\u5355\u3001`tsconfig.json`\u3001`versions.json`\u3001\u6839 README \u5305\u8868\u3001`.prettierignore`\u3001`FORK-CHANGELOG.md`",
+                  "status": "complete",
+                  "completedAt": "2026-12-11T01:37:51.871Z",
+                  "evidence": "Workspace package, manifest, tsconfig, changelog, version and root integration present."
+                },
+                {
+                  "id": "1.3",
+                  "title": "**SDK \u5bf9\u9f50\uff08\u5148\u4e8e\u4efb\u4f55\u57fa\u7ebf\u7eff\u68c0\u67e5\uff09**:",
+                  "status": "complete",
+                  "completedAt": "2026-12-11T01:44:55.249Z",
+                  "evidence": "pnpm install succeeded; package-local coding-agent and tui both resolve to 1.4.0."
+                },
+                {
+                  "id": "1.4",
+                  "title": "\u5728\u4e0a\u8ff0 1.4.0 \u73af\u5883\u4e0b\u8dd1**\u4e0a\u6e38\u65e2\u6709\u6d4b\u8bd5**\uff08`pnpm --filter @xzzpig/pi-sessions exec node --test test/*.test.ts`\uff09\u4e0e `typecheck`\uff0c\u786e\u8ba4\u5bfc\u5165\u57fa\u7ebf\u4e3a\u7eff\uff08\u6b64\u524d\u4e0d\u5f97\u4f9d\u8d56 1.1.0 \u7684\u7ed3\u679c\uff09\uff1b\u786e\u8ba4 `direnv reload` \u63a5\u53d7\u8bb0\u5f55\u3002\u6b64\u6b65\u4e0d\u8dd1 `test/fork/*`\u3001`test/fork/oracle/*` \u4e0e bench\uff08\u6587\u4ef6\u5c1a\u4e0d\u5b58\u5728\uff09",
+                  "status": "complete",
+                  "completedAt": "2026-12-11T01:48:42.677Z",
+                  "evidence": "SDK 1.4.0 upstream suite: 186 pass; typecheck and direnv reload succeeded."
+                },
+                {
+                  "id": "1.5",
+                  "title": "\u628a `packages/pi-sessions/.baseline/` \u52a0\u8fdb `.gitignore` \u4e0e `.prettierignore`",
+                  "status": "complete",
+                  "completedAt": "2026-12-11T01:53:25.410Z",
+                  "evidence": "Baseline path explicitly added to gitignore and prettierignore."
+                },
+                {
+                  "id": "1.6",
+                  "title": "**\u57fa\u7ebf oracle \u4e0e\u95e8\u7981\u5206\u79bb**\uff1a\u65b0\u589e fork-only `packages/pi-sessions/scripts/setup-baseline.sh`\uff1a",
+                  "status": "complete",
+                  "completedAt": "2026-12-11T01:58:10.443Z",
+                  "evidence": "setup-baseline ran twice; clean pinned worktree and both loaders resolve same 1.4.0 SDK."
+                },
+                {
+                  "id": "2.0",
+                  "title": "**\u5148\u5efa\u5171\u4eab\u8eab\u4efd/\u5f52\u5c5e helper**\uff08\u540e\u7eed\u4efb\u52a1\u7684\u4f9d\u8d56\uff09:",
+                  "status": "complete",
+                  "completedAt": "2026-12-11T02:08:18.245Z",
+                  "evidence": "Identity and isolated mutation scope modules added; fork identity tests and typecheck pass."
+                },
+                {
+                  "id": "2.1",
+                  "title": "\u65b0\u589e `src/fork/atomic-write.ts`\uff08`writeFileAtomic`\uff0c\u4e34\u65f6\u540d\u5e26 `pid` \u4e0e\u81ea\u589e\u5e8f\u53f7\uff09\u4e0e `src/fork/io-probe.ts`\uff08`noteRead(path, kind, detail?)`\uff0c\u9ed8\u8ba4\u7a7a\u5b9e\u73b0\uff1bkind \u4e3a `readdir|stat|header|firstEntry|scan|readStart|readBlock`\uff1b`firstEntry` \u7684 detail \u5fc5\u542b\u5b9e\u9645\u8bfb\u53d6 offset/length\uff1b\u6bcf\u6b21\u6b63\u6587\u626b\u63cf\u542f\u52a8\u53d1\u4e00\u4e2a scan\u3001\u6bcf\u6b21\u5b9e\u9645\u8bfb\u53d6\u5757\u53d1 readStart \u548c\u5b8c\u6210\u65f6 readBlock\uff08\u4e24\u4e8b\u4ef6\u5747\u9644 request ID\uff0creadBlock \u9644\u5b9e\u9645 bytesRead\uff0c\u9694\u79bb\u540c\u8def\u5f84\u4e0d\u540c\u8bf7\u6c42\uff09\uff1bbenchmark \u7684\u6d41\u5f0f\u626b\u63cf\u6b21\u6570\u6570 scan\uff0c\u4e0d\u6570 readBlock\uff09\u3002",
+                  "status": "complete",
+                  "completedAt": "2026-12-11T02:15:49.841Z",
+                  "evidence": "Atomic write and typed IO probe implemented; helper tests and typecheck pass."
+                },
+                {
+                  "id": "2.2",
+                  "title": "\u65b0\u589e `src/fork/lite-session-info.ts`:",
+                  "status": "complete",
+                  "completedAt": "2026-12-11T05:23:33.235Z",
+                  "evidence": "Lite scanner, probes, cache and bounded reader; 15 scanner tests plus typecheck pass."
+                },
+                {
+                  "id": "2.3",
+                  "title": "\u65b0\u589e `src/fork/session-catalog.ts`\uff0c**\u4e24\u68f5\u6811\u90fd\u652f\u6301**\uff08\u5f52\u6863\u6811\u672c\u9636\u6bb5\u4ecd\u7528\u8f7b\u91cf\u626b\u63cf\uff09\uff1a\u6309 `(tree, cwdSlug)` \u679a\u4e3e\u4e0e\u7f13\u5b58\u3001\u6309 id/\u8def\u5f84\u53bb\u91cd\uff08\u6d3b\u8dc3\u4f18\u5148\uff09\u3001**\u5b9e\u73b0 `archived` \u7684\u540c id \u5b6a\u751f\u9690\u85cf\u89c4\u5219**\uff08`hasSessionHeader(twin)` \u4e14 `id` \u76f8\u540c\u624d\u8df3\u8fc7\uff09\u3001\u5206\u6279 `onProgress` \u53d1\u5e03\u3001\u54cd\u5e94 `AbortSignal`\uff1b\u53d1\u5e03\u96c6\u5408\u53ea\u53d6\u672c\u6b21\u8bf7\u6c42\u952e\u7684\u5e76\u96c6\uff1b",
+                  "status": "complete",
+                  "completedAt": "2026-12-11T06:01:17.503Z",
+                  "evidence": "Catalog with tree-scoped discovery, progress, identity/dedup and cache; 14 fork tests and typecheck pass."
+                },
+                {
+                  "id": "2.4",
+                  "title": "`sessions.ts:loadSessions()` \u63a5\u7f1d\uff1a\u65b0\u589e\u53ef\u9009 `sources` \u9009\u9879\uff0c**\u4e0d\u4f20\u65f6\u884c\u4e3a\u4e0e\u4e0a\u6e38\u4e00\u81f4\uff08\u4e24\u68f5\u6811\uff09**\uff0c\u4fdd\u8bc1 `test/sessions.test.ts` \u4e0e\u65e2\u6709\u8c03\u7528\u65b9\u4fdd\u6301\u7eff\uff1bpicker \u4f20\u663e\u5f0f `sources`\u3002\u6d4b\u8bd5\uff1a`current \u2192 all` \u53ea\u52a0\u8f7d\u7f3a\u5c11\u7684\u5b50\u76ee\u5f55\u3001`all \u2192 current` \u65e0\u65b0 `readdir`\u3002\uff08A2\u3001A3\uff09",
+                  "status": "complete",
+                  "completedAt": "2026-12-11T06:10:07.688Z",
+                  "evidence": "loadSessions delegates to catalog; 14 upstream sessions tests, 15 fork catalog tests and typecheck pass."
+                },
+                {
+                  "id": "2.5",
+                  "title": "\u63a5\u7ebf `commands.ts` \u4e0e picker\uff1aTUI \u5206\u652f\u4e0d\u518d await \u5168\u91cf\u52a0\u8f7d\u5373\u6253\u5f00 picker\uff0c`tab`/`ctrl+t` \u89e6\u53d1\u6309\u9700\u8865\u8f7d\uff0c\u5173\u95ed\u6216\u5207\u6362\u4e2d\u6b62\u52a0\u8f7d\uff1b",
+                  "status": "complete",
+                  "completedAt": "2026-12-11T06:50:02.144Z",
+                  "evidence": "Mounted progressive picker, cancellable scoped loading, invalidation consumer; 5 live picker tests, upstream suite and typecheck pass."
+                },
+                {
+                  "id": "task-13",
+                  "title": "2.6a **\u6267\u884c\u4fa7\u7684\u5f52\u5c5e/\u76ee\u6807\u9632\u62a4**\uff08\u5148\u4e8e\u6240\u6709\u4f9d\u8d56\u5b83\u7684\u6d4b\u8bd5\uff09\uff1a\u628a `src/fork/file-identity.ts` \u4e0e `mutation-log.ts` \u63a5\u8fdb `archive.ts`\uff08\u5f52\u6863\u4e0e\u6062\u590d\u7684\u76ee\u6807\u7528 `safeJoinTarget()`\u3001twin \u7528 `twinInTree()`\uff09\u3001**`archive.ts:movableFiles()`/`moveCompanions()` \u63a5\u53d7\u5e76\u5e94\u7528\u4fdd\u62a4\u5217\u8868**\uff08\u53d7\u4fdd\u62a4\u4f34\u751f\u6587\u4ef6\u4f7f\u5f52\u6863/\u6062\u590d\u62d2\u7edd\uff0c",
+                  "status": "complete",
+                  "completedAt": "2026-12-11T10:39:47.442Z",
+                  "evidence": "Guarded primitives and mutation scopes; 33 safety fixtures, full suite 260 tests and typecheck pass."
+                },
+                {
+                  "id": "task-14",
+                  "title": "2.6b \u518d\u63a5 `src/fork/subtree-plan.ts`\uff08`planSubtree(recordPath, kind, protect, currentSessionPath)`\uff09\uff1a\u6309\u64cd\u4f5c\u7c7b\u578b\u5b9e\u73b0\u4e0e\u6267\u884c\u76f8\u540c\u7684\u89c4\u5219\uff0c",
+                  "status": "complete",
+                  "completedAt": "2026-12-11T11:09:24.214Z",
+                  "evidence": "Disk-backed plan wired into picker; operation-set, refusal, enumeration tests and 56 picker/command tests pass."
+                },
+                {
+                  "id": "task-15",
+                  "title": "2.6c **\u8ba1\u5212\u2194\u6267\u884c\u7b49\u4ef7\u6d4b\u8bd5**\uff08\u5728 2.6a/2.6b \u4e4b\u540e\uff09\uff1a\u6062\u590d\u4e0e\u5220\u9664\u7ed9\u51fa\u4e0d\u540c\u7ed3\u679c\uff1b\u8de8 cwd \u5df2\u52a0\u8f7d\u5b50\u4f1a\u8bdd\u4e0d\u8bef\u62d2\uff1b`plan.paths` \u4e0e\u64cd\u4f5c\u5b9e\u9645\u5904\u7406\u7684\u4f1a\u8bdd\u6587\u4ef6\u96c6\u5408\uff08\u5220\u9664\u524d\u8bb0\u5f55\u7684 session \u5206\u7c7b\u4e0e\u7269\u7406\u8eab\u4efd\u96c6\u5408\u3001\u5f52\u6863/\u6062\u590d\u6620\u56de\u7269\u7406\u6e90\uff09\u76f8\u7b49\uff1b`.superseded-*` \u4e0e\u4f34\u751f `*_transcript.jsonl` \u4e0d\u8ba1\u5165\uff1b\u53d7\u4fdd\u62a4\u7684\u4f34\u751f\u6587\u4ef6\u4f7f\u8ba1\u5212\u4e0e\u64cd\u4f5c\u90fd\u62d2\u7edd\u4e14\u4e0d\u8ba1\u5165\uff1b\u7ecf\u522b\u540d\u9009\u4e2d\u5f53\u524d\u4f1a\u8bdd\u65f6\u786e\u8ba4\u884c\u4e3a `deferred` \u4e14 `deferArchive()` \u771f\u7684\u8bb0\u4e0b pending\u3001\u6587\u4ef6\u672a\u79fb\u52a8\uff1b\u786e\u8ba4\u540e\u78c1\u76d8\u53d8\u5316\u65f6\u901a\u77e5\u62a5\u544a\u771f\u5b9e\u6570\u91cf\uff1b\u9a71\u52a8\u771f\u5b9e picker \u65ad\u8a00\u786e\u8ba4\u884c\u6587\u5b57\uff1b\u52a0\u8f7d\u4e2d\u62d2\u7edd\uff1b**\u7b26\u53f7\u94fe\u63a5 `.jsonl` \u88ab\u9009\u4e2d\u65f6\u5728\u786e\u8ba4\u4e3a `invalid-destination` \u4e14\u6267\u884c\u65f6\u540c\u6837\u62d2\u7edd\u3001\u4e0d\u5199 pending\uff1b\u800c\u7ecf\u76ee\u5f55\u522b\u540d\u9009\u4e2d\u5f53\u524d\u4f1a\u8bdd\u4ecd\u6b63\u5e38 `deferred` \u5e76\u8bb0\u4e0b pending**\uff08\u4e24\u79cd\u60c5\u5f62\u5728\u786e\u8ba4\u4e0e\u6267\u884c\u5404\u65ad\u8a00\u4e00\u6b21\uff09\uff1b**\u5171\u4eab\u524d\u7f6e\u68c0\u67e5\u786e\u5b9e\u5728\u524d**\uff1a\u786e\u8ba4\u4e0e\u6267\u884c\u4e24\u4fa7\u90fd\u8c03\u7528 **2.6a \u5df2\u5b9e\u73b0**\u7684\u90a3\u4e00\u5957\uff08\u53d7\u4fdd\u62a4\u5206\u652f\u5148\u6392\u9664\u3001\u4f34\u751f\u6574\u4f53\u62d2\u7edd\u540e\u7f6e\uff09\uff0c **\u540c\u6811\u76ee\u6807\u94fe\u63a5\u786e\u8ba4**\uff1a`sessions/A\u2192sessions/B` \u4e14 B/x \u7f3a\u5931\uff0c\u786e\u8ba4\u4e0e\u6267\u884c\u90fd\u62d2\u7edd\uff0c\u6e90\u76ee\u6807\u548c sidecar \u4e0d\u53d8\u3002 **FIFO \u771f\u5b9e\u786e\u8ba4**\uff1a\u4e24\u4e2a no-writer FIFO \u90bb\u5c45\u548c metadata fixture \u7ecf disk planFor \u6709\u754c\u8fd4\u56de\u4e14\u96f6 content open\u3002 **\u8ba1\u5212\u4e0e\u6267\u884c\u5185\u5bb9\u7ea7\u4f8b\u5916**\uff1a\u5b8c\u5168\u91cd\u653e\u53ca\u7a97\u53e3\u5916\u51b2\u7a81\u4e24 fixture \u8ba1\u5212\u5747 ok\uff1b\u524d\u8005\u6267\u884c\u5904\u7406\u7247\u6bb5\uff0c\u540e\u8005\u4fdd\u7559\u53cc\u65b9\u5e76\u5728 primitive result \u8bb0\u5f55\u5185\u5bb9\u51b2\u7a81\uff0c\u4e0d\u65ad\u8a00\u96c6\u5408\u76f8\u7b49\uff1b\u901a\u77e5\u5728 3.4 shutdown \u6d4b\u3002 **A14 \u6b67\u4e49 ID**\uff1a\u7a97\u53e3\u5916\u7f3a\u5931\u3001\u7a7a\u6216\u91cd\u590d ID \u7684\u6709\u6548\u94fe fixture \u8ba1\u5212\u5019\u9009\u4f46\u6267\u884c\u62d2\u7edd\uff0c\u53cc\u65b9\u4e0d\u53d8\u5e76\u5728 result \u8bb0\u5f55\u51b2\u7a81\uff1b\u901a\u77e5\u5728 3.4 shutdown \u6d4b\uff0c\u4e0d\u8981\u6c42\u96c6\u5408\u76f8\u7b49\u3002 **\u7269\u7406 twin \u5019\u9009**\uff1alive alias\u2192real \u4e0e archive/real/x \u540c\u771f\u503c ID\uff0c\u786e\u8ba4\u6570\u91cf\u4e3a 2\uff0c\u6267\u884c\u5220\u9664\u4e24\u6587\u4ef6\u4e14\u5176\u4ed6\u4e0d\u52a8\uff1b\u6bd4\u8f83\u7269\u7406\u6765\u6e90\u3002 **\u63d0\u793a\u524d refusal**\uff1a\u771f\u5b9e picker \u7684 archiveSelected/deleteSelected \u5bf9 invalid-destination \u6216 live-exists \u663e\u793a\u8ba1\u5212\u5177\u4f53\u539f\u56e0\u3001\u4e0d\u5c55\u793a\u786e\u8ba4\u6570\u91cf\u3001\u4e0d\u6267\u884c\u64cd\u4f5c\u3002 **\u5f53\u524d\u4e0a\u4e0b\u6587\u533a\u5206**\uff1a\u540c path/kind/protect\uff0c\u4f20\u771f\u5b9e currentSessionPath \u5219 deferred\uff0c\u975e\u5f53\u524d\u4fdd\u62a4\u6839\u5219 refused:protected\uff1b\u8ba1\u5212\u53ca\u6267\u884c\u5404\u9a8c\u8bc1\u3002 **torn \u8ba1\u5212\u4f8b\u5916**\uff1a2.6c \u53ea\u65ad\u8a00\u6709\u754c\u8ba1\u5212\u5019\u9009\uff1b\u6267\u884c\u62d2\u7edd\u5728 3.4 \u539f\u8bed\u843d\u5730\u540e\u9a8c\u8bc1\uff0c\u771f\u5b9e shutdown \u63d0\u793a\u4ea6\u5728 3.4\uff1b\u4e0d\u9002\u7528\u96c6\u5408\u76f8\u7b49\u3002 **\u786c\u94fe\u63a5\u96c6\u5408**\uff1alive \u4e0e archive \u53cc pathname \u540c inode\uff0c\u8ba1\u5212\u4e0e\u5b9e\u9645\u5747\u4ee5\u89c4\u8303 pathname + dev/ino \u6bd4\u8f83\uff0c\u4e0d\u538b\u7f29\u4e3a\u5355 inode\uff1b\u786e\u8ba4\u548c\u901a\u77e5\u6570 2\uff0c\u9010\u4e00\u65ad\u8a00\u4e24\u8def\u5f84\u88ab\u5220\u3002 **deferred \u6839\u91cd\u9a8c**\uff1a\u786e\u8ba4\u6253\u5f00\u540e\u8ba9 archive \u6839\u6307\u5411 sessions\uff0c\u4fdd\u6301\u9009\u4e2d\u8eab\u4efd\uff1b\u786e\u8ba4\u62d2\u7edd\u4e14 pending \u4e0d\u53d8\u3002 **gated \u8ba1\u5212\u786e\u8ba4**\uff1a2.6a \u7684 FIFO \u66ff\u6362\u4e0e\u7956\u5148\u91cd\u5b9a\u5411 fixture \u5728\u771f\u5b9e disk planFor \u63a5\u7ebf\u540e\u91cd\u8dd1\uff0c\u786e\u8ba4\u6709\u754c\u4e14\u66ff\u6362\u76ee\u6807\u96f6\u8bfb\u53d6\u3002",
+                  "status": "complete",
+                  "completedAt": "2026-12-11T12:03:33.259Z",
+                  "evidence": "Plan/primitive parity and real picker race, protection, alias and partial-trash tests; full suite 300/300 passes."
+                },
+                {
+                  "id": "3.1",
+                  "title": "\u65b0\u589e `src/fork/archive-sidecar.ts`:",
+                  "status": "pending"
+                },
+                {
+                  "id": "3.2",
+                  "title": "catalog \u5f52\u6863\u6811\u6539\u4e3a sidecar \u4f18\u5148\uff1a\u5f52\u6863\u884c\u6539\u8bfb sidecar\uff1b\u7236 `firstEntryId` \u5728\u201c\u5df2\u52a0\u8f7d\u540c\u8def\u5f84\u8bb0\u5f55\u201d\u4e0e `readFirstEntryId()` \u4e4b\u95f4\u63d2\u5165\u201c\u6743\u5a01\u7236\u8def\u5f84\u7684 sidecar\u201d\u4e00\u7ea7\uff0c`firstEntryId: null` \u89c6\u4e3a\u5df2\u77e5\u7a7a\u503c\u3001\u4e0d\u56de\u9000\u8bfb JSONL\uff0c**\u5b57\u6bb5\u7f3a\u5931\u65f6\uff1a\u5c5e\u4e8e\u672c\u6b21\u8bf7\u6c42\u5219\u91cd\u5efa\uff0c",
+                  "status": "pending"
+                },
+                {
+                  "id": "task-18",
+                  "title": "3.2b \u5b6a\u751f id \u8fb9\u754c\uff1araw id \u4e24\u4fa7**\u4e25\u683c\u76f8\u7b49**\uff08\u8df3\u8fc7\u5f52\u6863\u884c\uff09\u3001\u4e24\u4fa7\u90fd\u7f3a\u5931\uff08\u4fdd\u7559\uff09\u3001\u4e24\u4fa7\u90fd\u4e3a\u7a7a\u4e32\uff08\u4fdd\u7559\uff09\u3001\u4e00\u4fa7\u6709\u503c\u4e00\u4fa7\u7f3a\u5931\uff08\u4fdd\u7559\uff09\u56db\u79cd\u5939\u5177\uff0c**\u53e6\u52a0\u6570\u503c vs \u6570\u503c\u76f8\u7b49\uff08`7` \u4e0e `7` \u2192 \u5f52\u6863\u884c\u88ab\u6291\u5236\uff09\u4e0e\u6570\u503c vs \u5b57\u7b26\u4e32\u4e0d\u7b49\uff08`7` \u4e0e `\"7\"` \u2192 \u4e24\u884c\u90fd\u4fdd\u7559\uff09**\uff0c\u5747\u5728\u51b7\u52a0\u8f7d\u4e0e\u6709\u6548 sidecar \u70ed\u52a0\u8f7d\u4e24\u6761\u8def\u5f84\u4e0a\u65ad\u8a00\uff08\u6291\u5236\u5224\u636e\u662f `rawId` \u4e25\u683c\u76f8\u7b49\uff0c",
+                  "status": "pending"
+                },
+                {
+                  "id": "task-19",
+                  "title": "3.2c \u91cd\u65b0\u6253\u5f00\u7684 I/O\uff1a\u9884\u70ed\u540e\u65b0\u5efa catalog \u91cd\u5f00\uff0c\u65ad\u8a00\u2460\u672a\u53d8\u5316\u7684\u6d3b\u8dc3\u4f1a\u8bdd\u4e0d\u91cd\u89e3\u6790\u2461\u6709\u6548 sidecar \u7684\u5f52\u6863\u4f1a\u8bdd\u4e0d\u89e3\u6790\u2462\u5220\u9664 sidecar \u6216\u8ba9\u6307\u7eb9\u8fc7\u671f\u7684\u5f52\u6863\u4f1a\u8bdd\u88ab\u91cd\u5efa\u4e00\u6b21\u3002",
+                  "status": "pending"
+                },
+                {
+                  "id": "task-20",
+                  "title": "3.2d \u672a\u843d\u76d8\u91cd\u8bd5\uff1a\u6784\u9020\u201c\u626b\u63cf\u671f\u95f4\u6587\u4ef6\u5728\u53d8\u201d\u4e0e\u201csidecar \u5199\u5165\u5931\u8d25\u201d\u4e24\u79cd\u60c5\u5f62\uff0c\u65ad\u8a00\u884c\u4ecd\u53ef\u89c1\u4e14\u8bb0\u5165 `pendingWrites`\uff1b**\u540c\u4e00 picker \u5185\u5207\u8d70\u518d\u5207\u56de**\uff1a\u53ea\u5bf9\u8be5\u6587\u4ef6\u91cd\u65b0\u626b\u63cf\u5e76\u8865\u5199\uff0c\u4e0d\u91cd\u65b0\u679a\u4e3e\u76ee\u5f55\u3001\u4e0d\u626b\u5176\u5b83\u6587\u4ef6\uff1b**\u6696\u91cd\u8bd5\u540c\u6837\u662f\u4e24\u6b21\u626b\u63cf\u9884\u7b97**\uff1a\u6784\u9020\u4e00\u4e2a\u5728\u7b2c\u4e00\u6b21\u91cd\u626b\u65f6\u4ecd\u5728\u53d8\u3001\u7b2c\u4e8c\u6b21\u91cd\u626b\u65f6\u5df2\u7a33\u5b9a\u7684\u5f85\u5199\u6587\u4ef6\uff0c",
+                  "status": "pending"
+                },
+                {
+                  "id": "3.3",
+                  "title": "\u7b5b\u9009\u77e9\u9635\u56de\u5f52 `test/fork/filter-matrix.test.ts`:",
+                  "status": "pending"
+                },
+                {
+                  "id": "task-22",
+                  "title": "3.3b \u7f13\u5b58\u5931\u6548\u7c92\u5ea6\uff08**\u5168\u90e8\u4e3a\u6ce8\u5165\u7ed3\u679c\u5c42\u65ad\u8a00**\uff0c\u771f\u5b9e\u64cd\u4f5c\u7248\u5728 3.4\uff09\uff1a\u5bf9\u5f52\u6863/\u6062\u590d/\u91cd\u547d\u540d/\u5220\u9664\u7684\u8fd4\u56de\u7ed3\u679c\u6ce8\u5165\u540e\uff0c\u65ad\u8a00\u53ea\u6709\u53d7\u5f71\u54cd\u76ee\u5f55\u5bf9\u5e94\u7684 `(tree, cwdSlug)` \u952e\u88ab\u91cd\u65b0\u679a\u4e3e\uff0c\u5176\u5b83\u5df2\u7f13\u5b58\u76ee\u5f55\u96f6\u65b0 `readdir`\u3001\u96f6\u6d41\u5f0f\u626b\u63cf\uff1b**\u8de8 cwd \u5173\u7cfb\u81ea\u6108**\u2014\u2014\u5220\u9664 cwd A \u7684\u7236\u4f1a\u8bdd\u540e\uff0c",
+                  "status": "pending"
+                },
+                {
+                  "id": "3.4",
+                  "title": "\u751f\u547d\u5468\u671f\u63a5\u7f1d\uff08\u5f52\u6863/\u6062\u590d/\u5220\u9664 + \u51b2\u7a81\uff09\uff1a\u5b9e\u73b0\"\u76ee\u6807\u4f4d\u7f6e\u590d\u7528\u4e0d\u53d8\u91cf\"\u2014\u2014\u5f52\u6863\u79fb\u52a8\u524d\u5148\u6e05\u9664\u76ee\u6807\u8def\u5f84\u6b8b\u7559\u7684 sidecar\uff08\u76ee\u6807\u7531 `safeJoinTarget()` \u8ba1\u7b97\uff0c\u975e\u6cd5\u5219\u62d2\u7edd\uff09\uff1b\u6bcf\u4e2a\u6539\u540d\u6b65\u9aa4\u90fd `recordTouched()`\uff1b\u5f52\u6863\u79fb\u52a8\u540e\u5199 sidecar\uff08\u542b\u6d3e\u751f\u4f1a\u8bdd\u771f\u5b9e\u540d\u79f0\uff0c",
+                  "status": "pending"
+                },
+                {
+                  "id": "3.5",
+                  "title": "\u91cd\u547d\u540d\u65f6\u7684 sidecar \u91cd\u5efa\uff1a\u5148\u4fdd\u5b58 archivedAt \u5e76\u5220\u9664\u65e7 sidecar\uff08\u5220\u9664\u5931\u8d25\u62d2\u7edd\u4fee\u6539\uff09\uff0c\u6210\u529f\u540e\u8c03\u7528 `rebuildSidecar(path, { archivedAt: \u65e7\u503c })` \u539f\u5b50\u91cd\u5199\uff1b\u91cd\u5199\u5931\u8d25\u4fdd\u6301\u65e7 sidecar \u4e0d\u5b58\u5728\uff0cpicker \u7528\u65b0\u540d\u79f0\u5373\u65f6\u66f4\u65b0\u5185\u5b58\u8bb0\u5f55\u3002\u6d4b\u8bd5\uff1a\u91cd\u5efa\u6210\u529f\u65f6 `archivedAt` \u4e0d\u53d8\u4e14 `name` \u4e3a\u65b0\u503c\u3001\u4e0b\u6b21\u52a0\u8f7d\u76f4\u63a5\u8bfb sidecar \u4e0d\u518d\u626b\u63cf\uff1b",
+                  "status": "pending"
+                },
+                {
+                  "id": "3.6",
+                  "title": "\u94fe\u5f0f\u56de\u5f52 `test/fork/lifecycle-sidecar.test.ts`\uff1a\u5f52\u6863 \u2192 \u91cd\u547d\u540d \u2192 \u6062\u590d \u2192 \u5220\u9664\u5168\u94fe\uff08\u5728 3.5 \u4e4b\u540e\u624d\u53ef\u5199\uff09\uff0c\u65ad\u8a00\u6bcf\u6b65\u7684 sidecar \u5185\u5bb9\u3001fingerprint \u4e0e `index.json` \u4e0d\u53d8\u3002\uff08A8\uff09",
+                  "status": "pending"
+                },
+                {
+                  "id": "3.7",
+                  "title": "\u66f4\u65b0\u88ab\u6709\u610f\u53d6\u4ee3\u7684\u4e0a\u6e38\u6d4b\u8bd5\u65ad\u8a00\uff1a`test/archive.test.ts`\u3001`test/delete.test.ts` \u7684 index \u65ad\u8a00\u6539\u4e3a sidecar \u65ad\u8a00 + `index.json` \u672a\u88ab\u4fee\u6539\uff1b\u5176\u4f59\u7528\u4f8b\u4e0d\u6539\uff1b\u540c\u6b65\u767b\u8bb0\u8fdb `reapplyOnSync`\u3002\uff08A13\uff09",
+                  "status": "pending"
+                },
+                {
+                  "id": "4.1",
+                  "title": "`picker-state.ts` \u589e\u52a0 `fullText` \u4e0e `toggleFullText()`\uff1b`picker.ts` \u663e\u793a `Text: Title | Full`\uff0c\u5b9e\u73b0\u4e24\u6761**\u4e0e\u547d\u4e2d\u6570\u91cf\u65e0\u5173**\u7684\u7b49\u4ef7\u5f00\u5173:",
+                  "status": "pending"
+                },
+                {
+                  "id": "4.2",
+                  "title": "\u65b0\u589e `src/fork/full-text.ts`\uff1a\u6b63\u6587\u5b58\u5728 `Map<path, { size, mtimeMs, realpath, dev, ino, text }>` \u91cc\uff0c**\u4e0d\u6302\u5230 `SessionInfo` \u4e0a**\uff1b\u6bcf\u6b21 catalog \u53d1\u5e03\u4ec5\u5f53\u7f13\u5b58\u8eab\u4efd\u3001\u53d1\u5e03\u8eab\u4efd\u3001\u5f53\u524d fd \u8eab\u4efd\u53ca path/size/mtime \u5747\u5339\u914d\u65f6\u628a\u547d\u4e2d\u6b63\u6587\u8d34\u5230\u65b0\u7684 `info`\uff08\u672a\u547d\u4e2d\u4e14 Full \u5f00\u542f\u5219\u63d0\u4ea4\u626b\u63cf\uff09\uff0c\u6307\u7eb9\u4e0d\u5339\u914d\u6216\u8def\u5f84\u6d88\u5931\u7684\u8868\u9879\u4e22\u5f03\uff1b",
+                  "status": "pending"
+                },
+                {
+                  "id": "4.3",
+                  "title": "\u751f\u4ea7\u63a5\u7ebf\uff1a`commands.ts:pickInTui()` \u628a `fullText` \u5f00\u5173\u3001\u67e5\u8be2\u6e05\u7a7a\u3001\u8fdf\u5230\u6279\u6b21\u3001\u5207\u6362 scope/filter\u3001\u5173\u95ed picker \u63a5\u5230\u5168\u6587\u626b\u63cf\u751f\u547d\u5468\u671f\uff08\u72ec\u7acb `textController`\u3001\u5355\u8c03 `token`\u3001`record.titleText` \u6062\u590d\uff09\uff1b",
+                  "status": "pending"
+                },
+                {
+                  "id": "4.4",
+                  "title": "picker \u7ea7\u95e8\u63a7\u96c6\u6210\u6d4b\u8bd5 `test/fork/full-text.test.ts`\uff1aFull \u7ed3\u679c\u5728\u626b\u63cf\u5b8c\u6210\u524d\u53ef\u89c1\u3001\u8fdf\u5230 catalog \u6279\u6b21\u88ab\u7eb3\u5165\u3001\u5207\u6362 scope/filter \u4e0e\u5173\u95ed\u65f6\u4e2d\u6b62\u4e14\u65e7 token \u7ed3\u679c\u88ab\u4e22\u5f03\u3001\u5173\u95ed\u540e\u4e0d\u89e6\u53d1\u4efb\u4f55\u641c\u7d22\u4e5f\u80fd\u91ca\u653e\u6b63\u6587\uff08\u65ad\u8a00 `allMessagesText` \u4e0e\u5bf9\u8c61\u8eab\u4efd\u5747\u56de\u9000\uff0c\u4e14\u56de\u9000\u503c\u4e3a `record.titleText`\uff09\uff1b **Full \u540c\u6811\u522b\u540d\u91cd\u5b9a\u5411\u56de\u5f52**\uff1a\u53d1\u5e03 alias\u2192A\uff0c\u6539\u6307 B\uff08\u540c size/mtime\u3001\u72ec\u6709\u6b63\u6587\uff09\uff0c\u5f00\u542f Full \u540e B \u7684\u6b63\u6587\u4e0d\u5f97\u547d\u4e2d A \u884c\uff1b\u8bfb\u53d6\u524d\u4e0e\u53d1\u5e03\u7ed3\u679c\u524d\u6821\u9a8c\u6355\u83b7\u7684 realpath/dev/ino\uff0c\u4e0d\u8981\u6c42 catalog \u91cd\u626b\u3002 **Full \u5b9e\u9645\u8bfb\u53d6\u53d6\u6d88**\uff1a\u591a\u5757 gated Full \u626b\u63cf\u4e2d\u5206\u522b\u5173\u95ed Full\u3001\u5207\u8303\u56f4\uff1babort \u540e\u8be5\u8bf7\u6c42\u65e0\u65b0 `readStart`\uff0c\u6700\u591a\u4e00\u4e2a\u5728\u9014 readBlock \u53ef\u5b8c\u6210\u5e76\u4e22\u5f03 \u4e14\u65e0\u8fdf\u5230\u7ed3\u679c\uff1b\u4ec5\u5173\u95ed Full \u65f6\u76ee\u5f55\u52a0\u8f7d\u7ee7\u7eed\u3002 **current \u6587\u4ef6\u522b\u540d I/O**\uff1acurrent(A) \u53ef\u8bfb\u53d6\u6240\u9009 A/y\u2192\u540c\u6811 B/x \u7684 Full \u6b63\u6587\u4f46\u7edd\u4e0d\u679a\u4e3e B\uff1b\u6539\u6307\u8de8\u6811\u540e\u901a\u8fc7\u4efb\u4e00\u8def\u5f84\u5747\u96f6\u5185\u5bb9\u8bfb\u3002 **Full \u70ed\u547d\u4e2d\u8eab\u4efd**\uff1a\u9884\u70ed alias \u6307\u5411\u65e7 inode \u7684\u6b63\u6587\uff0c\u91cd\u6307\u540c\u6811\u540c\u6307\u7eb9\u65b0 inode \u540e\u6539\u540d\u666e\u901a\u5144\u5f1f\u89e6\u53d1\u540c\u8303\u56f4 reload\uff1b\u65e7\u6b63\u6587\u4e0d\u5f97\u9644\u7ed9\u65b0\u884c\uff0c\u672a\u6539\u53d8\u5144\u5f1f\u4ecd\u590d\u7528\u6b63\u6587\uff1b\u6761\u76ee\u5b58\u5e76\u6bd4\u5bf9 realpath/dev/ino\u3002 **\u9a8c\u8bc1\u540e\u6253\u5f00\u524d\u7684 retarget**\uff1agated \u5c06 alias \u6539\u6307\u8de8\u6811\u76ee\u6807\uff1bopen \u5df2\u6279\u51c6\u7269\u7406\u8def\u5f84\u5e76 fstat \u5339\u914d\u540e\u624d\u8bfb\uff0c\u65ad\u8a00\u88ab\u6392\u9664\u6587\u4ef6\u96f6\u5185\u5bb9 read\u3002 **\u7269\u7406\u76ee\u6807 FIFO \u7ade\u6001**\uff1a\u9a8c\u8bc1\u540e\u3001open \u524d\u5c06\u7269\u7406\u76ee\u6807\u6362\u4e3a\u65e0\u5199\u7aef FIFO\uff1b\u4ee5 O_NONBLOCK/O_NOFOLLOW \u6253\u5f00\u5e76\u5728\u9996\u8bfb\u524d fstat\uff0c\u751f\u4ea7 Full \u6709\u754c\u7ed3\u675f\uff0c\u96f6 content read\u3001\u65e0\u8fdf\u5230\u7ed3\u679c\u3002 **\u5e73\u53f0\u53ca\u72ec\u7acb\u884c**\uff1a\u652f\u6301\u5b89\u5168\u6253\u5f00\u7684\u5bbf\u4e3b\u9a8c\u8bc1\u6b63\u6587\u547d\u4e2d\u4e0e FIFO \u5b89\u5168\uff1b\u7f3a\u6807\u5fd7\u65f6\u663e\u5f0f\u62d2\u7edd\u5e76\u63d0\u793a\u3002current(A)+all \u4e2d\u65e0\u6548 alias \u6307\u5411\u7684 archive \u76ee\u6807\u82e5\u4e5f\u4f5c\u4e3a\u72ec\u7acb\u8303\u56f4\u5185\u884c\u53d1\u5e03\uff0c\u53ef\u7531\u72ec\u7acb\u884c\u8bfb\u53d6\u547d\u4e2d\uff0c\u4f46\u4e0d\u4ee3\u8868\u65e0\u6548 alias \u8bfb\u53d6\u3002 **\u65e0\u53d8\u5316 Full**\uff1a3.4 \u96f6\u5b57\u8282\u5931\u8d25\u4e0e\u91cd\u590d unlink \u5931\u8d25\u4e0d\u6e05 Full \u6216 bump epoch\uff1b**\u7956\u5148\u8fc1\u79fb\u7ade\u6001**\uff1a\u9a8c\u8bc1\u4e0e open \u95f4\u5c06\u76ee\u5f55\u79fb\u5230\u5f52\u6863\u6811\u5e76\u5c06\u539f\u8def\u5f84\u6539\u4e3a\u6307\u5411\u5b83\u7684\u94fe\u63a5\uff0c\u65ad\u8a00\u62d2\u7edd\u4e14 excluded \u76ee\u6807\u96f6\u8bfb\u53d6\u3002 **\u65e0 fd-path Full \u62d2\u7edd**\uff1a\u5728 4.2/4.3 \u751f\u4ea7\u8def\u5f84\u63a5\u7ebf\u540e\u9a8c\u8bc1 capability-negative \u5bbf\u4e3b\u660e\u786e\u63d0\u793a\u5e76\u62d2\u7edd\u3002 **catalog-only abort**\uff1a\u76ee\u5f55\u4e0e Full \u5747\u5728\u9014\u65f6\u4ec5 abort catalog \u8bf7\u6c42\uff0cFull \u7684 signal \u4e0d\u88ab\u4e2d\u6b62\uff0c\u540c\u4e00 range \u6700\u7ec8\u53d1\u5e03\u6b63\u6587\u547d\u4e2d\uff1b\u5206\u522b\u9a8c\u8bc1\u4e0e\u5173\u95ed Full\u3001\u5207\u8303\u56f4\u4e0d\u540c\u3002 **\u771f\u5b9e picker \u6e05\u7a7a\u67e5\u8be2**\uff1aFull \u8bfb\u5728\u9014\u65f6\u64e6\u9664\u975e\u7a7a\u67e5\u8be2\uff0c\u65ad\u8a00\u9000\u51fa\u5230 Title\u3001\u6b63\u6587\u8868\u6e05\u7a7a\u3001\u65e0\u8fdf\u5230\u7ed3\u679c\uff0c\u800c\u72ec\u7acb catalog \u52a0\u8f7d\u4e0d\u88ab\u4e2d\u6b62\u3002 **\u5e76\u53d1\u53d6\u6d88**\uff1a\u540c range \u4e24\u4e2a scanId \u5404\u6709\u4e00\u4e2a\u5728\u9014 read\uff0c\u53d6\u6d88\u540e\u5141\u8bb8\u5404\u81ea\u5b8c\u6210\u4e00\u6b21\u5e76\u4e22\u5f03\uff0c\u6574\u4e2a range \u65e0\u65b0 readStart/\u65e0\u8fdf\u5230\u53d1\u5e03\u3002 **rename \u4e09\u5c42\u5931\u6548**\uff1aactive SDK \u540c\u6307\u7eb9\u5199\u540e throw \u2192 uncertain \u6e05 Full \u5e76 bump epoch\uff1b\u4ec5 SDK \u524d\u65e0\u526f\u4f5c\u7528\u9884\u68c0\u5931\u8d25\u4fdd\u7559\u6b63\u6587\u548c epoch\u3002 **\u53ef\u8fbe\u7eed\u5199 fixture**\uff1a\u771f\u5b9e picker \u5148 Full \u9884\u70ed archive \u6b63\u6587\u5e76\u65ad\u8a00 cache \u547d\u4e2d\uff0c\u518d\u901a\u8fc7 session_shutdown \u7684\u771f\u5b9e archiveSessionFile(fragment) \u8c03\u7528\u89e6\u53d1 detailed \u5408\u5e76\uff0c\u9a8c\u8bc1\u8be5\u5206\u652f\u88ab\u8c03\u7528\u4e14\u771f\u5b9e mutation result \u5230\u8fbe\u540c\u4e00 picker consumer\uff1b\u96f6\u5b57\u8282\u65e0\u53d8\u5316\u4fdd\u7559\u6b63\u6587\uff0c\u5b9e\u9645\u8ffd\u52a0/\u90e8\u5206\u5931\u8d25\u6309\u51b3\u7b56\u5931\u6548\u3002 **current rename inside-SDK**\uff1ahost stub \u5728 setSessionName \u5185\u7acb\u5373 throw \u65f6\u4e3a mutationUncertain \u5e76\u5931\u6548 Full/bump epoch\uff1bSDK \u524d\u65e0\u526f\u4f5c\u7528\u9884\u68c0\u5931\u8d25\u624d\u4fdd\u7559\u3002 **\u6839\u522b\u540d\u771f\u5b9e Full**\uff1aFull \u5df2\u63a5\u7ebf\u7684 picker \u5728 sessions\u2192archive \u65f6\u663e\u5f0f\u62d2\u7edd\u5e76\u63d0\u793a\u3001\u76ee\u6807\u96f6\u679a\u4e3e\u96f6\u5185\u5bb9\u8bfb\uff1b\u4e0d\u80fd\u7528 Full \u6309\u952e\u65e0\u6548\u679c\u6216\u7a7a\u7ed3\u679c\u5145\u6570\u3002 **Full \u76ee\u5f55\u72ec\u53d8\u4f8b\u5916**\uff1a\u5df2\u5b58\u5728\u7a7a slug\u3001\u9996\u6b21 rename \u524d\u5931\u8d25\u65e0\u53d8\u5316\u65f6\u4fdd\u7559\u5168\u90e8\u7f13\u5b58/epoch\uff1b\u65b0\u5efa slug \u540e\u9996\u6b21 rename \u5931\u8d25\u53ea\u5237\u65b0\u76ee\u6807\u6839/slug\uff0c\u4e0d\u6e05\u672a\u53d8\u5316\u6765\u6e90\u6b63\u6587\uff1b\u5b9e\u9645\u6587\u4ef6\u53d8\u5316 partial \u624d\u6309\u7269\u7406\u8eab\u4efd\u4fdd\u5b88\u6e05\u3002 **\u6210\u529f\u540c\u6307\u7eb9 live \u5199**\uff1a3.5 \u751f\u4ea7\u5199 fixture \u9884\u70ed Full\uff0cassert touched live inode \u540e\u65e7\u6b63\u6587\u4e0d\u590d\u7528\u3002 **\u5d4c\u5957 shutdown \u751f\u4ea7\u5931\u6548\u6295\u9012**\uff1a3.5 \u7684 resume/shutdown \u4e24\u4e2a\u771f\u5b9e operation ID \u53ea\u9a8c\u8bc1\u9694\u79bb\u4e0e\u901a\u77e5\uff1b\u53e6\u7528\u4ecd\u6302\u8f7d\u7684\u72ec\u7acb\u771f\u5b9e picker \u6216\u751f\u4ea7\u5171\u4eab consumer \u9a8c\u8bc1\u539f\u8bed result \u6295\u9012\u4e00\u6b21\uff0c\u5173\u95ed\u7684 initiating picker \u4e0d\u63a5\u6536\u3002",
+                  "status": "pending"
+                },
+                {
+                  "id": "4.5",
+                  "title": "\u641c\u7d22\u8bed\u4e49\u5bf9\u7167\u6d4b\u8bd5\uff1a\u89e3\u6790\u3001\u975e\u6cd5\u6b63\u5219\u3001\u6392\u5e8f\u5c42\u7ea7\u5728\u4e24\u79cd\u6a21\u5f0f\u4e0b\u4e00\u81f4\uff1b\u53d7\u63a7\u8bed\u6599\u4e0b\u77ed\u8bed\u4e2d\u6bb5\u547d\u4e2d\u4ec5 Full \u547d\u4e2d\uff1b`re:` \u951a\u5b9a\u7b49\u9884\u671f\u5dee\u5f02\u663e\u5f0f\u65ad\u8a00\u3002\uff08A10\uff09",
+                  "status": "pending"
+                },
+                {
+                  "id": "5.1",
+                  "title": "\u65b0\u589e `packages/pi-sessions/bench/session-load.bench.ts`\uff08\u65e0 `--tree`\uff0c\u81ea\u5df1\u8dd1\u4e24\u4fa7\uff09\uff1a**\u57fa\u7ebf worktree \u653e `packages/pi-sessions/.baseline`**\uff1b\u542f\u52a8\u65f6\u5148\u8dd1 `scripts/setup-baseline.sh`\uff0c",
+                  "status": "pending"
+                },
+                {
+                  "id": "5.2",
+                  "title": "\u65b0\u589e fork-only `packages/pi-sessions/FORK.md`:",
+                  "status": "pending"
+                },
+                {
+                  "id": "5.3",
+                  "title": "\u5b9a\u7a3f `FORK-CHANGELOG.md` \u4e0e `subtrees/pi-sessions.json`\uff1a\u5220\u9664\u5176\u4e2d\u5df2\u8fc7\u65f6\u7684 `search.ts` \u63a5\u7f1d\u6761\u76ee\uff1b",
+                  "status": "pending"
+                },
+                {
+                  "id": "6.1",
+                  "title": "\u8fd0\u884c `pnpm --filter @xzzpig/pi-sessions run typecheck`\u3001`pnpm --filter @xzzpig/pi-sessions test`\u3001**`pnpm --filter @xzzpig/pi-sessions run test:oracle`**\u3001`pnpm exec prettier --check .`\u3002\uff08A13\uff09",
+                  "status": "pending"
+                },
+                {
+                  "id": "6.2",
+                  "title": "\u8fd0\u884c `.agents/skills/pi-fork-divergence/scripts/audit-fork-divergence.sh pi-sessions`\uff08\u8981\u6c42 `checked` \u975e\u96f6\u3001`undeclared=0`\u3001`deleted=0`",
+                  "status": "pending"
+                },
+                {
+                  "id": "6.3",
+                  "title": "\u6253\u5305",
+                  "verificationContract": "`pnpm run publish:pack`\uff08\u6216\u7b49\u4ef7 pack\uff09\u786e\u8ba4 `FORK.md`\u3001`FORK-CHANGELOG.md`\u3001`README.md`\u3001`LICENSE`\u3001`THIRD_PARTY_NOTICES.md`\u3001`src/` \u90fd\u5728\u4ea7\u7269\u4e2d\u3002",
+                  "status": "pending"
+                },
+                {
+                  "id": "6.4",
+                  "title": "\u7528\u8bb0\u5f55\u7684\u4e0a\u6e38\u63d0\u4ea4\u8dd1\u4e24\u4fa7 benchmark \u5e76\u6309\u95e8\u7981\u65ad\u8a00:",
+                  "status": "pending"
+                },
+                {
+                  "id": "6.5",
+                  "title": "\u6c47\u603b\u6027\u80fd\u5bf9\u7167\u8868\u3001\u6d4b\u8bd5\u8f93\u51fa\u4e0e\u5ba1\u8ba1\u7ed3\u679c\uff1b\u786e\u8ba4\u672a\u6539\u52a8 Pi \u6838\u5fc3\u3001\u672a\u65b0\u589e\u4f9d\u8d56\u4e0e\u914d\u7f6e\u9879\u3001\u65e2\u6709\u5f52\u6863\u6587\u4ef6\u4ecd\u53ef\u76f4\u63a5\u4f7f\u7528\uff1b\u786e\u8ba4\u5b89\u5168\u80fd\u529b\u5145\u5206\u65f6\u975e TUI \u8def\u5f84\u517c\u5bb9\uff0c\u7f3a fd-path \u65f6\u771f\u5b9e `runSessions` select/print fallback fixture\uff08live + \u65e0 sidecar \u65e7 archive\uff09\u63d0\u793a\u4e14\u96f6\u7981\u6b62\u5185\u5bb9\u8bfb\u53d6\uff0c\u4e0d\u8981\u6c42\u5c55\u793a\u65e0\u6cd5\u5b89\u5168\u8bfb\u53d6\u7684\u884c\uff1b\u786e\u8ba4 `/undo`\u3001`/archive` \u5ef6\u8fdf\u5f52\u6863\u8bed\u4e49\u672a\u53d8\u3002",
+                  "status": "pending"
+                }
+              ],
+              "blockCompletion": true,
+              "proposedAt": "2026-12-11T01:27:33.424Z"
+            },
+            "currentTaskId": "3.1"
+          }
+        },
+        "isError": false,
+        "durationMs": 9,
+        "timestamp": 1796990613893
+      }
+    },
+    {
+      "timestamp": "2026-12-11T12:07:33.274Z",
+      "toolCall": {
+        "type": "toolCall",
+        "id": "call_e598836430ca446a8b01f971b32a8a79|fc_0c3b7dc972b3776a016b1be74f524c87d0bd98ab914d83a287",
+        "name": "write",
+        "arguments": {
+          "path": "packages/pi-sessions/src/fork/archive-sidecar.ts",
+          "content": "import { randomBytes } from \"node:crypto\";\nimport { closeSync, constants, fstatSync, lstatSync, openSync, readFileSync, realpathSync, renameSync, statSync, unlinkSync, writeFileSync } from \"node:fs\";\nimport { basename, dirname, isAbsolute, join, relative, resolve, sep } from \"node:path\";\nimport { archiveRoot, stripArchiveTag, underRoot } from \"../paths.ts\";\nimport { readLiteSessionInfo, type LiteSessionInfo, type LiteOptions, type RawId } from \"./lite-session-info.ts\";\n\nexport interface ArchiveSidecar {\n  version: 1;\n  id: string | number | boolean | null;\n  idPresent: boolean;\n  idNegativeZero: boolean;\n  name?: string | null;\n  cwd: string;\n  parentSessionPath?: string | null;\n  firstEntryId: string | null;\n  firstMessage: string | null;\n  created: string | null;\n  modified: string | null;\n  archivedAt: string;\n  messageCount: number;\n  jsonl: { size: number; mtimeMs: number; dev: number; ino: number };\n}\nexport interface RebuildOptions {\n  archivedAt?: Date | string;\n  signal?: AbortSignal;\n  readBlock?: LiteOptions[\"readBlock\"];\n}\nexport interface RebuildResult { info?: LiteSessionInfo; sidecar?: ArchiveSidecar; status: \"written\" | \"pending\" | \"rejected\" }\n\nfunction inside(root: string, path: string): boolean {\n  const part=relative(root,path);return part === \"\" || (!isAbsolute(part) && part !== \"..\" && !part.startsWith(`..${sep}`));\n}\nfunction physicalArchive(file: string): string {\n  if (underRoot(archiveRoot(),file) === undefined) throw new Error(\"Not an archived session\");\n  const root=realpathSync(archiveRoot()), real=realpathSync(file);\n  if(!inside(root,real) || !statSync(real).isFile()) throw new Error(\"Session outside archive tree\");\n  return real;\n}\nexport function sidecarPath(file: string): string {\n  const real=physicalArchive(file);\n  if(!real.endsWith(\".jsonl\")) throw new Error(\"Not a JSONL file\");\n  return `${real.slice(0,-6)}.meta.json`;\n}\nfunction safeMetadata(file:string): unknown {\n  let fd:number|undefined;\n  try {\n    if(typeof constants.O_NOFOLLOW !== \"number\" || typeof constants.O_NONBLOCK !== \"number\") return undefined;\n    const root=realpathSync(archiveRoot());const before=lstatSync(file);\n    if(!before.isFile() || before.isSymbolicLink()) return undefined;\n    const path=realpathSync(file);if(!inside(root,path)) return undefined;\n    fd=openSync(path,constants.O_RDONLY|constants.O_NONBLOCK|constants.O_NOFOLLOW);\n    const opened=fstatSync(fd);\n    if(!opened.isFile() || opened.dev !== before.dev || opened.ino !== before.ino || !inside(root,realpathSync(`/proc/self/fd/${fd}`))) return undefined;\n    return JSON.parse(readFileSync(fd,\"utf8\"));\n  } catch {return undefined;} finally {if(fd !== undefined)closeSync(fd);}\n}\nfunction record(value:unknown): value is Record<string,unknown> {return value !== null && typeof value === \"object\" && !Array.isArray(value);}\nfunction date(value:unknown, nullable:boolean): boolean {return (nullable && value === null) || (typeof value === \"string\" && Number.isFinite(Date.parse(value)));}\nfunction optionalString(value:unknown): boolean {return value === undefined || value === null || typeof value === \"string\";}\nfunction valid(value:unknown, fingerprint:ArchiveSidecar[\"jsonl\"]): value is ArchiveSidecar {\n  if(!record(value) || value.version !== 1 || !record(value.jsonl))return false;\n  const id=value.id;\n  if(id !== null && typeof id !== \"string\" && typeof id !== \"boolean\" && !(typeof id === \"number\" && Number.isFinite(id)))return false;\n  if(typeof value.idPresent !== \"boolean\" || typeof value.idNegativeZero !== \"boolean\")return false;\n  if(!value.idPresent && id !== null)return false;\n  if(value.idNegativeZero && (!value.idPresent || typeof id !== \"number\" || id !== 0))return false;\n  if(typeof value.cwd !== \"string\" || !optionalString(value.name) || !optionalString(value.parentSessionPath))return false;\n  if(!(value.firstEntryId === null || typeof value.firstEntryId === \"string\"))return false;\n  if(!(value.firstMessage === null || (typeof value.firstMessage === \"string\" && value.firstMessage.length <= 4096)))return false;\n  if(!date(value.created,true) || !date(value.modified,true) || !date(value.archivedAt,false))return false;\n  if(!Number.isInteger(value.messageCount) || (value.messageCount as number)<0)return false;\n  const jsonl=value.jsonl;\n  return [\"size\",\"mtimeMs\",\"dev\",\"ino\"].every(k=>typeof jsonl[k] === \"number\" && Number.isFinite(jsonl[k]) && jsonl[k] === fingerprint[k as keyof typeof fingerprint]) && Number.isInteger(jsonl.dev) && Number.isInteger(jsonl.ino);\n}\nfunction fingerprint(file:string): ArchiveSidecar[\"jsonl\"] {\n  const stat=statSync(file);return {size:stat.size,mtimeMs:stat.mtimeMs,dev:stat.dev,ino:stat.ino};\n}\nexport function readSidecar(file:string): ArchiveSidecar | undefined {\n  try { const real=physicalArchive(file), value=safeMetadata(sidecarPath(real));return valid(value,fingerprint(real)) ? value : undefined; } catch {return undefined;}\n}\nexport function hydrateSidecar(file:string, sidecar:ArchiveSidecar): LiteSessionInfo {\n  const physical=physicalArchive(file), id:RawId=!sidecar.idPresent ? undefined : sidecar.idNegativeZero ? -0 : sidecar.id;\n  return {path:resolve(file),id,idPresent:sidecar.idPresent,cwd:sidecar.cwd,name:sidecar.name ?? undefined,parentSessionPath:sidecar.parentSessionPath,created:sidecar.created === null ? new Date(NaN) : new Date(sidecar.created),modified:sidecar.modified === null ? new Date(NaN) : new Date(sidecar.modified),messageCount:sidecar.messageCount,firstMessage:sidecar.firstMessage ?? undefined,firstEntryId:sidecar.firstEntryId ?? undefined,uncertifiableTail:false,identity:{realPath:physical,...sidecar.jsonl},stats:{retainedMessageTextChars:sidecar.firstMessage?.length ?? 0}};\n}\nfunction iso(value:Date):string|null {return Number.isFinite(value.getTime()) ? value.toISOString() : null;}\nfunction trustedLegacyDate(file:string, id:RawId, mtimeMs:number):string | undefined {\n  if(typeof id !== \"string\")return undefined;\n  const legacy=safeMetadata(join(archiveRoot(),\"index.json\"));if(!record(legacy))return undefined;\n  const key=relative(realpathSync(archiveRoot()),file), entry=legacy[key];if(!record(entry) || entry.id !== id || typeof entry.archivedAt !== \"string\")return undefined;\n  const time=Date.parse(entry.archivedAt);return Number.isFinite(time) && time>=mtimeMs ? new Date(time).toISOString() : undefined;\n}\nfunction construct(info:LiteSessionInfo, archivedAt:string):ArchiveSidecar {\n  return {version:1,id:info.id ?? null,idPresent:info.idPresent,idNegativeZero:Object.is(info.id,-0),name:info.name === undefined ? null : stripArchiveTag(info.name),cwd:info.cwd,parentSessionPath:info.parentSessionPath ?? null,firstEntryId:info.firstEntryId ?? null,firstMessage:info.firstMessage ?? null,created:iso(info.created),modified:iso(info.modified),archivedAt,messageCount:info.messageCount,jsonl:{size:info.identity.size,mtimeMs:info.identity.mtimeMs,dev:info.identity.dev,ino:info.identity.ino}};\n}\nfunction sameFingerprint(a:ArchiveSidecar[\"jsonl\"],b:ArchiveSidecar[\"jsonl\"]):boolean{return a.size===b.size && a.mtimeMs===b.mtimeMs && a.dev===b.dev && a.ino===b.ino;}\n\n/** Atomic installation through a verified directory fd, never through a mutable alias. */\nexport function writeSidecar(file:string, value:ArchiveSidecar): void {\n  const real=physicalArchive(file), root=realpathSync(archiveRoot()), directory=dirname(real), before=statSync(directory);\n  if(!sameFingerprint(fingerprint(real),value.jsonl))throw new Error(\"Session fingerprint changed\");\n  if(typeof constants.O_NOFOLLOW !== \"number\" || typeof constants.O_NONBLOCK !== \"number\" || typeof constants.O_DIRECTORY !== \"number\")throw new Error(\"Safe sidecar installation unavailable\");\n  const fd=openSync(directory,constants.O_RDONLY|constants.O_DIRECTORY|constants.O_NONBLOCK|constants.O_NOFOLLOW);\n  const base=basename(sidecarPath(real)), temp=`.${base}.${process.pid}.${randomBytes(12).toString(\"hex\")}.tmp`, baseFd=`/proc/self/fd/${fd}`, tempPath=join(baseFd,temp), finalPath=join(baseFd,base);\n  let created=false, installed=false;\n  try {\n    const check=()=>{const d=fstatSync(fd);if(d.dev!==before.dev || d.ino!==before.ino || !inside(root,realpathSync(baseFd)) || realpathSync(file)!==real || !sameFingerprint(fingerprint(file),value.jsonl))throw new Error(\"Session or directory identity changed\");};\n    check();const out=openSync(tempPath,constants.O_WRONLY|constants.O_CREAT|constants.O_EXCL|constants.O_NOFOLLOW,0o600);created=true;\n    try {writeFileSync(out,`${JSON.stringify(value)}\\n`);} finally {closeSync(out);}\n    check();renameSync(tempPath,finalPath);created=false;installed=true;check();\n  } catch(error) {\n    if(installed){try {unlinkSync(finalPath);}catch{/* fingerprint prevents stale certification */}}\n    throw error;\n  } finally {if(created){try{unlinkSync(tempPath);}catch{/* remove only this writer's temp */}}closeSync(fd);}\n}\n\n/** Stable scans are certified; unstable or unwritable results remain usable but pending. */\nexport async function rebuildSidecar(file:string, options:RebuildOptions = {}):Promise<RebuildResult> {\n  let last:LiteSessionInfo|undefined;\n  let real:string;\n  try {real=physicalArchive(file);} catch {return {status:\"rejected\"};}\n  const old=readSidecar(file);\n  for(let attempt=0;attempt<2;attempt++) {\n    options.signal?.throwIfAborted();\n    const before=fingerprint(real);\n    const info=await readLiteSessionInfo(file,{root:archiveRoot(),fresh:true,signal:options.signal,readBlock:options.readBlock});\n    if(!info)return {status:\"rejected\"};\n    last=info;\n    let after:ArchiveSidecar[\"jsonl\"];\n    try {if(physicalArchive(file)!==real)return {status:\"rejected\"};after=fingerprint(file);}catch{return {status:\"rejected\"};}\n    if(before.dev!==after.dev || before.ino!==after.ino || info.identity.dev!==after.dev || info.identity.ino!==after.ino)return {status:\"rejected\"};\n    if(!sameFingerprint(before,after) || !sameFingerprint(info.identity,after))continue;\n    if(info.uncertifiableTail)return {info,status:\"pending\"};\n    const chosen=options.archivedAt instanceof Date ? iso(options.archivedAt) : options.archivedAt;\n    const archivedAt=(chosen && Number.isFinite(Date.parse(chosen)) ? new Date(chosen).toISOString() : undefined) ?? old?.archivedAt ?? trustedLegacyDate(real,info.id,after.mtimeMs) ?? iso(info.modified) ?? new Date(after.mtimeMs).toISOString();\n    const sidecar=construct(info,archivedAt);\n    try {writeSidecar(file,sidecar);return {info,sidecar,status:\"written\"};} catch {return {info,status:\"pending\"};}\n  }\n  return last ? {info:last,status:\"pending\"} : {status:\"rejected\"};\n}\n"
+        }
+      }
+    },
+    {
+      "timestamp": "2026-12-11T12:07:46.420Z",
+      "toolResult": {
+        "role": "toolResult",
+        "toolCallId": "call_e598836430ca446a8b01f971b32a8a79|fc_0c3b7dc972b3776a016b1be74f524c87d0bd98ab914d83a287",
+        "toolName": "write",
+        "content": [
+          {
+            "type": "text",
+            "text": "Successfully wrote to packages/pi-sessions/src/fork/archive-sidecar.ts"
+          },
+          {
+            "type": "text",
+            "text": "\n\n\ud83d\udd34 STOP \u2014 1 issue(s) must be fixed:\n  L44: [pi-lens-self-scan] Function returns 'unknown' \u2014 parse the value at its boundary and return a named domain type\n      \u2192 function safeMetadata(file:string): unknown {\n      \ud83d\udca1 Adapted from dmmulroy/anti-slop's `no-unknown-returns` (src/rules/no-unknown-returns.ts, MIT). Upstream also resolves `Promise<unknown>` and same-file type aliases that resolve to `unknown`; both are dropped here \u2014 same-file alias/generi...\n\n\ud83d\udfe1 1 warning(s):\n  Pi-lens jsts analysis unavailable \u2014 a language tool is missing, timed out, or failed to run, or the LSP server isn't ready yet, so this file was not fully checked (not a clean result).\n"
+          }
+        ],
+        "isError": false,
+        "durationMs": 1489,
+        "timestamp": 1796990866372
+      }
+    }
+  ]
+}

@@ -1,5 +1,7 @@
 # @sion10032/pi-sessions
 
+> `@xzzpig/pi-sessions` fork 的渐进加载、sidecar、全文搜索和限制见 [FORK.md](./FORK.md)。下列上游说明中涉及 `index.json` 写入的部分仅适用于上游。
+
 用 `/sessions` 浏览、搜索、恢复、归档与取消归档 pi 会话；归档父会话时，它的子代理会话与 fork 会一起移动。
 
 ## 功能概览
@@ -17,7 +19,7 @@
 发布后从 npm 安装：
 
 ```bash
-pi install npm:@sion10032/pi-sessions
+pi install npm:@xzzpig/pi-sessions
 ```
 
 从本仓库的本地路径安装（写入 `~/.pi/agent/settings.json`）：
@@ -111,9 +113,9 @@ pi -e ./packages/pi-sessions
 
 **伴生文件。** 会话除了 `.jsonl` 还带有：同名目录（子代理运行、fork 等）、`.pi-agent-browser-artifacts/<sessionId>/`、`subagent-artifacts/` 下 `_meta.json` 的 `parentSessionId` 指向该会话的运行产物。它们随会话一起移动；某个伴生文件移动失败只会被跳过，目标已存在时保留原处。
 
-**活跃副本优先。** 取消归档时若活跃树里已经有同名文件（归档后 pi 又写了活跃副本），不会移动任何东西，只提示 `A live copy already exists`，归档副本原样保留；用 `enter` 恢复则直接切到活跃副本。
+**活跃副本优先。** 取消归档时若活跃树里已经有同名文件，不会移动任何东西，只提示 `A live copy already exists`。用 `enter` 恢复时仅在两份文件的原始 session ID 经验证为真值且严格相等时切到活跃副本；不同或无法验证的身份会拒绝切换，保留两个文件。
 
-**重命名与删除。** 重命名只往会话文件追加一条 `session_info`（当前会话走 `pi.setSessionName`），不改 header、不移动文件，归档会话同样可改。删除以选中行为根：整棵 `parentSession` 子树、它们的伴生文件、以及另一棵树里的同名孪生副本一起删，并清掉 `index.json` 与 `pendingArchive` 里对应的条目；当前会话拒绝删除，子树含当前会话时整体拒绝。整个集合（会话文件、伴生目录、截图、子代理产物）一次交给系统 `trash`；`trash` 不可用或失败时逐个回退为永久删除，所以伴生文件和会话一样可恢复。
+**重命名与删除。** 重命名只往会话文件追加一条 `session_info`（当前会话走 `pi.setSessionName`），不改 header、不移动文件，归档会话同样可改。删除以选中行为根：整棵 `parentSession` 子树、它们的伴生文件、以及另一棵树里经身份验证的孪生副本一起删，并清理对应 sidecar 和 `pendingArchive`；旧 `index.json` 保持不变；当前会话拒绝删除，子树含当前会话时整体拒绝。整个集合（会话文件、伴生目录、截图、子代理产物）一次交给系统 `trash`；`trash` 不可用或失败时逐个回退为永久删除，所以伴生文件和会话一样可恢复。
 
 **不做的事。** 不改写 `parentSession` 路径：父子链接在读取时按“孪生路径”解析。
 
@@ -139,6 +141,8 @@ pi -e ./packages/pi-sessions
 ```
 
 `<cwd-slug>` 与 pi 的会话目录命名一致：`--` + 工作目录去掉开头的 `/`、把 `/` 和 `:` 换成 `-` + `--`。例如 `/home/sion/dev/pi-extensions` → `--home-sion-dev-pi-extensions--`。
+
+以下 `index.json` 格式为**上游及旧归档的历史格式**。此 fork 只在迁移时读取可信旧条目，新归档不写索引，改用同目录 sidecar；字段和有效性见 [FORK.md](./FORK.md)。
 
 `index.json` 以会话文件相对 `sessions-archive/` 的路径为键：
 
@@ -182,7 +186,7 @@ pi -e ./packages/pi-sessions
 - **自定义会话目录不参与**：用 `--session-dir`、`PI_CODING_AGENT_SESSION_DIR` 或 `sessionDir` 设置把会话放到 `<agent>/sessions/` 之外的，不会出现在 `/sessions`，也不能被归档或恢复（原生 `/resume` 仍可见）；`/archive` 与 `archive_session` 工具会提示该会话无法归档，不会留下永远执行不了的延迟请求。归档根目录始终是 `<agent>/sessions-archive/`。
 - **跨目录派生会话不会递归带走**：递归只扫描父会话所在目录的 `*.jsonl`。若子代理会话写到了别的工作目录，它不会被一起归档，会继续以孤儿根节点出现在原生 `/resume` 里。
 - **另一个 pi 实例正在使用的会话不要归档**：插件不检测会话是否被其他实例占用。归档一个正在被写入的会话可能丢掉尚未落盘的内容。
-- **多实例并发写**：`index.json` 与 `pi-sessions-state.json` 都是读-改-写加原子替换，并发时是 last-write-wins，后写的一方会覆盖先写条目的修改。同一时段最好只用一实例执行归档。
+- **多实例并发写**：此 fork 不写 `index.json`；`pi-sessions-state.json` 仍是读-改-写加原子替换，并发时可能 last-write-wins。同一时段最好只用一实例执行归档。
 - **同 id 的重复副本只显示一行**：会话既在活跃树又有归档副本时（归档后 pi 仍写了活跃文件），活跃副本优先，归档副本暂时隐藏，活跃副本消失后重新出现。
 - **`.superseded-*` 不自动清理**：被替换下来的旧归档文件需要手动删除。
 - **删除不可撤销**：插件没有自己的回收站，整批路径（会话文件、孪生副本、伴生目录、截图、子代理产物）一次交给系统 `trash`；`trash` 不存在或返回失败时全部回退为永久删除，此时无法恢复。删除同样不检测其他 pi 实例是否正在使用该会话。
@@ -247,13 +251,13 @@ nix develop -c env -u NODE_ENV npm install
 自动化测试覆盖了纯逻辑、文件移动与命令层；以下交互步骤需要真实终端与模型会话，发布前请手动确认：
 
 1. `nix develop -c pi -e ./packages/pi-sessions` 启动后，`/sessions` 能打开 picker，原生 `/resume` 仍可用。
-2. 在一个测试项目里新建会话并对话，`/sessions` 选中它按 `ctrl+a` → 提示 `Session will be archived when it closes`；退出 pi 后文件从 `~/.pi/agent/sessions/<cwd-slug>/` 移到 `~/.pi/agent/sessions-archive/<cwd-slug>/`，`index.json` 出现该条目且 `archivedAt` 为当前时间。
+2. 在一个测试项目里新建会话并对话，`/sessions` 选中它按 `ctrl+a` → 提示 `Session will be archived when it closes`；退出 pi 后文件从 `~/.pi/agent/sessions/<cwd-slug>/` 移到 `~/.pi/agent/sessions-archive/<cwd-slug>/`，上游检查 `index.json` 的步骤仅适用于上游；此 fork 应检查同目录 `.meta.json` 的 `archivedAt`，见 [FORK.md](./FORK.md)。
 3. 在同一目录重新启动 pi，`/sessions` 按 `ctrl+t` 切到 `archived` 能看到该行（带 `[archived]`）；按 `enter` 后文件回到 `sessions/<cwd-slug>/`，界面切到该会话。
 4. 归档当前会话后执行 `/reload`：文件不移动，`pi-sessions-state.json` 里的 `pendingArchive` 仍在；之后退出 pi（或 `/new`、切换到别的会话）才移动。
-5. 未命名会话：不带 `/name` 建会话，从 picker 归档并退出；归档文件与 `index.json` 中不出现 `[ARCHIVE]`，picker 与原生 `/resume` 里显示的首条消息为标题。
+5. 未命名会话：不带 `/name` 建会话，从 picker 归档并退出；归档文件与 sidecar 名称中不出现 `[ARCHIVE]`（上游才检查 `index.json`），picker 与原生 `/resume` 里显示的首条消息为标题。
 6. 派生会话：用 `pi-subagents` 跑一个子代理会话或执行 `/fork`，再对父会话 `ctrl+a` → 确认框显示派生会话数；归档后父与子的 `.jsonl` 都在 `sessions-archive/<cwd-slug>/`，原生 `/resume` 里不再出现孤立子会话。
 7. 重命名：在归档行按 `ctrl+r` 改名并 `enter`，列表标题立即更新；`enter` 恢复后标题仍是新名字（`session_info` 追加在归档文件里，文件没有移动）。
-8. 删除：选中一个带 fork / subagent 子会话的父会话按 `ctrl+d` → 确认行显示 `Delete this session and N child sessions?`；确认后父与子的 `.jsonl`、伴生目录一并消失，同目录的兄弟会话仍在，`index.json` 里对应条目被摘掉。
+8. 删除：选中一个带 fork / subagent 子会话的父会话按 `ctrl+d` → 确认行显示 `Delete N sessions?`（数量包含父会话与实际删除的子会话）；确认后父与子的 `.jsonl`、伴生目录一并消失，同目录的兄弟会话仍在，对应 sidecar 被删除；`index.json` 不变（摘除索引条目的检查仅适用于上游）。
 
 ## License
 

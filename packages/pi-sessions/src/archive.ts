@@ -11,93 +11,46 @@
  * `archiveSessionFile` and `restoreSessionFile` compose these primitives into
  * the whole-tree moves the commands, tool and hooks use.
  */
-import {
-	appendFileSync,
-	existsSync,
-	mkdirSync,
-	readFileSync,
-	readdirSync,
-	renameSync,
-	unlinkSync,
-	writeFileSync,
-} from "node:fs";
-import {
-	basename,
-	dirname,
-	join,
-	resolve,
-} from "node:path";
+import { existsSync, readFileSync, realpathSync } from "node:fs";
+import { basename, dirname, join, relative, resolve } from "node:path";
 
-import {
-	archiveRoot,
-	hasArchiveTag,
-	isArchived,
-	readHeader,
-	sessionIdFromFile,
-	sessionsRoot,
-	stripArchiveTag,
-	twinPaths,
-	underRoot,
-} from "./paths.ts";
-import { clearPending, readIndex, writeIndex } from "./state.ts";
+import { archiveRoot, hasArchiveTag, isArchived, sessionsRoot, stripArchiveTag, twinPaths, underRoot } from "./paths.ts";
+import { archiveSessionFileImpl, runArchiveWithResultImpl, restoreSessionFileImpl } from "./fork/archive-with-mutation.ts";
+import { readSafeHeader as readHeader } from "./fork/safe-header.ts";
+import { assertDistinctSessionRoots, verifiedDirectoryEntries } from "./fork/session-catalog.ts";
+import { fileIdentity, matchesIdentity, regularSession, sameFile, sameProspectiveFile, twinInTree, type FileIdentity } from "./fork/file-identity.ts";
+import { isSessionName } from "./fork/lite-session-info.ts";
+import { captureCompanionIdentities, moveCompanionSafely, safeCompanions, type CompanionIdentity } from "./fork/companions.ts";
+import { physicalTwinCandidates } from "./fork/physical-twins.ts";
+import { parentCandidatePaths, matchesParentCandidate } from "./fork/parent-candidates.ts";
+import type { ContinuationOps } from "./fork/continuation.ts";
+import { guardedContinuation } from "./fork/guarded-continuation.ts";
+import type { MutationScope, MutationResult } from "./fork/mutation-log.ts";
+import { writeFileAtomic } from "./fork/atomic-write.ts";
+import { readSafeSessionFile } from "./fork/safe-read.ts";
+import { noteGuard } from "./fork/guard-probe.ts";
 
-function parentSessionId(metaFile: string): string | undefined {
-	try {
-		return JSON.parse(readFileSync(metaFile, "utf8")).parentSessionId;
-	} catch {
-		return undefined;
-	}
-}
-
-const SUBAGENT_ARTIFACT_SUFFIX = /^_(?:input\.md|output\.md|meta\.json|transcript\.jsonl)$/;
-
-/**
- * Paths, relative to a per-cwd sessions dir, that belong to a session beside its
- * file: its `<file>/` dir (subagent runs, forks), its subagent-artifacts runs, and its agent-browser screenshots.
- */
+/** Discover companions through the fork's descriptor-bound reader. */
 export function findCompanions(dir: string, file: string): string[] {
-	const id = sessionIdFromFile(file);
-	const found = [basename(file, ".jsonl"), join(".pi-agent-browser-artifacts", id)].filter((rel) =>
-		existsSync(join(dir, rel)),
-	);
-	const artifactsDir = join(dir, "subagent-artifacts");
-	if (!existsSync(artifactsDir)) return found;
-	const names = readdirSync(artifactsDir);
-	for (const meta of names.filter((name) => name.endsWith("_meta.json"))) {
-		if (parentSessionId(join(artifactsDir, meta)) !== id) continue;
-		const run = meta.slice(0, -"_meta.json".length);
-		for (const name of names) {
-			if (name.startsWith(run) && SUBAGENT_ARTIFACT_SUFFIX.test(name.slice(run.length))) {
-				found.push(join("subagent-artifacts", name));
-			}
-		}
-	}
-	return found;
+	const root = underRoot(sessionsRoot(), dir) !== undefined ? sessionsRoot() : underRoot(archiveRoot(), dir) !== undefined ? archiveRoot() : dir;
+	return (safeCompanions(dir, file, root) ?? []).map((path) => relative(dir, path));
 }
 
 /** Best effort: a companion whose destination already exists stays where it is. */
-export function moveCompanions(fromDir: string, toDir: string, file: string): void {
-	for (const rel of findCompanions(fromDir, file)) {
+export function moveCompanions(fromDir: string, toDir: string, file: string, validated?: readonly string[], mutation?: MutationScope, approved?: Map<string, CompanionIdentity>, sourceRoot?: string): void {
+	const entries = validated?.map((path) => relative(fromDir, path)) ?? findCompanions(fromDir, file);
+	const identities = approved ?? captureCompanionIdentities(entries.map((rel) => join(fromDir, rel)));
+	for (const rel of entries) {
 		const target = join(toDir, rel);
 		if (existsSync(target)) continue;
 		try {
-			mkdirSync(dirname(target), { recursive: true });
-			renameSync(join(fromDir, rel), target);
-		} catch {}
+			noteGuard({ kind: "companion-before-move", path: join(fromDir, rel), target });
+			assertDistinctSessionRoots();
+			if (!moveCompanionSafely(join(fromDir, rel), fromDir, toDir, sourceRoot ?? (isArchived(fromDir) ? archiveRoot() : sessionsRoot()), isArchived(target) ? archiveRoot() : sessionsRoot(), identities)) { mutation?.markPartial(); continue; }
+			mutation?.recordTouched(join(fromDir, rel));
+			mutation?.recordTouched(target);
+		} catch { mutation?.markPartial(); }
 	}
-}
-
-function parseEntries(file: string): { id?: string; parentId?: string | null; type?: string }[] {
-	return readFileSync(file, "utf8")
-		.split("\n")
-		.filter(Boolean)
-		.map((line) => {
-			try {
-				return JSON.parse(line);
-			} catch {
-				return {};
-			}
-		});
 }
 
 /**
@@ -105,17 +58,7 @@ function parseEntries(file: string): { id?: string; parentId?: string | null; ty
  * earlier move: append it to the archived copy when all its entries chain onto it.
  */
 export function appendIfContinuation(fragment: string, archived: string): boolean {
-	const tail = parseEntries(fragment);
-	if (tail.length === 0 || tail[0].type === "session") return false;
-	const archivedIds = new Set(parseEntries(archived).map((entry) => entry.id));
-	const tailIds = new Set(tail.map((entry) => entry.id));
-	const parents = tail.map((entry) => entry.parentId).filter((id): id is string => typeof id === "string");
-	if (!parents.some((id) => archivedIds.has(id))) return false;
-	if (!parents.every((id) => archivedIds.has(id) || tailIds.has(id))) return false;
-	const separator = readFileSync(archived, "utf8").endsWith("\n") ? "" : "\n";
-	appendFileSync(archived, separator + readFileSync(fragment, "utf8"));
-	unlinkSync(fragment);
-	return true;
+	return guardedContinuation(fragment, archived);
 }
 
 /**
@@ -125,9 +68,9 @@ export function appendIfContinuation(fragment: string, archived: string): boolea
  * re-archived on its next close by the self-heal logic. Names without the tag
  * are left byte for byte alone. Best effort; the move already succeeded.
  */
-export function stripLegacyTag(file: string): void {
+export function stripLegacyTag(file: string, expected?: FileIdentity, onRewrite?: (identity: FileIdentity) => void): void {
 	try {
-		const lines = readFileSync(file, "utf8").split("\n");
+		const lines = (expected ? readSafeSessionFile(file, expected) : readFileSync(file, "utf8")).split("\n");
 		for (let i = lines.length - 1; i >= 0; i--) {
 			const line = lines[i];
 			if (!line.includes('"type":"session_info"')) continue;
@@ -137,9 +80,8 @@ export function stripLegacyTag(file: string): void {
 			if (!hasArchiveTag(decoded)) return;
 			const stripped = JSON.stringify(stripArchiveTag(decoded)).slice(1, -1);
 			lines[i] = line.replace(`"name":"${match[1]}"`, `"name":"${stripped}"`);
-			const tmp = `${file}.pi-sessions-tmp`;
-			writeFileSync(tmp, lines.join("\n"));
-			renameSync(tmp, file);
+			const written = writeFileAtomic(file, lines.join("\n"), expected);
+			onRewrite?.(written);
 			return;
 		}
 	} catch {
@@ -155,21 +97,30 @@ export function stripLegacyTag(file: string): void {
  */
 export function descendantFiles(dir: string, rootFile: string): string[] {
 	const parents = new Map<string, string | undefined>();
-	for (const name of readdirSync(dir)) {
-		if (!name.endsWith(".jsonl")) continue;
+	const root = isArchived(rootFile) ? archiveRoot() : sessionsRoot();
+	const identity = fileIdentity(rootFile);
+	if (!identity) throw new Error("Session identity unavailable");
+	for (const entry of verifiedDirectoryEntries(dir, root)) {
+		if (!matchesIdentity(rootFile, identity)) throw new Error("Session identity changed");
+		const name = entry.name;
+		if (!isSessionName(name)) continue;
 		const file = join(dir, name);
+		if (!regularSession(file, root)) continue;
 		parents.set(file, readHeader(file)?.parentSession);
+		if (!matchesIdentity(rootFile, identity)) throw new Error("Session identity changed");
 	}
-	const seen = new Set<string>();
+	const seen = new Set<string>([resolve(rootFile)]);
 	const result: string[] = [];
 	const queue = [rootFile];
 	while (queue.length > 0) {
+		if (!matchesIdentity(rootFile, identity)) throw new Error("Session identity changed");
 		const current = queue.shift()!;
-		const keys = new Set(twinPaths(current).map((p) => resolve(p)));
+		const keys = new Set(parentCandidatePaths(current));
 		for (const [path, parent] of parents) {
-			if (!parent || seen.has(path)) continue;
-			if (!keys.has(resolve(parent))) continue;
-			seen.add(path);
+			if (!matchesIdentity(rootFile, identity)) throw new Error("Session identity changed");
+			if (!parent || seen.has(resolve(path))) continue;
+			if (!matchesParentCandidate(parent, keys)) continue;
+			seen.add(resolve(path));
 			result.push(path);
 			queue.push(path);
 		}
@@ -178,6 +129,10 @@ export function descendantFiles(dir: string, rootFile: string): string[] {
 }
 
 export interface ArchiveOptions {
+	mutation?: MutationScope;
+	pendingKey?: string;
+	continuationOps?: ContinuationOps;
+	expectedIdentity?: Pick<FileIdentity, "realPath" | "dev" | "ino">;
 	name?: string;
 	now?: Date;
 	/**
@@ -191,6 +146,9 @@ export interface ArchiveOptions {
 }
 
 export interface RestoreOptions {
+	mutation?: MutationScope;
+	expectedIdentity?: Pick<FileIdentity, "realPath" | "dev" | "ino">;
+	onRootRestored?: (identity: FileIdentity) => void;
 	/**
 	 * Live session files that must not move, e.g. the current session. As with
 	 * `ArchiveOptions.protect`, only protection inside the selected subtree
@@ -204,10 +162,14 @@ export interface RestoreOptions {
  * protected live file can be targeted through its archived copy and vice
  * versa, and either path names the same session.
  */
-function protectedKeys(protect: readonly string[] | undefined): Set<string> {
+export function protectedKeys(protect: readonly string[] | undefined): Set<string> {
 	const keys = new Set<string>();
 	for (const path of protect ?? []) {
-		for (const twin of twinPaths(path)) keys.add(resolve(twin));
+		for (const twin of physicalTwinCandidates(path)) keys.add(resolve(twin));
+		for (const twin of twinPaths(path)) {
+			const root = isArchived(twin) ? archiveRoot() : sessionsRoot();
+			if (twinInTree(twin, root).kind === "missing") keys.add(resolve(twin));
+		}
 	}
 	return keys;
 }
@@ -222,135 +184,39 @@ function protectedKeys(protect: readonly string[] | undefined): Set<string> {
  * explicitly, and a directly protected root is rejected before this filter
  * runs.
  */
-function movableFiles(files: string[], dir: string, keys: ReadonlySet<string>): string[] {
+export function movableFiles(files: string[], _dir: string, keys: ReadonlySet<string>): string[] {
 	if (keys.size === 0) return files;
 	const [root, ...descendants] = files;
-	const tree = new Set(descendants.map((file) => resolve(file)));
 	const blocked = new Set<string>();
 	for (const key of keys) {
-		const resolved = resolve(key);
-		if (!tree.has(resolved)) continue;
-		blocked.add(resolved);
-		for (const child of descendantFiles(dir, key)) blocked.add(resolve(child));
+		const matched = descendants.filter((file) => {
+			const destination = join(isArchived(file) ? sessionsRoot() : archiveRoot(), basename(realpathSync(dirname(file))), basename(file));
+			return sameFile(file, key) || [destination, ...twinPaths(file)].some((twin) => sameFile(twin, key) || sameProspectiveFile(twin, key));
+		});
+		const queue = [...matched];
+		while (queue.length > 0) {
+			const current = queue.shift()!;
+			if (blocked.has(resolve(current))) continue;
+			blocked.add(resolve(current));
+			const parentPaths = new Set(parentCandidatePaths(current));
+			for (const child of descendants) {
+				const parent = readHeader(child)?.parentSession;
+				if (parent && matchesParentCandidate(parent, parentPaths) && !blocked.has(resolve(child))) queue.push(child);
+			}
+		}
 	}
 	if (blocked.size === 0) return files;
 	return [root, ...descendants.filter((file) => !blocked.has(resolve(file)))];
 }
 
-/** Timestamp suffix that stays valid on every filesystem (no colons). */
-function supersededStamp(now: Date): string {
-	return now.toISOString().replace(/[:.]/g, "-");
-}
-
-/**
- * Move `source` onto `target`. A target that already exists is folded into the
- * same session when it is only a continuation tail, otherwise it is renamed
- * aside first: a stale copy is never overwritten, only preserved.
- */
-function moveSessionFile(source: string, target: string, now: Date): string {
-	mkdirSync(dirname(target), { recursive: true });
-	if (existsSync(target)) {
-		let merged = false;
-		try {
-			merged = appendIfContinuation(source, target);
-		} catch {
-			merged = false;
-		}
-		if (merged) return target;
-		renameSync(target, `${target}.superseded-${supersededStamp(now)}`);
-	}
-	renameSync(source, target);
-	return target;
-}
-
-/**
- * Move a live session file, its descendant sessions and their companions into
- * the archive, recording every moved session in the index. Returns the
- * archived paths, root first; a file outside the live sessions root is left
- * alone. The root is mandatory (a failure throws so the caller can keep the
- * request pending); a descendant that fails is skipped.
- *
- * A protected file inside the subtree being moved - the session pi is writing,
- * or the target of the shutdown that is running - never moves, and neither do
- * its descendants: pi would keep appending to the old path and the session
- * would vanish from `/resume`. A protected ancestor does not block the move,
- * so archiving a child of the live session still archives that child.
- */
 export function archiveSessionFile(file: string, options: ArchiveOptions = {}): string[] {
-	if (underRoot(sessionsRoot(), file) === undefined) return [];
-	const source = resolve(file);
-	const protect = protectedKeys(options.protect);
-	if (protect.has(source)) return [];
-	const dir = dirname(source);
-	const archivedDir = join(archiveRoot(), basename(dir));
-	const now = options.now ?? new Date();
-	const archivedAt = now.toISOString();
-	const index = readIndex();
-	const moved: string[] = [];
-	const sessionFiles = movableFiles([source, ...descendantFiles(dir, source)], dir, protect);
-	for (const [position, sessionFile] of sessionFiles.entries()) {
-		const header = readHeader(sessionFile);
-		let archived: string;
-		try {
-			archived = moveSessionFile(sessionFile, join(archivedDir, basename(sessionFile)), now);
-		} catch (error) {
-			if (position === 0) throw error;
-			continue;
-		}
-		moved.push(archived);
-		moveCompanions(dir, archivedDir, sessionFile);
-		index[join(basename(dir), basename(sessionFile))] = {
-			name: position === 0 ? (options.name ?? "") : "",
-			cwd: header?.cwd ?? "",
-			archivedAt,
-			id: header?.id,
-		};
-	}
-	writeIndex(index);
-	clearPending(sessionIdFromFile(source));
-	return moved;
+	return archiveSessionFileImpl(file, options);
 }
 
-/**
- * Move an archived session file, its descendant sessions and their companions
- * back under the live sessions root and drop their index entries. Returns the
- * live paths, root first; a file outside the archive is left alone. When the
- * live copy of the root already exists - or the root is protected - nothing is
- * restored and the archived copy stays intact; a descendant whose live copy
- * exists is skipped. A protected file inside the subtree is left in the
- * archive, while a protected ancestor does not block the restore.
- */
+export function runArchiveWithResult(file: string, options: Omit<ArchiveOptions, "mutation"> = {}): { moved: string[]; mutationResult: MutationResult; error?: unknown } {
+	return runArchiveWithResultImpl(file, options);
+}
+
 export function restoreSessionFile(file: string, options: RestoreOptions = {}): string[] {
-	if (!isArchived(file)) return [];
-	const source = resolve(file);
-	const protect = protectedKeys(options.protect);
-	if (protect.has(source)) return [];
-	const archivedDir = dirname(source);
-	const liveDir = join(sessionsRoot(), basename(archivedDir));
-	const index = readIndex();
-	const moved: string[] = [];
-	const sessionFiles = movableFiles([source, ...descendantFiles(archivedDir, source)], archivedDir, protect);
-	for (const [position, sessionFile] of sessionFiles.entries()) {
-		const target = join(liveDir, basename(sessionFile));
-		if (existsSync(target)) {
-			if (position === 0) return [];
-			continue;
-		}
-		try {
-			mkdirSync(liveDir, { recursive: true });
-			renameSync(sessionFile, target);
-		} catch (error) {
-			if (position === 0) throw error;
-			continue;
-		}
-		moved.push(target);
-		moveCompanions(archivedDir, liveDir, sessionFile);
-		stripLegacyTag(target);
-		for (const key of Object.keys(index)) {
-			if (resolve(join(archiveRoot(), key)) === sessionFile) delete index[key];
-		}
-	}
-	writeIndex(index);
-	for (const path of moved) clearPending(sessionIdFromFile(path));
-	return moved;
+	return restoreSessionFileImpl(file, options);
 }

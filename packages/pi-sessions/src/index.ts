@@ -17,11 +17,14 @@ import type {
 } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 
-import { archiveSessionFile } from "./archive.ts";
+import { runArchiveWithResult } from "./archive.ts";
 import { deferArchive, runSessions } from "./commands.ts";
 import { runUndo } from "./undo.ts";
-import { isArchived } from "./paths.ts";
+import { archiveRoot, isArchived, sessionsRoot } from "./paths.ts";
 import { clearPending, readPending } from "./state.ts";
+import { assertDistinctSessionRoots } from "./fork/session-catalog.ts";
+import { managedSessionPath, sameFile } from "./fork/file-identity.ts";
+import { publishMutation } from "./fork/mutation-events.ts";
 
 /** A thrown value's message, for a one-line notification. */
 function errorMessage(error: unknown): string {
@@ -36,8 +39,9 @@ function errorMessage(error: unknown): string {
 function sessionStart(ctx: ExtensionContext): void {
 	const id = ctx.sessionManager.getSessionId();
 	if (!readPending()[id]) return;
+	try { assertDistinctSessionRoots(); } catch { ctx.ui.notify("Session roots overlap", "warning"); return; }
 	const file = ctx.sessionManager.getSessionFile();
-	if (file !== undefined && isArchived(file)) clearPending(id);
+	if (file !== undefined && (isArchived(file) || managedSessionPath(file, archiveRoot()) !== undefined)) clearPending(id);
 }
 
 /**
@@ -51,22 +55,32 @@ function sessionStart(ctx: ExtensionContext): void {
  * dropped; a failure to move is notified and leaves the request pending.
  */
 function sessionShutdown(pi: ExtensionAPI, event: SessionShutdownEvent, ctx: ExtensionContext): void {
+	try { assertDistinctSessionRoots(); } catch { ctx.ui.notify("Session roots overlap", "warning"); return; }
 	const id = ctx.sessionManager.getSessionId();
 	if (!readPending()[id]) return;
 	if (event.reason === "reload") return;
 	const file = ctx.sessionManager.getSessionFile();
-	if (!file || event.targetSessionFile === file) return;
-	if (isArchived(file) || !existsSync(file)) {
+	if (!file || (event.targetSessionFile !== undefined && sameFile(event.targetSessionFile, file))) return;
+	if (isArchived(file) || managedSessionPath(file, archiveRoot()) !== undefined || !existsSync(file)) {
 		clearPending(id);
 		return;
 	}
-	try {
-		archiveSessionFile(file, {
-			name: pi.getSessionName(),
+	const managed = managedSessionPath(file, sessionsRoot());
+	if (!managed) { ctx.ui.notify("Invalid session destination", "warning"); return; }
+	const result = runArchiveWithResult(managed, {
+		name: pi.getSessionName(), pendingKey: id,
 			protect: event.targetSessionFile === undefined ? [] : [event.targetSessionFile],
 		});
-	} catch (error) {
-		ctx.ui.notify(`Archive failed: ${errorMessage(error)}`, "error");
+	publishMutation(result.mutationResult);
+	if (result.mutationResult.conflicts.length) {
+		ctx.ui.notify("Archive continuation conflict; session files were retained for manual repair", "warning");
+	} else if (result.error && result.mutationResult.performed && result.mutationResult.partial) {
+		ctx.ui.notify(`Archive failed after partial changes: ${errorMessage(result.error)}`, "warning");
+	} else if (result.error) {
+		ctx.ui.notify(`Archive failed: ${errorMessage(result.error)}`, "error");
+	} else if (result.mutationResult.refusal) {
+		const reason = result.mutationResult.refusal === "invalid-destination" ? "Invalid session destination" : result.mutationResult.refusal === "protected" ? "A protected file cannot be archived" : result.mutationResult.refusal;
+		ctx.ui.notify(`Archive failed: ${reason}`, "warning");
 	}
 }
 
@@ -77,7 +91,7 @@ export default function piSessions(pi: ExtensionAPI): void {
 	});
 	pi.registerCommand("archive", {
 		description: "Archive the current session when it closes",
-		handler: async (_args, ctx) => deferArchive(pi, ctx),
+		handler: async (_args, ctx) => { deferArchive(pi, ctx); },
 	});
 	pi.registerCommand("undo", {
 		description: "Rewind to just before your last message, without creating a fork",

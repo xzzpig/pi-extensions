@@ -1,0 +1,52 @@
+{
+  "$schema": "../schemas/subtree-metadata.schema.json",
+  "name": "pi-sessions",
+  "prefix": "packages/pi-sessions",
+  "upstreamPath": "packages/pi-sessions",
+  "source": "https://github.com/Sion10032/pi-extensions.git",
+  "remote": "upstream-pi-sessions",
+  "ref": "main",
+  "version": "0.2.0",
+  "upstreamCommit": "5f49f02df6aa4fc99d3828e9adea6429b11b3251",
+  "squash": true,
+  "lastSyncedAt": "2026-12-09T20:42:13+08:00",
+  "notes": "Session browser/archive plugin. Fork adds a per-archived-session sidecar metadata file and progressive, on-demand session loading so the picker never scans a JSONL body it does not need. Behaviour contract lives in openspec/specs/session-catalog/.",
+  "reapplyOnSync": [
+    "package.json keeps the scoped @xzzpig/pi-sessions identity, FORK-CHANGELOG.md route, FORK.md files allowlist, pinned SDK 1.4.0 and test:oracle/setup-baseline entry point.",
+    "sessions.ts delegates loadSessions, sources and archiveFilter to the fork catalog; findParent uses catalog-resolved parent facts without re-reading JSONL during rendering.",
+    "src/fork/lite-session-info.ts mirrors the upstream bounded first-entry reader and SessionInfo derivation; re-align both with the pinned Pi SDK when it changes.",
+    "src/fork/safe-header.ts, companions.ts and continuation.ts mirror upstream header, companion and continuation handling; re-align them when those upstream routines change.",
+    "archive.ts and delete.ts delegate lifecycle orchestration to fork/archive-with-mutation.ts and fork/delete-with-mutation.ts, use per-session sidecars instead of writing the legacy index, maintain metadata before pending bookkeeping, and apply identity, companion and mutation guards; archive.ts descendant discovery uses the shared reserved-name filter and rechecks the selected physical identity before reading children; archive/restore and disk planning share fork/move-preflight.ts, and moveCompanions pins companion identities and parent descriptors at the rename boundary, keep appendIfContinuation's boolean wrapper with root-overlap guard, and delegate moveSessionFile continuation handling to the detailed fork helper; stripLegacyTag delegates rewriting to the exclusive atomic temp writer.",
+    "rename.ts delegates to fork/rename-session.ts which checks selected identity and SDK header, revokes shared-inode sidecars before SDK open, rechecks source, canonical identity and ownership immediately before SDK append, uses pre/post stat and append-success mutation logging, and rebuilds sidecars after success.",
+    "commands.ts delegates resume-target and rename operations to fork/command-operations.ts and delegates progressive picker mounting and Full lifecycle to fork/pick-in-tui.ts and resume orchestration to fork/resume.ts; non-TUI runSessions passes filter-scoped sources; toggleArchive/deferArchive recheck current physical identity and root ownership, map verified canonical paths and permit safely missing fresh sessions before pending writes; resolveResumeTarget checks target containment and strict physical twins; returned identities and delete counts use mutation roles; failed archive after disk changes reports partial progress, and late rename refusals notify once after the mutation drain. Its current-session pi.setSessionName branch revokes shared-inode sidecars before SDK write and refreshes them afterward; resume keeps one scope, canonical SDK path and withSession replacement-context notifications.",
+    "picker.ts and picker-state.ts expose loading and wait notifications for archive/delete attempts, host-first-render scheduling, disk-plan refusal notifications, Title/Full key dispatch and query cleanup; picker.ts checks canAct on the published identity before opening the rename prompt and clears rendered rows at Full lifecycle boundaries, bound by pick-in-tui.ts; types.ts carries rawId, titleText, resolved parent and published physical fingerprint.",
+    "README.md links FORK.md and corrects upstream-only index checks, same-name Enter safety, deletion and pending-state concurrency descriptions.",
+    "index.ts checks session-root ownership at startup and shutdown, maps verified SDK canonical paths to managed archive/live paths and drains an independent shutdown archive result to notify continuation conflicts, nonthrowing refusals and partial changes, preserving the SDK pending key; test/commands.test.ts drives the mounted asynchronous picker before closure and its existing-live-twin resume fixture uses matching raw IDs.",
+    "test/archive.test.ts and test/delete.test.ts assert per-session sidecar lifecycle and that legacy index.json remains unchanged instead of upstream index mutations."
+  ],
+  "doNotReintroduce": [
+    "Never derive archive state from the sidecar files: a session is archived iff its JSONL lives under sessions-archive/.",
+    "Never read a JSONL body to list an archived session that already has a valid sidecar.",
+    "Never reintroduce a global archive index.json write path for new archives; index.json is read-only legacy input.",
+    "Never add a persistent full-text index, database, daemon or file watcher."
+  ],
+  "knownDebt": [
+    {
+      "kind": "other",
+      "reason": "[policy] File-level JSONL symlinks are read-only and cannot be mutated; this deliberately narrows upstream behavior. Remove this debt when the deferred behavior is implemented or the policy changes."
+    },
+    {
+      "kind": "other",
+      "reason": "[policy] clearPending uses an unlocked global read-modify-write state file; cross-instance concurrency is deferred to phase 3. Remove this debt when the deferred behavior is implemented or the policy changes."
+    },
+    {
+      "kind": "other",
+      "reason": "[policy] After restore and rearchive without writes, a failed new sidecar write may reuse a trusted legacy archivedAt date. Remove this debt when the deferred behavior is implemented or the policy changes."
+    },
+    {
+      "kind": "noise",
+      "path": "packages/pi-sessions/src/commands.ts",
+      "reason": "[artifact] Mutation scopes and non-TUI routing structurally nest existing upstream lines; their required indentation differs, without a whole-file reformat. Reassess after a future upstream refactor changes the affected hunk."
+    }
+  ]
+}

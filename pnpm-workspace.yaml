@@ -23,8 +23,9 @@ catalog:
 # Keep the @earendil-works core tree the host-facing packages compile against
 # at the version the host pi runs (1.1.0). Without these, pi-coding-agent's
 # caret ranges pull newer releases (e.g. pi-agent-core 1.4.0) into dev-time
-# types. Subagents requires Pi 1.2.0 and goal-x requires Pi 1.4.0; parent-specific
-# overrides preserve each SDK baseline without raising the shared catalog.
+# types. Subagents requires Pi 1.2.0 and goal-x requires Pi 1.4.0;
+# parent-specific overrides preserve each SDK baseline without raising the
+# shared catalog.
 # Sentinel and OpenSpec use the Pi 1.5 SDK for pi-schema; the subagents
 # coding-agent shim remains a separate fixture.
 overrides:
@@ -43,6 +44,8 @@ overrides:
   "@earendil-works/pi-coding-agent@1.5.0>@earendil-works/pi-tui": "1.5.0"
   "@earendil-works/pi-agent-core@1.5.0>@earendil-works/pi-ai": "1.5.0"
   "@earendil-works/pi-ai@1.5.0>@earendil-works/pi-telemetry": "1.5.0"
+  "@xzzpig/pi-sessions>@earendil-works/pi-coding-agent": "1.4.0"
+  "@xzzpig/pi-sessions>@earendil-works/pi-tui": "1.4.0"
   "@xzzpig/pi-goal-x>@earendil-works/pi-ai": "1.4.0"
   "@xzzpig/pi-goal-x>@earendil-works/pi-coding-agent": "1.4.0"
   "@xzzpig/pi-goal-x>@earendil-works/pi-tui": "1.4.0"

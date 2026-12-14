@@ -6,7 +6,8 @@ import { beforeEach, test } from "node:test";
 
 import { archiveSessionFile, restoreSessionFile } from "../src/archive.ts";
 import { archiveRoot, cwdDirName, sessionsRoot } from "../src/paths.ts";
-import { readIndex, writeIndex } from "../src/state.ts";
+import { writeIndex } from "../src/state.ts";
+import { readSidecar, sidecarPath } from "../src/fork/archive-sidecar.ts";
 
 const CWD = "/work/project";
 const ID = "01a0aaaa-0000-7000-8000-000000000001";
@@ -37,6 +38,8 @@ test("archiveSessionFile moves the session, all descendants and companions", () 
 	const parent = seedTree();
 	mkdirSync(join(live, file(ID).replace(".jsonl", "")), { recursive: true });
 	writeFileSync(join(live, file(ID).replace(".jsonl", ""), "run"), "x");
+	writeIndex({ legacy: { name: "kept", cwd: CWD, archivedAt: "2026-01-01" } });
+	const indexBefore = readFileSync(join(archiveRoot(), "index.json"), "utf8");
 	const moved = archiveSessionFile(parent, { now: new Date("2026-02-01T00:00:00Z") });
 	const archived = join(archiveRoot(), cwdDirName(CWD));
 	assert.deepEqual(moved.map((p) => p.split("/").pop()).sort(), [file(ID), file(CHILD), file(GRAND)].sort());
@@ -45,20 +48,26 @@ test("archiveSessionFile moves the session, all descendants and companions", () 
 	assert.equal(existsSync(join(archived, file(GRAND))), true);
 	assert.equal(existsSync(join(live, file(OTHER))), true);
 	assert.equal(existsSync(join(archived, file(ID).replace(".jsonl", ""), "run")), true);
-	const entry = readIndex()[join(cwdDirName(CWD), file(ID))];
-	assert.equal(entry.cwd, CWD);
-	assert.equal(entry.archivedAt, "2026-02-01T00:00:00.000Z");
+	const entry = readSidecar(join(archived, file(ID)));
+	assert.equal(entry?.cwd, CWD);
+	assert.equal(entry?.archivedAt, "2026-02-01T00:00:00.000Z");
+	assert.equal(readFileSync(join(archiveRoot(), "index.json"), "utf8"), indexBefore);
 });
 
-test("restoreSessionFile moves the subtree back and clears index entries", () => {
+test("restoreSessionFile moves the subtree back and removes sidecars", () => {
 	const parent = seedTree();
+	writeIndex({ legacy: { name: "kept", cwd: CWD, archivedAt: "2026-01-01" } });
+	const indexBefore = readFileSync(join(archiveRoot(), "index.json"), "utf8");
 	archiveSessionFile(parent);
 	const archived = join(archiveRoot(), cwdDirName(CWD));
+	const sidecars = [ID, CHILD, GRAND].map((id) => sidecarPath(join(archived, file(id))));
+	assert.ok(sidecars.every(existsSync));
 	const moved = restoreSessionFile(join(archived, file(ID)));
 	assert.deepEqual(moved.map((p) => p.split("/").pop()).sort(), [file(ID), file(CHILD), file(GRAND)].sort());
 	assert.equal(existsSync(join(live, file(ID))), true);
 	assert.equal(existsSync(join(live, file(GRAND))), true);
-	assert.deepEqual(readIndex(), {});
+	assert.ok(sidecars.every((path) => !existsSync(path)));
+	assert.equal(readFileSync(join(archiveRoot(), "index.json"), "utf8"), indexBefore);
 });
 
 test("archiving and restoring a single child leaves the parent alone", () => {

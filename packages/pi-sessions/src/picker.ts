@@ -25,6 +25,7 @@ import { hasName } from "./search.ts";
 import type { ArchiveAction, PickerState } from "./picker-state.ts";
 import type { TreeRow } from "./sessions.ts";
 import type { Scope, SessionRecord } from "./types.ts";
+import type { SubtreePlan } from "./fork/subtree-plan.ts";
 
 /** Rows rendered at once, matching the native session picker. */
 const MAX_VISIBLE = 10;
@@ -41,8 +42,6 @@ const ROW_EXPAND_KEYS:
 	| { collapse: KeyId; expand: KeyId; whenSearchEmpty?: boolean }
 	| undefined = undefined;
 
-const FOOTER_LINE = "ctrl+e mode · ctrl+a archive · enter resume · esc cancel";
-
 /** A pending archive or delete action, waiting for Enter to confirm. */
 type Confirmation =
 	| {
@@ -51,11 +50,13 @@ type Confirmation =
 		action: ArchiveAction;
 		/** Descendant count captured when the prompt was opened. */
 		children: number;
+		sessions?: number;
 	  }
 	| {
 		kind: "delete";
 		record: SessionRecord;
 		children: number;
+		sessions?: number;
 	  };
 
 export interface SessionPickerProps {
@@ -81,6 +82,14 @@ export interface SessionPickerProps {
 	/** Archive or unarchive the record; the owner refreshes the rows. */
 	onToggleArchive(record: SessionRecord): void;
 	onCancel(): void;
+	/** Called on a host-scheduled frame, including the initial mounted render. */
+	onRender?(): void;
+	canAct?(record: SessionRecord): boolean;
+	onPlanRefused?(reason: Extract<SubtreePlan, { kind: "refused" }>["reason"]): void;
+	onLoadingAction?(): void;
+	/** Text mode and query lifecycle are owned by the command layer. */
+	onTextModeChange?(enabled: boolean): void;
+	onQueryChange?(query: string): void;
 	/** Called after a scope switch so the owner can reload that scope. */
 	onReload?(scope: Scope): void;
 }
@@ -187,8 +196,15 @@ export class SessionPicker implements Component {
 		// Claim the custom control keys before `Input` sees them. `matchesKey`
 		// covers both legacy control bytes and the Kitty keyboard protocol's
 		// CSI-u sequences, so ctrl+e/ctrl+a work in terminals that negotiate it.
+		if (matchesKey(data, "ctrl+f") || kb.matches(data, "app.tools.expand")) {
+			state.toggleFullText();
+			this.props.onTextModeChange?.(state.fullText);
+			tui.requestRender();
+			return;
+		}
 		if (matchesKey(data, "ctrl+t")) {
 			state.cycleArchiveFilter();
+			this.props.onReload?.(state.scope);
 			tui.requestRender();
 			return;
 		}
@@ -223,8 +239,9 @@ export class SessionPicker implements Component {
 		// `ctrl+r`: rename in place. The input starts from the session's own
 		// name, as the native picker does, so an unnamed session starts empty.
 		if (kb.matches(data, "app.session.rename") && this.props.onRename !== undefined) {
+			if (state.loading) return;
 			const row = state.selectedRow();
-			if (row !== undefined) {
+			if (row !== undefined && (this.props.canAct?.(row.record) ?? true)) {
 				const input = new Input({ prompt: "> " });
 				// Type the name in rather than `setValue`: `setValue` leaves the
 				// cursor at 0, so the first typed character would land in front of
@@ -295,7 +312,10 @@ export class SessionPicker implements Component {
 			return;
 		} else {
 			this.input.handleInput(data);
+			const wasFull = state.fullText;
 			state.setQuery(this.input.getValue());
+			if (wasFull && !state.fullText) this.props.onTextModeChange?.(false);
+			this.props.onQueryChange?.(state.query);
 		}
 		tui.requestRender();
 	}
@@ -318,6 +338,7 @@ export class SessionPicker implements Component {
 	}
 
 	render(width: number): string[] {
+		this.props.onRender?.();
 		const safeWidth = Math.max(1, width);
 		const { state, theme } = this.props;
 		if (this.rename !== undefined) {
@@ -380,39 +401,49 @@ export class SessionPicker implements Component {
 	private loadingText(): string {
 		const { state } = this.props;
 		if (state.loadingPhase === "archive" && state.loadingTotal > 0) {
-			return `Loading archived folders… ${state.loadingLoaded}/${state.loadingTotal}`;
+			return `Loading archived sessions… ${state.loadingLoaded}/${state.loadingTotal}`;
 		}
 		const label = state.scope === "all" ? "Loading all sessions" : "Loading sessions";
 		const progress = state.loadingTotal > 0 ? ` ${state.loadingLoaded}/${state.loadingTotal}` : "";
 		return `${label}…${progress}`;
 	}
 
-	invalidate(): void {
-		this.input.invalidate();
+	/** Release rendered record projections without requiring another frame. */
+	releaseRenderedRows(): void {
 		this.visibleRows = [];
 		this.selectedVisibleIndex = -1;
 		this.rowsTop = 0;
+	}
+
+	invalidate(): void {
+		this.input.invalidate();
+		this.releaseRenderedRows();
 		this.props.tui.requestRender();
 	}
 
 	/** `ctrl+a`: every archive/unarchive action asks for confirmation first. */
 	private archiveSelected(): void {
 		const { state } = this.props;
+		if (state.loading) { this.props.onLoadingAction?.(); return; }
 		const row = state.selectedRow();
-		if (row === undefined) return;
-		const action = state.archiveAction();
+		if (row === undefined || !(this.props.canAct?.(row.record) ?? true)) return;
+		const plan = state.operationPlan(row.record, row.record.archived ? "restore" : "archive");
+		if (plan?.kind === "refused") { this.props.onPlanRefused?.(plan.reason); return; }
+		const action = plan ? (plan.kind === "deferred" ? "deferred-archive" : row.record.archived ? "unarchive" : "archive") : state.archiveAction();
 		if (action === "none") return;
-		// Count every loaded descendant, not the visible rows: a query or the
-		// recent sort flattens the list and would archive children silently.
-		this.confirming = { kind: "archive", record: row.record, action, children: state.descendantCount(row.record) };
+		const children = plan?.kind === "ok" ? Math.max(0, plan.sessions - 1) : plan?.kind === "deferred" ? 0 : state.descendantCount(row.record);
+		this.confirming = { kind: "archive", record: row.record, action, children, sessions: plan?.kind === "ok" ? plan.sessions : undefined };
 	}
 
 	/** `ctrl+d`: ask first, and never for the session pi is still writing. */
 	private deleteSelected(): void {
 		const { state } = this.props;
+		if (state.loading) { this.props.onLoadingAction?.(); return; }
 		const row = state.selectedRow();
-		if (row === undefined) return;
-		const action = state.deleteAction();
+		if (row === undefined || !(this.props.canAct?.(row.record) ?? true)) return;
+		const plan = state.operationPlan(row.record, "delete");
+		if (plan?.kind === "refused") { this.props.onPlanRefused?.(plan.reason); return; }
+		const action = plan?.kind === "ok" ? "delete" : state.deleteAction();
 		if (action === "none") {
 			this.props.onDeleteRefused?.("current");
 			return;
@@ -423,13 +454,14 @@ export class SessionPicker implements Component {
 		}
 		// Count every loaded descendant, as the archive prompt does: a query or a
 		// hidden subagent subtree must not make the number lie.
-		this.confirming = { kind: "delete", record: row.record, children: state.descendantCount(row.record) };
+		this.confirming = { kind: "delete", record: row.record, children: plan?.kind === "ok" ? Math.max(0, plan.sessions - 1) : state.descendantCount(row.record), sessions: plan?.kind === "ok" ? plan.sessions : undefined };
 	}
 
 	/** The title is deliberately omitted: a long title must not hide the action. */
 	private confirmationPrompt(): string {
 		const pending = this.confirming!;
 		if (pending.kind === "delete") {
+			if (pending.sessions !== undefined) return `Delete ${pending.sessions} session${pending.sessions === 1 ? "" : "s"}? enter confirm · esc/ctrl+c cancel`;
 			const scope = pending.children > 0 ? ` this session and ${pending.children} child sessions?` : " this session?";
 			return `Delete${scope} enter confirm · esc/ctrl+c cancel`;
 		}
@@ -438,6 +470,7 @@ export class SessionPicker implements Component {
 			return "Archive the current session when it closes? enter confirm · esc/ctrl+c cancel";
 		}
 		const verb = action === "unarchive" ? "Unarchive" : "Archive";
+		if (pending.sessions !== undefined) return `${verb} ${pending.sessions} session${pending.sessions === 1 ? "" : "s"}? enter confirm · esc/ctrl+c cancel`;
 		const scope = children > 0 ? ` this session and ${children} child sessions?` : " this session?";
 		return `${verb}${scope} enter confirm · esc/ctrl+c cancel`;
 	}
@@ -471,7 +504,8 @@ export class SessionPicker implements Component {
 		// Match the native picker: dim key names, muted descriptions.
 		const keyHint = (key: string, label: string): string =>
 			`${theme.fg("dim", key)} ${theme.fg("muted", label)}`;
-		const hint1 = `${keyHint("tab", "scope")}${sep}${theme.fg("muted", 're:<pattern> regex · "phrase" exact')}`;
+		const text = `${theme.fg("muted", "Text: ")}${theme.fg("accent", state.fullText ? "Full" : "Title")}`;
+		const hint1 = `${text}${sep}${keyHint("tab", "scope")}${sep}${theme.fg("muted", 're:<pattern> regex · "phrase" exact')}`;
 		// Browsing keys and action keys each get a line: one combined line no
 		// longer fits 80 columns once rename and delete are listed.
 		const hint2 = [

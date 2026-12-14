@@ -8,16 +8,15 @@
  * the same keeps renames visible to `/resume`, `/sessions` and the footer, and
  * works on an archived file without moving it.
  */
-import { SessionManager } from "@earendil-works/pi-coding-agent";
+import type { FileIdentity } from "./fork/file-identity.ts";
+import type { MutationScope } from "./fork/mutation-log.ts";
+import { renameSessionFileImpl } from "./fork/rename-session.ts";
 
 /**
  * Append `name` as the session's new display name. Whitespace-only names are
  * ignored (there is no way to clear a name this way, matching the native
  * picker) and return `false`; a write failure throws to the caller.
  */
-export function renameSessionFile(file: string, name: string): boolean {
-	const next = name.trim();
-	if (next === "") return false;
-	SessionManager.open(file).appendSessionInfo(next);
-	return true;
+export function renameSessionFile(file: string, name: string, scope?: MutationScope, expected?: Pick<FileIdentity, "realPath" | "dev" | "ino">): boolean {
+	return renameSessionFileImpl(file, name, scope, expected);
 }

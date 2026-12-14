@@ -12,8 +12,6 @@
  * writing cannot be moved, so archiving it only records a pending archive that
  * the shutdown hook completes.
  */
-import { existsSync } from "node:fs";
-import { resolve } from "node:path";
 
 import type {
 	ExtensionAPI,
@@ -23,16 +21,20 @@ import type {
 import { archiveSessionFile, restoreSessionFile } from "./archive.ts";
 import { deleteSessionFile, type DeleteResult } from "./delete.ts";
 import {
+	archiveRoot,
 	displayTitle,
-	isArchived,
 	relativeTime,
 	sessionsRoot,
 	twinPaths,
 	underRoot,
 } from "./paths.ts";
-import { PickerState } from "./picker-state.ts";
-import { SessionPicker } from "./picker.ts";
-import { renameSessionFile } from "./rename.ts";
+import { beginMutation, type MutationResult } from "./fork/mutation-log.ts";
+import { assertDistinctSessionRoots } from "./fork/session-catalog.ts";
+import { hostCapabilities } from "./fork/host-capabilities.ts";
+import { fileIdentity, managedSessionPath, regularSession, sameFile, twinInTree } from "./fork/file-identity.ts";
+import { forgetScanCache } from "./fork/lite-session-info.ts";
+import { resume } from "./fork/resume.ts";
+import { pickInTui } from "./fork/pick-in-tui.ts";
 import {
 	filterRecords,
 	loadSessions,
@@ -40,7 +42,6 @@ import {
 import { setPending } from "./state.ts";
 import type {
 	ArchiveFilter,
-	Scope,
 	SessionRecord,
 } from "./types.ts";
 
@@ -54,6 +55,12 @@ const ARCHIVE_FILTERS: readonly ArchiveFilter[] = ["active", "archived", "all"];
 export function parseFilterArg(arg: string): ArchiveFilter | undefined {
 	const value = arg.trim().toLowerCase();
 	return ARCHIVE_FILTERS.find((filter) => filter === value);
+}
+
+export function sourcesForFilter(filter: ArchiveFilter | undefined): readonly ("live" | "archive")[] {
+	if (filter === "active") return ["live"];
+	if (filter === "archived") return ["archive"];
+	return ["live", "archive"];
 }
 
 /**
@@ -91,46 +98,53 @@ export async function toggleArchive(
 	pi: ExtensionAPI,
 	ctx: SessionCtx,
 	record: SessionRecord,
+	onMutation?: (result: MutationResult) => void,
 ): Promise<{ moved: string[]; deferred: boolean }> {
+	const mutation = beginMutation();
+	let moved: string[] = [];
+	let deferred = false;
+	let failure: unknown;
+	let detail: MutationResult;
 	try {
-		const currentFile = ctx.sessionManager.getSessionFile();
-		const protect = currentFile === undefined ? [] : [currentFile];
-		if (
-			!record.archived
-			&& currentFile !== undefined
-			&& resolve(record.info.path) === resolve(currentFile)
-		) {
-			deferArchive(pi, ctx);
-			return { moved: [], deferred: true };
-		}
-		if (record.archived) {
-			if (currentFile !== undefined && resolve(record.info.path) === resolve(currentFile)) {
-				ctx.ui.notify("The current session cannot be moved", "warning");
-				return { moved: [], deferred: false };
+		assertDistinctSessionRoots();
+		const tree = record.archived ? archiveRoot() : sessionsRoot();
+		if (!regularSession(record.info.path, tree) || !publishedIdentityMatches(record)) mutation.refuse("invalid-destination");
+		else {
+			const currentFile = ctx.sessionManager.getSessionFile();
+			const protect = currentFile === undefined ? [] : [currentFile];
+			if (!record.archived && currentFile !== undefined && sameFile(record.info.path, currentFile)) {
+				deferred = deferArchive(pi, ctx);
+			} else if (record.archived && currentFile !== undefined && sameFile(record.info.path, currentFile)) {
+				mutation.refuse("current");
+			} else if (record.archived) {
+				moved = restoreSessionFile(record.info.path, { protect, mutation, expectedIdentity: record.physicalIdentity });
+			} else {
+				moved = archiveSessionFile(record.info.path, { name: record.info.name, protect, mutation, expectedIdentity: record.physicalIdentity });
 			}
-			const moved = restoreSessionFile(record.info.path, { protect });
-			// Nothing moves when the live twin already exists; the archived copy
-			// stays put, so "Restored 0 sessions" would be misleading.
-			if (moved.length === 0) ctx.ui.notify("A live copy already exists", "warning");
-			else ctx.ui.notify(`Restored ${moved.length} sessions`, "info");
-			return { moved, deferred: false };
 		}
-		const moved = archiveSessionFile(record.info.path, { name: record.info.name, protect });
-		if (moved.length === 0) {
-			// Only reachable for a stale record or a file outside `sessions/`; the
-			// current session takes the deferred branch above.
-			ctx.ui.notify("Nothing was archived", "warning");
-			return { moved, deferred: false };
-		}
+	} catch (error) { failure = error; }
+	finally {
+		detail = mutation.endMutation();
+		forgetScanCache(detail.touched);
+		onMutation?.(detail);
+	}
+	if (moved.length && (failure !== undefined || detail.partial || detail.refusal || detail.conflicts.length)) {
+		const reason = detail.conflicts.length ? "continuation conflict" : detail.refusal === "invalid-destination" ? "invalid session destination" : detail.refusal === "protected" ? "protected file" : failure !== undefined ? errorMessage(failure) : "partial failure";
+		ctx.ui.notify(`${record.archived ? "Restored" : "Archived"} ${moved.length} sessions; some sessions could not be moved due to ${reason}`, "warning");
+	} else if (failure !== undefined && detail.performed && detail.partial) ctx.ui.notify(`Failed to ${record.archived ? "restore" : "archive"} session after partial changes: ${errorMessage(failure)}`, "warning");
+	else if (failure !== undefined) ctx.ui.notify(`Failed to ${record.archived ? "restore" : "archive"} session: ${errorMessage(failure)}`, "error");
+	else if (detail.refusal === "invalid-destination") ctx.ui.notify(hostCapabilities().jsonl ? "Invalid session destination" : "Safe session discovery is unavailable on this host", "warning");
+	else if (detail.refusal === "protected") ctx.ui.notify("A protected file cannot be moved", "warning");
+	else if (detail.refusal === "current") ctx.ui.notify("The current session cannot be moved", "warning");
+	else if (detail.partial || detail.conflicts.length) ctx.ui.notify(`${record.archived ? "Restored" : "Archived"} ${moved.length} sessions; some sessions could not be moved${detail.conflicts.length ? " due to a continuation conflict" : ""}`, "warning");
+	else if (!deferred && moved.length === 0) ctx.ui.notify(record.archived ? "A live copy already exists" : "Nothing was archived", "warning");
+	else if (!deferred && record.archived) ctx.ui.notify(`Restored ${moved.length} sessions`, "info");
+	else if (!deferred) {
 		const children = moved.length - 1;
 		const suffix = children > 0 ? ` (+${children} child sessions)` : "";
 		ctx.ui.notify(`Archived ${displayTitle(record.info)}${suffix}`, "info");
-		return { moved, deferred: false };
-	} catch (error) {
-		const action = record.archived ? "restore" : "archive";
-		ctx.ui.notify(`Failed to ${action} session: ${errorMessage(error)}`, "error");
-		return { moved: [], deferred: false };
 	}
+	return { moved, deferred };
 }
 
 /**
@@ -140,19 +154,23 @@ export async function toggleArchive(
  * file lives outside `sessions/` (a custom `--session-dir`): the archive move
  * could never run for it, so arming a pending entry would only mislead.
  */
-export function deferArchive(_pi: ExtensionAPI, ctx: SessionCtx): void {
-	const file = ctx.sessionManager.getSessionFile();
+export function deferArchive(_pi: ExtensionAPI, ctx: SessionCtx): boolean {
+	try { assertDistinctSessionRoots(); } catch { ctx.ui.notify("Session roots overlap", "warning"); return false; }
+	const currentFile = ctx.sessionManager.getSessionFile();
 	const id = ctx.sessionManager.getSessionId();
-	if (!file || !id) {
+	if (!currentFile || !id) {
 		ctx.ui.notify("No current session to archive yet", "warning");
-		return;
+		return false;
 	}
-	if (underRoot(sessionsRoot(), file) === undefined) {
+	const file = managedSessionPath(currentFile, sessionsRoot());
+	if (!file || underRoot(sessionsRoot(), file) === undefined) {
 		ctx.ui.notify("This session lives outside the sessions directory and cannot be archived", "warning");
-		return;
+		return false;
 	}
+	if (!regularSession(file, sessionsRoot()) && twinInTree(file, sessionsRoot()).kind !== "missing") { ctx.ui.notify("Invalid session destination", "warning"); return false; }
 	setPending(id, { path: file, cwd: ctx.cwd, requestedAt: new Date().toISOString() });
 	ctx.ui.notify("Session will be archived when it closes", "info");
+	return true;
 }
 
 /**
@@ -167,18 +185,7 @@ export function deferArchive(_pi: ExtensionAPI, ctx: SessionCtx): void {
  * is that missing live path so the caller can warn instead of switching to a
  * file that is not there.
  */
-export function resolveResumeTarget(
-	record: SessionRecord,
-	protect?: string,
-): { target: string; restored: string[] } {
-	if (!record.archived) return { target: record.info.path, restored: [] };
-	const live = twinPaths(record.info.path).find((path) => !isArchived(path)) ?? record.info.path;
-	if (existsSync(live)) return { target: live, restored: [] };
-	return {
-		target: live,
-		restored: restoreSessionFile(record.info.path, protect === undefined ? {} : { protect: [protect] }),
-	};
-}
+export { inspectResumeTarget, resolveResumeTarget } from "./fork/command-operations.ts";
 
 /**
  * Switch to `record`, restoring it first when it is archived. A missing file
@@ -187,33 +194,22 @@ export function resolveResumeTarget(
  * failure to move or open the file is reported too, so it never surfaces as
  * the host's command error.
  */
-async function resume(ctx: ExtensionCommandContext, record: SessionRecord): Promise<void> {
-	let target: string;
-	let restored: string[];
-	try {
-		// The session pi is writing stays where it is even when its archived
-		// copy is the record the user picked.
-		({ target, restored } = resolveResumeTarget(record, ctx.sessionManager.getSessionFile()));
-	} catch (error) {
-		ctx.ui.notify(`Failed to restore session: ${errorMessage(error)}`, "error");
-		return;
-	}
-	if (!existsSync(target)) {
-		ctx.ui.notify("Session file is missing", "warning");
-		return;
-	}
-	if (restored.length > 0) ctx.ui.notify("Restored to the active sessions list", "info");
-	try {
-		// A cancelled switch keeps the current session, which needs no follow-up.
-		await ctx.switchSession(target);
-	} catch (error) {
-		ctx.ui.notify(`Failed to switch session: ${errorMessage(error)}`, "error");
-	}
+/** A thrown value's message, for a one-line notification. */
+export function errorMessage(error: unknown): string {
+	return error instanceof Error ? error.message : String(error);
 }
 
-/** A thrown value's message, for a one-line notification. */
-function errorMessage(error: unknown): string {
-	return error instanceof Error ? error.message : String(error);
+export function capturedPaths(record: SessionRecord): string[] {
+	const source = fileIdentity(record.info.path);
+	if (!source) return [];
+	return [...new Set([source.realPath, ...twinPaths(source.realPath).map((path) => fileIdentity(path)?.realPath).filter((path): path is string => path !== undefined)])];
+}
+
+export function publishedIdentityMatches(record: SessionRecord): boolean {
+	const expected = (record as SessionRecord & { physicalIdentity?: { realPath: string; dev: number; ino: number } }).physicalIdentity;
+	if (!expected) return true;
+	const actual = fileIdentity(record.info.path);
+	return actual !== undefined && actual.realPath === expected.realPath && actual.dev === expected.dev && actual.ino === expected.ino;
 }
 
 /**
@@ -221,25 +217,7 @@ function errorMessage(error: unknown): string {
  * through `pi.setSessionName`, which also refreshes the footer; every other
  * one, archived included, gets a `session_info` entry in its own file.
  */
-export function renameSession(
-	pi: ExtensionAPI,
-	ctx: SessionCtx,
-	record: SessionRecord,
-	name: string,
-): void {
-	const next = name.trim();
-	if (next === "") return;
-	try {
-		const currentFile = ctx.sessionManager.getSessionFile();
-		if (currentFile !== undefined && resolve(record.info.path) === resolve(currentFile)) {
-			pi.setSessionName(next);
-		} else {
-			renameSessionFile(record.info.path, next);
-		}
-	} catch (error) {
-		ctx.ui.notify(`Failed to rename session: ${errorMessage(error)}`, "error");
-	}
-}
+export { renameSession } from "./fork/command-operations.ts";
 
 /**
  * Delete a session and its whole subtree from the picker. The running session
@@ -247,109 +225,43 @@ export function renameSession(
  * the file pi is still writing. The count in the notice is the sessions, not
  * every companion file that went with them.
  */
-export function deleteSession(ctx: SessionCtx, record: SessionRecord): DeleteResult {
+export function deleteSession(ctx: SessionCtx, record: SessionRecord, onMutation?: (result: MutationResult) => void): DeleteResult {
 	const currentFile = ctx.sessionManager.getSessionFile();
+	const mutation = beginMutation();
+	let result: DeleteResult = { deleted: [], failed: [], refused: false };
+	let failure: unknown;
+	let detail: MutationResult;
 	try {
-		const result = deleteSessionFile(
-			record.info.path,
-			currentFile === undefined ? {} : { protect: [currentFile] },
-		);
-		if (result.refused) {
-			ctx.ui.notify("Cannot delete the currently active session", "warning");
-			return result;
+		const root = record.archived ? archiveRoot() : sessionsRoot();
+		if (!publishedIdentityMatches(record) || !regularSession(record.info.path, root)) {
+			mutation.refuse("invalid-destination");
+			result = { deleted: [], failed: [], refused: true };
+		} else if (currentFile !== undefined && sameFile(record.info.path, currentFile)) {
+			mutation.refuse("current");
+			result = { deleted: [], failed: [], refused: true };
+		} else {
+			result = deleteSessionFile(record.info.path, { protect: currentFile === undefined ? [] : [currentFile], mutation, expectedIdentity: record.physicalIdentity });
 		}
-		const count = result.deleted.filter((path) => path.endsWith(".jsonl")).length;
+	} catch (error) {
+		mutation.markPartial();
+		failure = error;
+	} finally {
+		detail = mutation.endMutation();
+		forgetScanCache(detail.touched);
+		onMutation?.(detail);
+	}
+	if (failure !== undefined) ctx.ui.notify(`Failed to delete session: ${errorMessage(failure)}`, "error");
+	else if (detail.refusal || result.refused) {
+		const reason = detail.refusal === "invalid-destination" ? (hostCapabilities().jsonl ? "Invalid session destination" : "Safe session discovery is unavailable on this host") : detail.refusal === "protected" ? "A protected file cannot be deleted" : "Cannot delete the currently active session";
+		const count = detail.successfulSessions.length;
+		ctx.ui.notify(count ? `Deleted ${count} session${count === 1 ? "" : "s"}; ${reason}` : reason, "warning");
+	}
+	else {
+		const count = detail.successfulSessions.length;
 		const failed = result.failed.length > 0 ? ` (${result.failed.length} failed)` : "";
 		ctx.ui.notify(`Deleted ${count} session${count === 1 ? "" : "s"}${failed}`, "info");
-		return result;
-	} catch (error) {
-		ctx.ui.notify(`Failed to delete session: ${errorMessage(error)}`, "error");
-		return { deleted: [], failed: [], refused: false };
 	}
-}
-
-/** The terminal picker; resolves to the chosen record, or null when cancelled. */
-async function pickInTui(
-	pi: ExtensionAPI,
-	ctx: ExtensionCommandContext,
-	records: SessionRecord[],
-	filter: ArchiveFilter | undefined,
-): Promise<SessionRecord | null> {
-	return ctx.ui.custom<SessionRecord | null>((tui, theme, keybindings, done) => {
-		const state = new PickerState(records, ctx.sessionManager.getSessionFile(), ctx.cwd);
-		if (filter !== undefined) state.setArchiveFilter(filter);
-
-		let loadToken = 0;
-		let loadController: AbortController | undefined;
-		const reload = (scope: Scope): void => {
-			const token = ++loadToken;
-			loadController?.abort();
-			const controller = new AbortController();
-			loadController = controller;
-			state.beginLoading();
-			tui.requestRender();
-			void loadSessions(scope, ctx.cwd, {
-				signal: controller.signal,
-				onProgress: (next, progress) => {
-					if (token !== loadToken || state.scope !== scope) return;
-					state.setRecords(next);
-					state.setLoadingProgress(progress.loaded, progress.total, progress.phase);
-					tui.requestRender();
-				},
-			}).then((next) => {
-				if (token !== loadToken || state.scope !== scope) return;
-				state.finishLoading(next);
-				tui.requestRender();
-			}).catch((error) => {
-				if (token !== loadToken || controller.signal.aborted) return;
-				state.failLoading();
-				tui.requestRender();
-				ctx.ui.notify(`Failed to reload sessions: ${errorMessage(error)}`, "error");
-			});
-		};
-		const finish = (value: SessionRecord | null): void => {
-			// Invalidate the in-flight load before aborting so its rejection does
-			// not surface as an error after the picker has closed.
-			loadToken++;
-			loadController?.abort();
-			done(value);
-		};
-
-		return new SessionPicker({
-			state,
-			theme,
-			tui,
-			keybindings,
-			onResume: (record) => finish(record),
-			onCancel: () => finish(null),
-			onToggleArchive: (record) => {
-				void toggleArchive(pi, ctx, record)
-					.then((result) => {
-						// A deferred archive moves nothing until shutdown, so the rows
-						// are still accurate and need no reload.
-						if (result.deferred) return;
-						reload(state.scope);
-					})
-					.catch((error) => ctx.ui.notify(`Failed to archive session: ${errorMessage(error)}`, "error"));
-			},
-			onRename: (record, name) => {
-				renameSession(pi, ctx, record, name);
-				reload(state.scope);
-			},
-			onDelete: (record) => {
-				const result = deleteSession(ctx, record);
-				// A refused delete moved nothing; reloading would only redraw.
-				if (!result.refused) reload(state.scope);
-			},
-			onDeleteRefused: (reason) => ctx.ui.notify(
-				reason === "current"
-					? "Cannot delete the currently active session"
-					: "The current session is inside this session's tree",
-				"warning",
-			),
-			onReload: reload,
-		});
-	});
+	return result;
 }
 
 /**
@@ -385,17 +297,21 @@ async function pickWithSelect(
  * it.
  */
 export async function runSessions(pi: ExtensionAPI, ctx: ExtensionCommandContext, args: string): Promise<void> {
-	const records = await loadSessions("current", ctx.cwd);
-	// The terminal picker stays reachable without sessions in this folder: `tab`
-	// switches to the `all` scope, which reloads sessions from everywhere.
-	if (records.length === 0 && ctx.mode !== "tui") {
-		ctx.ui.notify("No sessions found", "info");
-		return;
-	}
 	const filter = parseFilterArg(args);
-	const chosen = ctx.mode === "tui"
-		? await pickInTui(pi, ctx, records, filter)
-		: await pickWithSelect(ctx, records, filter);
+	let chosen: SessionRecord | null | undefined;
+	if (ctx.mode === "tui") {
+		chosen = await pickInTui(pi, ctx, [], filter);
+	} else {
+		const sources = sourcesForFilter(filter);
+		let records: SessionRecord[];
+		try { records = await loadSessions("current", ctx.cwd, { sources, archiveFilter: filter, onWarning: (message) => ctx.ui.notify(message, "warning") }); }
+		catch (error) { ctx.ui.notify(`Failed to load sessions: ${errorMessage(error)}`, "error"); return; }
+		if (records.length === 0) {
+			ctx.ui.notify("No sessions found", "info");
+			return;
+		}
+		chosen = await pickWithSelect(ctx, records, filter);
+	}
 	if (chosen === undefined || chosen === null) return;
 	await resume(ctx, chosen);
 }

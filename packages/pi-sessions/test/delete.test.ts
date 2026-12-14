@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { beforeEach, test } from "node:test";
@@ -7,7 +7,8 @@ import { beforeEach, test } from "node:test";
 import { archiveSessionFile } from "../src/archive.ts";
 import { deleteSessionFile, defaultDeleteOps, trashArgs } from "../src/delete.ts";
 import { archiveRoot, cwdDirName, sessionsRoot } from "../src/paths.ts";
-import { readIndex, readPending, setPending, writeIndex } from "../src/state.ts";
+import { readPending, setPending, writeIndex } from "../src/state.ts";
+import { sidecarPath } from "../src/fork/archive-sidecar.ts";
 
 const CWD = "/work/project";
 const ID = "01a0aaaa-0000-7000-8000-000000000001";
@@ -96,22 +97,25 @@ const fakeTrash = (paths: string[]): boolean => {
 	return true;
 };
 
-test("deletes the twin in the archive tree and both index entries", () => {
+test("deletes the twin in the archive tree and its sidecars without changing index", () => {
 	const parent = seedTree();
 	archiveSessionFile(parent); // 归档父会话与其子树
 	const archived = join(archiveRoot(), cwdDirName(CWD), file(ID));
 	// 归档后 pi 又写了活跃副本：两棵树各有一份
 	writeFileSync(parent, `${header(ID)}\n`);
 	writeFileSync(join(live, file(CHILD)), `${header(CHILD, parent)}\n`);
-	writeIndex({ ...readIndex(), [`${cwdDirName(CWD)}/${file(OTHER)}`]: { name: "", cwd: "OTHER", archivedAt: "x" } });
+	writeIndex({ [`${cwdDirName(CWD)}/${file(OTHER)}`]: { name: "", cwd: "OTHER", archivedAt: "x" } });
+	const indexBefore = readFileSync(join(archiveRoot(), "index.json"), "utf8");
+	const sidecars = [ID, CHILD].map((id) => sidecarPath(join(archiveRoot(), cwdDirName(CWD), file(id))));
+	assert.ok(sidecars.every(existsSync));
 
 	const result = deleteSessionFile(parent, { ops: { trash: fakeTrash } });
 	assert.equal(result.refused, false);
 	assert.equal(existsSync(parent), false);
 	assert.equal(existsSync(archived), false);
 	assert.equal(existsSync(join(archiveRoot(), cwdDirName(CWD), file(CHILD))), false);
-	// 只摘掉被删会话的键，其他条目保留
-	assert.deepEqual(Object.keys(readIndex()), [`${cwdDirName(CWD)}/${file(OTHER)}`]);
+	assert.ok(sidecars.every((path) => !existsSync(path)));
+	assert.equal(readFileSync(join(archiveRoot(), "index.json"), "utf8"), indexBefore);
 });
 
 test("clears a pending archive for a deleted session", () => {

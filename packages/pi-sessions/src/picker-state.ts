@@ -13,6 +13,7 @@
 import { resolve } from "node:path";
 
 import { twinPaths } from "./paths.ts";
+import type { OperationKind, SubtreePlan } from "./fork/subtree-plan.ts";
 import { parseQuery } from "./search.ts";
 import {
 	buildRows,
@@ -52,13 +53,13 @@ export class PickerState {
 	private records: SessionRecord[];
 	/** Resolved path of the session the session manager is writing. */
 	private readonly currentPath: string | undefined;
-	/** Working directory the picker was opened for; reloads are the owner's job. */
-	private readonly currentCwd: string;
+	private readonly planFor: ((record: SessionRecord, kind: OperationKind) => SubtreePlan) | undefined;
 	/** Resolved path of the selected row; undefined when nothing is selected. */
 	private selectedKey: string | undefined;
 	/** Last valid row index, used to clamp when the selected path disappears. */
 	private selectedIndex = 0;
 	private queryText = "";
+	private fullTextValue = false;
 	private scopeValue: Scope = "current";
 	private sortMode: SortMode = "threaded";
 	private archiveFilterValue: ArchiveFilter = "active";
@@ -74,10 +75,10 @@ export class PickerState {
 	private loadingLoadedValue = 0;
 	private loadingTotalValue = 0;
 
-	constructor(records: SessionRecord[], currentFile: string | undefined, currentCwd: string) {
+	constructor(records: SessionRecord[], currentFile: string | undefined, _currentCwd: string, planFor?: (record: SessionRecord, kind: OperationKind) => SubtreePlan) {
+		this.planFor = planFor;
 		this.records = records;
 		this.currentPath = currentFile === undefined ? undefined : resolve(currentFile);
-		this.currentCwd = currentCwd;
 		this.selectedKey = this.currentPath;
 	}
 
@@ -88,7 +89,11 @@ export class PickerState {
 
 	setQuery(query: string): void {
 		this.queryText = query;
+		if (!query) this.fullTextValue = false;
 	}
+
+	get fullText(): boolean { return this.fullTextValue; }
+	toggleFullText(): void { this.fullTextValue = !this.fullTextValue; }
 
 	cycleScope(): void {
 		this.scopeValue = this.scopeValue === "current" ? "all" : "current";
@@ -282,9 +287,20 @@ export class PickerState {
 	 * refused whole, so a delete can never leave the live session without its
 	 * ancestors halfway through.
 	 */
+	operationPlan(record: SessionRecord, kind: OperationKind): SubtreePlan | undefined {
+		return this.planFor?.(record, kind);
+	}
+
 	deleteAction(): DeleteAction {
+		if (this.loadingValue) return "none";
 		const row = this.selectedRow();
 		if (row === undefined) return "none";
+		const plan = this.operationPlan(row.record, "delete");
+		if (plan) {
+			if (plan.kind === "ok") return "delete";
+			if (plan.kind === "refused" && plan.reason === "protected") return "protected";
+			return "none";
+		}
 		if (this.isCurrentPath(row.record.info.path)) return "none";
 		if (this.subtreeContainsCurrent(row.record)) return "protected";
 		return "delete";
@@ -306,8 +322,15 @@ export class PickerState {
 	 * only be deferred to shutdown, or not touched at all once archived.
 	 */
 	archiveAction(): ArchiveAction {
+		if (this.loadingValue) return "none";
 		const row = this.selectedRow();
 		if (row === undefined) return "none";
+		const plan = this.operationPlan(row.record, row.record.archived ? "restore" : "archive");
+		if (plan) {
+			if (plan.kind === "deferred") return "deferred-archive";
+			if (plan.kind === "refused") return "none";
+			return row.record.archived ? "unarchive" : "archive";
+		}
 		if (this.isCurrent(row.record)) return row.record.archived ? "none" : "deferred-archive";
 		return row.record.archived ? "unarchive" : "archive";
 	}

@@ -38,6 +38,11 @@ export type SessionRelation = "fork" | "subagent";
 
 /** A loaded session file plus what the archive tree knows about it. */
 export interface SessionRecord {
+	/** Original header identity and searchable preview, when provided by the catalog. */
+	rawId?: string | number | boolean | null;
+	titleText?: string;
+	resolvedParentPath?: string | null;
+	physicalIdentity?: { realPath: string; dev: number; ino: number; size: number; mtimeMs: number };
 	info: SessionInfo;
 	archived: boolean;
 	/** Archive time from the index, falling back to `info.modified`. */
