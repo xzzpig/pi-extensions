@@ -118,6 +118,10 @@ export function readPlanRevision(
     const before = record(target);
     if (!before.isFile() || before.size > MAX_PLAN_FILE_BYTES)
       throw new UnsafeChangePathError("Plan artifact file budget exceeded.");
+    if (relative === "requirements.md" && before.size === 0)
+      throw new IncompletePlanError(
+        "requirements.md 为空，请先补录并确认需求全文。",
+      );
     total += before.size;
     if (total > MAX_PLAN_TOTAL_BYTES)
       throw new UnsafeChangePathError("Plan total text budget exceeded.");

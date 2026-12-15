@@ -286,3 +286,14 @@ test("需求变更使裁决失效，缺少需求或规格不能送审", () => {
   fs.unlinkSync(path.join(f.change, "specs/cap/spec.md"));
   expect(f.hash).toThrow(/specification/);
 });
+
+test("零字节占位不是可送审基线，补录后的修改影响版本", () => {
+  const f = fixture();
+  const file = path.join(f.change, "requirements.md");
+  fs.writeFileSync(file, "");
+  expect(f.hash).toThrow(/requirements.md.*补录/);
+  fs.writeFileSync(file, "已批准");
+  const first = f.hash();
+  fs.appendFileSync(file, "的修改");
+  expect(f.hash()).not.toBe(first);
+});

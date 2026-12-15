@@ -146,16 +146,21 @@ export async function updateRequirements(
     } finally {
       source.close();
     }
-    if (
-      before === undefined
-        ? !draft.body || draft.edits
-        : draft.body !== undefined || !draft.edits?.length
-    )
-      throw new Error("首次补建仅提交 body，已有文件仅提交 edits。");
-    const next =
-      before === undefined ? draft.body! : applyEdits(before, draft.edits!);
+    // A read-only bwrap mount point counts as missing for approval, but
+    // remains an existing target for the compare and atomic replacement.
+    const original = before === "" ? undefined : before;
+    let next: string;
+    if (original === undefined) {
+      if (!draft.body || draft.edits)
+        throw new Error("需求文件缺失或为零字节，首次补录仅提交 body。");
+      next = draft.body;
+    } else {
+      if (draft.body !== undefined || !draft.edits?.length)
+        throw new Error("已有需求正文，请重新读取并仅提交局部 edits。");
+      next = applyEdits(original, draft.edits);
+    }
     if (next === before) return "内容没有变化。";
-    const refused = await confirmRequirements(ctx, changeId, next, before);
+    const refused = await confirmRequirements(ctx, changeId, next, original);
     if (refused) return refused;
     signal?.throwIfAborted();
     scope.assertCurrent();
@@ -186,7 +191,7 @@ export function registerRequirements(
     name: "opsx_update_requirements",
     label: "确认需求变更",
     description:
-      "仅在当前规划中申请用户确认。缺文件时提交 body；已有文件提交 edits，按原文唯一、不重叠的 oldText 局部替换。",
+      "仅在当前规划中申请用户确认。文件缺失或为零字节时提交全文 body；已有正文提交 edits，按原文唯一、不重叠的 oldText 局部替换。",
     parameters,
     async execute(_id, { body, edits }, signal, _update, ctx) {
       const scope = plan.planning(ctx, "planning");

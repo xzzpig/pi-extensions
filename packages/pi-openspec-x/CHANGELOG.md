@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.2 — 2026-12-15
+
+- Fix planning for existing changes with a zero-byte `requirements.md`, including read-only placeholders created by Linux bubblewrap. OPSX now requests full-text approval without manual file edits and rejects empty requirements at review time. Non-empty files still require local edits and diff approval.
+
 ## 0.4.1 — 2026-12-15
 
 - Fix `/opsx:flow plan <id>` for a new change ID. Planning now asks for approval of the full requirements before creating the requested change, without opening the picker or requiring a second command.
