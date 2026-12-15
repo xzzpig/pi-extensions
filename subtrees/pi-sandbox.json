@@ -12,6 +12,11 @@
   "notes": "Forked from carderne/pi-sandbox. The fork adds optional pi-tool-display bash rendering decoration (falling back to built-in rendering when pi-tool-display is absent), named sandbox profiles for subagents, the per-session SandboxService profile layer, a runtime in-memory profile registry (registerSandboxProfiles; user sandbox.json definitions of the same name keep priority), and network.disabled passthrough. filesystem.protectNonexistentFiles / denyMandatoryCwdFiles were removed upstream in sandbox-runtime v0.0.78 and are not reintroduced here (see doNotReintroduce). The project-scoped profile contract lives in openspec (change add-project-scoped-profiles, spec project-sandbox-profiles); the runtime registration contract lives in openspec change add-pi-openspec-x (design D4). The versioned read-only applied-policy snapshot contract lives in openspec capability agent-profiles and change harden-opsx-flow-lifecycle.",
   "knownDebt": [
     {
+      "kind": "other",
+      "path": "packages/pi-sandbox/src/extension.ts",
+      "reason": "[policy] Wire fork-write-guard.ts into effective config and session registration for temporary additive write denials; remove when upstream provides scoped path leases."
+    },
+    {
       "kind": "deleted",
       "path": "packages/pi-sandbox/pnpm-lock.yaml",
       "reason": "[policy] Upstream lockfile deleted on every pull (git rm packages/pi-sandbox/pnpm-lock.yaml packages/pi-sandbox/pnpm-workspace.yaml); unconsumed by this pnpm monorepo.",
@@ -67,6 +72,7 @@
     }
   ],
   "reapplyOnSync": [
+    "Preserve the fork-write-guard.ts session-local additive denyWrite service and config seam for direct tools and Bash.",
     "forward filesystem.allowDevices in sandbox-runtime.ts, retain extension.ts device-access state wiring and the single recordSandboxInitializationFailure call into the fork-only startup helper (failure classification and error construction stay outside upstream), plus its devicePlatformError guard BEFORE the unsupported-platform fallback (nonempty requests must fail closed on every non-Linux platform), and preserve publishConfig.executableFiles for both bundled apply-seccomp binaries (pnpm otherwise packs them as 0644)",
     "the session-isolation test's ExtensionToolContext mock cast and sessionManager getSessionId/getSessionFile methods required by Pi 1.0.0's bash spawn context",
     "the sandboxManagerFactory seam, the tool-display decoration, the profile layer, the inherit-not-force rule for network.disabled/filesystem.disabled (an unprovided switch follows the baseline; validateProfileConfig still rejects a profile that sets disabled: true) and the filesystem.allowRead union rule (a profile's allowRead extends the inherited list in both merge paths — single profile and same-name project profile — because replacing it made every path outside the project unreadable)",
@@ -94,6 +100,7 @@
     "retain the extension.ts policy-snapshot bridge: wrap its per-session manager with the fork-only controller, provide enabled/initialized/profile/failure accessors, note validated profile selection, publish the session-bound snapshot service, and retain its resource-aware shutdown guard so failed refreshes do not skip reset; use the public getConfig/getFsWriteConfig results, not a fresh config-file prediction"
   ],
   "doNotReintroduce": [
+    "Never persist temporary write denials or replace the operator profile to apply them.",
     "do not turn ordinary file permissions or write retries into device grants; allowDevices requires explicit global or affirmatively trusted project configuration, and device initialization failures must not fall back to unsandboxed execution (openspec change add-sandbox-device-passthrough)",
     "do not introduce gratuitous upstream-file formatting drift; keep fork behavior tests in fork-only files, with only necessary upstream assertion adaptations for the native network.disabled contract and @xzzpig package identity",
     "do not force network or filesystem isolation on inside a profile: a switch the profile does not declare inherits the baseline, so a global network.disabled/filesystem.disabled opt-out stays in force (forcing network isolation broke the common opt-out case by requiring a proxy the runtime never started)",

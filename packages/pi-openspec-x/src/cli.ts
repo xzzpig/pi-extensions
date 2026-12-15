@@ -581,3 +581,13 @@ export async function getOpenspecArtifactInstructions(
     ...(resolvedOutputPath ? { resolvedOutputPath } : {}),
   };
 }
+
+export async function whichSchema(name: string, options: OpenspecCliOptions) {
+  const result = await runOpenspecJson<{ source: string; path: string }>(
+    ["schema", "which", name, "--json"],
+    options,
+  );
+  if (!result?.source || !path.isAbsolute(result.path))
+    throw new Error("无法确定 OpenSpec Schema 来源");
+  return result;
+}

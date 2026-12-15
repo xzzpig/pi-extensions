@@ -73,6 +73,7 @@ test.each([
     fs.mkdirSync(path.join(change, "specs"), { recursive: true });
     for (const name of [
       "proposal.md",
+      "requirements.md",
       "design.md",
       "tasks.md",
       "specs/fixture.md",
@@ -239,7 +240,12 @@ test.each([
                               profile === "operator" || isolation,
                             writeBoundary: {
                               allowWrite: ["openspec/**"],
-                              denyWrite: [],
+                              denyWrite: [
+                                path.join(
+                                  root,
+                                  "openspec/changes/change-a/requirements.md",
+                                ),
+                              ],
                             },
                           };
                         },

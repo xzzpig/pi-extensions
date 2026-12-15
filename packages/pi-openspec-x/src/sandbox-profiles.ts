@@ -18,10 +18,15 @@
 import { readFileSync, realpathSync } from "node:fs";
 import path from "node:path";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { SANDBOX_DEPENDENCY } from "./dependencies.ts";
+import {
+  probeSandboxDependency,
+  readAppliedSandboxPolicy,
+  SANDBOX_DEPENDENCY,
+} from "./dependencies.ts";
 import type { SandboxProfileDefinition } from "@xzzpig/pi-sandbox";
 
 import {
+  loadOpsxConfig,
   DEFAULT_AGENT_ALLOW_WRITE,
   DEFAULT_PLANNER_ALLOW_WRITE,
   DEFAULT_REVIEWER_ALLOW_WRITE,
@@ -81,6 +86,13 @@ export function buildSandboxProfiles(
         ),
       },
     },
+    // No allowWrite override: the operator decides where source edits are allowed.
+    "opsx-worker": {
+      filesystem: {
+        allowRead: [...PROJECT_WIDE_READ],
+        denyWrite: ["openspec"],
+      },
+    },
     "opsx-reviewer": {
       filesystem: {
         allowRead: [...PROJECT_WIDE_READ],
@@ -91,4 +103,80 @@ export function buildSandboxProfiles(
       },
     },
   };
+}
+
+/** Loaded by native children before pi-sandbox handles session_start. */
+export default async function registerChildProfiles(pi: ExtensionAPI) {
+  const { module, reason } = await probeSandboxDependency();
+  if (!module) throw new Error(reason);
+  const profiles = buildSandboxProfiles(loadOpsxConfig());
+  module.registerSandboxProfiles({
+    "opsx-worker": profiles["opsx-worker"]!,
+    "opsx-reviewer": profiles["opsx-reviewer"]!,
+  });
+  // A same-name user profile wins. Do not treat its name as proof of isolation.
+  pi.on("tool_call", (event, ctx) => {
+    if (!["bash", "edit", "write"].includes(event.toolName)) return;
+    const session = ctx.sessionManager.getSessionId();
+    try {
+      const policy = readAppliedSandboxPolicy(
+        session,
+        module.getSandboxService(session),
+      );
+      if (
+        policy.filesystemEnforced &&
+        policy.selectedProfile === "opsx-worker" &&
+        policy.writeBoundary.denyWrite.includes(
+          path.resolve(ctx.cwd, "openspec"),
+        )
+      )
+        return;
+    } catch {
+      /* Missing or stale public snapshot: refuse the write below. */
+    }
+    return {
+      block: true,
+      reason:
+        "OPSX worker requires an active opsx-worker sandbox denying writes to openspec/.",
+    };
+  });
+}
+
+/** An operator may opt out of this additional denial, never of required isolation. */
+export async function protectRequirements(
+  ctx: Partial<
+    Pick<
+      import("@earendil-works/pi-coding-agent").ExtensionContext,
+      "hasUI" | "ui"
+    >
+  >,
+  file: string,
+  sandbox?: import("@xzzpig/pi-sandbox").SandboxService,
+) {
+  const active = () => {
+    const p = sandbox?.getPolicySnapshot();
+    return p?.filesystemEnforced && p.writeBoundary.denyWrite.includes(file);
+  };
+  if (active()) return;
+  let release;
+  if (
+    sandbox?.getPolicySnapshot().filesystemEnforced &&
+    !/[*?\[\]]/.test(file)
+  ) {
+    try {
+      release = await sandbox.denyWriteTemporarily?.(file);
+    } catch {
+      // The owning mode separately rechecks its mandatory base isolation.
+    }
+    if (release && active()) return release;
+    if (release) await release();
+  }
+  if (
+    !ctx.hasUI ||
+    !(await ctx.ui?.confirm(
+      "需求文件保护未确认",
+      `无法确认 Sandbox 拒绝模型直接改写 ${file}，本次仍继续吗？`,
+    ))
+  )
+    throw new Error("无法确认 requirements.md 保护，未授权继续。");
 }

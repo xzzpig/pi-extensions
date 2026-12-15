@@ -149,6 +149,9 @@ test.each([
   "ordinary",
   "success",
   "duplicate",
+  "fallback",
+  "refuse-schema",
+  "refuse-body",
   "collision",
   "no-root",
   "no-isolation",
@@ -160,7 +163,8 @@ test.each([
   "switched",
 ])(
   "fixed host creates only within its explicit startup: %s",
-  { timeout: 35_000 },
+  // Real creation now also probes, derives, resolves and validates the CLI schema.
+  { timeout: 90_000 },
   async (scenario) => {
     const underRuntimeTmp = scenario === "explore-temp-default";
     if (underRuntimeTmp)
@@ -239,9 +243,14 @@ test.each([
       scenario === "explore-existing-planner"
     ) {
       fs.mkdirSync(path.join(directory, "specs"), { recursive: true });
+      fs.writeFileSync(path.join(directory, "requirements.md"), "已确认需求");
       for (const [file, body] of Object.entries(artifacts))
         fs.writeFileSync(path.join(directory, file), body);
     }
+    if (scenario === "fallback" || scenario === "refuse-schema")
+      fs.mkdirSync(path.join(cwd, "openspec/schemas/opsx-spec-driven"), {
+        recursive: true,
+      });
     if (scenario === "collision") {
       fs.mkdirSync(directory);
       fs.writeFileSync(path.join(directory, "sentinel"), "not ours");
@@ -280,6 +289,7 @@ test.each([
         },
       }),
     );
+    vi.stubEnv("XDG_DATA_HOME", path.join(agentDir, "xdg"));
     const oldAgentDir = process.env.PI_CODING_AGENT_DIR;
     process.env.PI_CODING_AGENT_DIR = agentDir;
     try {
@@ -305,7 +315,7 @@ test.each([
       );
       const request = {
         name: CREATE_PLAN_CHANGE,
-        arguments: { changeId: "new-change" },
+        arguments: { changeId: "new-change", requirements: "已确认需求" },
       };
       const review = {
         name: OPSX_REVIEW_SPEC_TOOL,
@@ -808,7 +818,13 @@ test.each([
               notify: (text) => {
                 pickerNotifications.push(text);
               },
+              async confirm(title) {
+                expect(title).toBe("无法准备 OPSX Schema");
+                return scenario === "fallback";
+              },
               async select(title, options) {
+                if (title.includes("requirements.md"))
+                  return scenario === "refuse-body" ? "取消" : "确认写入";
                 expect(title).toBe("Select an OpenSpec change");
                 expect(options.slice(0, 2)).toEqual([
                   "Cancel",
@@ -1249,6 +1265,22 @@ test.each([
         const creations = results.filter(
           ({ tool }) => tool === CREATE_PLAN_CHANGE,
         );
+        if (scenario === "refuse-body") {
+          expect(creations[0].output).toContain("已取消");
+          expect(fs.existsSync(directory)).toBe(false);
+          return;
+        }
+        if (scenario === "refuse-schema")
+          expect(creations[0].output).toContain("已取消创建");
+        if (scenario === "fallback") {
+          expect(
+            fs.readFileSync(path.join(directory, ".openspec.yaml"), "utf8"),
+          ).toContain("schema: spec-driven");
+          expect(
+            fs.readFileSync(path.join(directory, "requirements.md"), "utf8"),
+          ).toBe("已确认需求");
+          return;
+        }
         if (scenario === "success" || scenario === "duplicate") {
           expect(creations[0]).toMatchObject({
             error: false,
@@ -1266,13 +1298,16 @@ test.each([
               fs.readFileSync(path.join(directory, "proposal.md"), "utf8"),
             ).toBe("# Same run\n");
 
+            expect(
+              fs.readFileSync(path.join(directory, "requirements.md"), "utf8"),
+            ).toBe("已确认需求");
             const binary = resolveOpenspecBinary();
             const version = await probeOpenspecVersion({ cwd });
             expect(version).toBe("2.2.0");
             const quote = (value: string) =>
               `'${value.replaceAll("'", "'\\''")}'`;
             expect(creationCommands).toEqual([
-              `cd ${quote(cwd)} && ${quote(binary!)} new change 'new-change' --json`,
+              `cd ${quote(cwd)} && ${quote(binary!)} new change 'new-change' --schema opsx-spec-driven --json`,
             ]);
             console.log(
               `OpenSpec ${version} (${binary}): successful Sandbox new change ${directory}`,
@@ -1317,7 +1352,7 @@ test.each([
                   id: "proposal",
                   outputPath: "proposal.md",
                   status: "done",
-                  requires: [],
+                  requires: ["requirements"],
                 },
               ]),
             });
@@ -1389,6 +1424,7 @@ test.each([
         await runtime.settleCredentialWrites();
       }
     } finally {
+      vi.unstubAllEnvs();
       if (oldAgentDir === undefined) delete process.env.PI_CODING_AGENT_DIR;
       else process.env.PI_CODING_AGENT_DIR = oldAgentDir;
       fs.rmSync(cwd, { recursive: true, force: true });

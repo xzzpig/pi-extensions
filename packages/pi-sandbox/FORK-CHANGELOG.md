@@ -6,6 +6,12 @@ Current upstream baseline (not a claim about older releases): [0.8.1 / f22dcd672
 
 Historical entries below were migrated from the repository's existing changelogs; missing dates and historical baselines have not been invented.
 
+## [0.9.5] - 2026-12-15
+
+### Fork changes
+
+- Add `SandboxService.denyWriteTemporarily()` for session-local protection of a literal absolute path. The restriction composes with the selected profile, leaves saved permissions untouched, and lasts until the last holder releases it or the session ends.
+
 ## [0.9.4] - 2026-12-03
 
 - Expose a versioned, read-only snapshot of the effective filesystem policy, active isolation, selected profile and policy generation for cooperating extensions.

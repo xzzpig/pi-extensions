@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.4.0 — 2026-12-15
+
+- **Breaking:** New plans require full-text approval of `requirements.md` before creation. For existing changes without this file, confirm the requirements once and obtain a new review. Later edits use a single batch diff, and external changes invalidate prior approval of the plan revision.
+- Derive the user-level `opsx-spec-driven` schema on demand for the built-in workflow. Machines and CI reading these changes also need the schema. Custom workflows and existing changes keep their schema.
+- Reviewers can check relevant dialogue on demand. Reviews now distinguish engineering blockers, user decisions, scope overreach and non-blocking suggestions; declining optional suggestions preserves the current OKAY.
+- Require the reviewer and worker sandbox profiles in native children. Workers inherit source permissions but cannot write to `openspec/`. Upgrade pi-sandbox to 0.9.5 for temporary requirements protection in the main session; if protection cannot be confirmed, OPSX asks before proceeding.
+
 ## 0.3.7 — 2026-12-11
 
 - Use OpenSpec CLI capabilities instead of a runtime version allowlist. OpenSpec 2.2.0 is the CI and release test baseline; other versions can run when their command outputs satisfy the relevant contracts. Change selection now distinguishes a missing OpenSpec root from a mismatched project root or invalid CLI output.

@@ -52,7 +52,12 @@ const ctx = () =>
 function createPlan(changeId: string) {
   const dir = path.join(cwd, "openspec/changes", changeId);
   fs.mkdirSync(path.join(dir, "specs"), { recursive: true });
-  for (const file of ["proposal.md", "design.md", "specs/demo.md"])
+  for (const file of [
+    "proposal.md",
+    "requirements.md",
+    "design.md",
+    "specs/demo.md",
+  ])
     fs.writeFileSync(path.join(dir, file), "Original content\n");
   fs.writeFileSync(path.join(dir, "tasks.md"), "- [ ] 1.1 Demo\n");
   return dir;

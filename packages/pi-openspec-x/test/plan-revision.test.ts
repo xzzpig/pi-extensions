@@ -24,6 +24,7 @@ function fixture() {
   const project = path.join(root, "project"),
     change = path.join(project, "openspec", "changes", "change-a");
   fs.mkdirSync(path.join(change, "specs", "cap"), { recursive: true });
+  fs.writeFileSync(path.join(change, "requirements.md"), "confirmed");
   fs.writeFileSync(path.join(change, "proposal.md"), "proposal\n");
   fs.writeFileSync(path.join(change, "design.md"), "design\n");
   fs.writeFileSync(path.join(change, "specs", "cap", "spec.md"), "spec\n");
@@ -44,6 +45,7 @@ test("snapshot manifest is deterministic, sorted, immutable and LF normalized", 
   expect(one.files.map((x) => x.path)).toEqual([
     "design.md",
     "proposal.md",
+    "requirements.md",
     "specs/cap/spec.md",
     "tasks.md",
   ]);
@@ -123,7 +125,12 @@ test("changing a progress checkbox into an invalid marker requires a fresh revie
   );
   expect(f.hash()).not.toBe(before);
 });
-for (const file of ["proposal.md", "design.md", "specs/cap/spec.md"])
+for (const file of [
+  "requirements.md",
+  "proposal.md",
+  "design.md",
+  "specs/cap/spec.md",
+])
   test(`${file} content is revision bound`, () => {
     const f = fixture(),
       before = f.hash();
@@ -266,4 +273,16 @@ test("binds real orchestration content to the reviewed version", () => {
     "A change to orchestration.\n",
   );
   expect(f.hash()).not.toBe(reviewed.revisionHash);
+});
+test("需求变更使裁决失效，缺少需求或规格不能送审", () => {
+  const f = fixture();
+  const old = f.hash();
+  const file = path.join(f.change, "requirements.md");
+  fs.writeFileSync(file, "changed");
+  expect(f.hash()).not.toBe(old);
+  fs.unlinkSync(file);
+  expect(f.hash).toThrow();
+  fs.writeFileSync(file, "again");
+  fs.unlinkSync(path.join(f.change, "specs/cap/spec.md"));
+  expect(f.hash).toThrow(/specification/);
 });

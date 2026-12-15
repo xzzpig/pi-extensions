@@ -112,6 +112,25 @@ export class ModeTransaction {
   currentLease(): ModeLease | undefined {
     return this.lease ? structuredClone(this.lease) : undefined;
   }
+  /** Refresh ownership only across our own additive policy change. */
+  async withWriteGuard<T>(operation: () => Promise<T>): Promise<T> {
+    const lease = this.lease;
+    const owned = lease && this.hasValidLease();
+    try {
+      return await operation();
+    } finally {
+      if (owned && this.lease === lease) {
+        const policy = this.policy(lease.owner.sessionId);
+        if (
+          policy.selectedProfile === lease.expectedPolicy.selectedProfile &&
+          this.ports.readIdentity() === lease.expectedIdentity &&
+          policy.generation <= lease.expectedPolicy.generation + 1
+        ) {
+          this.lease = { ...lease, expectedPolicy: policy };
+        }
+      }
+    }
+  }
   hasValidLease(): boolean {
     if (!this.lease || this.pendingSelection || this.busy) return false;
     try {

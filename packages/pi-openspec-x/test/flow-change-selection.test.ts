@@ -328,6 +328,7 @@ test.each([false, true])(
     fs.mkdirSync(path.join(directory, "specs"));
     for (const file of [
       "proposal.md",
+      "requirements.md",
       "design.md",
       "tasks.md",
       "specs/demo.md",

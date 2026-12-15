@@ -322,7 +322,10 @@ describe("extension entry point wiring", () => {
       ).toEqual(["explore", "plan", "implement", "status", "resume", "cancel"]);
       expect(options.getArgumentCompletions("app")).toBeNull();
       expect(registerEntryRenderer).not.toHaveBeenCalled();
-      expect(registerTool).toHaveBeenCalledTimes(2);
+      expect(registerTool).toHaveBeenCalledTimes(3);
+      expect(registerTool).toHaveBeenCalledWith(
+        expect.objectContaining({ name: "opsx_update_requirements" }),
+      );
       expect(registerTool).toHaveBeenCalledWith(
         expect.objectContaining({ name: "opsx_create_plan_change" }),
       );

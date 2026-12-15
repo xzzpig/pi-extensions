@@ -1,3 +1,4 @@
+import { PREFIX, type Query } from "./conversation.ts";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { homedir } from "node:os";
@@ -25,6 +26,7 @@ import type {
 export interface PlanReviewSupervisor {
   sessionId: string;
   answer?: ReviewAnswer;
+  query?: (input: Query) => string;
   confirmsReply?(reply: ReviewReply): boolean;
 }
 
@@ -405,7 +407,7 @@ export function describeReviewSubmission(input: ReviewSubmissionFacts) {
   const scope = input.delegationReview
     ? "The scope includes delegation orchestration."
     : "The scope is the standard plan and does not include the dedicated delegation-orchestration check.";
-  const fixed = `This is a complete plan review, not an interim gap check. ${scope} The submitted revision ${input.revisionHash} is the SHA-256 digest of the submitted OpenSpec artifact content, not a Git ref or object to check out. The submitted on-disk artifacts are under ${directory}: proposal.md, design.md, tasks.md, and the Markdown files under specs/. The tool checks this exact revision before recording a verdict; this is not approval or a product decision.`;
+  const fixed = `This is a complete plan review, not an interim gap check. ${scope} The submitted revision ${input.revisionHash} is the SHA-256 digest of the submitted OpenSpec artifact content, not a Git ref or object to check out. The submitted on-disk artifacts are under ${directory}: requirements.md, proposal.md, design.md, tasks.md, and the Markdown files under specs/. The tool checks this exact revision before recording a verdict; this is not approval or a product decision.`;
   const manifest = `\nSubmitted paths relative to ${directory}: ${JSON.stringify(input.artifactPaths)}`;
   return Buffer.byteLength(fixed + manifest) <= REPLY_BYTES
     ? fixed + manifest
@@ -446,6 +448,16 @@ export function makeReviewResponder(
         throw new Error(
           "The supervisor question does not belong to the current plan reviewer.",
         );
+      }
+      if (
+        ask.reason === "need_decision" &&
+        ask.message?.startsWith(PREFIX) &&
+        input.supervisor.query
+      ) {
+        const message = input.supervisor.query(
+          JSON.parse(ask.message.slice(PREFIX.length)),
+        );
+        return { kind: "reply", message };
       }
       const answer = input.supervisor.answer;
       if (!answer)

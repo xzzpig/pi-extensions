@@ -173,7 +173,10 @@ describe("agent definitions", () => {
           ? GAP_ANALYSIS_SYSTEM_PROMPT
           : PLAN_REVIEW_SYSTEM_PROMPT,
       );
-      expect(agent.subagentOnlyExtensions).toBeUndefined();
+      expect(agent.sandbox).toBe("opsx-reviewer");
+      expect(agent.subagentOnlyExtensions?.[0]).toMatch(
+        /sandbox-profiles\.ts$/,
+      );
     },
   );
 
@@ -193,7 +196,8 @@ describe("agent definitions", () => {
       "serializing writes on a shared worktree",
     );
     expect(worker.systemPrompt).toContain("No worktree lock is guaranteed");
-    expect(worker.subagentOnlyExtensions).toBeUndefined();
+    expect(worker.sandbox).toBe("opsx-worker");
+    expect(worker.subagentOnlyExtensions?.[0]).toMatch(/sandbox-profiles\.ts$/);
   });
 
   test("reviewer: carries the goal-x protocol progress tool and its child extension", () => {
@@ -208,8 +212,9 @@ describe("agent definitions", () => {
     expect(REVIEWER_PROGRESS_TOOL_NAME).toBe("report_auditor_progress");
     expect(reviewer.thinking).toBe("high");
     expect(reviewer.systemPrompt).toBe(OPSX_REVIEWER_SYSTEM_PROMPT);
-    expect(reviewer.subagentOnlyExtensions).toHaveLength(1);
-    expect(reviewer.subagentOnlyExtensions?.[0]).toMatch(
+    expect(reviewer.sandbox).toBe("opsx-reviewer");
+    expect(reviewer.subagentOnlyExtensions).toHaveLength(2);
+    expect(reviewer.subagentOnlyExtensions?.[1]).toMatch(
       /goal-auditor-progress\.ts$/,
     );
   });

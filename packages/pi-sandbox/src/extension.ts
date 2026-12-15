@@ -31,6 +31,7 @@ import { applySandboxConfigChange } from "./fork-profile-network.ts";
 import { devicePlatformError } from "./fork-devices.ts";
 import { withToolAbortSignal } from "./fork-prompt-signal.ts";
 import { warnIfLinuxUnenforcedGlobsSafely } from "./fork-ui-warnings.ts";
+import { createWriteGuards } from "./fork-write-guard.ts";
 import { createPolicySnapshotController } from "./fork-policy-snapshot.ts";
 import {
   createSandboxedBashOps,
@@ -170,6 +171,7 @@ export default function (pi: ExtensionAPI) {
     content: [...result.content, { type: "text", text: sandboxWriteDenialNotice(options) }],
   });
 
+  const writeGuards = createWriteGuards(() => refreshSandbox(sessionCwd));
   const resolveSandboxConfig = (cwd: string): SandboxConfig => {
     const config = loadConfig(cwd, {
       profileName: selectedSandboxProfile,
@@ -177,7 +179,7 @@ export default function (pi: ExtensionAPI) {
       onWarning: reportProfileWarning,
     });
     deviceAccessConfigured = config.filesystem?.allowDevices !== undefined;
-    return config;
+    return writeGuards.apply(config);
   };
 
   const effectiveAllowances = (cwd: string) =>
@@ -213,6 +215,7 @@ export default function (pi: ExtensionAPI) {
   // against the same global registry a child launch uses, so no raw sandbox
   // configuration ever crosses the extension boundary.
   const sandboxService: Omit<SandboxService, "getPolicySnapshot"> = {
+    denyWriteTemporarily: writeGuards.acquire,
     setProfile: async (profileName): Promise<SandboxProfileSelectionResult> => {
       if (profileName !== undefined) {
         try {
@@ -874,6 +877,7 @@ export default function (pi: ExtensionAPI) {
 
   pi.on("session_start", async (_event, ctx) => {
     sessionCwd = ctx.cwd;
+    writeGuards.clear();
     disposeSandboxService?.();
     // Non-fatal profile notices surface through this session's UI (dedup means
     // the first config resolution wins).

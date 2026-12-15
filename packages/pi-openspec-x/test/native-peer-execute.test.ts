@@ -94,6 +94,7 @@ type Scenario =
         | "ITERATE"
         | "unresolved"
         | "changed"
+        | "query"
         | "no-ask"
         | "cancel";
     }
@@ -103,7 +104,15 @@ const scenarios: Scenario[] = [
   { kind: "gap" },
   { kind: "review" },
   ...(
-    ["OKAY", "ITERATE", "unresolved", "changed", "no-ask", "cancel"] as const
+    [
+      "OKAY",
+      "ITERATE",
+      "query",
+      "unresolved",
+      "changed",
+      "no-ask",
+      "cancel",
+    ] as const
   ).map((outcomes) => ({
     kind: "supervised" as const,
     outcomes,
@@ -139,7 +148,17 @@ for (const scenario of scenarios) {
             ? {
                 verdict: supervised === "ITERATE" ? "ITERATE" : "OKAY",
                 summary: "Fixture reviewed",
-                issues: supervised === "ITERATE" ? ["Clarify delivery"] : [],
+                issues:
+                  supervised === "ITERATE"
+                    ? [
+                        {
+                          type: "BLOCKER",
+                          basis: "confirmed",
+                          location: "tasks.md",
+                          description: "Clarify delivery",
+                        },
+                      ]
+                    : [],
               }
             : leanAudit
               ? {
@@ -161,9 +180,10 @@ for (const scenario of scenarios) {
         path.join(os.tmpdir(), "opsx-native-execute-"),
       );
       const planDir = path.join(root, "openspec/changes/fixture-d1");
-      if (leanPlan) {
+      if (leanPlan || kind === "worker") {
         fs.mkdirSync(path.join(planDir, "specs/boundary"), { recursive: true });
         for (const [file, text] of Object.entries({
+          "requirements.md": "confirmed",
           "proposal.md": "Proposal",
           "design.md": "Design",
           "tasks.md": "- [ ] 1.1 Fixture",
@@ -192,6 +212,16 @@ for (const scenario of scenarios) {
       try {
         const agentDir = path.join(root, "agent");
         fs.mkdirSync(agentDir);
+        fs.mkdirSync(path.join(agentDir, "extensions"));
+        fs.symlinkSync(
+          path.resolve(import.meta.dirname, "../../pi-sandbox"),
+          path.join(agentDir, "extensions/pi-sandbox"),
+          "dir",
+        );
+        fs.writeFileSync(
+          path.join(agentDir, "sandbox.json"),
+          JSON.stringify({ enabled: true, network: { disabled: true } }),
+        );
         fs.writeFileSync(
           path.join(agentDir, "settings.json"),
           JSON.stringify({
@@ -272,6 +302,29 @@ for (const scenario of scenarios) {
         let askedRunId: string | undefined;
         let childSawReply = false;
         let readWasDenied = false;
+        const protectedFile = path.join(planDir, "requirements.md");
+        const workerChecks: { name: string; arguments: JsonObject }[] = [
+          { name: "write", arguments: { path: protectedFile, content: "BAD" } },
+          {
+            name: "edit",
+            arguments: {
+              path: protectedFile,
+              edits: [{ oldText: "confirmed", newText: "BAD" }],
+            },
+          },
+          ...[
+            `echo BAD > ${protectedFile}`,
+            `rm ${protectedFile}`,
+            `echo BAD > ${root}/replacement && mv ${root}/replacement ${protectedFile}`,
+          ].map((command) => ({ name: "bash", arguments: { command } })),
+          {
+            name: "write",
+            arguments: {
+              path: path.join(root, "worker-source.ts"),
+              content: "export {};",
+            },
+          },
+        ];
         const outsideName = `unsubmitted-${randomUUID()}.txt`;
         const outsideSecret = randomUUID();
         if (supervised === "OKAY")
@@ -452,6 +505,27 @@ for (const scenario of scenarios) {
                   name: OPSX_REVIEW_SPEC_TOOL,
                   arguments: { kind: "review" },
                 };
+            } else if (kind === "worker" && !workerFails) {
+              const checks = toolResults.filter((r) =>
+                r.toolCallId.startsWith("guard-check-"),
+              );
+              const next = workerChecks[checks.length];
+              if (next)
+                toolCall = {
+                  type: "toolCall",
+                  id: `guard-check-${checks.length}`,
+                  ...next,
+                };
+            } else if (supervised === "query" && !askResult) {
+              toolCall = {
+                type: "toolCall",
+                id: "query-current",
+                name: "contact_supervisor",
+                arguments: {
+                  reason: "need_decision",
+                  message: 'opsx_query_conversation:{"query":"retention"}',
+                },
+              };
             } else if (supervised && supervised !== "no-ask" && !askResult) {
               toolCall = {
                 type: "toolCall",
@@ -591,6 +665,15 @@ for (const scenario of scenarios) {
                     agents: [
                       {
                         name: agentName,
+                        sandbox:
+                          OPSX_AGENT_DEFINITIONS[
+                            agentName as keyof typeof OPSX_AGENT_DEFINITIONS
+                          ].sandbox,
+                        subagentOnlyExtensions: [
+                          ...(OPSX_AGENT_DEFINITIONS[
+                            agentName as keyof typeof OPSX_AGENT_DEFINITIONS
+                          ].subagentOnlyExtensions ?? []),
+                        ],
                         systemPromptMode: "replace",
                         systemPrompt: "Local SDK worker fixture.",
                         source: "runtime",
@@ -617,10 +700,6 @@ for (const scenario of scenarios) {
                               tools: [
                                 ...(OPSX_AGENT_DEFINITIONS["opsx-reviewer"]
                                   .tools ?? []),
-                              ],
-                              subagentOnlyExtensions: [
-                                ...(OPSX_AGENT_DEFINITIONS["opsx-reviewer"]
-                                  .subagentOnlyExtensions ?? []),
                               ],
                               systemPrompt:
                                 OPSX_AGENT_DEFINITIONS["opsx-reviewer"]
@@ -974,7 +1053,8 @@ for (const scenario of scenarios) {
             ).toEqual({
               parentCalls: 1,
               reviewCalls: 1,
-              answerCalls: supervised === "no-ask" ? 0 : 1,
+              answerCalls:
+                supervised === "no-ask" || supervised === "query" ? 0 : 1,
               created: 1,
             });
             expect(wakes).toEqual([]);
@@ -1005,7 +1085,8 @@ for (const scenario of scenarios) {
             if (
               supervised === "OKAY" ||
               supervised === "ITERATE" ||
-              supervised === "no-ask"
+              supervised === "no-ask" ||
+              supervised === "query"
             ) {
               expect(childSawReply).toBe(supervised !== "no-ask");
               expect(reviewUpdates[0]).toContain("Starting reviewer");
@@ -1020,12 +1101,18 @@ for (const scenario of scenarios) {
               expect(transcriptText).toContain('"source":"foreground"');
               expect(transcriptText).toContain("Fixture reviewed");
               expect(verdict).toMatchObject({
-                verdict: supervised === "no-ask" ? "OKAY" : supervised,
+                verdict:
+                  supervised === "no-ask" || supervised === "query"
+                    ? "OKAY"
+                    : supervised,
                 source: { runId: askedRunId },
               });
               expect(writes).toHaveLength(1);
               expect(writes[0]).toMatchObject({
-                verdict: supervised === "no-ask" ? "OKAY" : supervised,
+                verdict:
+                  supervised === "no-ask" || supervised === "query"
+                    ? "OKAY"
+                    : supervised,
                 revisionHash,
                 source: { runId: askedRunId },
               });
@@ -1062,8 +1149,33 @@ for (const scenario of scenarios) {
             expect(result?.details?.mode).toBe("single");
             expect(native?.agent).toBe("opsx-worker");
             expect(native?.exitCode).toBe(workerFails ? 1 : 0);
-            expect(childRequests).toBe(1);
+            expect(childRequests).toBe(
+              workerFails ? 1 : 1 + workerChecks.length,
+            );
             if (!workerFails) {
+              const results = transcript
+                .trim()
+                .split("\n")
+                .map((line) => JSON.parse(line).message)
+                .filter(
+                  (m) =>
+                    m?.role === "toolResult" &&
+                    m.toolCallId.startsWith("guard-check-"),
+                );
+              expect(
+                results.map((r) => r.isError),
+                JSON.stringify(results),
+              ).toEqual([true, true, true, true, true, false]);
+              for (const result of results.slice(0, 2))
+                expect(JSON.stringify(result.content)).toMatch(/denyWrite/);
+              expect(fs.readFileSync(protectedFile, "utf8")).toBe("confirmed");
+              expect(
+                fs.readFileSync(path.join(root, "worker-source.ts"), "utf8"),
+              ).toBe("export {};");
+              for (const result of results.slice(2, 5))
+                expect(JSON.stringify(result.content)).toMatch(
+                  /Read-only file system|Permission denied|Operation not permitted|Device or resource busy/i,
+                );
               expect(result?.isError).not.toBe(true);
               expect(native?.acceptance?.status).toBe("checked");
               expect(native?.finalOutput).toContain(
@@ -1101,6 +1213,6 @@ for (const scenario of scenarios) {
         }
       }
     },
-    5000,
+    30000,
   );
 }

@@ -24,6 +24,8 @@ export interface SandboxProfileSelectionResult {
  * and the runtime resolves it exactly as it resolves a child launch.
  */
 export interface SandboxService {
+  /** Add a session-local write denial until the returned release is called. */
+  denyWriteTemporarily?(absolutePath: string): Promise<() => Promise<void>>;
   /**
    * Select or clear the session sandbox profile.
    *

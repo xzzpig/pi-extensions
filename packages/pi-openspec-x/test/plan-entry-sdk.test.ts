@@ -392,7 +392,12 @@ test.each([
                     filesystemEnforced: isolation,
                     writeBoundary: {
                       allowWrite: ["openspec/**"],
-                      denyWrite: [],
+                      denyWrite: [
+                        path.join(
+                          cwd,
+                          "openspec/changes/change-a/requirements.md",
+                        ),
+                      ],
                     },
                   }),
                 };
@@ -661,6 +666,7 @@ test.each([
           fs.mkdirSync(path.join(directory, "specs/test"), { recursive: true });
           for (const file of [
             "proposal.md",
+            "requirements.md",
             "design.md",
             "tasks.md",
             "specs/test/spec.md",
@@ -968,6 +974,7 @@ test.each([
           const directory = path.join(cwd, "openspec/changes/change-a");
           fs.mkdirSync(path.join(directory, "specs/test"), { recursive: true });
           const artifacts = {
+            "requirements.md": "confirmed",
             "proposal.md": "Proposal\n",
             "design.md": "Design\n\n## 委托编排\n1.1 serial.\n",
             "tasks.md": "- [ ] 1.1 Task\n",
@@ -1039,6 +1046,7 @@ test.each([
           fs.mkdirSync(path.join(directory, "specs/test"), { recursive: true });
           for (const file of [
             "proposal.md",
+            "requirements.md",
             "design.md",
             "tasks.md",
             "specs/test/spec.md",
@@ -1181,6 +1189,7 @@ test.each([
           const directory = path.join(cwd, "openspec/changes/change-a");
           fs.mkdirSync(path.join(directory, "specs/test"), { recursive: true });
           for (const [file, value] of Object.entries({
+            "requirements.md": "confirmed",
             "proposal.md": "Proposal\n",
             "design.md": "Design\n",
             "tasks.md": "- [ ] 1.1 Task\n",
@@ -1379,6 +1388,7 @@ test.each([
       fs.mkdirSync(path.join(change, "specs"), { recursive: true });
       for (const file of [
         "proposal.md",
+        "requirements.md",
         "design.md",
         "tasks.md",
         "specs/capability.md",
@@ -1751,7 +1761,12 @@ test.each([
                         !(profile === "opsx-agent" && refuseAgent),
                       writeBoundary: {
                         allowWrite: ["openspec/**"],
-                        denyWrite: [],
+                        denyWrite: [
+                          path.join(
+                            cwd,
+                            "openspec/changes/change-a/requirements.md",
+                          ),
+                        ],
                       },
                     }),
                   };
@@ -2058,7 +2073,7 @@ test.each([
               : [];
           })
           .at(-1);
-        expect(reads).toBe(duringSupplement || mode === "agent" ? 1 : 0);
+        expect(reads).toBe(duringSupplement ? 2 : 1);
         if (scenario === "agent-off") {
           expect(calls).toBe(0);
           expect(creation).toBeUndefined();
@@ -3380,7 +3395,13 @@ test("review and gap tool usage survive Pi host execution and session reopening"
     const changeId = "usage-change";
     const change = path.join(cwd, "openspec", "changes", changeId);
     fs.mkdirSync(path.join(change, "specs"), { recursive: true });
-    for (const f of ["proposal.md", "design.md", "tasks.md", "specs/test.md"])
+    for (const f of [
+      "proposal.md",
+      "requirements.md",
+      "design.md",
+      "tasks.md",
+      "specs/test.md",
+    ])
       fs.writeFileSync(path.join(change, f), `${f}\n`);
     const agentDir = path.join(cwd, "agent");
     fs.mkdirSync(agentDir);

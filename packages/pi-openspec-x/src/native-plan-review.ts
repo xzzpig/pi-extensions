@@ -54,6 +54,18 @@ const LIST_LIMIT = 32;
 const TEXT_LIMIT = 4000;
 const text = { type: "string", minLength: 1, maxLength: TEXT_LIMIT };
 const list = { type: "array", maxItems: LIST_LIMIT, items: text };
+const issueTypes = ["BLOCKER", "DECISION", "OVERREACH", "SUGGESTION"];
+const issueSchema = {
+  type: "object",
+  additionalProperties: false,
+  required: ["type", "basis", "location", "description"],
+  properties: {
+    type: { type: "string", enum: issueTypes },
+    basis: text,
+    location: text,
+    description: text,
+  },
+};
 const schemas = {
   gap: {
     type: "object",
@@ -68,7 +80,7 @@ const schemas = {
     properties: {
       verdict: { enum: ["OKAY", "REJECT", "ITERATE"] },
       summary: text,
-      issues: list,
+      issues: { ...list, items: issueSchema },
     },
   },
 };
@@ -182,8 +194,24 @@ function decodeTerminal(kind: ReviewKind, agent: string, value: unknown) {
   const verdict = payload.verdict;
   if (verdict !== "OKAY" && verdict !== "REJECT" && verdict !== "ITERATE")
     throw new Error("Invalid native plan verdict.");
-  const issues = validatedList(payload.issues);
-  if ((verdict === "OKAY") !== (issues.length === 0))
+  if (!Array.isArray(payload.issues) || payload.issues.length > LIST_LIMIT)
+    throw new Error("Invalid review issue list.");
+  const issues = payload.issues.map((item: unknown) => {
+    const row = record(item);
+    const type = validatedText(row?.type);
+    if (!issueTypes.includes(type))
+      throw new Error("Invalid review issue type.");
+    return {
+      type,
+      basis: validatedText(row?.basis),
+      location: validatedText(row?.location),
+      description: validatedText(row?.description),
+    };
+  });
+  if (
+    (verdict === "OKAY") !==
+    issues.every((issue) => issue.type === "SUGGESTION")
+  )
     throw new Error("Native plan verdict does not agree with its blockers.");
   return { kind, runId: row.runId, summary, verdict, issues } as const;
 }
@@ -398,7 +426,7 @@ export async function runNativePlanReview(
     nodeId: `opsx:${input.kind}:${requestId}`,
     agent: agents[input.kind],
     task: submission
-      ? `${describeReviewSubmission(submission)} Check requirement clarity, executable tasks and verifiable acceptance.${orchestrationCheck} Do not write any files. Return OKAY only if there are no blockers; use issues for blockers otherwise.`
+      ? `${describeReviewSubmission(submission)} Check requirement clarity, executable tasks and verifiable acceptance.${orchestrationCheck} Do not write any files. Return OKAY only if there are no blockers; classify every issue and cite its basis. Only SUGGESTION is non-blocking.`
       : `Read the available OpenSpec artifacts in openspec/changes/${changeId}/. Identify what is missing. Do not write any files. Return advisory findings only.`,
     context: "fresh",
     cwd: projectRoot,

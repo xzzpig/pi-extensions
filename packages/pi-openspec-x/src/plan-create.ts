@@ -1,3 +1,4 @@
+import { prepareSchema } from "./requirements-schema.ts";
 import { randomUUID } from "node:crypto";
 import type {
   ExtensionAPI,
@@ -5,6 +6,7 @@ import type {
   ExtensionToolContext,
   ToolCallEvent,
 } from "@earendil-works/pi-coding-agent";
+import { confirmRequirements } from "./requirements.ts";
 import { obj, str } from "@earendil-works/pi-schema";
 import { resolveProjectRoot, validateChangeId } from "./change-paths.ts";
 import {
@@ -16,9 +18,9 @@ import { sandboxBashRegistered } from "./sandbox-profiles.ts";
 import type { registerPlanEntry } from "./plan-entry.ts";
 
 export const CREATE_PLAN_CHANGE = "opsx_create_plan_change";
-const CREATION_READ_TOOLS = new Set(["read", "grep", "find", "ls"]);
+const CREATION_READ_TOOLS = new Set(["read", "grep", "find", "ls", "ask_user"]);
 const START = "pi-openspec-x/plan-create-start";
-const INSTRUCTIONS = `Start formal OpenSpec planning from this conversation. If essential requirements are unclear, ask the user and stop; after clarification the user must explicitly run /opsx:flow plan and select Create a new change again. Otherwise propose one lowercase kebab-case change ID and call ${CREATE_PLAN_CHANGE} with it. Do not create a directory yourself or reuse an existing change. Continue planning and request independent review in this same run only after the tool confirms the bound planner. Do not start implementation or a Goal-X goal.`;
+const INSTRUCTIONS = `Start formal OpenSpec planning from this conversation. Use ask_user to clarify unresolved behavior, scope, real long-term costs or existing contract conflicts. Ask what vague preferences exclude in this actual design. Continue here after clarification. Call ${CREATE_PLAN_CHANGE} with a lowercase kebab-case changeId and requirements (full Markdown for user approval, only confirmed intent, constraints, non-goals, technical choices and observable results; no empty sections, open questions or inferred tests). Do not create a directory yourself or reuse an existing change. Continue planning and request independent review in this same run only after the tool confirms the bound planner. Do not start implementation or a Goal-X goal.`;
 
 type Planner = Pick<
   ReturnType<typeof registerPlanEntry>,
@@ -137,7 +139,20 @@ async function invokeCreation({
     throw new Error(
       "The registered pi-sandbox bash tool and OpenSpec CLI are required for isolated creation.",
     );
-  const command = `cd ${quote(project)} && ${quote(binary)} new change ${quote(change)} --json`;
+  let schema: string | undefined;
+  try {
+    schema = await prepareSchema(project, signal);
+  } catch (error) {
+    signal?.throwIfAborted();
+    if (
+      !(await ctx.ui.confirm(
+        "无法准备 OPSX Schema",
+        `${String(error)}\n沿用原 Schema 和受控 requirements.md 继续创建？`,
+      ))
+    )
+      throw new Error("已取消创建。");
+  }
+  const command = `cd ${quote(project)} && ${quote(binary)} new change ${quote(change)}${schema ? " --schema opsx-spec-driven" : ""} --json`;
   assertPolicy();
   permit.bash = { toolCallId, command, check: assertPolicy };
   try {
@@ -228,8 +243,14 @@ export function registerPlanCreate(pi: ExtensionAPI, planner: Planner) {
     label: "Create OpenSpec plan",
     description:
       "Create and bind one new OpenSpec change. Only explicitly selecting Create a new change in /opsx:flow plan can authorize this tool.",
-    parameters: obj({ changeId: str() }),
-    async execute(toolCallId, { changeId }, signal, _update, ctx) {
+    parameters: obj({ changeId: str(), requirements: str() }),
+    async execute(
+      toolCallId,
+      { changeId, requirements },
+      signal,
+      _update,
+      ctx,
+    ) {
       const id = sid(ctx);
       const permit = permits.get(id);
       if (!permit?.live || permit.used)
@@ -249,6 +270,16 @@ export function registerPlanCreate(pi: ExtensionAPI, planner: Planner) {
           );
       };
       const change = validateChangeId(changeId);
+      assertRequest();
+      const refused = await confirmRequirements(ctx, change, requirements);
+      assertRequest();
+      if (refused) {
+        if (refused.startsWith("未批准")) permit.used = false;
+        return {
+          content: [{ type: "text", text: refused }],
+          details: { changeId: change },
+        };
+      }
       const instructions = await planner.createInRun(
         ctx,
         change,
@@ -266,6 +297,7 @@ export function registerPlanCreate(pi: ExtensionAPI, planner: Planner) {
             assertPolicy,
             markCreated,
           }),
+        requirements,
       );
       permit.activated = true;
       return {

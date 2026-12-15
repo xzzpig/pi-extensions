@@ -39,6 +39,7 @@ beforeEach(() => {
   fs.mkdirSync(path.join(change, "specs"), { recursive: true });
   for (const relative of [
     "proposal.md",
+    "requirements.md",
     "design.md",
     "tasks.md",
     "specs/cap.md",

@@ -38,7 +38,12 @@ afterEach(() => {
 function files() {
   const change = path.join(project, "openspec", "changes", changeId);
   fs.mkdirSync(path.join(change, "specs"), { recursive: true });
-  for (const filename of ["proposal.md", "design.md", "tasks.md"])
+  for (const filename of [
+    "proposal.md",
+    "requirements.md",
+    "design.md",
+    "tasks.md",
+  ])
     fs.writeFileSync(path.join(change, filename), `${filename}\n`);
   fs.writeFileSync(path.join(change, "specs", "fixture.md"), "fixture scope\n");
   return change;
@@ -136,6 +141,7 @@ test("dispatches one native request and persists only the exact paired review ve
   expect(fs.readdirSync(change).sort()).toEqual([
     "design.md",
     "proposal.md",
+    "requirements.md",
     "specs",
     "tasks.md",
   ]);
@@ -269,14 +275,17 @@ test("abort cancels the exact native request and ignores a late result", async (
 });
 
 test.each([
-  ["completed", "OKAY"],
-  ["completed", "ITERATE"],
-  ["completed", "REJECT"],
-  ["failed", "ITERATE"],
-  ["cancelled", "REJECT"],
+  ["completed", "OKAY", undefined],
+  ["completed", "OKAY", "SUGGESTION"],
+  ["completed", "ITERATE", "OVERREACH"],
+  ["completed", "ITERATE", "DECISION"],
+  ["completed", "ITERATE", undefined],
+  ["completed", "REJECT", undefined],
+  ["failed", "ITERATE", undefined],
+  ["cancelled", "REJECT", undefined],
 ] as const)(
   "closes the review display and returns appropriate guidance for %s / %s",
-  async (terminal, verdict) => {
+  async (terminal, verdict, issueType) => {
     files();
     const phases: string[] = [];
     const { events } = transport((request, reply) => {
@@ -297,7 +306,17 @@ test.each([
             value: {
               summary: "Native review summary",
               verdict,
-              issues: verdict === "OKAY" ? [] : ["Missing acceptance test"],
+              issues:
+                verdict === "OKAY" && !issueType
+                  ? []
+                  : [
+                      {
+                        type: issueType ?? "BLOCKER",
+                        basis: "confirmed",
+                        location: "tasks.md",
+                        description: "Missing acceptance test",
+                      },
+                    ],
             },
           },
         });
@@ -357,7 +376,17 @@ test.each([
     const { revisionHash } = readPlanRevision(project, changeId);
     if (terminal === "completed") {
       const review = await run;
-      const issues = verdict === "OKAY" ? [] : ["Missing acceptance test"];
+      const issues =
+        verdict === "OKAY" && !issueType
+          ? []
+          : [
+              {
+                type: issueType ?? "BLOCKER",
+                basis: "confirmed",
+                location: "tasks.md",
+                description: "Missing acceptance test",
+              },
+            ];
       expect(review.details).toMatchObject({
         result: { verdict, summary: "Native review summary", issues },
         revisionHash,
@@ -367,14 +396,23 @@ test.each([
           `Independent verdict: ${verdict}.\nNative review summary`,
         ),
       });
-      if (verdict === "OKAY") {
+      if (issueType) {
+        const text = JSON.stringify(review.content);
+        if (issueType === "SUGGESTION") {
+          expect(text).toContain("None preserves OKAY");
+          expect(text).toContain("re-review the changed version");
+        } else {
+          expect(text).toContain("Stop automatic re-review");
+          expect(text).toContain("Do not re-ask rejected directions");
+        }
+      } else if (verdict === "OKAY") {
         expect(review.content[0]).not.toMatchObject({
           text: expect.stringContaining("OPSX next step:"),
         });
       } else {
         expect(review.content[0]).toMatchObject({
           text: expect.stringContaining(
-            "- Missing acceptance test\n\nOPSX next step:",
+            "- [BLOCKER] tasks.md: Missing acceptance test (confirmed)\n\nOPSX next step:",
           ),
         });
         expect(review.content[0]).toMatchObject({
@@ -557,7 +595,17 @@ test.each(["ITERATE", "REJECT", "OKAY"] as const)(
           value: {
             summary: "Native result",
             verdict,
-            issues: verdict === "OKAY" ? [] : ["Missing delegation plan"],
+            issues:
+              verdict === "OKAY"
+                ? []
+                : [
+                    {
+                      type: "BLOCKER",
+                      basis: "confirmed",
+                      location: "tasks.md",
+                      description: "Missing delegation plan",
+                    },
+                  ],
           },
         },
       });
@@ -1104,6 +1152,7 @@ test.each([false, true])(
         JSON.stringify([
           "design.md",
           "proposal.md",
+          "requirements.md",
           "specs/fixture.md",
           "tasks.md",
         ]),
@@ -1232,5 +1281,37 @@ test.each([
     });
     expect(result.usage).toBeUndefined();
     expect(result.decision?.verdict).toBe("OKAY");
+  },
+);
+test.each(["SUGGESTION", "OVERREACH", "DECISION", "BLOCKER"])(
+  "按类型判断通过：%s",
+  async (type) => {
+    files();
+    const issue = {
+      type,
+      basis: "用户要求失败报错",
+      location: "design.md",
+      description: "新增重试队列",
+    };
+    const { events } = transport((_request, reply) =>
+      reply({
+        result: {
+          kind: "structured",
+          value: { summary: "审查", issues: [issue], verdict: "OKAY" },
+        },
+      }),
+    );
+    const review = runNativePlanReview(events, {
+      assertCurrent() {},
+      kind: "review",
+      supervisor: { sessionId: "fixture" },
+      project,
+      changeId,
+    });
+    if (type === "SUGGESTION")
+      await expect(review).resolves.toMatchObject({
+        result: { verdict: "OKAY", issues: [issue] },
+      });
+    else await expect(review).rejects.toThrow(/blockers/);
   },
 );

@@ -88,7 +88,7 @@ export function readPlanRevision(
   };
   if (!record(paths.directory).isDirectory())
     throw new UnsafeChangePathError("Missing change directory.");
-  const selected = ["proposal.md", "design.md", "tasks.md"];
+  const selected = ["requirements.md", "proposal.md", "design.md", "tasks.md"];
   const walk = (relative: string) => {
     const absolute = path.join(paths.directory, relative);
     if (!record(absolute).isDirectory())
@@ -104,8 +104,9 @@ export function readPlanRevision(
       } else throw new UnsafeChangePathError("Plan special file rejected.");
     }
   };
+  const baseCount = selected.length;
   walk("specs");
-  if (selected.length === 3)
+  if (selected.length === baseCount)
     throw new IncompletePlanError(
       "Plan requires at least one specification artifact.",
     );

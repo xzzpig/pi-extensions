@@ -1,3 +1,5 @@
+import { protectRequirements } from "./sandbox-profiles.ts";
+import { writeInitialRequirements } from "./requirements.ts";
 import { randomUUID } from "node:crypto";
 import type {
   AgentEndEvent,
@@ -24,7 +26,8 @@ const CONTRACT = "pi-openspec-x/plan-mode-contract";
 const NOTICE = "pi-openspec-x/plan-notice";
 const DELEGATION_START = "pi-openspec-x/delegation-start";
 
-type PlanContext = Pick<ExtensionContext, "cwd" | "sessionManager">;
+type PlanContext = Pick<ExtensionContext, "cwd" | "sessionManager"> &
+  Partial<Pick<ExtensionContext, "hasUI" | "ui">>;
 type PlanningStartContext = PlanContext & Pick<ExtensionContext, "isIdle">;
 
 function assertIdleForDelegation(ctx: PlanningStartContext) {
@@ -66,6 +69,8 @@ interface Entry {
   expired: boolean;
   entered?: boolean;
   transaction?: ModeTransaction;
+  protect?: () => Promise<void>;
+  releaseGuard?: () => Promise<void>;
 }
 
 function matchesBranch(ctx: PlanContext, entry: Entry, allowExpired = false) {
@@ -127,6 +132,7 @@ interface CreatePlanPorts {
     ctx: PlanContext,
     entry: Entry,
     check: (allowExpired?: boolean) => void,
+    creating: true,
   ): Promise<AppliedSandboxPolicy | undefined>;
   activate(entry: Entry): void;
   release(
@@ -141,6 +147,7 @@ async function createPlanInRun(
   changeId: string,
   assertRequest: () => void,
   create: CreateChange,
+  requirements: string,
 ) {
   assertRequest();
   ports.assertCanCreate(ctx);
@@ -177,7 +184,7 @@ async function createPlanInRun(
   }
   let created = false;
   try {
-    const policy = await ports.acquirePolicy(ctx, entry, check);
+    const policy = await ports.acquirePolicy(ctx, entry, check, true);
     await create(
       entry.root,
       destination.directory,
@@ -191,7 +198,13 @@ async function createPlanInRun(
     );
     assertPolicy();
     destination.confirm().readText(".openspec.yaml");
-    const instructions = renderPlanModeContract(changeId, policy);
+    writeInitialRequirements(entry.root, changeId, requirements);
+    await entry.protect?.();
+    assertPolicy();
+    const instructions = renderPlanModeContract(
+      changeId,
+      entry.transaction?.currentLease()?.expectedPolicy ?? policy,
+    );
     ports.activate(entry);
     return instructions;
   } catch (error) {
@@ -303,6 +316,11 @@ export function registerPlanEntry(
   ) {
     try {
       const transaction = entry.transaction;
+      if (entry.releaseGuard) {
+        if (transaction) await transaction.withWriteGuard(entry.releaseGuard);
+        else await entry.releaseGuard();
+        entry.releaseGuard = undefined;
+      }
       const lease = transaction?.currentLease();
       const offer = options.keepOperatorPolicy
         ? transaction?.keepSelectionOffer(options.preserveIdentity)
@@ -371,14 +389,20 @@ export function registerPlanEntry(
     ctx: PlanContext,
     entry: Entry,
     check = (allowExpired = false) => assertContext(ctx, entry, allowExpired),
+    creating = false,
   ) {
     const assertPolicyContext = (allowExpired = false) => {
       check(allowExpired);
       if (!allowExpired) entry.replan?.assertPaused();
     };
     let policy: AppliedSandboxPolicy | undefined;
+    const sandbox = await service(entry.id).catch((error) => {
+      if (entry.mode !== "direct") throw error;
+      return undefined;
+    });
+    assertPolicyContext();
     if (entry.mode !== "direct") {
-      const sandbox = await service(entry.id);
+      if (!sandbox) throw new Error("Sandbox service missing");
       assertPolicyContext();
       if (entry.agentPlanning && options.implementationActive?.(ctx))
         throw new Error("An implementation is already active.");
@@ -405,7 +429,21 @@ export function registerPlanEntry(
       if (!policy?.filesystemEnforced || !entry.transaction.hasValidLease())
         throw new Error("The restricted policy is no longer valid.");
     }
-    return policy;
+    entry.protect = async () => {
+      const file = resolveChangePaths(entry.root, entry.changeId).file(
+        "requirements.md",
+      );
+      const guard = () => protectRequirements(ctx, file, sandbox);
+      entry.releaseGuard = entry.transaction
+        ? await entry.transaction.withWriteGuard(guard)
+        : await guard();
+      assertPolicyContext();
+      if (entry.transaction && !entry.transaction.hasValidLease())
+        throw new Error("Sandbox policy changed while protecting requirements");
+    };
+    // A denial on a nonexistent ancestor would prevent CLI creation on Linux.
+    if (!creating) await entry.protect();
+    return entry.transaction?.currentLease()?.expectedPolicy ?? policy;
   }
 
   function activate(entry: Entry) {
@@ -672,6 +710,7 @@ export function registerPlanEntry(
       changeId: string,
       assertRequest: () => void,
       create: CreateChange,
+      requirements: string,
     ) {
       return createPlanInRun(
         { entries, assertCanCreate, acquirePolicy, activate, release },
@@ -679,6 +718,7 @@ export function registerPlanEntry(
         changeId,
         assertRequest,
         create,
+        requirements,
       );
     },
     start(

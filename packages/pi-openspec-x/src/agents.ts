@@ -20,6 +20,7 @@
  * disposed before new ones are created, so a reload or a session_start retry
  * never collides with itself.
  */
+import { fileURLToPath } from "node:url";
 import type {
   ExtensionAPI,
   ExtensionHandler,
@@ -67,6 +68,15 @@ const SHARED_ISOLATION = {
   defaultContext: "fresh",
 } as const;
 
+// A background runner has its own in-memory pi-sandbox registry.
+const childProfiles = fileURLToPath(
+  new URL("./sandbox-profiles.ts", import.meta.url),
+);
+const reviewIsolation = {
+  ...SHARED_ISOLATION,
+  sandbox: "opsx-reviewer",
+  subagentOnlyExtensions: [childProfiles],
+};
 const reviewerProgressExtensionPath = resolveGoalAuditorProgressPath();
 
 /** The four canonical runtime definitions, keyed by agent name. */
@@ -79,7 +89,7 @@ export const OPSX_AGENT_DEFINITIONS: Record<
       "Read-only pre-planning gap analyst for the opsx planning flow",
     systemPrompt: GAP_ANALYSIS_SYSTEM_PROMPT,
     tools: ["read", "grep", "find", "ls"],
-    ...SHARED_ISOLATION,
+    ...reviewIsolation,
     acceptanceRole: "read-only",
     thinking: "high",
   },
@@ -87,7 +97,7 @@ export const OPSX_AGENT_DEFINITIONS: Record<
     description: "Read-only work-plan reviewer for the opsx planning flow",
     systemPrompt: PLAN_REVIEW_SYSTEM_PROMPT,
     tools: ["read", "grep", "find", "ls"],
-    ...SHARED_ISOLATION,
+    ...reviewIsolation,
     acceptanceRole: "read-only",
     thinking: "high",
   },
@@ -97,6 +107,8 @@ export const OPSX_AGENT_DEFINITIONS: Record<
     systemPrompt: WORKER_SYSTEM_PROMPT,
     tools: ["read", "edit", "write", "bash", "grep", "find", "ls"],
     ...SHARED_ISOLATION,
+    sandbox: "opsx-worker",
+    subagentOnlyExtensions: [childProfiles],
     acceptanceRole: "writer",
   },
   "opsx-reviewer": {
@@ -104,10 +116,11 @@ export const OPSX_AGENT_DEFINITIONS: Record<
       "Read-only final holistic reviewer for the opsx implementation flow",
     systemPrompt: OPSX_REVIEWER_SYSTEM_PROMPT,
     tools: ["read", "grep", "find", "ls", REVIEWER_PROGRESS_TOOL_NAME],
-    ...(reviewerProgressExtensionPath
-      ? { subagentOnlyExtensions: [reviewerProgressExtensionPath] }
-      : {}),
-    ...SHARED_ISOLATION,
+    ...reviewIsolation,
+    subagentOnlyExtensions: [
+      childProfiles,
+      ...(reviewerProgressExtensionPath ? [reviewerProgressExtensionPath] : []),
+    ],
     acceptanceRole: "read-only",
     thinking: "high",
   },

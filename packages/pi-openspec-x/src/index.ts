@@ -18,6 +18,7 @@ import { registerFlowExplore } from "./flow-explore.ts";
 import { registerImplementationEntry } from "./implementation-entry.ts";
 import { registerSessionRoleCleanup } from "./session-role.ts";
 import { registerPlanEntry } from "./plan-entry.ts";
+import { registerRequirements } from "./requirements.ts";
 import { registerPlanCreate } from "./plan-create.ts";
 import { registerProjectFlowCancel } from "./project-flow-cancel.ts";
 import { registerCancelSubagentInventory } from "./cancel-subagent-inventory.ts";
@@ -49,6 +50,7 @@ export default async function piOpenspecX(pi: ExtensionAPI) {
     pi,
     createProjectFlowSnapshot(runtime),
   );
+  registerRequirements(pi, runtime);
   registerNativePlanReviewTool(pi, runtime, beginReview);
   const inventory = registerCancelSubagentInventory(pi);
   const implementation = registerImplementationEntry(pi, runtime, inventory);

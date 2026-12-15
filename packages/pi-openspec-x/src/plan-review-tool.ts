@@ -1,3 +1,4 @@
+import { captureConversation } from "./conversation.ts";
 import { stripVTControlCharacters } from "node:util";
 import { lit, obj, union } from "@earendil-works/pi-schema";
 import {
@@ -191,6 +192,7 @@ export function registerNativePlanReviewTool(
                         reply,
                       ),
                     answer: captureReviewAnswer(ctx),
+                    query: captureConversation(ctx.sessionManager.getBranch()),
                   }
                 : undefined,
           },
@@ -205,11 +207,25 @@ export function registerNativePlanReviewTool(
         const content =
           result.kind === "gap"
             ? `Advisory only; does not authorize implementation.\n${result.summary}\n${result.findings.map((line) => `- ${line}`).join("\n")}`
-            : `Independent verdict: ${result.verdict}.\n${result.summary}\n${result.issues.map((line) => `- ${line}`).join("\n")}`;
-        const nextStep =
-          decision && decision.verdict !== "OKAY"
-            ? "\n\nOPSX next step: Fix the actual blockers and check the affected artifacts for consistency, then call `opsx_review_spec` with `kind=review` on the revised plan before ending this turn. Do not ask whether to re-review or offer to implement the unapproved plan. If a required user decision or another concrete blocker prevents progress, explain what is needed instead. `/opsx:flow implement` cannot start without a confirmed independent `OKAY` for the current plan revision. Passing strict validation, an older revision's `OKAY`, or user consent is not a substitute."
-            : "";
+            : `Independent verdict: ${result.verdict}.\n${result.summary}\n${result.issues.map(({ type, basis, location, description }) => `- [${type}] ${location}: ${description} (${basis})`).join("\n")}`;
+        let nextStep = "";
+        if (result.kind === "review" && decision) {
+          if (decision.verdict !== "OKAY") {
+            const pause = result.issues.some(
+              (issue) =>
+                issue.type === "DECISION" || issue.type === "OVERREACH",
+            );
+            nextStep =
+              "\n\nOPSX next step: " +
+              (pause
+                ? "Stop automatic re-review. Explain the original requirement, conflict or scope growth and options including simplification; ask_user before continuing. Do not re-ask rejected directions without new facts."
+                : "If this is a repeated blocker or another mechanism to defend a previous addition, stop and ask_user about the original intent and options. Otherwise fix actual defects, then call `opsx_review_spec` with `kind=review` on the revised plan before ending this turn.") +
+              " `/opsx:flow implement` cannot start without a confirmed independent `OKAY` for the current plan revision. Strict validation, older approval or user consent cannot substitute.";
+          } else if (result.issues.length) {
+            nextStep =
+              "\n\nAfter approval, offer only relevant suggestions not already declined, explaining benefits and costs. Use one ask_user multi-select for independent options, including none. None preserves OKAY. If accepted, confirm any requirements diff and re-review the changed version.";
+          }
+        }
         return {
           content: [{ type: "text", text: content + nextStep }],
           ...(usage ? { usage } : {}),

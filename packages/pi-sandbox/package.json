@@ -1,6 +1,6 @@
 {
   "name": "@xzzpig/pi-sandbox",
-  "version": "0.9.4",
+  "version": "0.9.5",
   "description": "OS-level sandboxing for pi with interactive permission prompts",
   "keywords": [
     "pi-package",

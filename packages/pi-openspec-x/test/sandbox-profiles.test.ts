@@ -2,7 +2,7 @@
  * Integration test for the D4 sandbox profile wiring.
  *
  * Runs against the real workspace-linked @xzzpig/pi-sandbox: extension init
- * must register the three opsx profiles into pi-sandbox's runtime registry so
+ * must register the five opsx profiles into pi-sandbox's runtime registry so
  * a live SandboxService can select them, a user-defined same-name profile must
  * keep priority, and no registration may ever write a configuration file.
  */
@@ -36,6 +36,7 @@ const OPSX_PROFILE_NAMES = [
   "opsx-explore",
   "opsx-planner",
   "opsx-reviewer",
+  "opsx-worker",
 ];
 
 const originalAgentDir = process.env.PI_CODING_AGENT_DIR;
@@ -174,7 +175,7 @@ async function startOpsxSession(
 }
 
 describe("opsx sandbox profiles (D4)", () => {
-  it("registers the three opsx profiles and a live session can select them", async () => {
+  it("registers the five opsx profiles and a live session can select them", async () => {
     const workspace = createWorkspace();
     const service = await startOpsxSession(workspace, "opsx-session-1");
 
@@ -192,7 +193,7 @@ describe("opsx sandbox profiles (D4)", () => {
         `setProfile('${name}') must succeed: ${selection.message ?? ""}`,
       ).toBe(true);
     }
-    expect(service.getProfile()).toBe("opsx-reviewer");
+    expect(service.getProfile()).toBe("opsx-worker");
 
     // Registration is memory-only: the user's configuration is untouched.
     expect(fs.readFileSync(workspace.sandboxJsonPath, "utf-8")).toBe(
@@ -223,7 +224,7 @@ describe("opsx sandbox profiles (D4)", () => {
     );
   });
 
-  it("builds the three profiles from OpsxConfig with role defaults", () => {
+  it("builds the five profiles from OpsxConfig with role defaults", () => {
     const overridden = buildSandboxProfiles({
       agentAllowWrite: ["custom-build/**"],
       plannerAllowWrite: ["custom-plan/**"],
@@ -240,7 +241,7 @@ describe("opsx sandbox profiles (D4)", () => {
       "custom-review/**",
     ]);
     expect(overridden["opsx-explore"]?.filesystem).toEqual({ allowWrite: [] });
-    // Only the three workflow roles nominate project-wide read access.
+    // Only the five workflow roles nominate project-wide read access.
     for (const name of OPSX_PROFILE_NAMES.filter(
       (name) => name !== "opsx-explore",
     )) {
@@ -248,6 +249,10 @@ describe("opsx sandbox profiles (D4)", () => {
     }
 
     const defaults = buildSandboxProfiles();
+    expect(defaults["opsx-worker"]?.filesystem).toEqual({
+      allowRead: ["."],
+      denyWrite: ["openspec"],
+    });
     expect(defaults["opsx-agent"]?.filesystem?.allowWrite).toEqual(
       DEFAULT_AGENT_ALLOW_WRITE,
     );
@@ -323,3 +328,13 @@ it.each([false, true])(
     expect(restored.writeBoundary).toEqual(before.writeBoundary);
   },
 );
+
+it("单文件保护只有显式同意才能降级", async () => {
+  const { protectRequirements } = await import("../src/sandbox-profiles.ts");
+  await expect(protectRequirements({}, "/req")).rejects.toThrow(/未授权/);
+  const ctx = {
+    hasUI: true,
+    ui: { confirm: async () => true },
+  } as unknown as Parameters<typeof protectRequirements>[0];
+  await expect(protectRequirements(ctx, "/req")).resolves.toBeUndefined();
+});

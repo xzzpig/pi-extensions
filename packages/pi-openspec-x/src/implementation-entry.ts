@@ -1263,6 +1263,7 @@ export function registerImplementationEntry(
                   "Before updating a Goal-X task, verify that task against observable evidence such as actual changes, relevant check results or native run records. Use whatever evidence fits the task; leave it open if its own outcome cannot be confirmed. A successful batch does not automatically verify every task.",
                 ].join(" ")
               : "Implement and verify directly in task order; update the original tasks through native Goal-X tools.",
+            "Read requirements.md as the approved scope. Never change it or request changes through planning tools during implementation; stop and report any conflict.",
             "Do not use a separate approval, per-task acceptance, or reporter tool.",
           ].join("\n\n");
         },
