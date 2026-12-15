@@ -2,7 +2,7 @@ import type {
   ExtensionAPI,
   ExtensionCommandContext,
 } from "@earendil-works/pi-coding-agent";
-import { validateChangeId } from "./change-paths.ts";
+import { resolveChangePaths, validateChangeId } from "./change-paths.ts";
 import { sendObservation } from "./command-util.ts";
 import { describeError } from "./dependencies.ts";
 import {
@@ -23,7 +23,11 @@ type ReadOrManage = (
 interface FlowActions {
   exploring?(ctx: ExtensionCommandContext): boolean;
   explore?(topic: string, ctx: ExtensionCommandContext): void | Promise<void>;
-  planNew?(ctx: ExtensionCommandContext): void | Promise<void>;
+  replan?(changeId: string, ctx: ExtensionCommandContext): Promise<boolean>;
+  planNew?(
+    ctx: ExtensionCommandContext,
+    changeId?: string,
+  ): void | Promise<void>;
   selectChange?: ReturnType<typeof registerFlowChangeSelection>;
   isActivePlan?(ctx: ExtensionCommandContext, changeId: string): boolean;
   plan(
@@ -147,6 +151,18 @@ async function runTargeted(
     return;
   }
   if (command.agentPlanning || !actions.isActivePlan?.(ctx, changeId)) {
+    if (!command.agentPlanning) {
+      if (await actions.replan?.(changeId, ctx)) return;
+      // A stale selection or inferred binding must never authorize recreation.
+      if (
+        command.changeId &&
+        actions.planNew &&
+        !resolveChangePaths(ctx.cwd, changeId).exists
+      ) {
+        await actions.planNew(ctx, changeId);
+        return;
+      }
+    }
     const started = await actions.plan(changeId, ctx, command.agentPlanning);
     if (started !== false) return;
   }

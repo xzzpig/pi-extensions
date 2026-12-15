@@ -7,6 +7,7 @@ import { randomUUID } from "node:crypto";
 import { expect, test, vi } from "vitest";
 import {
   createAssistantMessageEventStream,
+  getCurrentTools,
   type AssistantMessage,
   type JsonObject,
   type Context,
@@ -94,6 +95,7 @@ type Scenario =
         | "ITERATE"
         | "unresolved"
         | "changed"
+        | "tool-attempt"
         | "query"
         | "no-ask"
         | "cancel";
@@ -108,6 +110,7 @@ const scenarios: Scenario[] = [
       "OKAY",
       "ITERATE",
       "query",
+      "tool-attempt",
       "unresolved",
       "changed",
       "no-ask",
@@ -301,7 +304,7 @@ for (const scenario of scenarios) {
           detaches: unknown[] = [];
         let askedRunId: string | undefined;
         let childSawReply = false;
-        let readWasDenied = false;
+
         const protectedFile = path.join(planDir, "requirements.md");
         const workerChecks: { name: string; arguments: JsonObject }[] = [
           { name: "write", arguments: { path: protectedFile, content: "BAD" } },
@@ -334,7 +337,11 @@ for (const scenario of scenarios) {
         const reviewInput = "OPSX_HOST_REVIEW";
         const settledChoice =
           "The operator selected a 30-day retention period.";
-        const submitReply = "submit_plan_supervisor_reply";
+        let parentRequest: Context["messages"] | undefined;
+        const sideIds = new Set<string | undefined>();
+        let parentId: string | undefined;
+        const discarded = randomUUID();
+
         modelRuntime.registerProvider("boundary", {
           api: "boundary",
           apiKey: "local-test-only",
@@ -354,12 +361,15 @@ for (const scenario of scenarios) {
           streamSimple(
             model: { api: string; provider: string; id: string },
             context: Context,
+            options?: { sessionId?: string },
           ) {
-            const declaredTools = context.messages.flatMap((message) =>
-              message.role === "system" ? (message.toolsAdded ?? []) : [],
-            );
-            const side = declaredTools.some(
-              (tool) => tool.name === submitReply,
+            const declaredTools = getCurrentTools(context.messages);
+            const side = context.messages.some(
+              (m) =>
+                m.role === "user" &&
+                JSON.stringify(m.content).includes(
+                  "read-only coordination responder",
+                ),
             );
             const parent =
               !side &&
@@ -373,15 +383,27 @@ for (const scenario of scenarios) {
                         (c) => c.type === "text" && c.text === reviewInput,
                       )),
               );
+            if (parent && !parentRequest) {
+              parentRequest = context.messages;
+              parentId = options?.sessionId;
+            }
             if (!parent && !side) childRequests++;
             if (side) {
+              sideIds.add(options?.sessionId);
+              expect(options?.sessionId).toBeTruthy();
+              expect(options?.sessionId).not.toBe(parentId);
+              expect(JSON.stringify(context.messages)).not.toContain(discarded);
+              expect(context.messages.slice(0, parentRequest?.length)).toEqual(
+                parentRequest,
+              );
               expect(JSON.stringify(context.messages)).toContain(settledChoice);
               expect(JSON.stringify(context.messages)).not.toContain(
                 "opsx-host-review-call",
               );
-              expect(declaredTools.map((tool) => tool.name)).toEqual([
-                submitReply,
-              ]);
+              expect(declaredTools).toEqual(getCurrentTools(parentRequest!));
+              expect(declaredTools.map((t) => t.name)).toContain(
+                OPSX_REVIEW_SPEC_TOOL,
+              );
               expect(JSON.stringify(context.messages)).not.toContain(
                 outsideSecret,
               );
@@ -465,35 +487,36 @@ for (const scenario of scenarios) {
             >;
             let toolCall: ToolCall | undefined;
             if (side) {
-              const readProbe = toolResults.find(
-                (m) => m.toolCallId === "side-read-probe",
-              );
-              if (supervised === "OKAY" && !readProbe) {
+              if (supervised === "tool-attempt") {
                 toolCall = {
                   type: "toolCall",
-                  id: "side-read-probe",
-                  name: "read",
-                  arguments: { path: outsideName },
+                  id: "side-write-probe",
+                  name: "write",
+                  arguments: { path: outsideName, content: "BAD" },
                 };
-              } else if (!toolResults.some((m) => m.toolName === submitReply)) {
-                if (readProbe) {
-                  expect(readProbe.isError).toBe(true);
-                  readWasDenied = true;
-                }
-                const args: ToolCall["arguments"] =
-                  supervised === "unresolved"
-                    ? {
-                        kind: "unresolved",
-                        reason:
-                          "The new release region requires a user decision.",
-                      }
-                    : { kind: "reply", message: settledChoice };
-                toolCall = {
-                  type: "toolCall",
-                  id: "side-reply",
-                  name: submitReply,
-                  arguments: args,
-                };
+              } else {
+                if (answerCalls === 1)
+                  expect(
+                    context.messages.some(
+                      (m) =>
+                        m.role === "assistant" &&
+                        JSON.stringify(m.content).includes(settledChoice),
+                    ),
+                  ).toBe(true);
+                message.content = [
+                  {
+                    type: "text",
+                    text: JSON.stringify(
+                      supervised === "unresolved"
+                        ? {
+                            kind: "unresolved",
+                            reason:
+                              "The new release region requires a user decision.",
+                          }
+                        : { kind: "reply", message: settledChoice },
+                    ),
+                  },
+                ];
               }
             } else if (parent) {
               if (
@@ -526,6 +549,21 @@ for (const scenario of scenarios) {
                   message: 'opsx_query_conversation:{"query":"retention"}',
                 },
               };
+            } else if (
+              supervised === "OKAY" &&
+              askResult &&
+              toolResults.filter((m) => m.toolName === "contact_supervisor")
+                .length === 1
+            ) {
+              toolCall = {
+                type: "toolCall",
+                id: "ask-again",
+                name: "contact_supervisor",
+                arguments: {
+                  reason: "need_decision",
+                  message: "Repeat your earlier retention answer.",
+                },
+              };
             } else if (supervised && supervised !== "no-ask" && !askResult) {
               toolCall = {
                 type: "toolCall",
@@ -547,7 +585,7 @@ for (const scenario of scenarios) {
                 arguments: { value: structuredValue },
               };
             }
-            if (side && toolCall?.name === submitReply) {
+            if (side) {
               answerCalls++;
               if (supervised === "cancel")
                 queueMicrotask(() => abortParent?.());
@@ -594,6 +632,30 @@ for (const scenario of scenarios) {
           root,
           path.join(root, "sessions"),
         );
+        if (supervised) {
+          const seed = manager.appendMessage({
+            role: "user",
+            content: "old context",
+            timestamp: Date.now(),
+          });
+          manager.appendMessage({
+            role: "user",
+            content: discarded,
+            timestamp: Date.now(),
+          });
+          manager.branch(seed);
+          const retained = manager.appendMessage({
+            role: "user",
+            content: settledChoice,
+            timestamp: Date.now(),
+          });
+          if (supervised === "OKAY")
+            manager.appendCompaction(
+              "long-review-summary:" + "a".repeat(270000),
+              retained,
+              90000,
+            );
+        }
         const state: SubagentState = {
           baseCwd: root,
           foregroundControls: new Map(),
@@ -1023,20 +1085,26 @@ for (const scenario of scenarios) {
             onError: (event) => errors.push(event.error),
           });
           if (supervised) {
-            manager.appendMessage({
-              role: "user",
-              content: settledChoice,
-              timestamp: Date.now(),
-            });
             const { revisionHash } = readPlanRevision(root, "fixture-d1");
             abortParent = () => {
               void session.abort();
             };
+            using forks = vi.spyOn(
+              SessionManager.prototype,
+              "createBranchedSession",
+            );
             const writes = await observeVerdictPublications(root, async () => {
               await session.prompt(reviewInput);
               await session.waitForIdle();
             });
-            expect(readWasDenied).toBe(supervised === "OKAY");
+            if (supervised === "OKAY") {
+              expect(
+                Buffer.byteLength(JSON.stringify(parentRequest)),
+              ).toBeGreaterThan(256 * 1024);
+              expect(JSON.stringify(parentRequest)).not.toContain(discarded);
+            }
+            if (supervised === "tool-attempt")
+              expect(fs.existsSync(path.join(root, outsideName))).toBe(false);
             expect(errors).toEqual([]);
             expect(
               { parentCalls, reviewCalls, answerCalls, created },
@@ -1054,9 +1122,15 @@ for (const scenario of scenarios) {
               parentCalls: 1,
               reviewCalls: 1,
               answerCalls:
-                supervised === "no-ask" || supervised === "query" ? 0 : 1,
+                supervised === "no-ask" || supervised === "query"
+                  ? 0
+                  : supervised === "OKAY"
+                    ? 2
+                    : 1,
               created: 1,
             });
+            expect(sideIds.size).toBe(answerCalls ? 1 : 0);
+            expect(forks).toHaveBeenCalledTimes(sideIds.size);
             expect(wakes).toEqual([]);
             expect(detaches).toEqual([]);
             const verdict = projectRecords(root).readReview(
@@ -1128,7 +1202,9 @@ for (const scenario of scenarios) {
               expect(JSON.stringify(results[0])).toMatch(
                 supervised === "unresolved"
                   ? /new release region/
-                  : /Plan changed/,
+                  : supervised === "tool-attempt"
+                    ? /side session|unexpected tool call/
+                    : /Plan changed/,
               );
             }
             return;

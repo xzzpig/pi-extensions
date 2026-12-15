@@ -12,7 +12,11 @@ import { publishLifecycle } from "./lifecycle.ts";
 import { runNativePlanReview } from "./native-plan-review.ts";
 import {
   captureReviewBridgePolicy,
-  captureReviewAnswer,
+  createReviewResponder,
+  reviewForkPoint,
+  providerPrefix,
+  reviewAffinity,
+  type ReviewRequest,
   confirmsNativeReviewReply,
 } from "./plan-review-supervisor.ts";
 
@@ -110,10 +114,53 @@ const renderReviewResult: NonNullable<
 
 /** Requests a review only; no tool parameter can supply a verdict or version. */
 export function registerNativePlanReviewTool(
-  pi: Pick<ExtensionAPI, "registerTool" | "events">,
+  pi: Pick<ExtensionAPI, "registerTool" | "events"> &
+    Partial<Pick<ExtensionAPI, "on">>,
   plan: Pick<ReturnType<typeof registerPlanEntry>, "planning">,
   beginReview?: (sessionId: string, token: string) => (() => void) | undefined,
 ) {
+  // Keep only the current request view, not a serialization of the parent session.
+  const requests = new Map<string, ReviewRequest>();
+  pi.on?.("context_with_system", (event, ctx) => {
+    const id = ctx.sessionManager.getSessionId();
+    requests.set(id, { messages: event.messages });
+  });
+  pi.on?.("before_provider_headers", ({ headers }, ctx) => {
+    const request = requests.get(ctx.sessionManager.getSessionId());
+    if (request && !request.calls)
+      request.affinity = reviewAffinity(ctx.model, headers);
+  });
+  pi.on?.("before_provider_request", (event, ctx) => {
+    const request = requests.get(ctx.sessionManager.getSessionId());
+    if (request && !request.calls) request.wire = providerPrefix(event.payload);
+  });
+  pi.on?.("message_end", ({ message }, ctx) => {
+    if (message.role !== "assistant") return;
+    const id = ctx.sessionManager.getSessionId();
+    const request = requests.get(id);
+    if (!request) return;
+    const calls = message.content.flatMap((part) =>
+      part.type === "toolCall" && part.name === OPSX_REVIEW_SPEC_TOOL
+        ? [part.id]
+        : [],
+    );
+    const source = request.affinity;
+    if (
+      source &&
+      (source.provider !== message.provider ||
+        source.api !== message.api ||
+        source.id !== message.model)
+    )
+      request.affinity = undefined;
+    if (calls.length) request.calls = calls;
+    else requests.delete(id);
+  });
+  pi.on?.("agent_end", (_, ctx) => {
+    requests.delete(ctx.sessionManager.getSessionId());
+  });
+  pi.on?.("session_shutdown", (_, ctx) => {
+    requests.delete(ctx.sessionManager.getSessionId());
+  });
   const inProgress = new Set<string>();
   const assertBridgePolicy = captureReviewBridgePolicy();
   pi.registerTool<typeof parameters, ReviewToolDetails>({
@@ -132,7 +179,7 @@ export function registerNativePlanReviewTool(
       return displayLines(theme.fg("toolTitle", theme.bold(title)));
     },
     renderResult: renderReviewResult,
-    async execute(_id, { kind }, signal, onUpdate, ctx) {
+    async execute(callId, { kind }, signal, onUpdate, ctx) {
       // Keep the call associated with the exact live planner, not just a change name.
       const scope = plan.planning(ctx, "planning");
       if (!scope)
@@ -142,7 +189,17 @@ export function registerNativePlanReviewTool(
         throw new Error(
           "This planner already has an independent review running.",
         );
-      const prefix = ctx.sessionManager.getBranch().map(({ id }) => id);
+      const branchAtStart = ctx.sessionManager.getBranch();
+      const prefix = branchAtStart.map(({ id }) => id);
+      const request = requests.get(id);
+      const responder =
+        kind === "review"
+          ? createReviewResponder(
+              ctx,
+              reviewForkPoint(branchAtStart, callId),
+              request?.calls?.includes(callId) ? request : undefined,
+            )
+          : undefined;
       inProgress.add(id);
       let endReview: (() => void) | undefined;
       try {
@@ -191,8 +248,8 @@ export function registerNativePlanReviewTool(
                         ctx.sessionManager.getBranch(),
                         reply,
                       ),
-                    answer: captureReviewAnswer(ctx),
-                    query: captureConversation(ctx.sessionManager.getBranch()),
+                    answer: responder?.answer,
+                    query: captureConversation(branchAtStart),
                   }
                 : undefined,
           },
@@ -240,8 +297,12 @@ export function registerNativePlanReviewTool(
           },
         };
       } finally {
-        inProgress.delete(id);
-        endReview?.();
+        try {
+          await responder?.dispose();
+        } finally {
+          inProgress.delete(id);
+          endReview?.();
+        }
       }
     },
   });

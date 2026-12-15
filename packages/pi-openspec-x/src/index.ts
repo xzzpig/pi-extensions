@@ -67,9 +67,8 @@ export default async function piOpenspecX(pi: ExtensionAPI) {
       const observed = runtime.observeActivity(ctx);
       return observed?.mode === "plan" && observed.changeId === changeId;
     },
-    async plan(changeId, ctx, agentPlanning) {
-      if (!agentPlanning && (await implementation.replan(changeId, ctx)))
-        return;
+    replan: implementation.replan,
+    plan(changeId, ctx, agentPlanning) {
       return runtime.start(changeId, ctx, undefined, agentPlanning);
     },
     implement: (args, ctx) => implementation.start(args, ctx),

@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.4.1 — 2026-12-15
+
+- Fix `/opsx:flow plan <id>` for a new change ID. Planning now asks for approval of the full requirements before creating the requested change, without opening the picker or requiring a second command.
+- Fix review questions failing in long planning conversations. The Supervisor now forks an isolated, tool-free session at submission, reuses it for follow-up questions and releases it when the review ends. The model context window still applies.
+- Preserve the parent request prefix and reuse default session affinity for compatible OpenAI Completions models to improve first-answer cache reuse without sharing session identity.
+
 ## 0.4.0 — 2026-12-15
 
 - **Breaking:** New plans require full-text approval of `requirements.md` before creation. For existing changes without this file, confirm the requirements once and obtain a new review. Later edits use a single batch diff, and external changes invalidate prior approval of the plan revision.

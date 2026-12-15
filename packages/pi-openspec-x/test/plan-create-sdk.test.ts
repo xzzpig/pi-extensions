@@ -157,6 +157,7 @@ test.each([
   "no-isolation",
   "deny-write",
   "activation-lost",
+  "named-create",
   "named-review",
   "cancelled",
   "auth-retry",
@@ -329,7 +330,12 @@ test.each([
         name: string;
         arguments: Record<string, string>;
       }> = [request];
-      if (scenario === "duplicate") requests.push(request);
+      if (scenario === "named-create")
+        requests.unshift({
+          ...request,
+          arguments: { ...request.arguments, changeId: "wrong-id" },
+        });
+      else if (scenario === "duplicate") requests.push(request);
       else if (runningSwitch) {
         requests[0] = { name: "bash", arguments: { command: "sleep 20" } };
       } else if (grantExplore) {
@@ -1114,7 +1120,7 @@ test.each([
         let prompt = "/opsx:flow plan";
         if (explores) prompt = "/opsx:flow explore Path  with  spacing?";
         else if (scenario === "ordinary") prompt = "Ordinary discussion.";
-        else if (scenario === "named-review")
+        else if (scenario === "named-review" || scenario === "named-create")
           prompt = "/opsx:flow plan new-change";
         await host.session.prompt(prompt);
         await userDelivery;
@@ -1265,6 +1271,18 @@ test.each([
         const creations = results.filter(
           ({ tool }) => tool === CREATE_PLAN_CHANGE,
         );
+        if (scenario === "named-create") {
+          expect(creations[0].output).toContain(
+            "Use the requested change ID: new-change",
+          );
+          expect(creations[1].error).toBe(false);
+          expect(planning?.()).toBe("new-change");
+          expect(fs.existsSync(path.join(changes, "wrong-id"))).toBe(false);
+          expect(
+            fs.readFileSync(path.join(directory, "requirements.md"), "utf8"),
+          ).toBe("已确认需求");
+          return;
+        }
         if (scenario === "refuse-body") {
           expect(creations[0].output).toContain("已取消");
           expect(fs.existsSync(directory)).toBe(false);

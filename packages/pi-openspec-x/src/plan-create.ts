@@ -27,6 +27,7 @@ type Planner = Pick<
   "assertCanCreate" | "createInRun"
 >;
 interface Permit {
+  requestedId?: string;
   token: string;
   root: string;
   sessionFile?: string;
@@ -242,7 +243,7 @@ export function registerPlanCreate(pi: ExtensionAPI, planner: Planner) {
     name: CREATE_PLAN_CHANGE,
     label: "Create OpenSpec plan",
     description:
-      "Create and bind one new OpenSpec change. Only explicitly selecting Create a new change in /opsx:flow plan can authorize this tool.",
+      "Create and bind one new OpenSpec change. Only for /opsx:flow plan with a new explicit ID or a Create a new change selection. Use the exact requested ID when supplied.",
     parameters: obj({ changeId: str(), requirements: str() }),
     async execute(
       toolCallId,
@@ -257,6 +258,9 @@ export function registerPlanCreate(pi: ExtensionAPI, planner: Planner) {
         throw new Error(
           "No unused explicit OpenSpec creation request in this run.",
         );
+      const change = validateChangeId(changeId);
+      if (permit.requestedId && change !== permit.requestedId)
+        throw new Error(`Use the requested change ID: ${permit.requestedId}.`);
       permit.used = true;
       const assertRequest = () => {
         if (
@@ -266,10 +270,9 @@ export function registerPlanCreate(pi: ExtensionAPI, planner: Planner) {
           !isCurrent(ctx, permit)
         )
           throw new Error(
-            "OpenSpec creation request expired. Retry /opsx:flow plan and select Create a new change.",
+            "OpenSpec creation request expired. Retry the original /opsx:flow plan command.",
           );
       };
-      const change = validateChangeId(changeId);
       assertRequest();
       const refused = await confirmRequirements(ctx, change, requirements);
       assertRequest();
@@ -311,14 +314,15 @@ export function registerPlanCreate(pi: ExtensionAPI, planner: Planner) {
       };
     },
   });
-  return (ctx: ExtensionContext) => {
+  return (ctx: ExtensionContext, requestedId?: string) => {
     if (!ctx.isIdle())
       throw new Error(
-        "Pi is busy. Wait, then retry /opsx:flow plan and select Create a new change.",
+        "Pi is busy. Wait, then retry the original /opsx:flow plan command.",
       );
     planner.assertCanCreate(ctx);
     const id = sid(ctx);
     const permit: Permit = {
+      requestedId,
       token: randomUUID(),
       root: resolveProjectRoot(ctx.cwd),
       sessionFile: ctx.sessionManager.getSessionFile(),
@@ -332,7 +336,9 @@ export function registerPlanCreate(pi: ExtensionAPI, planner: Planner) {
       pi.sendMessage(
         {
           customType: START,
-          content: INSTRUCTIONS,
+          content: requestedId
+            ? `${INSTRUCTIONS} The user specified changeId: ${requestedId}. Use exactly this ID.`
+            : INSTRUCTIONS,
           display: true,
           details: permit.token,
         },

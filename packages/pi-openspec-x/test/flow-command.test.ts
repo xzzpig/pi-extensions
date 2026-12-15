@@ -1,4 +1,7 @@
-import { expect, it, vi } from "vitest";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { expect, it, vi, onTestFinished } from "vitest";
 import type {
   ExtensionAPI,
   ExtensionCommandContext,
@@ -47,7 +50,14 @@ function fixture(exploring = false) {
     },
   );
   const notify = vi.fn();
+  const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "opsx-flow-"));
+  onTestFinished(() => fs.rmSync(cwd, { recursive: true, force: true }));
+  for (const id of ["change-a", "change-b"])
+    fs.mkdirSync(path.join(cwd, "openspec", "changes", id), {
+      recursive: true,
+    });
   const ctx = {
+    cwd,
     hasUI: true,
     ui: { notify },
     isIdle,
@@ -99,7 +109,26 @@ it("does not turn active exploration into planning or implementation", async () 
   expect(f.status).toHaveBeenCalledOnce();
 });
 
-it("creates only after the explicit new selection; an explicit ID skips selection", async () => {
+it("only creates missing targets for explicitly named plain plans", async () => {
+  const f = fixture();
+  await f.run("plan dev-921-top-unit-approval-rules");
+  expect(f.planNew).toHaveBeenCalledExactlyOnceWith(
+    f.ctx,
+    "dev-921-top-unit-approval-rules",
+  );
+  expect(f.selectChange).not.toHaveBeenCalled();
+  expect(f.plan).not.toHaveBeenCalled();
+  f.selectChange.mockResolvedValue({
+    kind: "existing",
+    changeId: "missing",
+    assertCurrent() {},
+  });
+  await f.run("plan");
+  await f.run("plan --agent missing");
+  expect(f.planNew).toHaveBeenCalledOnce();
+});
+
+it("creates after the explicit new selection; an existing ID skips selection", async () => {
   const f = fixture();
   await f.run("explore  a  b\nsecond line  ");
   expect(f.explore).toHaveBeenCalledExactlyOnceWith(

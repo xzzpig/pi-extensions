@@ -1,3 +1,14 @@
+import { normalizeContext } from "@earendil-works/pi-ai";
+import { SessionManager } from "@earendil-works/pi-coding-agent";
+import {
+  decodeReviewReply,
+  providerPrefix,
+  reviewAffinity,
+  withReviewAffinity,
+  withProviderPrefix,
+  forkReviewBranch,
+  reviewForkPoint,
+} from "../src/plan-review-supervisor.ts";
 import { EventEmitter } from "node:events";
 import type {
   ExtensionAPI,
@@ -1315,3 +1326,158 @@ test.each(["SUGGESTION", "OVERREACH", "DECISION", "BLOCKER"])(
     else await expect(review).rejects.toThrow(/blockers/);
   },
 );
+
+test("fork excludes the whole outstanding tool group, including parallel results", () => {
+  const branch = [
+    {
+      type: "message",
+      id: "fact",
+      message: { role: "user", content: "prior decision" },
+    },
+    {
+      type: "message",
+      id: "pending",
+      parentId: "fact",
+      message: {
+        role: "assistant",
+        content: [
+          { type: "toolCall", id: "parallel" },
+          { type: "toolCall", id: "review" },
+        ],
+      },
+    },
+    {
+      type: "message",
+      id: "partial",
+      parentId: "pending",
+      message: { role: "toolResult", toolCallId: "parallel" },
+    },
+  ] as Parameters<typeof reviewForkPoint>[0];
+  expect(reviewForkPoint(branch, "review")).toBe("fact");
+  expect(reviewForkPoint(branch, "other")).toBeUndefined();
+});
+
+test("review forks are ephemeral and isolated across rounds", () => {
+  const parent = SessionManager.inMemory(project);
+  const leaf = parent.appendMessage({
+    role: "user",
+    content: "confirmed",
+    timestamp: 1,
+  });
+  const later = parent.appendMessage({
+    role: "user",
+    content: "after",
+    timestamp: 2,
+  });
+  const first = forkReviewBranch(parent, leaf);
+  const answer = first.appendMessage({
+    role: "user",
+    content: "round one",
+    timestamp: 3,
+  });
+  const next = forkReviewBranch(parent, leaf);
+  expect(new Set([parent, first, next].map((m) => m.getSessionId())).size).toBe(
+    3,
+  );
+  expect(parent.getLeafId()).toBe(later);
+  expect(parent.getEntry(answer)).toBeUndefined();
+  expect(next.getEntry(answer)).toBeUndefined();
+  expect(next.getEntry(later)).toBeUndefined();
+  expect(next.getLeafId()).toBe(leaf);
+  expect(next.getSessionFile()).toBeUndefined();
+  expect(() => forkReviewBranch(parent, "missing")).toThrow(/fork boundary/);
+});
+
+test.each([
+  "{}",
+  "false",
+  '{"kind":"reply","message":" "}',
+  '{"kind":"unresolved","reason":""}',
+  '{"kind":"reply","message":"ok","extra":true}',
+  '```json\n{"kind":"reply","message":"ok"}\n```',
+  '{"kind":"reply","message":"ok"} {}',
+])("reject invalid supervisor answer: %s", (text) => {
+  expect(() => decodeReviewReply(text)).toThrow(/JSON/);
+});
+
+test("project the wire system and ordered tools, not parent credentials or transport state", () => {
+  const system = { role: "system", content: "forced parent instructions" };
+  const tools = [{ name: "write" }, { name: "read" }];
+  const prefix = providerPrefix({
+    messages: [system, { role: "user", content: "not a header" }],
+    tools,
+    apiKey: "not forwarded",
+    session_id: "parent",
+  });
+  const question = { role: "user", content: "question" };
+  const branch = {
+    messages: [{ role: "system", content: "rebuilt" }, question],
+    tools: [],
+    session_id: "branch",
+  };
+  expect(withProviderPrefix(branch, prefix)).toEqual({
+    messages: [system, question],
+    tools,
+    session_id: "branch",
+  });
+  expect(branch.tools).toEqual([]);
+  expect(
+    withProviderPrefix(
+      { instructions: "child", input: [question] },
+      providerPrefix({ instructions: "parent", tools }),
+    ),
+  ).toEqual({ instructions: "parent", tools, input: [question] });
+});
+
+test("fork shares only enabled same-model affinity and respects explicit routing", () => {
+  type Stream = Parameters<typeof withReviewAffinity>[0];
+  const compat = {
+    sendSessionAffinityHeaders: true,
+    sessionAffinityFormat: "openai" as const,
+  };
+  const model = {
+    api: "openai-completions",
+    id: "m",
+    provider: "p",
+    compat,
+  } as Parameters<Stream>[0];
+  const parent = reviewAffinity(model)!;
+  expect(parent).toEqual({ api: model.api, id: "m", provider: "p" });
+  expect(
+    reviewAffinity(model, { "X-Session-Affinity": "custom" }),
+  ).toBeUndefined();
+  expect(
+    reviewAffinity({ ...model, headers: { "X-Session-Affinity": "custom" } }),
+  ).toBeUndefined();
+  const stream = vi.fn<Stream>();
+  const fork = withReviewAffinity(stream, parent, "main", "fork");
+  const context = normalizeContext({ messages: [] });
+  const options = { sessionId: "fork", headers: { trace: "t" } };
+  fork(model, context, options);
+  expect(stream).toHaveBeenLastCalledWith(model, context, {
+    sessionId: "fork",
+    headers: { trace: "t", "x-session-affinity": "main" },
+  });
+  expect(options.headers).toEqual({ trace: "t" });
+  for (const other of [
+    { ...model, id: "other" },
+    { ...model, provider: "other" },
+    { ...model, compat: { sendSessionAffinityHeaders: false } },
+    { ...model, compat: undefined },
+    {
+      ...model,
+      compat: { ...compat, sessionAffinityFormat: "openrouter" as const },
+    },
+  ]) {
+    fork(other, context, options);
+    expect(stream.mock.lastCall?.[2]).toBe(options);
+  }
+  for (const custom of [
+    { ...options, sessionId: "other" },
+    { ...options, cacheRetention: "none" as const },
+    { ...options, headers: { "X-Session-Affinity": null } },
+  ]) {
+    fork(model, context, custom);
+    expect(stream.mock.lastCall?.[2]).toBe(custom);
+  }
+});
