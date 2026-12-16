@@ -2,7 +2,13 @@
 
 Release history for `@xzzpig/pi-sessions`; version headings refer only to this fork.
 Upstream does not provide CHANGELOG.md at the recorded baseline.
-Current upstream baseline (not a claim about older releases): [0.2.0 / 5f49f02df6aa](https://github.com/Sion10032/pi-extensions/tree/5f49f02df6aa4fc99d3828e9adea6429b11b3251).
+Current upstream baseline (not a claim about older releases): [0.2.0 / 8e81d7560748](https://github.com/Sion10032/pi-extensions/tree/8e81d75607488466c6c4362f21f8e809ae122a6c).
+
+## [0.1.2] - 2026-12-17
+
+### Upstream sync
+
+- Adopt the [UI Kit picker](https://github.com/Sion10032/pi-extensions/tree/8e81d75607488466c6c4362f21f8e809ae122a6c) on upstream main (still 0.2.0). Keep Title/Full search, progressive loading and input guards during remote plans, confirmation and execution.
 
 ## [0.1.1] - 2026-12-16
 
@@ -18,7 +24,7 @@ Initial `@xzzpig` fork of `Sion10032/pi-sessions` at upstream `0.2.0`.
 
 ### Upstream sync
 
-- Imported `packages/pi-sessions` from [Sion10032/pi-extensions@5f49f02df6aa](https://github.com/Sion10032/pi-extensions/tree/5f49f02df6aa4fc99d3828e9adea6429b11b3251) as a squashed subtree.
+- Imported `packages/pi-sessions` from [Sion10032/pi-extensions@8e81d7560748](https://github.com/Sion10032/pi-extensions/tree/8e81d75607488466c6c4362f21f8e809ae122a6c) as a squashed subtree.
 
 ### Fork changes
 

@@ -7,9 +7,9 @@
   "remote": "upstream-pi-sessions",
   "ref": "main",
   "version": "0.2.0",
-  "upstreamCommit": "5f49f02df6aa4fc99d3828e9adea6429b11b3251",
+  "upstreamCommit": "8e81d75607488466c6c4362f21f8e809ae122a6c",
   "squash": true,
-  "lastSyncedAt": "2026-12-09T20:42:13+08:00",
+  "lastSyncedAt": "2026-12-17T01:45:00+08:00",
   "notes": "Session browser/archive plugin. Fork adds a per-archived-session sidecar metadata file, configurable archive storage (local PI_SESSIONS_ARCHIVE_DIR root or rclone remote with noninteractive CLI transport), and progressive, on-demand session loading so the picker never scans a JSONL body it does not need. Behaviour contract lives in openspec/specs/session-catalog/.",
   "reapplyOnSync": [
     "package.json keeps the scoped @xzzpig/pi-sessions identity, FORK-CHANGELOG.md route, FORK.md files allowlist, pinned SDK 1.4.0 and test:oracle/setup-baseline entry point.",
@@ -23,7 +23,8 @@
     "picker.ts and picker-state.ts retain the async operation-plan provider, submit and mouse-selection blocking during pending plans/confirmations/execution, loading/refusal UI, remote action execution blocking, Title/Full dispatch seams, and a shared-delete warning that says the service may not provide a recycle bin; types.ts carries the catalog row fields needed by those call sites.",
     "README.md links FORK.md and corrects upstream-only index checks, same-name Enter safety, deletion and pending-state concurrency descriptions.",
     "index.ts delegates remote-config shutdown work to fork/remote-shutdown.ts and sanitized shutdown failure delivery to fork/shutdown-failure.ts while preserving the upstream session lifecycle hooks and pending key; session_start distinguishes invalid archive configuration from overlapping roots without clearing pending or exposing the setting; test/commands.test.ts waits for the mounted asynchronous picker and aligns the live-twin fixture IDs.",
-    "test/archive.test.ts and test/delete.test.ts assert per-session sidecar lifecycle and that legacy index.json remains unchanged instead of upstream index mutations."
+    "test/archive.test.ts and test/delete.test.ts assert per-session sidecar lifecycle and that legacy index.json remains unchanged instead of upstream index mutations.",
+    "Keep the ListView adapter releaseRenderedRows invalidation silent to avoid rescheduling a closed picker. Keep tsx for Node tests and bench while the kit exports raw TypeScript under node_modules."
   ],
   "doNotReintroduce": [
     "Never derive archive state from the sidecar files: a session is archived iff its JSONL lives under the configured archive root.",
