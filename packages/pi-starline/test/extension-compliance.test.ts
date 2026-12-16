@@ -787,10 +787,7 @@ describe("Pi docs compliance", () => {
 			() => defaultConfig,
 		);
 		const modelStarlineWrapper = ModelSelectorComponent.prototype.render;
-		const thirdPartyModelRender = function thirdPartyModelRender(
-			this: unknown,
-			width: number,
-		): string[] {
+		const thirdPartyModelRender = function thirdPartyModelRender(this: unknown, width: number) {
 			return modelStarlineWrapper.call(this as never, width);
 		};
 		ModelSelectorComponent.prototype.render = thirdPartyModelRender;
@@ -1965,7 +1962,9 @@ describe("Pi docs compliance", () => {
 		expect(themeLines.join("\n")).toContain("Features");
 		expect(themeLines.join("\n")).toContain("Layout");
 		expect(themeLines.join("\n")).toContain("Extension segments");
-		expect(themeLines.join("\n")).toContain("Tab/Shift+Tab to switch sections");
+		expect(themeLines.join("\n")).toMatch(
+			/enter\/space to change · tab\/shift\+tab to switch sections · (?:escape\/ctrl\+c|esc) to cancel/i,
+		);
 		expect(themeLines.at(-1)).toContain("[borderMuted]────");
 		expect(themeLines.every((line) => visibleWidth(stripTestTags(line)) <= settingsWidth)).toBe(
 			true,

@@ -26,7 +26,7 @@ type PrototypePatchAdapter =
 	| "above-editor-gap-hide"
 	| "scroll-to-end-indicator-hide"
 	| "selector-border-render"
-	| "selection-marker-dedupe"
+	| "tree-selector-host"
 	| "agent-session-capture-prompt"
 	| "agent-session-capture-usage"
 	| "pending-messages-hide"

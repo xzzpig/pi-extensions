@@ -115,10 +115,10 @@ Default config values — copy this and change any value you want:
 		"time": "",
 		"os": "",
 		"package": "",
-		"model": "",
 		"thinking": "",
 		"context": "",
 		"cost": "",
+		"balance": "\uf0d6",
 		"tokens": "",
 		"tps": "",
 		"queue": "\uf01c",
@@ -144,6 +144,7 @@ Default config values — copy this and change any value you want:
 		"tokens": "bright-black",
 		"cacheHit": "bright-black",
 		"cost": "bold green",
+		"balance": "bold yellow",
 		"tps": "bright-black",
 		"tpsSlow": "yellow",
 		"tpsFast": "bold green",
@@ -194,7 +195,7 @@ Default config values — copy this and change any value you want:
 - `editorModelLabel`: controls the model shown in the model pill. `id` (default) shows the model id; `name` shows the model's display name (including custom `name` values set in `models.json`), falling back to the id when no name is set. (The name is from when the model was also shown inside the editor frame, which it no longer is.)
 - `contextThresholds`: `{ warning, error }` percentages (default `70` / `90`) that select contextNormal / contextWarning / contextError colors.
 - `pathDisplay`: controls how the cwd/`$cwd` path is shown. `mode` is `basename` (default, last segment only) or `full` (path with home contracted to `~`). In `full` mode, `depth` keeps only the last N trailing directories (`0` = entire path after `~`, max `5`); when parents are dropped the path is prefixed with `…/` (Starship-style). The `/starline` **Layout** tab cycles path mode and path depth (`0`–`5`; depth is ignored for basename). Example: `~/Projects/foo/bar` with `depth: 2` → `…/foo/bar`.
-- `icons`: every shown icon key is configurable; omit any key to use the Starline default. `icons.mode` is `auto` | `nerd` | `ascii` (default `auto`, same glyphs as nerd). ASCII mode swaps in plain fallbacks for statusline icons and runtime symbols — useful without a Nerd Font. Custom per-icon strings always win over mode defaults. Custom `icons.os` always wins; when left at the mode default, Starline maps the OS icon by platform. `rail` sets the vertical glyph drawn as the left rail of the editor frame when `copyFriendly` is disabled (default `│`; any single Unicode vertical or block glyph). `editorPrompt` controls an optional copy-friendly editor prompt glyph; the default is `""` so copy-friendly mode stays rail-free.
+- `icons`: every shown icon key is configurable; omit any key to use the Starline default. `icons.mode` is `auto` | `nerd` | `ascii` (default `auto`, same glyphs as nerd). ASCII mode swaps in plain fallbacks for statusline icons and runtime symbols — useful without a Nerd Font. Custom per-icon strings always win over mode defaults. `model` is not in the example because leaving it out means something: the model pill then shows the provider's icon (see [The model pill](#the-model-pill)). Custom `icons.os` always wins; when left at the mode default, Starline maps the OS icon by platform. `rail` sets the vertical glyph drawn as the left rail of the editor frame when `copyFriendly` is disabled (default `│`; any single Unicode vertical or block glyph). `editorPrompt` controls an optional copy-friendly editor prompt glyph; the default is `""` so copy-friendly mode stays rail-free.
 - `colorSources`: `theme` maps styles through Pi theme tokens; `terminal` emits terminal colors. `/starline` switches these sources; manual JSON controls specific style values.
 - `features`: `editor` enables Starline's custom editor and selector borders. `statusLine` enables Starline's custom footer/status line. `copyFriendly` hides the editor's rail glyphs so native terminal selection copies less chrome. All three can be changed from `/starline` or direct slash-command arguments.
 - `git`: everything the git segments read, see [Git](#git). Also drives which optional probes run: a tag lookup only happens when `gitCommit` or `gitTag` is in `pill.segments`, `git diff --numstat` only for `gitMetrics`, and the forge read only for `gitPr`, and the remote lookup only for the `git` pill with `hostIcon` on. With none of `git`, `gitCommit`, `gitTag`, `gitMetrics` or `gitPr` on the bar, the refresh does not read the repository at all.
@@ -286,13 +287,13 @@ The footer is a bar of coloured pills joined by seamless powerline arrows. `pill
 }
 ```
 
-| Key               | Values                                                                                                                                                | Meaning                                                                                                                                |
-| ----------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
-| `segments`        | segment names (`cwd`, `git`, `context`, `cost`, …), plus `queue`, `subagents`, `previousPrompt`, `latest`, `extensionStatus`, `extensionStatus:<key>` | Order, left to right, and the order it drops pills in                                                                                  |
-| `separator`       | `powerline` (default), `powerline-thin`, `none`                                                                                                       | Glyph between pills                                                                                                                    |
-| `bold`            | `true` (default), `false`                                                                                                                             | Bold segment text                                                                                                                      |
-| `caps`            | `round` (default), `right`, `none`                                                                                                                    | How the bar's ends are closed                                                                                                          |
-| `bubbleAnimation` | `true` (default), `false`                                                                                                                             | Unfold a clicked pill's bubble upward from the pill (60 ms) instead of showing it at once. Applies from the next session or `/reload`. |
+| Key               | Values                                                                                                                                                           | Meaning                                                                                                                                |
+| ----------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
+| `segments`        | segment names (`cwd`, `git`, `context`, `cost`, …), plus `queue`, `subagents`, `previousPrompt`, `latest`, `balance`, `extensionStatus`, `extensionStatus:<key>` | Order, left to right, and the order it drops pills in                                                                                  |
+| `separator`       | `powerline` (default), `powerline-thin`, `none`                                                                                                                  | Glyph between pills                                                                                                                    |
+| `bold`            | `true` (default), `false`                                                                                                                                        | Bold segment text                                                                                                                      |
+| `caps`            | `round` (default), `right`, `none`                                                                                                                               | How the bar's ends are closed                                                                                                          |
+| `bubbleAnimation` | `true` (default), `false`                                                                                                                                        | Unfold a clicked pill's bubble upward from the pill (60 ms) instead of showing it at once. Applies from the next session or `/reload`. |
 
 Order and visibility of the bar live in `pill.segments`. The **Pills** tab in
 `/starline` edits the same list: one row per segment, and its value is the
@@ -400,7 +401,24 @@ existing bar keeps the numbers instead of dropping them. The rate disappears
 from the bubble when nothing has been read from cache, or when the latest turn
 has no known rate, rather than claiming a miss.
 
+Once the conversation has been compacted, the bubble also says how many times and
+how many tokens it held before the last one (`compacted 2× · last at 246k`). Only
+the branch you are on counts.
+
+The copy icon at the right end of the bubble's top edge puts the path of the
+session's JSONL file on the clipboard, ready to hand to another agent or a
+script. It turns into a check mark for a moment and the bubble stays open. From
+the keyboard, `/starline context`, then an arrow key and Enter. It is the path and
+not the text, because a long session runs to megabytes. The icon is missing while
+there is no file: before the first message, and with `--no-session`.
+
 ### The model pill
+
+The icon is the current model's provider: OpenAI, Anthropic, Google and DeepSeek
+have their own, and every other provider gets a robot. They are the icons
+[pi-tidy](https://github.com/Andy8647/pi-tidy) puts on replies. Set `icons.model`
+to use one icon for every provider, or to `""` for none. In `icons.mode: "ascii"`
+there is no icon unless you set one.
 
 The model pill also carries the working indicator: while the agent runs, the
 spinner takes the icon's slot at the icon's own display width, so the pill never
@@ -449,6 +467,39 @@ on one and slow on another. Two details follow from that:
   does not blink between two colours while a message streams.
 - Fewer than four measured messages is not a median: the pill stays on
   `colors.tps` until the session has a "usual" rate of its own.
+
+### The balance pill
+
+`balance` shows what is left on the account the current model bills to: money
+for pay-as-you-go accounts, the share of each usage window left for
+subscriptions. Click it for the breakdown and the time each window resets.
+
+| Provider         | Recognised by             | Shows                                       |
+| ---------------- | ------------------------- | ------------------------------------------- |
+| DeepSeek         | `api.deepseek.com`        | Balance per currency, granted and topped up |
+| Moonshot         | `api.moonshot.cn`, `.ai`  | Balance, voucher and cash                   |
+| OpenRouter       | `openrouter.ai`           | What is left of the key's credit limit      |
+| Kimi coding plan | `api.kimi.com/coding`     | The 5-hour and weekly windows               |
+| OpenAI Codex     | `chatgpt.com/backend-api` | The 5-hour and weekly windows, and the plan |
+
+The provider is recognised from the model's base URL, so a custom provider
+pointed at one of these hosts counts too, and a proxy in front of one does not.
+Anything else hides the pill, as does an answer it does not recognise: it never
+shows a `0` it did not read. An OpenRouter key without a credit limit has nothing left to
+count down, so it shows nothing either; account-wide credits need a management
+key, which Pi does not use.
+
+**It is not in the bar by default.** Reading a balance sends the model's API key
+(or sign-in token) to that provider's own account endpoint, the host the model
+already talks to. Add `balance` to `pill.segments`, or turn it on in the **Pills**
+tab, and it asks when it first appears, when you switch models, and after each
+turn, at most once a minute for the same account. **Check again** in the bubble
+asks right away. A failed check keeps the last number.
+
+Codex also sends its windows in the headers of model responses that go over
+HTTP; those update the pill without a request of their own. The Kimi coding plan
+and Codex have no published account API: their endpoints are the ones the Kimi
+and Codex command-line tools read, and could change without notice.
 
 ## Git
 
