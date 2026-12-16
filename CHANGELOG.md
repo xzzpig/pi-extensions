@@ -2,6 +2,81 @@
 
 All notable changes to this project are documented here.
 
+## [0.10.1] - 2026-12-14
+
+Supports Pi 0.85.1 through 1.x. Tested with Pi 0.85.1, 1.5.0, and 1.10.0.
+
+### Fixed
+- A tool call row no longer doubles a backslash in the model's arguments (except right before a
+  quote or control character). A real line break still reads as a literal `\n`.
+  Thanks @zghong for the report and the fix! (#80, fixes #79)
+
+### Changed
+- The overlay no longer rebuilds a hidden copy of its transcript widgets on every streamed
+  event; it paints only what is shown. Thanks @zghong! (#81)
+
+## [0.10.0] - 2026-12-12
+
+Supports Pi 0.85.1 through 1.x. Tested with Pi 0.85.1, 1.5.0, and 1.10.0.
+
+### Added
+- Thinking blocks in the BTW overlay fold to a single `Thinking ...` row: click a
+  block (Pi fullscreen mode) to fold it, or press `ctrl+t` to toggle every block.
+  Thinking follows the main thread's `hideThinkingBlock` on Pi 0.99.0+ and stays
+  visible on older Pi; the overlay never writes that setting.
+- Tool results fold the same way. `ctrl+o` toggles every tool, and a click folds one
+  tool once its result has arrived. A folded result shows a 5-row preview ending in
+  `... (ctrl+o to expand)`.
+- An expanded tool result is capped like the main session at 2000 lines or 50KB,
+  whichever hits first. A result now carries a header row only where it has something
+  to say: `↳ error`, `↳ truncated`, or `↳ running…` while the call is still working.
+  Thanks @zghong for the report and the fix! (#77, fixes #76)
+
+## [0.9.1] - 2026-12-10
+
+Supports Pi 0.85.1 through 1.x. Tested with Pi 0.85.1, 1.5.0, and 1.9.0.
+
+### Fixed
+- When the BTW model runs tools in parallel, the overlay transcript now shows each
+  result under the call that produced it, and a call that is still running shows
+  `↳ running…` in its own block. Before, results were listed in the order they
+  finished, so each one landed under the last call. Thanks @zghong for the
+  detailed report! (#74, fixes #73)
+
+## [0.9.0] - 2026-12-03
+
+Supports Pi 0.85.1 through 1.x. Tested with Pi 0.85.1, 1.5.0, and 1.8.0.
+
+### Added
+- `providerExtensions` in `btw.json` loads a provider's extension into every BTW
+  child session, so providers that serve only sessions where their extension is
+  bound, such as pi-cursor-sdk, work in `/btw`, `/btw:ask`, and `/btw:summarize`.
+  Their tools are discarded. Without the setting, the provider's ownership error
+  now says which setting to add. Thanks @marcosdsanchez for the detailed report!
+  (#71, fixes #70)
+- `/btw:copy` copies the last BTW answer to the clipboard, and `/btw:copy --all`
+  copies the whole hidden thread. `/btw:compact [instructions]` compacts the BTW
+  sub-session context while keeping the hidden thread, so the transcript and
+  handoff still work afterwards. Turns submitted during a compaction queue behind
+  it. Thanks @zghong! (#67, fixes #66)
+
+### Fixed
+- `/btw` no longer fails on pi-claude-bridge models with `prompt-capture: no
+  capture for this ... system prompt` (elidickinson/pi-claude-bridge#158). The
+  child now inherits the parent prompt verbatim, as the main model last saw it,
+  including sections extensions add each turn. BTW previously dropped those
+  sections on every provider. The child prompt states the working directory
+  twice again: stripping the parent's copy (#63) broke the bridge's match.
+  Thanks @redreceipt! (#65)
+- The focused BTW composer preserves Pi’s cursor-position marker, so IME
+  candidate windows follow the side input instead of the main transcript.
+  Background redraws keep the terminal cursor at the composer, and framed
+  and full-width layouts retain their alignment. Thanks @chengweiv5! (#69)
+- Mouse-wheel input over the BTW overlay now scrolls its own transcript in Pi
+  fullscreen mode instead of the main session underneath it. Scroll boundaries
+  do not leak wheel input, and scrolling does not steal keyboard focus. Legacy
+  raw mouse input and keyboard scrolling remain supported. (#69)
+
 ## [0.8.1] - 2026-11-03
 
 Supports Pi 0.85.1 through 1.x. Tested with Pi 0.85.1 and 1.5.0.
