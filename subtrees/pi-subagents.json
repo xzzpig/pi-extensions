@@ -4,11 +4,11 @@
   "prefix": "packages/pi-subagents",
   "source": "https://github.com/nicobailon/pi-subagents.git",
   "remote": "upstream-pi-subagents",
-  "ref": "v0.88.0",
-  "version": "v0.88.0",
-  "upstreamCommit": "c99503aed6d6b20d2397a1767f7d60730efe3963",
+  "ref": "v0.90.0",
+  "version": "v0.90.0",
+  "upstreamCommit": "f8248a7d0851df3dec8313764bd0be89d261003d",
   "squash": true,
-  "lastSyncedAt": "2026-11-13T21:42:16+08:00",
+  "lastSyncedAt": "2026-12-17T02:37:47+08:00",
   "notes": "Forked from nicobailon/pi-subagents. Capability contracts live in openspec (specs fleet-native-transcript and subagent-context-injection; the changes under openspec/changes/ for the rest); fork doc chapters live in docs/fork-extensions.md and docs/fork-native-retirement.md.",
   "knownDebt": [
     {
@@ -148,18 +148,8 @@
     },
     {
       "kind": "lint",
-      "path": "packages/pi-subagents/src/extension/index.ts",
-      "reason": "[policy] The unused discoverAgentsWithRuntime import predates the auto-continuation gate. The user chose to preserve unrelated upstream-origin code rather than expand this feature; remove it when the surrounding upstream area is next intentionally cleaned up."
-    },
-    {
-      "kind": "lint",
       "path": "packages/pi-subagents/src/runs/foreground/subagent-executor.ts",
       "reason": "[policy] The unused resolveModelSelection, getHostBuiltinToolNames, WorkflowChildSettledNotification imports and destructured count bindings at the task-expansion loops predate the auto-continuation gate. The user chose to preserve unrelated upstream-origin code rather than expand this feature; remove them when the surrounding upstream area is next intentionally cleaned up."
-    },
-    {
-      "kind": "other",
-      "path": "packages/pi-subagents/test/unit/herdr-machine.test.ts",
-      "reason": "[host] The forwarding lifecycle fixture supplies cat in its simulated remote HOME so it exercises the production hardened PATH on NixOS too. Remove when upstream provides a portable remote-shell fixture."
     },
     {
       "kind": "other",
@@ -175,6 +165,21 @@
       "kind": "other",
       "path": "packages/pi-subagents/scripts/build-package.mjs",
       "reason": "[policy] Stage the independent fork changelog beside upstream history in dist-pkg. Remove this seam only when upstream staging accepts fork-owned extra documents without it."
+    },
+    {
+      "kind": "lint",
+      "path": "packages/pi-subagents/src/extension/herdr-pi-bridge.ts",
+      "reason": "[baseline] Pi Lens flags dynamic frame payload types, SDK double casts and best-effort shutdown cleanup. Keep upstream bytes until upstream resolves these diagnostics."
+    },
+    {
+      "kind": "lint",
+      "path": "packages/pi-subagents/src/runs/shared/herdr-connection.ts",
+      "reason": "[baseline] Pi Lens flags empty catches in connection cleanup. Keep upstream bytes until upstream resolves these diagnostics."
+    },
+    {
+      "kind": "lint",
+      "path": "packages/pi-subagents/src/runs/shared/herdr-machine.ts",
+      "reason": "[baseline] Unused CodeOwnedExternalCliAdapterId in upstream imports. Keep upstream bytes until upstream resolves these diagnostics."
     }
   ],
   "reapplyOnSync": [
@@ -223,12 +228,12 @@
     "v0.88.0: foreground execution.ts handleToolResult publishes toolSnapshot.progressText/progressUpdatedAt for successful contact_supervisor progress_update results (Pi 1.2 toolResult messages). Upstream inlines this in message_end; the fork keeps it in the shared id-deduplicated handleToolResult so message_end and tool_result_end both funnel through one path.",
     "v0.88.0: execution.ts message_end keeps the fork's `if (toolResult) handleToolResult(...) else { ... }` wrapper; upstream's inline 47-line toolResult block is NOT adopted (it would double-process with handleToolResult). Upstream's progressText type/pendingToolResultByCallId changes are adopted.",
     "packaging identity (repository.url, files allowlist, per-package lockfile policy) is enforced by scripts/check-fork-identity.mjs — run `node scripts/check-fork-identity.mjs` after every subtree pull/sync",
-    "Keep the Herdr forwarding lifecycle fixture using fork-remote-shell-env.ts to supply cat in the simulated remote HOME/.local/bin; do not relax the production hardened remote PATH for a NixOS fixture.",
     "Keep package.json test:unit routed through the fork unit runner: three concurrent files and one per-invocation Node compile cache limit contention from repeated Pi subprocess startup without reducing coverage. In herdr-native-placement.test.ts await configuration acknowledgement or refusal; in index-child-registration.test.ts assert that bg_wait yielded for the supervisor rather than checking elapsed wall time; in scripted-workflow.test.ts advance the controller timer only after the child launch starts. In supervisor-ask-registration.test.ts await the parent pending query and share the existing nested test's deadline and cancellation across the handshake. Freeze the Fleet elapsed-time fixture's clock and give nested-control.test.ts separate runner-startup and provider-completion budgets, keeping the observed clean runner exit assertion. Keep bounded 60-second subprocess watchdogs with spawn-error diagnostics in agent-end-auto-drain.test.ts and extension-session-shutdown-scope.test.ts; this covers cold fixture startup without changing the configured 300 ms drain assertion.",
     "Keep pi.changelogPath pointing to ./FORK-CHANGELOG.md, ship the fork log and any upstream changelog, and retain README release-history navigation. Never append fork releases to the upstream log; follow docs/fork-changelogs.md.",
     "Keep FORK-CHANGELOG.md in scripts/build-package.mjs staticFiles so compiled dist-pkg retains the explicit Pi changelog route.",
     "Keep the child-session.ts seam to fork-child-npm-extensions.ts: resolve additional source paths and attach the instance-local package collector adapter before DefaultResourceLoader.reload, then install the shared first-stream tool guard after extension binding and MCP readiness, so it checks after prompt preparation but before the original model stream. Verify against pinned and current Pi SDKs; retain semver and its types until Pi handles reuse and pre-initialization deduplication natively.",
-    "Until upstream matches pi-mcp-adapter resource selection, preserve the read_ resource branch and resource-only naming and filter seams in mcp-direct-tool-grant.ts (and update its existing resource assertions). Preserve exclusive-mode source isolation, actual session cwd and global opt-in ancestor discovery, the ordered .agents shared paths and JSONC read seams, per-field adapter server merging, literal plugin hash inputs, and the global exposeResources parsing and default application seams in mcp-direct-tool-allowlist.ts before cache hashing; retain openUi=false in the cache identity (and validate openUi in mcp-config-sources.ts), platform-correct home expansion, TTL and reuse eligibility checks, plus visibility and executor catalog names used only to disambiguate legacy resource filters. Recheck resource helpers against the adapter on sync. Preserve the child-launch.ts and child-session.ts seams to fork-first-model-tool-guard.ts for native local background adapter grants, including pre-turn compaction requests. Guard the full required list on normal turns; for mixed explicit-npm launches keep npm-only requirements gated at the normal turn and leave built-in MCP selection unchanged."
+    "Until upstream matches pi-mcp-adapter resource selection, preserve the read_ resource branch and resource-only naming and filter seams in mcp-direct-tool-grant.ts (and update its existing resource assertions). Preserve exclusive-mode source isolation, actual session cwd and global opt-in ancestor discovery, the ordered .agents shared paths and JSONC read seams, per-field adapter server merging, literal plugin hash inputs, and the global exposeResources parsing and default application seams in mcp-direct-tool-allowlist.ts before cache hashing; retain openUi=false in the cache identity (and validate openUi in mcp-config-sources.ts), platform-correct home expansion, TTL and reuse eligibility checks, plus visibility and executor catalog names used only to disambiguate legacy resource filters. Recheck resource helpers against the adapter on sync. Preserve the child-launch.ts and child-session.ts seams to fork-first-model-tool-guard.ts for native local background adapter grants, including pre-turn compaction requests. Guard the full required list on normal turns; for mixed explicit-npm launches keep npm-only requirements gated at the normal turn and leave built-in MCP selection unchanged.",
+    "Retain the shim AgentSession.compact stub and session_compact_failed overload for the 1.2 SDK, use the real SDK for compaction and workflow launch tests, and merge the sandbox environment after the implicit direct MCP selection."
   ],
   "doNotReintroduce": [
     "Do not turn a completion-only wake veto into a global session hold, skip notification delivery, or change stop/closure ownership; consult the current caller policy again when replaying persisted notices.",

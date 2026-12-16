@@ -2,7 +2,7 @@
 
 Release history for `@xzzpig/pi-subagents`; version headings refer only to this fork.
 Upstream history: [CHANGELOG.md](./CHANGELOG.md).
-Current upstream baseline (not a claim about older releases): [v0.88.0 / c99503aed6d6](https://github.com/nicobailon/pi-subagents/tree/c99503aed6d6b20d2397a1767f7d60730efe3963).
+Current upstream baseline (not a claim about older releases): [v0.90.0 / f8248a7d0851](https://github.com/nicobailon/pi-subagents/tree/f8248a7d0851df3dec8313764bd0be89d261003d).
 
 Historical entries below were migrated from the repository's existing changelogs; missing dates and historical baselines have not been invented.
 
@@ -68,6 +68,17 @@ These notes were already present without a release version; they are not new unr
   and the fleet-native transcript renderer were re-applied on top of the
   upstream runner refactor; upstream's removal of `completionGuard` was
   adopted.
+
+## [0.26.0] - 2026-12-17
+
+### Upstream sync
+
+- Adopt [pi-subagents 0.90.0](https://github.com/nicobailon/pi-subagents/tree/f8248a7d0851df3dec8313764bd0be89d261003d): named runs, foreground lifecycle events, nested status fixes, manual compaction recovery, session-sharing controls and workflow concurrency limits.
+
+### Upgrade notes
+
+- Background children without a tool list or capability ceiling inherit configured direct MCP tools, subject to exclusions and permission checks.
+- Finished workflow families, including existing histories, are eligible for cleanup after 30 days. Resumable runs receive up to 90 days; active, recent and referenced runs remain protected.
 
 ## [0.25.5] - 2026-12-06
 
