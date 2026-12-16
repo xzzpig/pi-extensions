@@ -4,11 +4,11 @@
   "prefix": "packages/pi-sandbox",
   "source": "https://github.com/carderne/pi-sandbox.git",
   "remote": "upstream-pi-sandbox",
-  "ref": "v0.8.1",
-  "version": "0.8.1",
-  "upstreamCommit": "f22dcd672ee3ce16dc56999d0868ef6f76f49565",
+  "ref": "v0.9.0",
+  "version": "0.9.0",
+  "upstreamCommit": "feba36f26efe10f8a8d5817572d79ccc206c3320",
   "squash": true,
-  "lastSyncedAt": "2026-11-13T17:01:56+08:00",
+  "lastSyncedAt": "2026-12-17T01:12:18+08:00",
   "notes": "Forked from carderne/pi-sandbox. The fork adds optional pi-tool-display bash rendering decoration (falling back to built-in rendering when pi-tool-display is absent), named sandbox profiles for subagents, the per-session SandboxService profile layer, a runtime in-memory profile registry (registerSandboxProfiles; user sandbox.json definitions of the same name keep priority), and network.disabled passthrough. filesystem.protectNonexistentFiles / denyMandatoryCwdFiles were removed upstream in sandbox-runtime v0.0.78 and are not reintroduced here (see doNotReintroduce). The project-scoped profile contract lives in openspec (change add-project-scoped-profiles, spec project-sandbox-profiles); the runtime registration contract lives in openspec change add-pi-openspec-x (design D4). The versioned read-only applied-policy snapshot contract lives in openspec capability agent-profiles and change harden-opsx-flow-lifecycle.",
   "knownDebt": [
     {
@@ -74,7 +74,6 @@
   "reapplyOnSync": [
     "Preserve the fork-write-guard.ts session-local additive denyWrite service and config seam for direct tools and Bash.",
     "forward filesystem.allowDevices in sandbox-runtime.ts, retain extension.ts device-access state wiring and the single recordSandboxInitializationFailure call into the fork-only startup helper (failure classification and error construction stay outside upstream), plus its devicePlatformError guard BEFORE the unsupported-platform fallback (nonempty requests must fail closed on every non-Linux platform), and preserve publishConfig.executableFiles for both bundled apply-seccomp binaries (pnpm otherwise packs them as 0644)",
-    "the session-isolation test's ExtensionToolContext mock cast and sessionManager getSessionId/getSessionFile methods required by Pi 1.0.0's bash spawn context",
     "the sandboxManagerFactory seam, the tool-display decoration, the profile layer, the inherit-not-force rule for network.disabled/filesystem.disabled (an unprovided switch follows the baseline; validateProfileConfig still rejects a profile that sets disabled: true) and the filesystem.allowRead union rule (a profile's allowRead extends the inherited list in both merge paths — single profile and same-name project profile — because replacing it made every path outside the project unreadable)",
     "the root index.ts export block's re-export of registerSandboxProfiles/type SandboxProfileDefinition from the fork-only src/fork-profile-registry.ts (upstream index.ts only exports the default)",
     "the profile-config module split",
@@ -90,14 +89,14 @@
     "thread session cwd through profile refresh/reinitialization and the live SandboxService, and apply resolved project trust to both profile and no-profile config loading and shell settings; profile-config.ts mirrors the upstream JSONC reader via stripJsonComments",
     "the upstream network.disabled runtime test asserts the fork's native disabled flag and retained allowlist rather than upstream's omitted-allowedDomains implementation",
     "keep the extension warning call through fork-ui-warnings.ts so the upstream Linux unenforced-glob notice retains the fork headless/cosmetic-failure guarantee",
-    "keep the sandbox-runtime.ts pattern seam delegating glob syntax to fork-filesystem-paths.ts so all globs are anchored to baseCwd, while upstream retains literal and canonical paths for non-globs; preserve the runtime call forwarding the execution cwd and abort signal",
-    "the upstream sandbox-runtime test expects globs anchored to the session cwd rather than raw relative text",
     "preserve the fork's Bash write-denial monitor, output fallback, permission prompts and guarded retry through the fork-only src/fork-bash-denial.ts (attribution/prompt/single-shot retry) plus sandbox-runtime.ts even though upstream v0.7.2 removed its Bash write-failure inference; the removed upstream shell-error recognizer now lives in the fork-only write-denial.ts",
     "the upstream blocked-execution session test is headless because the fork's interactive write-denial path intentionally retains guarded retries",
     "resolve the opt-in access tools against the selected profile's effective config, enforce named-profile denyRead, and pass individual tool cancellation to permission prompts through fork-prompt-signal.ts; adapt the upstream access-tool fixture to Pi's ExtensionToolContext",
     "packaging identity (repository.url, files allowlist, per-package lockfile policy) is enforced by scripts/check-fork-identity.mjs — run `node scripts/check-fork-identity.mjs` after every subtree pull/sync",
     "Keep pi.changelogPath pointing to ./FORK-CHANGELOG.md, ship the fork log and any upstream changelog, and retain README release-history navigation. Never append fork releases to the upstream log; follow docs/fork-changelogs.md.",
-    "retain the extension.ts policy-snapshot bridge: wrap its per-session manager with the fork-only controller, provide enabled/initialized/profile/failure accessors, note validated profile selection, publish the session-bound snapshot service, and retain its resource-aware shutdown guard so failed refreshes do not skip reset; use the public getConfig/getFsWriteConfig results, not a fresh config-file prediction"
+    "retain the extension.ts policy-snapshot bridge: wrap its per-session manager with the fork-only controller, provide enabled/initialized/profile/failure accessors, note validated profile selection, publish the session-bound snapshot service, and retain its resource-aware shutdown guard so failed refreshes do not skip reset; use the public getConfig/getFsWriteConfig results, not a fresh config-file prediction",
+    "Keep upstream resolveGlobPattern for * rules and fork-filesystem-paths for ? and [] patterns; thread session cwd to runtime and preserve recursive bare-star expectations in write-denial.test.ts.",
+    "Named profiles hard-deny matching read and edit targets before ordinary specificity checks. Keep tool cancellation, queued write hooks for Bash retries and the fork network unrestricted wording in ui.test.ts."
   ],
   "doNotReintroduce": [
     "Never persist temporary write denials or replace the operator profile to apply them.",

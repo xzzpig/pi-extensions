@@ -2,9 +2,21 @@
 
 Release history for `@xzzpig/pi-sandbox`; version headings refer only to this fork.
 Upstream does not provide CHANGELOG.md at the recorded baseline.
-Current upstream baseline (not a claim about older releases): [0.8.1 / f22dcd672ee3](https://github.com/carderne/pi-sandbox/tree/f22dcd672ee3ce16dc56999d0868ef6f76f49565).
+Current upstream baseline (not a claim about older releases): [0.9.0 / feba36f26efe](https://github.com/carderne/pi-sandbox/tree/feba36f26efe10f8a8d5817572d79ccc206c3320).
 
 Historical entries below were migrated from the repository's existing changelogs; missing dates and historical baselines have not been invented.
+
+## [0.10.0] - 2026-12-17
+
+### Upstream sync
+
+- Adopt [pi-sandbox 0.9.0](https://github.com/carderne/pi-sandbox/tree/feba36f26efe10f8a8d5817572d79ccc206c3320): check read access on edits, skip redundant queued approvals, report blocked prompts and support select dialogs in non-TUI hosts with UI.
+- Bundle sandbox-runtime 0.1.4 with Linux mount-order and symlink fixes and macOS read-rule fixes.
+
+### Upgrade notes
+
+- Requires Pi and pi-tui 1.5.2 or newer in the 1.x series. Named profiles still hard-deny matching reads and edits; ordinary reads use specificity, allowing ties.
+- Review allow and deny patterns: `*.key` is recursive, `dir/*.key` matches one level only; use `dir/**/*.key` for descendants. Session-relative `?` and `[]` runtime paths remain anchored to the session directory.
 
 ## [0.9.5] - 2026-12-15
 
@@ -74,7 +86,7 @@ Historical entries below were migrated from the repository's existing changelogs
 ### Upstream provenance
 
 - Upstream v0.7.3: [source 6a0681e8dba4](https://github.com/carderne/pi-sandbox/tree/6a0681e8dba42e259607e146ff585178348931da); [recorded sync metadata](https://github.com/xzzpig/pi-extensions/blob/b04ba8d370c850531221fd5aca968a0e8a8410c8/subtrees/pi-sandbox.json).
-- Upstream v0.8.1: [source f22dcd672ee3](https://github.com/carderne/pi-sandbox/tree/f22dcd672ee3ce16dc56999d0868ef6f76f49565); [recorded sync metadata](https://github.com/xzzpig/pi-extensions/blob/a7b9800188ef709e12217342336cf01ed585a08b/subtrees/pi-sandbox.json).
+- Upstream v0.8.1: [source f22dcd672ee3](https://github.com/carderne/pi-sandbox/tree/feba36f26efe10f8a8d5817572d79ccc206c3320); [recorded sync metadata](https://github.com/xzzpig/pi-extensions/blob/a7b9800188ef709e12217342336cf01ed585a08b/subtrees/pi-sandbox.json).
 - sandbox-runtime upstream v0.0.79: [source b280dd6f47c6](https://github.com/carderne/sandbox-runtime/tree/b280dd6f47c65e906369d3e39b08e64bcc9eaaf8); [recorded sync metadata](https://github.com/xzzpig/pi-extensions/blob/a7b9800188ef709e12217342336cf01ed585a08b/subtrees/sandbox-runtime.json).
 
 ## 0.8.2
