@@ -4,11 +4,11 @@
   "prefix": "packages/pi-starline",
   "source": "https://github.com/Andy8647/pi-starline.git",
   "remote": "upstream-pi-starline",
-  "ref": "v0.13.0",
-  "version": "0.13.0",
-  "upstreamCommit": "b51588a932a4434d5dcc8689beed4ef1007481e0",
+  "ref": "v0.15.0",
+  "version": "0.15.0",
+  "upstreamCommit": "c03f99261aaf49e7e8788c5cbf364bce9570ea2c",
   "squash": true,
-  "lastSyncedAt": "2026-11-14T01:00:00+08:00",
+  "lastSyncedAt": "2026-12-17T02:08:22+08:00",
   "notes": "Forked from Andy8647/pi-starline. The shared mouse API contract lives in openspec/specs/mouse-api; the native model-selector contracts live in openspec/specs/mouse-api and openspec/specs/pill-rendering. Fork behavior and releases are documented in the package README and FORK-CHANGELOG.",
   "knownDebt": [
     {
@@ -135,6 +135,21 @@
       "kind": "other",
       "path": "packages/pi-starline/README.md",
       "reason": "[policy] Explicit fork changelog routing/packaging and dual-history navigation distinguish independent release sequences. Retain until upstream offers an equivalent fork-aware packaging contract."
+    },
+    {
+      "kind": "lint",
+      "path": "packages/pi-starline/CHANGELOG.md",
+      "reason": "[baseline] Upstream 0.15.0 includes an unused Unreleased reference (MD053). Preserve the required exact changelog bytes until upstream removes it."
+    },
+    {
+      "kind": "lint",
+      "path": "packages/pi-starline/extensions/starline/editor-factory-marker.ts",
+      "reason": "[baseline] The existing factory object parameter and marker cast are unchanged from the previous fork and upstream; pi-lens flags both. Preserve upstream lines until upstream changes the typing."
+    },
+    {
+      "kind": "lint",
+      "path": "packages/pi-starline/extensions/starline/balance.ts",
+      "reason": "[baseline] The upstream fetch adapter uses a double cast for the injectable Fetch signature, flagged by pi-lens. Preserve upstream lines until upstream changes the typing."
     }
   ],
   "reapplyOnSync": [
@@ -168,7 +183,8 @@
     "test/config.test.ts keeps upstream commands expectations and verifies retired user-message and transcript-clean-copy settings are ignored; test/extension-compliance.test.ts pins editor color-source settings independently. Reconcile these assertions with upstream config behavior.",
     "fork-status-bar.ts legacyRender renders at unbounded width and clamps spans itself, because upstream v0.13.0\"s renderPillBar drops whole pills and stands a +N counter in their place when given a real width; governance off must keep the pre-overflow single truncation. Re-apply that call and the span clamp.",
     "packaging identity (repository.url, files allowlist, per-package lockfile policy) is enforced by scripts/check-fork-identity.mjs — run `node scripts/check-fork-identity.mjs` after every subtree pull/sync",
-    "Keep pi.changelogPath pointing to ./FORK-CHANGELOG.md, ship the fork log and any upstream changelog, and retain README release-history navigation. Never append fork releases to the upstream log; follow docs/fork-changelogs.md."
+    "Keep pi.changelogPath pointing to ./FORK-CHANGELOG.md, ship the fork log and any upstream changelog, and retain README release-history navigation. Never append fork releases to the upstream log; follow docs/fork-changelogs.md.",
+    "Keep tree-selector-host registered alongside selector-border-render, preserve shared mouse and MCP hooks, and use the Pi 1.5/1.6 compatible render return inference and key hint assertion in extension-compliance.test.ts."
   ],
   "doNotReintroduce": [
     "Do not couple native model-row hover decoration to selectedIndex, Enter/default-save targets or native viewport recentering. Keep hover component-only, permit the last hint outside the component without events, and do not add terminal input observers or force all-motion mouse mode; the behavior contract is add-native-model-selector-hover-preview.",

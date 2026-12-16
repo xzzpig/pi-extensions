@@ -2,9 +2,16 @@
 
 Release history for `@xzzpig/pi-starline`; version headings refer only to this fork.
 Upstream history: [CHANGELOG.md](./CHANGELOG.md).
-Current upstream baseline (not a claim about older releases): [0.13.0 / b51588a932a4](https://github.com/Andy8647/pi-starline/tree/b51588a932a4434d5dcc8689beed4ef1007481e0).
+Current upstream baseline (not a claim about older releases): [0.15.0 / c03f99261aaf](https://github.com/Andy8647/pi-starline/tree/c03f99261aaf49e7e8788c5cbf364bce9570ea2c).
 
 Historical entries below were migrated from the repository's existing changelogs; missing dates and historical baselines have not been invented.
+
+## [0.12.0] - 2026-12-17
+
+### Upstream sync
+
+- Sync [Starline 0.15.0](https://github.com/Andy8647/pi-starline/tree/c03f99261aaf49e7e8788c5cbf364bce9570ea2c): provider icons, session path copying and compaction counts. Add `tree` to the pill list for branch navigation; `balance` is opt-in and contacts the provider account endpoint.
+- Requires Pi 1.5.1 or later in the 1.x series. Remove the old selection-marker workaround and keep shared mouse handling, overflow and the native model selector.
 
 ## 0.11.2 — 原生模型选择器与悬停提示
 
