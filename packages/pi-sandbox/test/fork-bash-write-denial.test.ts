@@ -88,19 +88,19 @@ for (const scenario of ["headless", "abort", "cancel", "allow", "denyWrite"] as 
         notify() {},
         setStatus() {},
         theme,
-        onTerminalInput(handler: (data: string) => unknown) {
-          queueMicrotask(() => {
-            if (scenario === "cancel") toolAbort.abort();
-            else handler(scenario === "allow" ? "s" : "\x1b");
+        custom(factory: (tui: TUI, theme: Theme, keys: unknown, done: (result: unknown) => void) => Component) {
+          return new Promise((resolve) => {
+            widget = factory(tui, theme, undefined, (result) => {
+              widget?.dispose?.();
+              widget = undefined;
+              resolve(result);
+            });
+            prompts++;
+            queueMicrotask(() => {
+              if (scenario === "cancel") toolAbort.abort();
+              else widget?.handleInput?.(scenario === "allow" ? "s" : "\x1b");
+            });
           });
-          return () => {};
-        },
-        setWidget(_key: string, factory?: (tui: TUI, theme: Theme) => typeof widget) {
-          widget?.dispose?.();
-          widget = undefined;
-          if (!factory) return;
-          prompts++;
-          widget = factory(tui, theme);
         },
       },
     } as unknown as ExtensionToolContext;

@@ -24,7 +24,7 @@ test("access tools report and enforce the selected profile's effective denyRead"
       enabled: true,
       enableAccessRequestTool: true,
       network: { disabled: true },
-      filesystem: { allowRead: [projectDir] },
+      filesystem: { allowRead: [projectDir, secret] },
       profiles: { strict: { filesystem: { denyRead: [secret] } } },
     }),
   );
@@ -85,6 +85,13 @@ test("access tools report and enforce the selected profile's effective denyRead"
   assert.equal(details.profile, "strict");
   assert.ok(details.filesystem.allowRead.includes(projectDir));
   assert.ok(details.filesystem.denyRead.includes(secret));
+  for (const toolName of ["read", "edit"]) {
+    const result = await handlers.get("tool_call")?.(
+      { toolName, toolCallId: toolName, input: { path: secret } }, ctx,
+    ) as { block: boolean; reason: string };
+    assert.equal(result.block, true);
+    assert.match(result.reason, /Sandbox profile 'strict'.*in denyRead/);
+  }
   await assert.rejects(
     requestTool.execute(
       "request",

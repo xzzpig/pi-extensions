@@ -98,8 +98,9 @@ Note below that the order of precedence for filesystem read and write are opposi
   "filesystem": {
     // For READS:
     // - ANY read is prompted unless the path is in allowRead or allowWrite
-    // - Granting a prompt adds to allowRead, which overrides denyRead
-    // - denyRead is not a hard-block; it just marks regions as denied by default
+    // - Granting a prompt adds to allowRead, which overrides a broader denyRead
+    // - The most specific rule wins: a denyRead entry inside an allowed area
+    //   (e.g. ".env" under ".") is a hard block; a broad one (e.g. "/Users") is not
     "denyRead": ["/Users", "/home"],
     "allowRead": [".", "~/.config", "~/.local", "Library"],
 
@@ -282,17 +283,23 @@ checked against the same filesystem policy. The OS-level sandbox cannot cover
 these tools because they run directly in the Node.js process rather than in a
 subprocess.
 
-When a block is triggered, a permission widget appears above the input editor with
-four options. Concurrent requests are queued per extension instance. The widget
-accepts input while the main Pi editor (including `CustomEditor` subclasses) has
-focus; other dialogs keep their own keyboard input, and permission selection
-resumes when they close. Operation cancellation, sandbox disable, and session
-shutdown abort pending requests without granting access. The input draft is left
-untouched.
+**Other tools are not covered.** Pi's optional `grep`, `find`, and `ls` tools,
+tools registered by other extensions, and MCP tools also run in the Node.js
+process, but they are not intercepted: the filesystem policy and
+`allowedDomains` do not apply to them, and neither do processes they start
+themselves rather than through `bash`. Only enable tools you would trust with
+pi's own access.
 
-Focus inspection uses Pi's `getFocusedComponent()` when available and the
-`focusedComponent` instance field on Pi 0.80. If neither is available, the request
-fails rather than intercepting input without knowing which dialog owns it.
+When a block is triggered, a permission prompt with four options temporarily
+replaces the input editor, like other Pi dialogs; the input draft is restored
+afterwards. Concurrent requests are queued per extension instance. Operation
+cancellation, sandbox disable, and session shutdown abort pending requests
+without granting access.
+
+While a prompt waits, Pi reports it as a blocked permission request: terminals
+that support [program status (OSC 7501)](https://www.superlogical.com/rex/docs/build/program-status),
+such as Rex, show the session as blocked, and status extensions receive Pi's
+`ui_prompt_start` / `ui_prompt_end` events.
 
 Permission prompts automatically select **Abort (keep blocked)** after 10 minutes
 by default. Set
@@ -320,6 +327,7 @@ consistently.
 | Domain not in `allowedDomains` | Prompted (bash and `!cmd`, unless `sandboxUserShell` is disabled) |
 | Path not in `allowRead` or `allowWrite` | Prompted (read tool); granting adds to `allowRead` outside named profiles |
 | Path not in `allowWrite` | Prompted (write/edit tools and diagnosed Bash write failures) |
+| Path in `denyRead` inside an allowed area | Hard-blocked (bash and read/edit tools), no prompt |
 | Path in `denyWrite` | Hard-blocked, no prompt |
 | Domain in `deniedDomains` | Hard-blocked at OS level, no prompt |
 
@@ -373,8 +381,11 @@ this setting alone does not make the SSH agent usable.
 > **⚠️ Read and write have different precedence rules:**
 >
 > - **Read outside named profiles:** Every read is prompted unless the path is in `allowRead` or `allowWrite`.
->   `denyRead` is not a hard-block outside named profiles — it marks regions as denied by default, but
->   granting a prompt adds the path to `allowRead`, overriding `denyRead`.
+>   When both lists match, the more specific entry wins, and `allowRead` wins a tie.
+>   A broad `denyRead` such as `/Users` marks a region as denied by default: reads
+>   there are prompted, and granting one adds the path to `allowRead`. A `denyRead`
+>   entry inside an allowed area, such as `.env` or `*.pem` under `.`, is a hard
+>   block for bash and the read and edit tools, with no prompt.
 > - **Write:** `denyWrite` takes precedence over `allowWrite` and is never
 >   prompted. A path in `denyWrite` is always blocked, even if it matches
 >   `allowWrite`.

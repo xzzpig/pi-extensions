@@ -51,9 +51,9 @@ test("default denyWrite rules keep literal and glob entries, anchored to the exe
     const runtime = buildRuntimeConfig(DEFAULT_CONFIG);
     assert.deepEqual(runtime.filesystem?.denyWrite, [
       canonicalizePath(".env"),
-      join(tmp, ".env.*"),
-      join(tmp, "*.pem"),
-      join(tmp, "*.key"),
+      join(tmp, "**/.env.*"),
+      join(tmp, "**/*.pem"),
+      join(tmp, "**/*.key"),
     ]);
 
     // An existing .env is covered by the same literal rule.

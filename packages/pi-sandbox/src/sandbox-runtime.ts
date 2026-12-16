@@ -13,7 +13,7 @@ import {
 
 import { type SandboxConfig } from "./config.ts";
 import { canonicalizeFilesystemPatternForCwd, isFilesystemGlob } from "./fork-filesystem-paths.ts";
-import { canonicalizePath } from "./policy.ts";
+import { canonicalizePath, resolveGlobPattern } from "./policy.ts";
 import { collectBlockedWritePaths, type BlockedWrite } from "./write-denial.ts";
 
 export interface SessionAllowances {
@@ -55,6 +55,7 @@ function resolveUnixSockets(config: SandboxConfig): string[] | undefined {
 const canonicalizeFilesystemPatterns = (paths: string[], baseCwd?: string) =>
   unique(
     paths.flatMap((path) => {
+      if (path.includes("*")) return resolveGlobPattern(path, baseCwd);
       if (isFilesystemGlob(path)) return [canonicalizeFilesystemPatternForCwd(path, baseCwd)];
       const absolutePath = resolve(baseCwd ?? process.cwd(), path.replace(/^~(?=$|\/)/, homedir()));
       return [absolutePath, canonicalizePath(path, baseCwd)];

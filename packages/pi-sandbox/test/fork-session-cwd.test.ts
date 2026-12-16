@@ -41,7 +41,7 @@ for (const platform of ["linux", "darwin"] as const) {
       assert.ok(config.filesystem.allowRead!.includes(join(session, "output/**")));
       assert.deepEqual(config.filesystem.allowWrite, [join(session, "output/**")]);
       assert.deepEqual(config.filesystem.denyWrite, [
-        join(session, "*.secret"),
+        join(session, "**/*.secret"),
         join(homedir(), "private/*.key"),
         join(session, "file?.secret"),
         join(session, "[ab].secret"),

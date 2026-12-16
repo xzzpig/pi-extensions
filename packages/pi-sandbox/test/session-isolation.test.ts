@@ -1,14 +1,14 @@
-import type {
-  ExtensionAPI,
-  ExtensionContext,
-  ExtensionToolContext,
-} from "@earendil-works/pi-coding-agent";
-
 import { mkdtempSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 
+import {
+  type ExtensionAPI,
+  type ExtensionContext,
+  type ExtensionToolContext,
+  SessionManager,
+} from "@earendil-works/pi-coding-agent";
 import assert from "node:assert/strict";
 
 import extension from "../src/extension.ts";
@@ -32,8 +32,8 @@ function session(cwd: string, projectTrusted = true, hasUI = false) {
   const ctx = {
     cwd,
     hasUI,
+    sessionManager: SessionManager.inMemory(cwd),
     isProjectTrusted: () => projectTrusted,
-    sessionManager: { getSessionId: () => "test-session", getSessionFile: () => undefined },
     ui: {
       notify: (message: string, level: string) => {
         if (level === "error") errors.push(message);

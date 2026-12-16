@@ -59,8 +59,8 @@
     "@xzzpig/sandbox-runtime"
   ],
   "peerDependencies": {
-    "@earendil-works/pi-coding-agent": ">=1.0.0 <2",
-    "@earendil-works/pi-tui": "*",
+    "@earendil-works/pi-coding-agent": "^1.5.2",
+    "@earendil-works/pi-tui": "^1.5.2",
     "@xzzpig/pi-tool-display": ">=0.1.1",
     "typebox": "*"
   },

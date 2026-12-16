@@ -20,7 +20,7 @@ import type { SandboxConfig } from "./config.ts";
 
 import { withToolAbortSignal } from "./fork-prompt-signal.ts";
 import { canonicalizePath, matchesPattern, resolveWritePermission } from "./policy.ts";
-import { promptWriteBlock, type PermissionPromptResult } from "./ui.ts";
+import { promptWriteBlock, type PermissionRequestHooks } from "./ui.ts";
 import {
   extractBlockedWritePath,
   extractDeniedWritePathFromOutput,
@@ -42,12 +42,7 @@ export interface SandboxWriteDenialDeps<T> {
   scopeReason(reason: string): string;
   /** Effective writable paths for the session. */
   effectiveWritePaths(cwd: string): string[];
-  /** Persist a granted/denied write permission for the session. */
-  saveWriteChoice(
-    choice: Exclude<PermissionPromptResult["action"], "abort">,
-    value: string,
-    cwd: string,
-  ): Promise<void>;
+  writeHooks(path: string, cwd: string): PermissionRequestHooks;
   /** Re-initialize the manager after a new path was granted. */
   refresh(cwd: string): Promise<void>;
   /** Append the sandbox attribution block to a result. */
@@ -132,8 +127,8 @@ export async function handleSandboxWriteDenial<T>(
           withToolAbortSignal(ctx, signal),
           path,
           config.permissionPromptTimeoutSeconds,
+          deps.writeHooks(path, ctx.cwd),
         ),
-      saveWritePermission: (choice, value) => deps.saveWriteChoice(choice, value, ctx.cwd),
     });
     if (writePermission.action === "allow" || writePermission.action === "granted") {
       // A path can only be retried once per tool call: on Linux, bwrap cannot

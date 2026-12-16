@@ -24,31 +24,65 @@ export function decideWritePolicy(
   return "allow";
 }
 
+/**
+ * Read access follows the same precedence as the OS sandbox: the most specific
+ * matching rule wins, and allowRead wins a tie. A denyRead entry inside an
+ * allowed area (`.env` under `.`) is a hard deny; a broad one (`/Users`) only
+ * means "not allowed", so paths outside every allow list are still prompted.
+ */
+export function decideReadPolicy(
+  path: string,
+  allowRead: string[],
+  denyRead: string[],
+  baseCwd: string = process.cwd(),
+): "allow" | "deny" | "prompt" {
+  const specificity = (patterns: string[]) =>
+    Math.max(
+      -1,
+      ...patterns
+        .filter((pattern) => matchesPattern(path, [pattern], baseCwd))
+        .map((pattern) => patternSpecificity(pattern, baseCwd)),
+    );
+  const allow = specificity(allowRead);
+  if (allow < 0) return "prompt";
+  return specificity(denyRead) > allow ? "deny" : "allow";
+}
+
+/** Depth of a pattern's fixed part; a glob ranks above its own base directory. */
+function patternSpecificity(pattern: string, baseCwd: string): number {
+  const depth = (path: string) => path.split("/").filter(Boolean).length;
+  if (!pattern.includes("*")) return 2 * depth(canonicalizePath(pattern, baseCwd));
+  const segments = resolveGlobPattern(pattern, baseCwd).at(-1)!.split("/");
+  const base = segments.slice(
+    0,
+    segments.findIndex((segment) => segment.includes("*")),
+  );
+  return 2 * depth(base.join("/")) + 1;
+}
+
 export async function resolveWritePermission({
   path,
   allowWrite,
   denyWrite,
   baseCwd,
   prompt,
-  saveWritePermission,
 }: {
   path: string;
   allowWrite: string[];
   denyWrite: string[];
   baseCwd?: string;
+  /** Shows the prompt and saves any grant; "allowed" means an earlier grant covers the path. */
   prompt: (path: string) => Promise<{
-    action: "abort" | "session" | "project" | "global";
+    action: "abort" | "allowed" | "session" | "project" | "global";
     value: string;
   }>;
-  saveWritePermission: (choice: "session" | "project" | "global", value: string) => Promise<void>;
 }) {
   const policy = decideWritePolicy(path, allowWrite, denyWrite, baseCwd);
   if (policy !== "prompt") return { action: policy };
 
   const choice = await prompt(path);
   if (choice.action === "abort") return { action: "abort", value: choice.value };
-
-  await saveWritePermission(choice.action, choice.value);
+  if (choice.action === "allowed") return { action: "allow" };
   return { action: "granted", value: choice.value };
 }
 
@@ -74,11 +108,13 @@ export function extractDomainsFromCommand(command: string): string[] {
 
 export function domainMatchesPattern(domain: string, pattern: string): boolean {
   if (pattern === "*") return true;
-  if (pattern.startsWith("*.")) {
-    const base = pattern.slice(2);
-    return domain === base || domain.endsWith("." + base);
+  const host = domain.toLowerCase();
+  const rule = pattern.toLowerCase();
+  if (rule.startsWith("*.")) {
+    const base = rule.slice(2);
+    return host === base || host.endsWith("." + base);
   }
-  return domain === pattern;
+  return host === rule;
 }
 
 export function allowsAllDomains(allowedDomains: string[] | undefined): boolean {
@@ -117,6 +153,39 @@ export function canonicalizePath(filePath: string, baseCwd: string = process.cwd
   }
 }
 
+// Resolve a glob pattern to absolute form without expanding it.
+//
+// A glob without a "/" matches at any depth below baseCwd, like .gitignore
+// (`*.pem` becomes `<cwd>/**/*.pem`); other globs are anchored at baseCwd. The
+// static prefix before the first glob segment is returned both as written and
+// with symlinks resolved, since paths are compared in canonical form and
+// `/tmp` and `/var` are symlinks into `/private` on macOS.
+export function resolveGlobPattern(pattern: string, baseCwd: string = process.cwd()): string[] {
+  const absolute = expandPath(pattern.includes("/") ? pattern : `**/${pattern}`, baseCwd);
+  const segments = absolute.split("/");
+  const firstGlob = segments.findIndex((segment) => segment.includes("*"));
+  const prefix = segments.slice(0, firstGlob).join("/") || "/";
+  const canonicalPrefix = canonicalizePath(prefix, baseCwd);
+  const canonical = [canonicalPrefix.replace(/\/$/, ""), ...segments.slice(firstGlob)].join("/");
+  return canonical === absolute ? [absolute] : [absolute, canonical];
+}
+
+const GLOB_REGEX: Record<string, string> = {
+  "**/": "(.*/)?",
+  "**": ".*",
+  "*": "[^/]*",
+  "?": "[^/]",
+};
+
+/** Mirrors the sandbox runtime's globToRegex: `*` stays within a segment, `**` crosses them. */
+function globToRegExp(glob: string): RegExp {
+  const source = glob
+    .replace(/[.^$+{}()|\\]/g, "\\$&")
+    .replace(/\[([^\]]*?)$/g, "\\[$1")
+    .replace(/\*\*\/|\*\*|\*|\?/g, (token) => GLOB_REGEX[token]!);
+  return new RegExp(`^${source}$`);
+}
+
 export function matchesPattern(
   filePath: string,
   patterns: string[],
@@ -124,13 +193,12 @@ export function matchesPattern(
 ): boolean {
   const absolutePath = canonicalizePath(filePath, baseCwd);
   return patterns.some((pattern) => {
-    const absolutePattern = pattern.includes("*")
-      ? expandPath(pattern, baseCwd)
-      : canonicalizePath(pattern, baseCwd);
     if (pattern.includes("*")) {
-      const escaped = absolutePattern.replace(/[.+^${}()|[\]\\]/g, "\\$&").replace(/\*/g, ".*");
-      return new RegExp(`^${escaped}$`).test(absolutePath);
+      return resolveGlobPattern(pattern, baseCwd).some((glob) =>
+        globToRegExp(glob).test(absolutePath),
+      );
     }
+    const absolutePattern = canonicalizePath(pattern, baseCwd);
     const separator = absolutePattern.endsWith("/") ? "" : "/";
     return absolutePath === absolutePattern || absolutePath.startsWith(absolutePattern + separator);
   });

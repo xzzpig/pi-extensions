@@ -39,7 +39,6 @@ test(
     const tools = new Map<string, Parameters<ExtensionAPI["registerTool"]>[0]>();
     const handlers = new Map<string, (event: unknown, ctx: ExtensionToolContext) => unknown>();
     let widget: (Component & { dispose?(): void }) | undefined;
-    let listener: ((data: string) => unknown) | undefined;
     const editor = Object.create(CustomEditor.prototype) as CustomEditor;
     const tui = { requestRender() {}, getFocusedComponent: () => editor } as unknown as TUI;
     const theme = { fg: (_color: string, text: string) => text } as unknown as Theme;
@@ -68,16 +67,14 @@ test(
       },
       ui: {
         notify() {},
-        onTerminalInput(handler: (data: string) => unknown) {
-          listener = handler;
-          return () => {
-            listener = undefined;
-          };
-        },
-        setWidget(_key: string, factory?: (tui: TUI, theme: Theme) => typeof widget) {
-          widget?.dispose?.();
-          widget = undefined;
-          if (factory) widget = factory(tui, theme);
+        custom(factory: (tui: TUI, theme: Theme, keys: unknown, done: (result: unknown) => void) => Component) {
+          return new Promise((resolve) => {
+            widget = factory(tui, theme, undefined, (result) => {
+              widget?.dispose?.();
+              widget = undefined;
+              resolve(result);
+            });
+          });
         },
       },
     } as unknown as ExtensionToolContext;
@@ -106,11 +103,9 @@ test(
     );
     await setImmediate();
     assert.ok(widget);
-    assert.ok(listener);
     controller.abort();
     await assert.rejects(pending, /Access request cancelled/);
     assert.equal(widget, undefined);
-    assert.equal(listener, undefined);
     const result = await status.execute("status", {}, undefined, undefined, ctx);
     const text = result.content.find((part) => part.type === "text");
     assert.ok(text && text.type === "text");
