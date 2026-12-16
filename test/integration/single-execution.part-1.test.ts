@@ -35,7 +35,7 @@ import {
 	type SubagentDelegationResponse,
 	type SubagentDelegationStarted,
 } from "../../src/api/delegation.ts";
-import { CHAIN_RUNS_DIR, DIRS, INTERCOM_DETACH_REQUEST_EVENT, INTERCOM_DETACH_RESPONSE_EVENT, SUBAGENT_CONTROL_EVENT, SUBAGENT_PROCESS_TERMINAL_EVENT, TEMP_ARTIFACTS_DIR, type AsyncStatus, type ChildWatchdogProgress, type ControlEvent, type SubagentState } from "../../src/shared/types.ts";
+import { CHAIN_RUNS_DIR, DIRS, INTERCOM_DETACH_REQUEST_EVENT, INTERCOM_DETACH_RESPONSE_EVENT, SUBAGENT_CONTROL_EVENT, SUBAGENT_PROCESS_TERMINAL_EVENT, TEMP_ARTIFACTS_DIR, type AsyncStatus, type ChildWatchdogProgress, type ControlEvent, type SubagentLifecycleEvent, type SubagentState } from "../../src/shared/types.ts";
 import { ACTIVE_RUN_INDEX_DIR, updateActiveRunIndex } from "../../src/runs/background/active-run-index.ts";
 import { encodeIndexSegment } from "../../src/runs/background/index-segment.ts";
 import { removeResultIndex, writeAsyncResultFile, writePendingAsyncResultFile } from "../../src/runs/background/result-files.ts";
@@ -142,6 +142,20 @@ describe("single sync execution", { skip: !available ? "pi packages not availabl
 		assert.ok(settledRunId);
 		const running = updates.flatMap((update) => update.workflowChildren?.children ?? []).find((row) => row.childId === "a" && row.state === "running" && row.runId);
 		assert.deepEqual({ agent: running?.agent, runId: running?.runId }, { agent: "worker", runId: settledRunId });
+	});
+
+	it("names a running foreground workflow child's session file from launch", async () => {
+		mockPi.onCall({ matchArgIncludes: "Child A", delay: 300, output: "A done" });
+		const updates: any[] = [];
+		const result = await makeExecutor([makeAgent("worker")]).execute("wf-launch-session-file", {
+			workflowScript: `return await runs.run("a", { agent: "worker", task: "Child A", async: false });`,
+			async: false, chatProgress: "off",
+		}, undefined, (update) => updates.push(structuredClone(update.details)), makeMinimalCtx(tempDir));
+		assert.equal(result.isError, undefined, JSON.stringify(result.content));
+		const running = updates.flatMap((update) => update.workflowChildren?.children ?? []).find((row) => row.childId === "a" && row.state === "running" && row.sessionFile);
+		assert.ok(running, "no running row named the child's session file");
+		assert.match(running.sessionFile, /\.jsonl$/);
+		assert.equal(result.details.workflowChildren.children.find((row) => row.childId === "a")?.sessionFile, running.sessionFile);
 	});
 
 	it("still runs a background workflow child when the host's progress callback throws at its launch", async () => {
@@ -978,7 +992,7 @@ Answer only from the supplied synthetic text.
 
 		const pending = executor.execute(
 			"user-detach-guidance",
-			{ agent: "echo", task: "Keep working", async: false },
+			{ agent: "echo", task: "Keep working", label: "Keep the fix going", async: false },
 			new AbortController().signal,
 			undefined,
 			makeMinimalCtx(tempDir),
@@ -989,6 +1003,7 @@ Answer only from the supplied synthetic text.
 			control = state.lastForegroundControlId ? state.foregroundControls.get(state.lastForegroundControlId) : undefined;
 		}
 		assert.ok(control?.detach, "foreground detach control should become available");
+		assert.equal(control.activeChildren?.get(0)?.description, "Keep the fix going", "the Fleet row reads the launch label");
 		assert.equal(control.detach(), true);
 
 		const result = await pending;
@@ -1006,6 +1021,66 @@ Answer only from the supplied synthetic text.
 		}
 		assert.equal(terminalChild?.status, "completed", "detached child should reach its terminal callback before teardown");
 		assert.equal(terminalChild.finalOutput, "completed after user detach");
+	});
+
+	it("emits task:subagent:lifecycle for a foreground run that completes and for one that fails", { skip: !createSubagentExecutor ? "executor not importable" : undefined }, async () => {
+		const bus = createEventBus();
+		const lifecycle: SubagentLifecycleEvent[] = [];
+		// SAFETY: only the executor emits on this channel, and it always sends a SubagentLifecycleEvent.
+		bus.on("task:subagent:lifecycle", (payload) => lifecycle.push(payload as SubagentLifecycleEvent));
+		const state: SubagentState = {
+			baseCwd: tempDir,
+			currentSessionId: null,
+			asyncJobs: new Map(),
+			foregroundControls: new Map(),
+			lastForegroundControlId: null,
+		};
+		const executor = createSubagentExecutor!({
+			pi: { events: bus, getSessionName: () => undefined },
+			state,
+			config: {},
+			asyncByDefault: false,
+			tempArtifactsDir: tempDir,
+			getSubagentSessionRoot: () => path.join(tempDir, ".pi/subagents", "sessions"),
+			expandTilde: (value: string) => value,
+			discoverAgents: () => ({ agents: [makeAgent("echo")] }),
+			allowMutatingManagementActions: true,
+		});
+
+		mockPi.onCall({ matchArgIncludes: "Secret task A", output: "A done" });
+		await executor.execute("lifecycle-ok", { agent: "echo", task: "Secret task A", async: false }, new AbortController().signal, undefined, makeMinimalCtx(tempDir));
+		assert.deepEqual(lifecycle.map((event) => event.status), ["started", "completed"]);
+		const [started, completed] = lifecycle;
+		assert.ok(started!.id);
+		assert.equal(completed!.id, started!.id);
+		for (const event of lifecycle) {
+			assert.equal(event.agent, "echo");
+			assert.equal(event.description, "Test agent: echo");
+			assert.equal(event.mode, "foreground");
+			assert.doesNotMatch(JSON.stringify(event), /Secret task/);
+		}
+		assert.equal(completed!.success, true);
+
+		lifecycle.length = 0;
+		mockPi.onCall({ matchArgIncludes: "Secret task B", stderr: "child failed", exitCode: 1 });
+		await executor.execute("lifecycle-fail", { agent: "echo", task: "Secret task B", label: "Validate sanitizer tests", async: false }, new AbortController().signal, undefined, makeMinimalCtx(tempDir));
+		assert.deepEqual(lifecycle.map(({ status, description }) => ({ status, description })), [{ status: "started", description: "Validate sanitizer tests" }, { status: "failed", description: "Validate sanitizer tests" }]);
+		assert.equal(lifecycle[1]!.id, lifecycle[0]!.id);
+		assert.equal(lifecycle[1]!.success, false);
+
+		// An agentContract run keeps exitCode 0 when acceptance rejects, so the tool result and the saved run report success.
+		lifecycle.length = 0;
+		mockPi.onCall({ matchArgIncludes: "Secret task C", output: "C done" });
+		const contractResult = await executor.execute("lifecycle-contract-rejected", {
+			agent: "echo",
+			task: "Secret task C",
+			async: false,
+			agentContract: { version: 1 },
+			acceptance: { level: "verified", verify: [{ id: "fails", command: `${JSON.stringify(process.execPath)} -e "process.exit(1)"` }] },
+		}, new AbortController().signal, undefined, makeMinimalCtx(tempDir));
+		assert.equal(contractResult.details?.results[0]?.acceptance?.status, "rejected");
+		assert.notEqual(contractResult.isError, true);
+		assert.deepEqual(lifecycle.map((event) => event.status), ["started", "completed"]);
 	});
 
 	it("rejects action='single' with execution fields", { skip: !createSubagentExecutor ? "executor not importable" : undefined }, async () => {
@@ -1271,6 +1346,28 @@ Answer only from the supplied synthetic text.
 		);
 		assert.equal(result.isError, undefined, result.content[0]?.text ?? "parallel workflow failed");
 		assert.equal(result.details.workflow?.resource?.name, "parallel");
+		assert.equal(mockPi.callCount(), 2);
+	});
+
+	it("runs the built-in parallel workflow's tasks one at a time under a top-level globalConcurrencyLimit", { skip: !createSubagentExecutor ? "executor not importable" : undefined }, async () => {
+		const release = path.join(tempDir, "serial-parallel.release");
+		mockPi.onCall({ waitForPath: release, output: "Serial child completed" });
+		const running = makeExecutor([makeAgent("reviewer"), makeAgent("scout")]).executePublic(
+			"named-parallel-serial",
+			{ workflow: "parallel", globalConcurrencyLimit: 1, args: { tasks: [{ agent: "reviewer", task: "Review src/api" }, { agent: "scout", task: "Map the tests" }] }, async: false },
+			new AbortController().signal,
+			undefined,
+			makeMinimalCtx(tempDir),
+		);
+		let settled = false;
+		void running.finally(() => { settled = true; });
+		for (const deadline = Date.now() + 10_000; mockPi.callCount() < 1 && !settled && Date.now() < deadline;) await new Promise((resolve) => setTimeout(resolve, 20));
+		await new Promise((resolve) => setTimeout(resolve, 500));
+		const concurrent = mockPi.callCount();
+		fs.writeFileSync(release, "go");
+		const result = await running;
+		assert.equal(concurrent, 1, "the second child waits while the first holds the only slot");
+		assert.equal(result.isError, undefined, result.content[0]?.text ?? "parallel workflow failed");
 		assert.equal(mockPi.callCount(), 2);
 	});
 
@@ -1886,7 +1983,7 @@ Answer only from the supplied synthetic text.
 		assert.deepEqual(statusResult.details.preflight, { version: 1, coverage: "complete", lanes: [{ key: "work", mode: "mutation", claims: ["src/work.ts"], expectedOutput: "child report" }] });
 		assert.equal(status.steps?.length, 1);
 		assert.deepEqual(status.steps?.map(({ agent, sessionName, label, phase, workflowKey }) => ({ agent, sessionName, label, phase, workflowKey })), [
-			{ agent: "echo", sessionName: "echo: Async work", label: "Run async child", phase: "Execution", workflowKey: "work" },
+			{ agent: "echo", sessionName: "echo: Run async child", label: "Run async child", phase: "Execution", workflowKey: "work" },
 		]);
 		assert.ok(status.steps?.every((step) => step.parentWorkflowRunId === workflowRunId));
 		assert.equal(status.steps?.[0]?.async, true);
@@ -1917,7 +2014,7 @@ Answer only from the supplied synthetic text.
 		assert.equal(persistedResult.agent, "workflow");
 		assert.equal(persistedResult.cwd, workflowCwd);
 		assert.deepEqual(persistedResult.results?.map(({ agent, sessionName, workflowKey }) => ({ agent, sessionName, workflowKey })), [
-			{ agent: "echo", sessionName: "echo: Async work", workflowKey: "work" },
+			{ agent: "echo", sessionName: "echo: Run async child", workflowKey: "work" },
 		]);
 		assert.deepEqual(persistedResult.results?.[0]?.usage, { input: 100, output: 50, cacheRead: 0, cacheWrite: 0, cost: 0.001, turns: 1 });
 		assert.equal(readCall().runtime?.steerInbox, undefined, "in-process workflow children are steered through their session, not a file inbox");
@@ -4245,7 +4342,6 @@ Answer only from the supplied synthetic text.
 		assert.equal(persisted.results?.[0]?.outputReference, savedReport);
 		assert.equal(persisted.results?.[0]?.output, "review report");
 		assert.match(persisted.summary ?? "", new RegExp(escapeRegExp(expectedMapping)));
-		assert.match(fs.readFileSync(workflowOutput, "utf-8"), new RegExp(escapeRegExp(expectedMapping)));
 		assert.equal(fs.readFileSync(savedReport, "utf-8"), "review report");
 
 		fs.rmSync(started.details.asyncDir, { recursive: true, force: true });
@@ -4704,7 +4800,7 @@ Answer only from the supplied synthetic text.
 		assert.equal(result.details.workflow?.failureKind, "validation");
 	});
 
-	it("replaces stale workflow output when a child claims its path but writes no report", { skip: !createSubagentExecutor ? "executor not importable" : undefined }, async () => {
+	it("removes stale workflow output when a child claims its path but writes no report", { skip: !createSubagentExecutor ? "executor not importable" : undefined }, async () => {
 		const sharedOutput = path.join(tempDir, "failed-review.md");
 		fs.writeFileSync(sharedOutput, "stale workflow output", "utf-8");
 		mockPi.onCall({ exitCode: 1, stderr: "review child failed before writing output" });
@@ -4733,9 +4829,33 @@ Answer only from the supplied synthetic text.
 
 		assert.equal(result.isError, true);
 		assert.match(result.content[0]?.text ?? "", /review child failed before writing output/);
-		const workflowOutput = fs.readFileSync(sharedOutput, "utf-8");
-		assert.match(workflowOutput, /Workflow failed:.*review child failed before writing output/s);
-		assert.doesNotMatch(workflowOutput, /stale workflow output/);
+		assert.equal(fs.existsSync(sharedOutput), false);
+	});
+
+	it("keeps a report another writer puts at the output path while a workflow runs and then fails", { skip: !createSubagentExecutor ? "executor not importable" : undefined }, async () => {
+		const sharedOutput = path.join(tempDir, "shared-report.md");
+		mockPi.onCall({ exitCode: 1, stderr: "child failed", writeFiles: [{ path: sharedOutput, content: "newer run's report" }] });
+		const result = await makeExecutor([makeAgent("echo")]).execute(
+			"scripted-workflow-shared-output-race",
+			{ async: false, output: sharedOutput, workflowScript: `const child = await runs.run("work", { agent: "echo", task: "Work" }); if (!child.ok) throw new Error(child.error); return child;` },
+			new AbortController().signal,
+			undefined,
+			makeMinimalCtx(tempDir),
+		);
+		assert.equal(result.isError, true);
+		assert.equal(fs.readFileSync(sharedOutput, "utf-8"), "newer run's report");
+	});
+
+	it("leaves a failed async workflow's declared output file unwritten", { skip: !createSubagentExecutor ? "executor not importable" : undefined }, async () => {
+		const asyncOutput = path.join(tempDir, "async-review.md");
+		const started = await makeExecutor([makeAgent("echo")]).execute("scripted-workflow-failed-async-output", { async: true, output: asyncOutput, workflowScript: `throw new Error("review step failed");` }, new AbortController().signal, undefined, makeMinimalCtx(tempDir));
+		const resultPath = await waitForAsyncResultFile(started.details.asyncId!, 6_000);
+		const payload = JSON.parse(fs.readFileSync(resultPath, "utf-8")) as { success?: boolean; summary?: string };
+		assert.equal(payload.success, false);
+		assert.match(payload.summary ?? "", /review step failed/);
+		assert.equal(fs.existsSync(asyncOutput), false);
+		fs.rmSync(started.details.asyncDir!, { recursive: true, force: true });
+		fs.rmSync(resultPath, { force: true });
 	});
 
 	it("rejects sequential workflow child output collisions before launch", { skip: !createSubagentExecutor ? "executor not importable" : undefined }, async () => {
