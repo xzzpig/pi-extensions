@@ -5,6 +5,11 @@ This fork tracks [`carderne/sandbox-runtime`](https://github.com/carderne/sandbo
 (itself derived from Anthropic's sandbox-runtime) via git subtree; entries below
 describe only fork-specific deviations from upstream.
 
+## 0.1.4
+
+- 同步 [carderne/sandbox-runtime 0.0.82](https://github.com/carderne/sandbox-runtime/tree/396a6fbe49c5c474ccc1ca5bdcd1cc261159f5dc)，修复 Linux 写入重绑定顺序和符号链接目录读取限制。
+- macOS 保留根目录判断，读取规则同路径允许优先，更具体的字面路径及 glob 拒绝仍生效。
+
 ## 0.1.3
 
 ### 修复
