@@ -6,9 +6,9 @@ import { join } from "node:path";
 import test, { type TestContext } from "node:test";
 
 import {
-  CustomEditor,
   type ExtensionAPI,
   type ExtensionContext,
+  type ExtensionToolContext,
   type Theme,
 } from "@earendil-works/pi-coding-agent";
 import assert from "node:assert/strict";
@@ -16,7 +16,11 @@ import { setImmediate } from "node:timers/promises";
 
 import extension from "../src/extension.ts";
 
-async function fixture(t: TestContext, enableAccessRequestTool: boolean) {
+async function fixture(
+  t: TestContext,
+  enableAccessRequestTool: boolean,
+  overrides: Record<string, unknown> = {},
+) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "pi-sandbox-access-")));
   const agentDir = join(root, "agent");
   mkdirSync(agentDir);
@@ -31,6 +35,7 @@ async function fixture(t: TestContext, enableAccessRequestTool: boolean) {
         allowWrite: [join(root, "write")],
         denyWrite: [join(root, "write", "denied")],
       },
+      ...overrides,
     }),
   );
   const previousAgentDir = process.env.PI_CODING_AGENT_DIR;
@@ -43,10 +48,8 @@ async function fixture(t: TestContext, enableAccessRequestTool: boolean) {
   const tools = new Map<string, Parameters<ExtensionAPI["registerTool"]>[0]>();
   const handlers = new Map<string, (event: any, ctx: ExtensionContext) => any>();
   let prompts = 0;
-  let input: ((data: string) => { consume?: boolean } | undefined) | undefined;
-  let widget: (Component & { dispose?(): void }) | undefined;
-  const editor = Object.create(CustomEditor.prototype) as CustomEditor;
-  const tui = { requestRender() {}, getFocusedComponent: () => editor } as unknown as TUI;
+  let prompt: Component | undefined;
+  const tui = { requestRender() {} } as unknown as TUI;
   const theme = { fg: (_color: string, text: string) => text } as unknown as Theme;
   const api = {
     registerTool: (tool: Parameters<ExtensionAPI["registerTool"]>[0]) => tools.set(tool.name, tool),
@@ -64,31 +67,40 @@ async function fixture(t: TestContext, enableAccessRequestTool: boolean) {
     isProjectTrusted: () => true,
     ui: {
       notify() {},
-      onTerminalInput(handler: typeof input) {
-        input = handler;
-        return () => {
-          input = undefined;
-        };
-      },
-      setWidget(_key: string, factory?: (tui: TUI, theme: Theme) => typeof widget) {
-        widget?.dispose?.();
-        widget = undefined;
-        if (!factory) return;
+      setStatus() {},
+      theme,
+      custom(
+        factory: (
+          tui: TUI,
+          theme: Theme,
+          keybindings: unknown,
+          done: (result: unknown) => void,
+        ) => Component & { dispose?(): void },
+      ) {
         prompts++;
-        widget = factory(tui, theme);
+        return new Promise((resolve) => {
+          const component = factory(tui, theme, {}, (result) => {
+            prompt = undefined;
+            resolve(result);
+            component.dispose?.();
+          });
+          prompt = component;
+        });
       },
     },
-  } as unknown as ExtensionContext;
+  } as unknown as ExtensionToolContext;
   extension(api);
   t.after(() => handlers.get("session_shutdown")!({}, ctx));
   await handlers.get("session_start")!({}, ctx);
   return {
     root,
+    ctx,
     tools,
+    handlers,
     prompts: () => prompts,
     send: (data: string) => {
-      assert.ok(input, "Permission widget must be listening for input");
-      input(data);
+      assert.ok(prompt, "Permission prompt must be showing");
+      prompt.handleInput?.(data);
     },
     execute: (name: string, params: Record<string, unknown> = {}) =>
       tools.get(name)!.execute("test", params, undefined, undefined, ctx),
@@ -140,4 +152,85 @@ test("access tools report effective grants and avoid redundant or forbidden prom
   assert.deepEqual(updated.sessionGrants.readPaths, [join(f.root, "new")]);
   await request("read", join(f.root, "new", "another-file"));
   assert.equal(f.prompts(), 1);
+});
+
+test("a broader approval covers requests already queued behind it", async (t) => {
+  const f = await fixture(t, true);
+  const request = (target: string) =>
+    f.execute("sandbox_request_access", { kind: "read", target, reason: "Inspect project" });
+  const first = request(join(f.root, "src", "components"));
+  const second = request(join(f.root, "src", "utils"));
+  await setImmediate();
+  f.send("\t");
+  f.send("\x15");
+  f.send(join(f.root, "src"));
+  f.send("\r");
+  assert.equal(((await first).details as { rule: string }).rule, join(f.root, "src"));
+  assert.deepEqual((await second).details, {
+    kind: "read",
+    target: join(f.root, "src", "utils"),
+    alreadyAllowed: true,
+  });
+  assert.equal(f.prompts(), 1);
+});
+
+test("network.disabled skips domain preflight and treats domain access requests as already allowed", async (t) => {
+  const f = await fixture(t, true, {
+    enabled: true,
+    network: {
+      disabled: true,
+      allowedDomains: ["allowed.example"],
+      deniedDomains: ["blocked.example"],
+    },
+  });
+  for (const target of ["unlisted.example", "blocked.example"]) {
+    const result = await f.execute("sandbox_request_access", {
+      kind: "domain",
+      target,
+      reason: "Unrestricted network when network.disabled is true",
+    });
+    assert.deepEqual(result.details, { kind: "domain", target, alreadyAllowed: true });
+  }
+  const toolCallResult = await f.handlers.get("tool_call")!(
+    { toolName: "bash", input: { command: "curl https://unlisted.example/data" } },
+    f.ctx,
+  );
+  assert.equal(toolCallResult, undefined);
+  const userBashResult = await f.handlers.get("user_bash")!(
+    { command: "curl https://unlisted.example/data", cwd: f.root },
+    f.ctx,
+  );
+  assert.equal(userBashResult?.result, undefined);
+  assert.equal(f.prompts(), 0);
+});
+
+test("denyRead inside an allowed area blocks read and edit without prompting", async (t) => {
+  const f = await fixture(t, true, {
+    enabled: true,
+    filesystem: {
+      denyRead: [".env", "secret-dir", "*.pem"],
+      allowRead: ["."],
+      allowWrite: ["."],
+      denyWrite: [],
+    },
+  });
+  const call = (toolName: string, path: string) =>
+    f.handlers.get("tool_call")!(
+      { toolName, input: toolName === "edit" ? { path, edits: [] } : { path } },
+      f.ctx,
+    );
+  for (const rel of [".env", "secret-dir/x.txt", "nested/a.pem"]) {
+    const path = join(f.root, rel);
+    for (const toolName of ["read", "edit"]) {
+      const result = await call(toolName, path);
+      assert.equal(result?.block, true, `${toolName} ${rel}`);
+      assert.match(result.reason, /in denyRead/);
+    }
+    await assert.rejects(
+      f.execute("sandbox_request_access", { kind: "read", target: path, reason: "test" }),
+      /explicitly denied/,
+    );
+  }
+  assert.equal(await call("read", join(f.root, "normal.txt")), undefined);
+  assert.equal(f.prompts(), 0);
 });

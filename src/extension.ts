@@ -14,9 +14,11 @@ import {
   addWritePathToConfig,
   getConfigPaths,
   loadConfig,
+  type SandboxConfig,
 } from "./config.ts";
 import {
   canonicalizePath,
+  decideReadPolicy,
   domainIsAllowed,
   extractDomainsFromCommand,
   matchesPattern,
@@ -37,7 +39,8 @@ import {
   resetPermissionPrompts,
   formatSandboxConfiguration,
   formatSandboxStatus,
-  type PermissionPromptResult,
+  type PermissionChoice,
+  type PermissionRequestHooks,
   promptDomainBlock,
   promptReadBlock,
   showPermissionPrompt,
@@ -68,6 +71,8 @@ export default function (pi: ExtensionAPI) {
     resolveAllowances(loadConfig(cwd, projectTrusted), allowances);
   const effectiveDomains = (cwd: string) => effectiveAllowances(cwd).domains;
   const effectiveReadPaths = (cwd: string) => effectiveAllowances(cwd).readPaths;
+  const readPolicy = (path: string, cwd: string, config: SandboxConfig) =>
+    decideReadPolicy(path, effectiveReadPaths(cwd), config.filesystem?.denyRead ?? [], cwd);
   const effectiveWritePaths = (cwd: string) => effectiveAllowances(cwd).writePaths;
 
   async function refreshSandbox(cwd: string): Promise<void> {
@@ -80,7 +85,7 @@ export default function (pi: ExtensionAPI) {
   }
 
   async function applyChoice(
-    choice: Exclude<PermissionPromptResult["action"], "abort">,
+    choice: Exclude<PermissionChoice, "abort">,
     kind: "domain" | "read" | "write",
     value: string,
     cwd: string,
@@ -106,6 +111,23 @@ export default function (pi: ExtensionAPI) {
     }
     await refreshSandbox(cwd);
   }
+
+  /** Re-check and save inside the prompt queue so one answer can cover later requests. */
+  const promptHooks = (
+    kind: "domain" | "read" | "write",
+    target: string,
+    cwd: string,
+  ): PermissionRequestHooks => ({
+    isAllowed: () =>
+      kind === "domain"
+        ? domainIsAllowed(target, effectiveDomains(cwd))
+        : matchesPattern(
+            target,
+            kind === "read" ? effectiveReadPaths(cwd) : effectiveWritePaths(cwd),
+            cwd,
+          ),
+    apply: (choice, value) => applyChoice(choice, kind, value, cwd),
+  });
 
   function updateStatus(
     ctx: Parameters<typeof warnIfAllDomainsAllowed>[0],
@@ -189,13 +211,16 @@ export default function (pi: ExtensionAPI) {
     ctx,
     reason,
     signal,
+    skipIfAllowed = false,
   }: {
     kind: "domain" | "read" | "write";
     target: string;
     ctx: Parameters<typeof showPermissionPrompt>[1];
     reason?: string;
     signal?: AbortSignal;
+    skipIfAllowed?: boolean;
   }) {
+    const hooks = promptHooks(kind, target, ctx.cwd);
     const config = loadConfig(ctx.cwd, projectTrusted);
     const configKey =
       kind === "domain" ? "allowedDomains" : kind === "read" ? "allowRead" : "allowWrite";
@@ -214,11 +239,9 @@ export default function (pi: ExtensionAPI) {
         return matches ? null : `Rule must match "${target}".`;
       },
       config.permissionPromptTimeoutSeconds,
+      skipIfAllowed ? hooks : { apply: hooks.apply },
     );
     if (signal?.aborted) throw new Error("Access request cancelled.");
-    if (choice.action !== "abort") {
-      await applyChoice(choice.action, kind, choice.value, ctx.cwd);
-    }
     return choice;
   }
 
@@ -228,8 +251,8 @@ export default function (pi: ExtensionAPI) {
       label: "Sandbox status",
       description:
         "Inspect sandbox enabled state, effective allow and deny rules, and session-only grants. " +
-        "Relative filesystem rules are resolved against cwd. Write access also grants read access; " +
-        "denyWrite and deniedDomains override allows, while allowRead overrides denyRead.",
+        "Relative filesystem rules are resolved against cwd. Write access also grants read access. " +
+        "denyWrite and deniedDomains override allows; for reads, the more specific of allowRead and denyRead wins.",
       parameters: Type.Object({}),
       async execute(_id, _params, _signal, _onUpdate, ctx) {
         const config = loadConfig(ctx.cwd, projectTrusted);
@@ -279,31 +302,44 @@ export default function (pi: ExtensionAPI) {
         const target = kind === "domain" ? input.trim() : canonicalizePath(input, ctx.cwd);
         const config = loadConfig(ctx.cwd, projectTrusted);
         if (
+          (kind === "read" && readPolicy(target, ctx.cwd, config) === "deny") ||
           (kind === "write" &&
             matchesPattern(target, config.filesystem?.denyWrite ?? [], ctx.cwd)) ||
-          (kind === "domain" && domainIsAllowed(target, config.network?.deniedDomains ?? []))
+          (kind === "domain" &&
+            !config.network?.disabled &&
+            domainIsAllowed(target, config.network?.deniedDomains ?? []))
         ) {
           throw new Error(`Sandbox: ${kind} access to "${target}" is explicitly denied.`);
         }
         const effective = resolveAllowances(config, allowances);
         const alreadyAllowed =
           kind === "domain"
-            ? domainIsAllowed(target, effective.domains)
+            ? Boolean(config.network?.disabled) || domainIsAllowed(target, effective.domains)
             : matchesPattern(
                 target,
                 kind === "read" ? effective.readPaths : effective.writePaths,
                 ctx.cwd,
               );
-        if (alreadyAllowed) {
-          return {
-            content: [
-              { type: "text", text: `Access already allowed: ${kind} ${JSON.stringify(target)}.` },
-            ],
-            details: { kind, target, alreadyAllowed: true },
-          };
-        }
+        const alreadyAllowedResult = {
+          content: [
+            {
+              type: "text" as const,
+              text: `Access already allowed: ${kind} ${JSON.stringify(target)}.`,
+            },
+          ],
+          details: { kind, target, alreadyAllowed: true },
+        };
+        if (alreadyAllowed) return alreadyAllowedResult;
         if (!ctx.hasUI) throw new Error("Sandbox access requests require an approval UI.");
-        const choice = await requestAccess({ kind, target, ctx, reason, signal });
+        const choice = await requestAccess({
+          kind,
+          target,
+          ctx,
+          reason,
+          signal,
+          skipIfAllowed: true,
+        });
+        if (choice.action === "allowed") return alreadyAllowedResult;
         if (choice.action === "abort")
           throw new Error(`Sandbox access request denied for "${target}".`);
         return {
@@ -369,25 +405,27 @@ export default function (pi: ExtensionAPI) {
     }).getShellPath();
     const config = loadConfig(ctx.cwd, projectTrusted);
     if (config.sandboxUserShell === false) return;
-    for (const domain of extractDomainsFromCommand(event.command)) {
-      if (!domainIsAllowed(domain, effectiveDomains(ctx.cwd))) {
-        const choice = await promptDomainBlock(
-          pi,
-          ctx,
-          domain,
-          config.permissionPromptTimeoutSeconds,
-        );
-        if (choice.action === "abort") {
-          return {
-            result: {
-              output: `Blocked: "${domain}" is not in allowedDomains. Use /sandbox to review your config.`,
-              exitCode: 1,
-              cancelled: false,
-              truncated: false,
-            },
-          };
+    if (!config.network?.disabled) {
+      for (const domain of extractDomainsFromCommand(event.command)) {
+        if (!domainIsAllowed(domain, effectiveDomains(ctx.cwd))) {
+          const choice = await promptDomainBlock(
+            pi,
+            ctx,
+            domain,
+            config.permissionPromptTimeoutSeconds,
+            promptHooks("domain", domain, ctx.cwd),
+          );
+          if (choice.action === "abort") {
+            return {
+              result: {
+                output: `Blocked: "${domain}" is not in allowedDomains. Use /sandbox to review your config.`,
+                exitCode: 1,
+                cancelled: false,
+                truncated: false,
+              },
+            };
+          }
         }
-        await applyChoice(choice.action, "domain", choice.value, ctx.cwd);
       }
     }
     return {
@@ -405,7 +443,7 @@ export default function (pi: ExtensionAPI) {
     if (!config.enabled) return;
     const { projectPath, globalPath } = getConfigPaths(ctx.cwd);
 
-    if (sandboxInitialized && isToolCallEventType("bash", event)) {
+    if (sandboxInitialized && !config.network?.disabled && isToolCallEventType("bash", event)) {
       for (const domain of extractDomainsFromCommand(event.input.command)) {
         if (!domainIsAllowed(domain, effectiveDomains(ctx.cwd))) {
           const choice = await promptDomainBlock(
@@ -413,6 +451,7 @@ export default function (pi: ExtensionAPI) {
             ctx,
             domain,
             config.permissionPromptTimeoutSeconds,
+            promptHooks("domain", domain, ctx.cwd),
           );
           if (choice.action === "abort") {
             return {
@@ -420,19 +459,33 @@ export default function (pi: ExtensionAPI) {
               reason: `Network access to "${domain}" is blocked (not in allowedDomains).`,
             };
           }
-          await applyChoice(choice.action, "domain", choice.value, ctx.cwd);
         }
       }
     }
 
-    if (isToolCallEventType("read", event)) {
-      const path = canonicalizePath(event.input.path, ctx.cwd);
-      if (!matchesPattern(path, effectiveReadPaths(ctx.cwd), ctx.cwd)) {
-        const choice = await promptReadBlock(pi, ctx, path, config.permissionPromptTimeoutSeconds);
+    if (isToolCallEventType("read", event) || isToolCallEventType("edit", event)) {
+      // edit returns file content to the model, so it needs read access too.
+      const path = canonicalizePath((event.input as { path: string }).path, ctx.cwd);
+      const readPermission = readPolicy(path, ctx.cwd, config);
+      if (readPermission === "deny") {
+        return {
+          block: true,
+          reason:
+            `Sandbox: read access denied for "${path}" (in denyRead). ` +
+            `To change this, edit denyRead in:\n  ${projectPath}\n  ${globalPath}`,
+        };
+      }
+      if (readPermission === "prompt" && isToolCallEventType("read", event)) {
+        const choice = await promptReadBlock(
+          pi,
+          ctx,
+          path,
+          config.permissionPromptTimeoutSeconds,
+          promptHooks("read", path, ctx.cwd),
+        );
         if (choice.action === "abort") {
           return { block: true, reason: `Sandbox: read access denied for "${path}"` };
         }
-        await applyChoice(choice.action, "read", choice.value, ctx.cwd);
         return;
       }
     }
@@ -444,8 +497,14 @@ export default function (pi: ExtensionAPI) {
         allowWrite: effectiveWritePaths(ctx.cwd),
         denyWrite: config.filesystem?.denyWrite ?? [],
         baseCwd: ctx.cwd,
-        prompt: (path) => promptWriteBlock(pi, ctx, path, config.permissionPromptTimeoutSeconds),
-        saveWritePermission: (choice, value) => applyChoice(choice, "write", value, ctx.cwd),
+        prompt: (path) =>
+          promptWriteBlock(
+            pi,
+            ctx,
+            path,
+            config.permissionPromptTimeoutSeconds,
+            promptHooks("write", path, ctx.cwd),
+          ),
       });
       if (writePermission.action === "deny") {
         return {
