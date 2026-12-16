@@ -921,6 +921,7 @@ export interface ExtensionAPI {
     on(event: "session_before_switch", handler: ExtensionHandler<SessionBeforeSwitchEvent, SessionBeforeSwitchResult>): () => void;
     on(event: "session_before_fork", handler: ExtensionHandler<SessionBeforeForkEvent, SessionBeforeForkResult>): () => void;
     on(event: "session_before_compact", handler: ExtensionHandler<SessionBeforeCompactEvent, SessionBeforeCompactResult>): () => void;
+    on(event: "session_compact_failed", handler: ExtensionHandler<import("pi-subagents-test-sdk").SessionCompactFailedEvent>): () => void;
     on(event: "session_compact", handler: ExtensionHandler<SessionCompactEvent>): () => void;
     on(event: "session_shutdown", handler: ExtensionHandler<SessionShutdownEvent>): () => void;
     on(event: "session_before_tree", handler: ExtensionHandler<SessionBeforeTreeEvent, SessionBeforeTreeResult>): () => void;

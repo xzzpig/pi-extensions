@@ -31,7 +31,6 @@ export interface McpServerDefinition {
 	bearerToken?: string;
 	bearerTokenEnv?: string;
 	exposeResources?: boolean;
-	openUi?: boolean;
 	includeTools?: string[];
 	excludeTools?: string[];
 	/** Per-server override of the global `settings.toolPrefix`, matching the adapter. */
@@ -43,6 +42,7 @@ export interface McpServerDefinition {
 	pluginDataDir?: string;
 	literalEnv?: boolean;
 	inheritEnv?: boolean;
+	openUi?: boolean;
 	/** Only literal true disables a server, matching pi-mcp-adapter. */
 	disabled?: boolean;
 }
@@ -58,7 +58,7 @@ export function isMcpServerDefinition(value: unknown): value is McpServerDefinit
 	for (const field of ["env", "headers"] as const) {
 		if (value[field] !== undefined && !isStringRecord(value[field])) return false;
 	}
-	for (const field of ["exposeResources", "openUi", "literalEnv", "inheritEnv"] as const) {
+	for (const field of ["exposeResources", "literalEnv", "inheritEnv", "openUi"] as const) {
 		if (value[field] !== undefined && typeof value[field] !== "boolean") return false;
 	}
 	if (value.requestHeadersCommand !== undefined && !isRequestHeadersCommand(value.requestHeadersCommand)) return false;

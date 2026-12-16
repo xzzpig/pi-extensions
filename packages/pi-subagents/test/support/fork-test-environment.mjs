@@ -25,6 +25,7 @@ const realSdkSuites = new Set([
 	"child-session-commands.test.ts",
 	"child-session-append-system.test.ts",
 	"command-action.test.ts",
+	"compaction-interruption.test.ts",
 	"declaration-pinning.test.ts",
 	"fork-tool-declarations.test.ts",
 	"fork-context.test.ts",
@@ -36,6 +37,7 @@ const realSdkSuites = new Set([
 	"subagent-messages.test.ts",
 	"subagent-prompt-runtime.test.ts",
 	"workflow-launch-approval.test.ts",
+	"workflow-launch-task.test.ts",
 ]);
 if (realSdkSuites.has(path.basename(process.argv[1] ?? ""))) {
 	await import("./fork-real-sdk.mjs");

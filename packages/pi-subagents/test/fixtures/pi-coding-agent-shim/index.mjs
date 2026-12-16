@@ -109,3 +109,10 @@ export class SettingsManager {}
 export function createAgentSession() {
 	throw new Error("Real Pi session tests require the real @earendil-works/pi-coding-agent package.");
 }
+
+// Mock suites install the compaction hook but never run a real session.
+export class AgentSession {
+	async compact() {
+		throw new Error("Compaction tests require the real Pi SDK.");
+	}
+}

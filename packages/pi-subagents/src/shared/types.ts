@@ -198,6 +198,11 @@ export interface WorkflowChildSummary {
 		agent?: string;
 		/** Human-readable display name for the child session, when derived at launch. */
 		sessionName?: string;
+		/**
+		 * The child's session file, once its launch resolved one. The file may not exist until the
+		 * child writes its first entry; a host can follow it to show the child's transcript live.
+		 */
+		sessionFile?: string;
 		model?: string;
 		thinking?: string;
 		/** Present only while a synchronous foreground child is running. */
@@ -465,6 +470,8 @@ export interface ParallelHandoffCleanupTask {
 	naming?: WorktreeNaming;
 	worktreeRemoved: boolean;
 	branchRemoved: boolean;
+	/** Tip of a branch cleanup kept because no other branch, remote branch, or tag holds its commits. */
+	keptBranchTip?: string;
 	preserved?: boolean;
 	reason?: string;
 	errors?: string[];
@@ -531,6 +538,7 @@ export interface ParallelHandoffReference {
 	childCount: number;
 	changedPatches: number;
 	cleanupState: "complete" | "partial";
+	keptBranches?: Array<{ branch: string; tip: string }>;
 	cleanupEligibility?: CleanupEligibility;
 }
 
@@ -980,6 +988,11 @@ export interface AgentProgress {
 	agent: string;
 	/** Human-readable display name for the child's session, when derived at launch. */
 	sessionName?: string;
+	/**
+	 * The child's session file, from launch, when it has one. The file may not exist until the
+	 * child writes its first entry; a host can follow it to show the child's transcript live.
+	 */
+	sessionFile?: string;
 	status: "pending" | "running" | "completed" | "failed" | "detached";
 	progressText?: string;
 	progressUpdatedAt?: number;
@@ -1755,6 +1768,8 @@ export interface AsyncStartedEvent {
 	mode?: SubagentRunMode;
 	scheduleOrigin?: ScheduleOrigin;
 	agent?: string;
+	/** Launch label when set, else the agent's description or name; never the task prompt. */
+	description?: string;
 	agents?: string[];
 	/** Redacted prompt marker for the first child task; workflow roots may omit this field. */
 	task?: string;
@@ -1833,8 +1848,17 @@ export interface RexSshMachineReference {
 
 export type RexMachineReference = RexLocalMachineReference | RexSshMachineReference;
 
-/** Where a placed native Pi child runs. */
-export type PlacementMachineReference = HerdrMachineReference | RexMachineReference;
+/** `machine: "local"` inside a Herdr pane: a tab in the parent's own Herdr session on this machine, reached over its local socket. `socket` and `session` are recorded in the parent at resolution time; `cwd` is the real local launch directory. */
+export interface HerdrLocalMachineReference {
+	provider: "herdr";
+	id: "local";
+	socket: string;
+	session?: string;
+	cwd: string;
+}
+
+/** Where a placed native Pi child runs. A reference without `target` is on this machine. */
+export type PlacementMachineReference = HerdrMachineReference | HerdrLocalMachineReference | RexMachineReference;
 
 export interface ExternalCliMachineStatus extends HerdrMachineReference {
 	remoteGit?: HerdrRemoteGitStatus;
@@ -2521,6 +2545,18 @@ export interface RequiredRunnerLauncher {
 export const SUBAGENT_ASYNC_COMPLETE_EVENT = "subagent:async-complete";
 export const SUBAGENT_PROCESS_TERMINAL_EVENT = "subagent:process-terminal";
 export const SUBAGENT_FOREGROUND_COMPLETE_EVENT = "subagent:foreground-complete";
+/** Generic lifecycle for a foreground child, so hosts can track runs that never emit `subagent:async-*`. Payload has no prompt text. */
+export const TASK_SUBAGENT_LIFECYCLE_EVENT = "task:subagent:lifecycle";
+export interface SubagentLifecycleEvent {
+	id: string;
+	status: "started" | "completed" | "failed" | "aborted";
+	agent: string;
+	description: string;
+	success?: boolean;
+	mode: "foreground";
+	parentWorkflowRunId?: string;
+	workflowKey?: string;
+}
 export const SUBAGENT_CONTROL_EVENT = "subagent:control-event";
 export const SUBAGENT_CONTROL_INTERCOM_EVENT = "subagent:control-intercom";
 export const SUBAGENT_STEERING_NOTICE_EVENT = "subagent:steering-notice";
@@ -2581,6 +2617,8 @@ export interface RunSyncOptions {
 	remoteReads?: string[] | false;
 	/** Original cwd input retained for launch diagnostics. */
 	requestedCwd?: string;
+	/** Launch or workflow child label; names the child session instead of the task excerpt. */
+	label?: string;
 	signal?: AbortSignal;
 	/** Report a child ended by `signal` as stopped; set for workflow children, whose signal is the workflow's. */
 	abortedAsStopped?: boolean;
@@ -2725,6 +2763,7 @@ export interface ScheduledRunsConfig {
 
 export type FleetViewPlacement = "aboveEditor" | "belowEditor";
 export type AsyncWidgetLayout = "adaptive" | "rows";
+export type FastServiceTier = "priority" | "ultrafast";
 
 export const FLEET_KEYBINDING_ACTIONS = [
 	"close",
@@ -2796,6 +2835,8 @@ export interface ExtensionConfig {
 	asyncWidgetLayout?: AsyncWidgetLayout;
 	/** Report subagent run state to the terminal with OSC 7501. Defaults to true. */
 	programStatus?: boolean;
+	/** OpenAI-Codex `service_tier` that `fast: true` requests for native children. Defaults to "priority". */
+	fastServiceTier?: FastServiceTier;
 	/** Add a short `active_subagents` system prompt section listing this session's active background runs. Defaults to false. */
 	activeRunsPrompt?: boolean;
 	/** Exact provider/model candidates mapped to operator-declared equivalent response IDs. Empty arrays add no accepted IDs. */
