@@ -1,5 +1,9 @@
 export type ProbeEvent =
-  | { path: string; kind: "readdir" | "stat" | "header" }
+  | { path: string; kind: "ambiguityGroup"; count: number }
+  | {
+      path: string;
+      kind: "readdir" | "stat" | "header" | "parentResolution" | "subtreePlan";
+    }
   | { path: string; kind: "firstEntry"; offset: number; length: number }
   | { path: string; kind: "scan"; requestId: string; scanId: string }
   | { path: string; kind: "readStart"; requestId: string; scanId: string }

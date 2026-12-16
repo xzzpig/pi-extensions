@@ -33,6 +33,8 @@ import { assertDistinctSessionRoots } from "./fork/session-catalog.ts";
 import { hostCapabilities } from "./fork/host-capabilities.ts";
 import { fileIdentity, managedSessionPath, regularSession, sameFile, twinInTree } from "./fork/file-identity.ts";
 import { forgetScanCache } from "./fork/lite-session-info.ts";
+import { toggleRemoteArchive } from "./fork/remote-operations.ts";
+import { ArchiveConfigError } from "./fork/storage/config.ts";
 import { resume } from "./fork/resume.ts";
 import { pickInTui } from "./fork/pick-in-tui.ts";
 import {
@@ -104,22 +106,30 @@ export async function toggleArchive(
 	let moved: string[] = [];
 	let deferred = false;
 	let failure: unknown;
+	let pendingFailures: string[] = [];
 	let detail: MutationResult;
 	try {
 		assertDistinctSessionRoots();
-		const tree = record.archived ? archiveRoot() : sessionsRoot();
-		if (!regularSession(record.info.path, tree) || !publishedIdentityMatches(record)) mutation.refuse("invalid-destination");
-		else {
-			const currentFile = ctx.sessionManager.getSessionFile();
-			const protect = currentFile === undefined ? [] : [currentFile];
-			if (!record.archived && currentFile !== undefined && sameFile(record.info.path, currentFile)) {
-				deferred = deferArchive(pi, ctx);
-			} else if (record.archived && currentFile !== undefined && sameFile(record.info.path, currentFile)) {
-				mutation.refuse("current");
-			} else if (record.archived) {
-				moved = restoreSessionFile(record.info.path, { protect, mutation, expectedIdentity: record.physicalIdentity });
-			} else {
-				moved = archiveSessionFile(record.info.path, { name: record.info.name, protect, mutation, expectedIdentity: record.physicalIdentity });
+		const remote = await toggleRemoteArchive(ctx, record, mutation, () => deferArchive(pi, ctx));
+		if (remote !== undefined) {
+			moved = remote.moved;
+			deferred = remote.deferred;
+			pendingFailures = remote.pendingFailures ?? [];
+		} else {
+			const tree = record.archived ? archiveRoot() : sessionsRoot();
+			if (!regularSession(record.info.path, tree) || !publishedIdentityMatches(record)) mutation.refuse("invalid-destination");
+			else {
+				const currentFile = ctx.sessionManager.getSessionFile();
+				const protect = currentFile === undefined ? [] : [currentFile];
+				if (!record.archived && currentFile !== undefined && sameFile(record.info.path, currentFile)) {
+					deferred = deferArchive(pi, ctx);
+				} else if (record.archived && currentFile !== undefined && sameFile(record.info.path, currentFile)) {
+					mutation.refuse("current");
+				} else if (record.archived) {
+					moved = restoreSessionFile(record.info.path, { protect, mutation, expectedIdentity: record.physicalIdentity });
+				} else {
+					moved = archiveSessionFile(record.info.path, { name: record.info.name, protect, mutation, expectedIdentity: record.physicalIdentity });
+				}
 			}
 		}
 	} catch (error) { failure = error; }
@@ -128,7 +138,12 @@ export async function toggleArchive(
 		forgetScanCache(detail.touched);
 		onMutation?.(detail);
 	}
-	if (moved.length && (failure !== undefined || detail.partial || detail.refusal || detail.conflicts.length)) {
+	if (pendingFailures.length > 0) {
+		ctx.ui.notify(
+			`Restored ${moved.length} session${moved.length === 1 ? "" : "s"}; pending archive marker cleanup failed for: ${pendingFailures.join(", ")}`,
+			"warning",
+		);
+	} else if (moved.length && (failure !== undefined || detail.partial || detail.refusal || detail.conflicts.length)) {
 		const reason = detail.conflicts.length ? "continuation conflict" : detail.refusal === "invalid-destination" ? "invalid session destination" : detail.refusal === "protected" ? "protected file" : failure !== undefined ? errorMessage(failure) : "partial failure";
 		ctx.ui.notify(`${record.archived ? "Restored" : "Archived"} ${moved.length} sessions; some sessions could not be moved due to ${reason}`, "warning");
 	} else if (failure !== undefined && detail.performed && detail.partial) ctx.ui.notify(`Failed to ${record.archived ? "restore" : "archive"} session after partial changes: ${errorMessage(failure)}`, "warning");
@@ -155,7 +170,10 @@ export async function toggleArchive(
  * could never run for it, so arming a pending entry would only mislead.
  */
 export function deferArchive(_pi: ExtensionAPI, ctx: SessionCtx): boolean {
-	try { assertDistinctSessionRoots(); } catch { ctx.ui.notify("Session roots overlap", "warning"); return false; }
+	try { assertDistinctSessionRoots(); } catch (error) {
+		ctx.ui.notify(error instanceof ArchiveConfigError ? "Invalid archive configuration (PI_SESSIONS_ARCHIVE_DIR)" : "Session roots overlap", "warning");
+		return false;
+	}
 	const currentFile = ctx.sessionManager.getSessionFile();
 	const id = ctx.sessionManager.getSessionId();
 	if (!currentFile || !id) {
@@ -200,9 +218,12 @@ export function errorMessage(error: unknown): string {
 }
 
 export function capturedPaths(record: SessionRecord): string[] {
+	if (record.remote !== undefined) return [];
 	const source = fileIdentity(record.info.path);
 	if (!source) return [];
-	return [...new Set([source.realPath, ...twinPaths(source.realPath).map((path) => fileIdentity(path)?.realPath).filter((path): path is string => path !== undefined)])];
+	let twins: string[] = [source.realPath];
+	try { twins = twinPaths(source.realPath); } catch { /* remote archive has no local twin */ }
+	return [...new Set([source.realPath, ...twins.map((path) => fileIdentity(path)?.realPath).filter((path): path is string => path !== undefined)])];
 }
 
 export function publishedIdentityMatches(record: SessionRecord): boolean {
@@ -225,7 +246,7 @@ export { renameSession } from "./fork/command-operations.ts";
  * the file pi is still writing. The count in the notice is the sessions, not
  * every companion file that went with them.
  */
-export function deleteSession(ctx: SessionCtx, record: SessionRecord, onMutation?: (result: MutationResult) => void): DeleteResult {
+export function deleteSession(ctx: SessionCtx, record: SessionRecord, onMutation?: (result: MutationResult) => void, ambiguousForeignParentKeys?: ReadonlySet<string>): DeleteResult {
 	const currentFile = ctx.sessionManager.getSessionFile();
 	const mutation = beginMutation();
 	let result: DeleteResult = { deleted: [], failed: [], refused: false };
@@ -240,7 +261,7 @@ export function deleteSession(ctx: SessionCtx, record: SessionRecord, onMutation
 			mutation.refuse("current");
 			result = { deleted: [], failed: [], refused: true };
 		} else {
-			result = deleteSessionFile(record.info.path, { protect: currentFile === undefined ? [] : [currentFile], mutation, expectedIdentity: record.physicalIdentity });
+			result = deleteSessionFile(record.info.path, { protect: currentFile === undefined ? [] : [currentFile], mutation, expectedIdentity: record.physicalIdentity, ambiguousForeignParentKeys });
 		}
 	} catch (error) {
 		mutation.markPartial();
@@ -304,14 +325,20 @@ export async function runSessions(pi: ExtensionAPI, ctx: ExtensionCommandContext
 	} else {
 		const sources = sourcesForFilter(filter);
 		let records: SessionRecord[];
-		try { records = await loadSessions("current", ctx.cwd, { sources, archiveFilter: filter, onWarning: (message) => ctx.ui.notify(message, "warning") }); }
+		const warnings: string[] = [];
+		try { records = await loadSessions("current", ctx.cwd, { sources, archiveFilter: filter, onWarning: (message) => { warnings.push(message); ctx.ui.notify(message, "warning"); } }); }
 		catch (error) { ctx.ui.notify(`Failed to load sessions: ${errorMessage(error)}`, "error"); return; }
 		if (records.length === 0) {
-			ctx.ui.notify("No sessions found", "info");
+			if (warnings.length === 0) ctx.ui.notify("No sessions found", "info");
 			return;
 		}
 		chosen = await pickWithSelect(ctx, records, filter);
 	}
 	if (chosen === undefined || chosen === null) return;
+	if (chosen.actionable === false) {
+		const filename = chosen.info.path.split(/[\\/]/).pop() ?? chosen.info.path;
+		ctx.ui.notify(`Cannot open ${filename}: ${chosen.remote?.error ?? "Remote session is unavailable"}`, "warning");
+		return;
+	}
 	await resume(ctx, chosen);
 }

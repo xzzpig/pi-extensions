@@ -16,18 +16,47 @@ import {
   sourcesForFilter,
   toggleArchive,
 } from "../commands.ts";
-import { regularSession } from "./file-identity.ts";
+import { regularSession, sameFile } from "./file-identity.ts";
 import { invalidateCatalog } from "./catalog-invalidation.ts";
+import { deleteRemoteSession } from "./delete-with-mutation.ts";
+import { ambiguousRemoteParentKeys } from "./remote-parent-safety.ts";
+import { createRcloneClient } from "./rclone/client.ts";
 import {
   assertDistinctSessionRoots,
   SessionCatalog,
   SessionRootsOverlapError,
 } from "./session-catalog.ts";
-import { FullTextStore, canFullText } from "./full-text.ts";
+import {
+  FullTextStore,
+  canFullText,
+  remoteFingerprint,
+} from "./full-text.ts";
 import { subscribeMutations } from "./mutation-events.ts";
-import { planSubtree } from "./subtree-plan.ts";
+import { planSubtree, type SubtreePlan } from "./subtree-plan.ts";
 import { hostCapabilities } from "./host-capabilities.ts";
 import type { MutationResult } from "./mutation-log.ts";
+import {
+  CROSS_DEVICE_HINT,
+  resolveArchiveLocation,
+} from "./storage/config.ts";
+import { preflightRemoteArchiveSources } from "./remote-operations.ts";
+import {
+  planRemoteDelete,
+  planRemoteRestore,
+} from "./storage/remote-actions.ts";
+
+function planRefusedMessage(
+  reason: Extract<SubtreePlan, { kind: "refused" }>["reason"],
+): string {
+  if (reason === "cross-device") return CROSS_DEVICE_HINT;
+  if (reason === "invalid-destination")
+    return hostCapabilities().jsonl
+      ? "Invalid session destination"
+      : "Safe session discovery is unavailable on this host";
+  if (reason === "live-exists") return "A live copy already exists";
+  if (reason === "protected") return "A protected file cannot be moved";
+  return "Cannot delete the currently active session";
+}
 
 /** The terminal picker; resolves to the chosen record, or null when cancelled. */
 export async function pickInTui(
@@ -54,6 +83,99 @@ export async function pickInTui(
             record.physicalIdentity,
           );
         },
+        (record, kind) => {
+          const remote = record.remote;
+          if (!remote) {
+            if (record.archived) return undefined;
+            let location;
+            try {
+              location = resolveArchiveLocation({ validateOverlap: false });
+            } catch (error) {
+              return Promise.reject(error);
+            }
+            if (location.kind !== "rclone") return undefined;
+            const current = ctx.sessionManager.getSessionFile();
+            const protect = current === undefined ? [] : [current];
+            if (kind !== "delete" && kind !== "archive") return undefined;
+            if (
+              kind === "archive" &&
+              current !== undefined &&
+              sameFile(record.info.path, current)
+            ) {
+              return Promise.resolve(
+                planSubtree(
+                  record.info.path,
+                  kind,
+                  protect,
+                  current,
+                  record.physicalIdentity,
+                ),
+              );
+            }
+            const client = createRcloneClient();
+            return ambiguousRemoteParentKeys(
+              client,
+              location,
+              record.info.path,
+            ).then((ambiguous) => {
+              const plan = planSubtree(
+                record.info.path,
+                kind,
+                protect,
+                current,
+                record.physicalIdentity,
+                ambiguous,
+              );
+              if (plan.kind !== "ok" || kind === "delete") return plan;
+              return preflightRemoteArchiveSources(
+                client,
+                location,
+                plan.paths,
+                protect,
+                record.physicalIdentity,
+              ).then(() => plan);
+            });
+          }
+          if (record.actionable === false || !remote.summary)
+            return Promise.resolve({
+              kind: "refused" as const,
+              reason: "invalid-destination" as const,
+            });
+          const client = createRcloneClient();
+          const key = {
+            slug: remote.layout.slug,
+            filename: remote.layout.filename,
+          };
+          if (kind === "delete")
+            return planRemoteDelete(client, remote.location, key, {
+              expected: remote,
+            }).then((plan) => ({
+              kind: "ok" as const,
+              sessions: plan.sessions,
+              twins: 0,
+              paths: plan.paths,
+            }));
+          if (kind === "restore") {
+            const current = ctx.sessionManager.getSessionFile();
+            return planRemoteRestore(client, remote.location, key, {
+              expected: remote,
+              ...(current === undefined ? {} : { protect: [current] }),
+            }).then((plan) =>
+              plan.kind === "ok"
+                ? {
+                    kind: "ok" as const,
+                    sessions: plan.sessions,
+                    twins: 0,
+                    paths: plan.paths,
+                  }
+                : { kind: "refused" as const, reason: plan.reason },
+            );
+          }
+          return Promise.resolve({
+            kind: "refused" as const,
+            reason: "invalid-destination" as const,
+          });
+        },
       );
       if (filter !== undefined) state.setArchiveFilter(filter);
       state.beginLoading();
@@ -64,18 +186,58 @@ export async function pickInTui(
       let catalogComplete = false;
       let textController: AbortController | undefined;
       let textToken = 0;
+      let pendingTextProjection:
+        | { token: number; controller: AbortController; epoch: number }
+        | undefined;
+      let textProjectionTimer: ReturnType<typeof setTimeout> | undefined;
       let currentRange = `${state.scope}:${state.archiveFilter}`;
       const inFlight = new Set<string>();
       const attempted = new Set<string>();
       const textKey = (record: SessionRecord): string => {
+        if (record.remote !== undefined)
+          return `${record.info.path}\0${remoteFingerprint(record) ?? ""}`;
         const i = record.physicalIdentity;
         return `${record.info.path}\0${i?.realPath}\0${i?.dev}\0${i?.ino}\0${i?.size}\0${i?.mtimeMs}`;
       };
       const project = (): void => {
         state.setRecords(texts.project(publishedRecords, state.fullText));
       };
+      const scheduleTextProjection = (
+        token: number,
+        controller: AbortController,
+        epoch: number,
+      ): void => {
+        if (
+          closed ||
+          token !== textToken ||
+          controller.signal.aborted ||
+          epoch !== texts.epoch
+        )
+          return;
+        pendingTextProjection = { token, controller, epoch };
+        if (textProjectionTimer !== undefined) return;
+        textProjectionTimer = setTimeout(() => {
+          textProjectionTimer = undefined;
+          const pending = pendingTextProjection;
+          pendingTextProjection = undefined;
+          if (
+            !pending ||
+            closed ||
+            pending.token !== textToken ||
+            pending.controller.signal.aborted ||
+            pending.epoch !== texts.epoch
+          )
+            return;
+          project();
+          tui.requestRender();
+        }, 16);
+      };
       const stopText = (): void => {
         textToken++;
+        if (textProjectionTimer !== undefined)
+          clearTimeout(textProjectionTimer);
+        textProjectionTimer = undefined;
+        pendingTextProjection = undefined;
         textController?.abort();
         textController = undefined;
         inFlight.clear();
@@ -89,11 +251,12 @@ export async function pickInTui(
         for (const record of publishedRecords) {
           if (inFlight.size >= 10) break;
           const key = textKey(record);
-          if (texts.has(record) || inFlight.has(key) || attempted.has(key))
-            continue;
+          if (inFlight.has(key) || attempted.has(key)) continue;
+          if (texts.has(record)) continue;
           inFlight.add(key);
           attempted.add(key);
           const token = textToken,
+            stableLoad = catalogComplete ? loadToken : undefined,
             controller = textController,
             epoch = texts.epoch;
           void texts
@@ -111,9 +274,9 @@ export async function pickInTui(
                 return;
               // Completion can remove a duplicate winner while its body scan
               // is in flight; do not let that late scan repopulate the cache.
-              if (catalogComplete) texts.prune(publishedRecords);
-              project();
-              tui.requestRender();
+              if (catalogComplete && stableLoad !== loadToken)
+                texts.prune(publishedRecords);
+              scheduleTextProjection(token, controller, epoch);
             })
             .catch((error) => {
               if (
@@ -180,6 +343,7 @@ export async function pickInTui(
       let loadToken = 0;
       let loadController: AbortController | undefined;
       const reload = (scope: Scope): void => {
+        if (closed) return;
         const range = `${scope}:${state.archiveFilter}`;
         if (range !== currentRange) {
           currentRange = range;
@@ -271,6 +435,17 @@ export async function pickInTui(
         tui,
         keybindings,
         canAct: (record) => {
+          if (record.remote !== undefined) {
+            const valid =
+              record.actionable !== false &&
+              record.remote.summary !== undefined;
+            if (!valid)
+              ctx.ui.notify(
+                record.remote.error ?? "Invalid session destination",
+                "warning",
+              );
+            return valid;
+          }
           const valid =
             publishedIdentityMatches(record) &&
             regularSession(
@@ -280,6 +455,12 @@ export async function pickInTui(
           if (!valid) ctx.ui.notify("Invalid session destination", "warning");
           return valid;
         },
+        canRename: (record) => record.remote === undefined,
+        onRenameRefused: () =>
+          ctx.ui.notify(
+            "Restore this remote session before renaming",
+            "warning",
+          ),
         onRender: () => {
           for (const wake of frameWaiters) wake();
           if (!mounted) {
@@ -291,6 +472,16 @@ export async function pickInTui(
         },
         onResume: (record) => finish(record),
         onCancel: () => finish(null),
+        waitForAction: (record) => {
+          if (record.remote !== undefined) return true;
+          try {
+            return resolveArchiveLocation({ validateOverlap: false }).kind === "rclone";
+          } catch {
+            return false;
+          }
+        },
+        onActionError: (error) =>
+          ctx.ui.notify(`Session operation failed: ${errorMessage(error)}`, "error"),
         onTextModeChange: (enabled) => {
           if (!enabled) {
             stopText();
@@ -322,19 +513,24 @@ export async function pickInTui(
         onToggleArchive: (record) => {
           const physical = capturedPaths(record);
           let changed = false;
-          void toggleArchive(pi, ctx, record, (result) => {
+          return toggleArchive(pi, ctx, record, (result) => {
             changed = result.performed || result.mutationUncertain;
             consumeMutation(result, physical);
           })
             .then(() => {
-              if (changed) reload(state.scope);
+              if (record.remote) catalog.forgetRemote();
+              if (changed || record.remote) reload(state.scope);
             })
-            .catch((error) =>
+            .catch((error) => {
               ctx.ui.notify(
                 `Failed to archive session: ${errorMessage(error)}`,
                 "error",
-              ),
-            );
+              );
+              if (record.remote) {
+                catalog.forgetRemote();
+                reload(state.scope);
+              }
+            });
         },
         onRename: (record, name) => {
           const physical = capturedPaths(record);
@@ -356,7 +552,55 @@ export async function pickInTui(
         },
         onDelete: (record) => {
           const physical = capturedPaths(record);
+          if (record.remote !== undefined) {
+            return deleteRemoteSession(ctx, record, (result) => {
+              consumeMutation(result, physical);
+            })
+              .then(() => {
+                catalog.forgetRemote();
+                reload(state.scope);
+              })
+              .catch((error) => {
+                catalog.forgetRemote();
+                ctx.ui.notify(
+                  `Failed to delete remote session: ${errorMessage(error)}`,
+                  "error",
+                );
+                reload(state.scope);
+              });
+          }
           let changed = false;
+          let location;
+          try {
+            location = resolveArchiveLocation({ validateOverlap: false });
+          } catch {
+            location = undefined;
+          }
+          if (!record.archived && location?.kind === "rclone") {
+            return ambiguousRemoteParentKeys(
+              createRcloneClient(),
+              location,
+              record.info.path,
+            )
+              .then((ambiguous) => {
+                deleteSession(
+                  ctx,
+                  record,
+                  (result) => {
+                    changed = result.performed || result.mutationUncertain;
+                    consumeMutation(result, physical);
+                  },
+                  ambiguous,
+                );
+                if (changed) reload(state.scope);
+              })
+              .catch((error) =>
+                ctx.ui.notify(
+                  `Failed to check session delete: ${errorMessage(error)}`,
+                  "error",
+                ),
+              );
+          }
           deleteSession(ctx, record, (result) => {
             changed = result.performed || result.mutationUncertain;
             consumeMutation(result, physical);
@@ -369,18 +613,15 @@ export async function pickInTui(
             "warning",
           ),
         onPlanRefused: (reason) =>
+          ctx.ui.notify(planRefusedMessage(reason), "warning"),
+        onPlanError: (error) => {
+          catalog.forgetRemote();
           ctx.ui.notify(
-            reason === "invalid-destination"
-              ? hostCapabilities().jsonl
-                ? "Invalid session destination"
-                : "Safe session discovery is unavailable on this host"
-              : reason === "live-exists"
-                ? "A live copy already exists"
-                : reason === "protected"
-                  ? "A protected file cannot be moved"
-                  : "Cannot delete the currently active session",
-            "warning",
-          ),
+            `Failed to check session operation: ${errorMessage(error)}`,
+            "error",
+          );
+          reload(state.scope);
+        },
         onDeleteRefused: (reason) =>
           ctx.ui.notify(
             reason === "current"

@@ -56,6 +56,23 @@ import {
   revokeSharedSidecars,
   type RevokedSidecar,
 } from "./inode-sidecars.ts";
+import {
+  ArchiveConfigError,
+  assertLocalMoveSameDevice,
+  crossDeviceError,
+  isExdev,
+  type LocalMovePair,
+} from "./storage/config.ts";
+
+/** Wrap rename so an unexpected EXDEV still carries the rclone hint. */
+function renameOrCrossDevice(source: string, target: string): void {
+  try {
+    renameSync(source, target);
+  } catch (error) {
+    if (isExdev(error)) throw crossDeviceError(error);
+    throw error;
+  }
+}
 
 /** Timestamp suffix that stays valid on every filesystem (no colons). */
 function supersededStamp(now: Date): string {
@@ -137,7 +154,7 @@ function moveSessionFile(
       throw new Error("Archive directory identity changed");
     removeSidecar(target, mutation);
     const superseded = `${target}.superseded-${supersededStamp(now)}`;
-    renameSync(target, superseded);
+    renameOrCrossDevice(target, superseded);
     mutation.recordTouched(target);
     mutation.recordTouched(superseded);
   } else {
@@ -156,7 +173,7 @@ function moveSessionFile(
     mutation.refuse("invalid-destination");
     throw new Error("Session source or destination changed");
   }
-  renameSync(source, target);
+  renameOrCrossDevice(source, target);
   mutation.recordTouched(source);
   mutation.recordTouched(target);
   forgetScanCache([source, target]);
@@ -234,7 +251,8 @@ function archiveWithMutation(
   }
   try {
     assertDistinctSessionRoots();
-  } catch {
+  } catch (error) {
+    if (error instanceof ArchiveConfigError) throw error;
     mutation.refuse("invalid-destination");
     return [];
   }
@@ -279,7 +297,8 @@ function archiveWithMutation(
       dir,
       protect,
     );
-  } catch {
+  } catch (error) {
+    if (isExdev(error)) throw crossDeviceError(error);
     mutation.refuse("invalid-destination");
     return [];
   }
@@ -292,6 +311,7 @@ function archiveWithMutation(
     ]),
   );
   const companions = new Map<string, string[]>();
+  const movePairs: LocalMovePair[] = [];
   for (const [position, sessionFile] of sessionFiles.entries()) {
     const check = preflightMoveCandidate(
       sessionFile,
@@ -302,11 +322,35 @@ function archiveWithMutation(
       options.protect ?? [],
     );
     if (check.kind === "refused") {
+      if (check.reason === "cross-device") throw crossDeviceError();
       mutation.refuse(check.reason);
       return [];
     }
-    if (check.kind === "ok") companions.set(sessionFile, check.companions);
+    if (check.kind === "ok") {
+      companions.set(sessionFile, check.companions);
+      const target = safeJoinTarget(
+        archivedDir,
+        basename(sessionFile),
+        archiveRoot(),
+      );
+      if (target.kind === "unsafe") {
+        mutation.refuse("invalid-destination");
+        return [];
+      }
+      movePairs.push({
+        source: identities.get(sessionFile)?.realPath ?? sessionFile,
+        target: target.path,
+      });
+      for (const companion of check.companions) {
+        const part = relative(dir, companion);
+        movePairs.push({
+          source: join(physicalDir, part),
+          target: join(archivedDir, part),
+        });
+      }
+    }
   }
+  assertLocalMoveSameDevice(movePairs);
   const approvedCompanions = captureCompanionIdentities(
     [...companions.values()]
       .flat()
@@ -349,6 +393,7 @@ function archiveWithMutation(
       forgetScanCache([sessionFile, archived]);
     } catch (error) {
       mutation.markPartial();
+      if (isExdev(error)) throw crossDeviceError(error);
       if (position === 0) throw error;
       continue;
     }
@@ -397,6 +442,68 @@ export function restoreSessionFileImpl(
   }
 }
 
+/**
+ * Enter-resume precheck: compare devices for the whole restore set before
+ * resume revokes shared-inode sidecars. A cross-device restore throws with the
+ * rclone hint and leaves both files and metadata untouched.
+ */
+export function assertRestoreLocalDevices(
+  file: string,
+  protect: readonly string[] = [],
+): void {
+  if (!hostCapabilities().jsonl) return;
+  const source = resolve(file);
+  if (
+    !isSessionName(basename(source)) ||
+    !isArchived(source) ||
+    !regularSession(source, archiveRoot())
+  )
+    return;
+  const archivedDir = dirname(source);
+  const physicalDir = realpathSync(archivedDir);
+  const liveDir = join(sessionsRoot(), basename(physicalDir));
+  const keys = protectedKeys(protect);
+  const sessionFiles = movableFiles(
+    [source, ...descendantFiles(archivedDir, source)],
+    archivedDir,
+    keys,
+  );
+  const movePairs: LocalMovePair[] = [];
+  for (const [position, sessionFile] of sessionFiles.entries()) {
+    const check = preflightMoveCandidate(
+      sessionFile,
+      archivedDir,
+      liveDir,
+      "restore",
+      position === 0,
+      protect,
+    );
+    if (check.kind === "refused") {
+      if (check.reason === "cross-device") throw crossDeviceError();
+      return;
+    }
+    if (check.kind === "skip") continue;
+    const target = safeJoinTarget(
+      liveDir,
+      basename(sessionFile),
+      sessionsRoot(),
+    );
+    if (target.kind === "unsafe") return;
+    movePairs.push({
+      source: fileIdentity(sessionFile)?.realPath ?? sessionFile,
+      target: target.path,
+    });
+    for (const companion of check.companions) {
+      const part = relative(archivedDir, companion);
+      movePairs.push({
+        source: join(physicalDir, part),
+        target: join(liveDir, part),
+      });
+    }
+  }
+  assertLocalMoveSameDevice(movePairs);
+}
+
 function restoreWithMutation(
   file: string,
   options: RestoreOptions,
@@ -408,7 +515,8 @@ function restoreWithMutation(
   }
   try {
     assertDistinctSessionRoots();
-  } catch {
+  } catch (error) {
+    if (error instanceof ArchiveConfigError) throw error;
     mutation.refuse("invalid-destination");
     return [];
   }
@@ -455,6 +563,7 @@ function restoreWithMutation(
   );
   const companions = new Map<string, string[]>();
   const skipped = new Set<string>();
+  const movePairs: LocalMovePair[] = [];
   for (const [position, sessionFile] of sessionFiles.entries()) {
     const check = preflightMoveCandidate(
       sessionFile,
@@ -465,6 +574,7 @@ function restoreWithMutation(
       options.protect ?? [],
     );
     if (check.kind === "refused") {
+      if (check.reason === "cross-device") throw crossDeviceError();
       mutation.refuse(check.reason);
       return [];
     }
@@ -473,7 +583,28 @@ function restoreWithMutation(
       continue;
     }
     companions.set(sessionFile, check.companions);
+    const target = safeJoinTarget(
+      liveDir,
+      basename(sessionFile),
+      sessionsRoot(),
+    );
+    if (target.kind === "unsafe") {
+      mutation.refuse("invalid-destination");
+      return [];
+    }
+    movePairs.push({
+      source: identities.get(sessionFile)?.realPath ?? sessionFile,
+      target: target.path,
+    });
+    for (const companion of check.companions) {
+      const part = relative(archivedDir, companion);
+      movePairs.push({
+        source: join(physicalDir, part),
+        target: join(liveDir, part),
+      });
+    }
   }
+  assertLocalMoveSameDevice(movePairs);
   const approvedCompanions = captureCompanionIdentities(
     [...companions.values()]
       .flat()
@@ -530,12 +661,13 @@ function restoreWithMutation(
         mutation.refuse("invalid-destination");
         throw new Error("Session source or destination changed");
       }
-      renameSync(physicalSource, target);
+      renameOrCrossDevice(physicalSource, target);
       mutation.recordTouched(physicalSource);
       mutation.recordTouched(sessionFile);
       mutation.recordTouched(target);
     } catch (error) {
       mutation.markPartial();
+      if (isExdev(error)) throw crossDeviceError(error);
       if (position === 0) throw error;
       continue;
     }

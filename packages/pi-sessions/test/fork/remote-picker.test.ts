@@ -1,0 +1,2963 @@
+import { setReadProbe } from "../../src/fork/io-probe.ts";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join, resolve } from "node:path";
+import { test } from "node:test";
+import type {
+  ExtensionAPI,
+  ExtensionCommandContext,
+} from "@earendil-works/pi-coding-agent";
+import type { TuiMouseEvent } from "@earendil-works/pi-tui";
+
+import { runSessions } from "../../src/commands.ts";
+import { readPending, setPending } from "../../src/state.ts";
+import { SessionCatalog } from "../../src/fork/session-catalog.ts";
+import { deleteRemoteSession } from "../../src/fork/delete-with-mutation.ts";
+import { createRcloneClient } from "../../src/fork/rclone/client.ts";
+import {
+  REMOTE_SUMMARY_VERSION,
+  remotePathFor,
+  remoteSessionLayout,
+  serializeRemoteSummary,
+  type RemoteSessionLayout,
+  type RemoteSummary,
+} from "../../src/fork/storage/remote.ts";
+import { cwdDirName, sessionsRoot } from "../../src/paths.ts";
+
+const FIXTURE = resolve(
+  import.meta.dirname,
+  "fixtures",
+  "fake-rclone.mjs",
+);
+const CWD = "/remote-project";
+const slug = cwdDirName(CWD);
+const LOCATION = {
+  kind: "rclone" as const,
+  remote: "nas",
+  directory: "pi-sessions",
+  target: "nas:pi-sessions",
+};
+
+interface Fixture {
+  dir: string;
+  agentDir: string;
+  fakeRoot: string;
+  cli: string;
+  log: string;
+}
+
+interface Invocation {
+  argv: string[];
+  command: string;
+  args: string[];
+  cwd: string;
+}
+
+let fixtureQueue: Promise<void> = Promise.resolve();
+
+async function withFixture(
+  fn: (fixture: Fixture) => Promise<void> | void,
+): Promise<void> {
+  const previous = fixtureQueue;
+  let release!: () => void;
+  fixtureQueue = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await previous;
+  let dir: string | undefined;
+  let savedEnv: NodeJS.ProcessEnv | undefined;
+  try {
+    dir = mkdtempSync(join(tmpdir(), "remote-picker-"));
+    savedEnv = { ...process.env };
+    const agentDir = join(dir, "agent");
+    mkdirSync(join(agentDir, "sessions"), { recursive: true });
+    process.env.PI_CODING_AGENT_DIR = agentDir;
+    process.env.PI_SESSIONS_ARCHIVE_DIR = "rclone://nas/pi-sessions";
+    const fakeRoot = join(dir, "fake-remote");
+    mkdirSync(fakeRoot, { recursive: true });
+    const binDir = join(dir, "bin");
+    mkdirSync(binDir, { recursive: true });
+    const cli = join(binDir, "rclone");
+    writeFileSync(cli, readFileSync(FIXTURE));
+    chmodSync(cli, 0o755);
+    process.env.PATH = `${binDir}:${process.env.PATH ?? ""}`;
+    const log = join(dir, "invocations.jsonl");
+    process.env.FAKE_RCLONE_ROOT = fakeRoot;
+    process.env.FAKE_RCLONE_LOG = log;
+    await fn({ dir, agentDir, fakeRoot, cli, log });
+  } finally {
+    if (savedEnv) {
+      for (const key of Object.keys(process.env))
+        if (!(key in savedEnv)) delete process.env[key];
+      for (const [key, value] of Object.entries(savedEnv))
+        process.env[key] = value;
+    }
+    if (dir) rmSync(dir, { recursive: true, force: true });
+    release();
+  }
+}
+
+function sessionText(
+  id: string,
+  messages: readonly string[],
+  cwd = CWD,
+  parentSession?: string,
+): string {
+  const header = {
+    type: "session",
+    version: 3,
+    id,
+    cwd,
+    timestamp: "2025-01-01T00:00:00.000Z",
+    ...(parentSession === undefined ? {} : { parentSession }),
+  };
+  const lines = [JSON.stringify(header)];
+  messages.forEach((text, index) => {
+    lines.push(
+      JSON.stringify({
+        type: "message",
+        id: `m${index + 1}`,
+        parentId: index === 0 ? null : `m${index}`,
+        timestamp: new Date(
+          Date.UTC(2025, 0, 1, 0, 0, index + 1),
+        ).toISOString(),
+        message: { role: "user", content: text },
+      }),
+    );
+  });
+  return `${lines.join("\n")}\n`;
+}
+
+function seedLive(
+  filename: string,
+  id: string,
+  messages: readonly string[] = ["hello"],
+  options: { cwd?: string; parent?: string } = {},
+): string {
+  const file = join(sessionsRoot(), slug, filename);
+  mkdirSync(dirname(file), { recursive: true });
+  writeFileSync(
+    file,
+    sessionText(id, messages, options.cwd ?? CWD, options.parent),
+  );
+  return file;
+}
+
+function remoteLocal(fixture: Fixture, remotePath: string): string {
+  const index = remotePath.indexOf(":");
+  assert.ok(index > 0, `not a remote path: ${remotePath}`);
+  return join(fixture.fakeRoot, remotePath.slice(index + 1));
+}
+
+interface SeedRemoteOptions {
+  slug?: string;
+  filename: string;
+  id?: string;
+  cwd?: string;
+  messages?: readonly string[];
+  parentSessionPath?: string | null;
+  companions?: Record<string, string>;
+  summary?: Partial<RemoteSummary>;
+  rawSummary?: string;
+  writeSummary?: boolean;
+}
+
+interface SeededRemote {
+  layout: RemoteSessionLayout;
+  summary: RemoteSummary;
+  body: string;
+  bodyPath: string;
+  summaryPath: string;
+  companionPaths: Record<string, string>;
+}
+
+function seedRemoteSession(
+  fixture: Fixture,
+  options: SeedRemoteOptions,
+): SeededRemote {
+  const slugName = options.slug ?? slug;
+  const layout = remoteSessionLayout(LOCATION, {
+    slug: slugName,
+    filename: options.filename,
+  });
+  const id = options.id ?? `id-${options.filename}`;
+  const cwd = options.cwd ?? CWD;
+  const messages = options.messages ?? ["hello"];
+  const body = sessionText(
+    id,
+    messages,
+    cwd,
+    typeof options.parentSessionPath === "string"
+      ? options.parentSessionPath
+      : undefined,
+  );
+  const bodyPath = remoteLocal(fixture, layout.jsonlPath);
+  mkdirSync(dirname(bodyPath), { recursive: true });
+  writeFileSync(bodyPath, body);
+  const companionEntries: RemoteSummary["companions"] = [];
+  const companionPaths: Record<string, string> = {};
+  for (const [relativePath, content] of Object.entries(
+    options.companions ?? {},
+  )) {
+    const path = join(dirname(bodyPath), ...relativePath.split("/"));
+    mkdirSync(dirname(path), { recursive: true });
+    writeFileSync(path, content);
+    companionPaths[relativePath] = path;
+    companionEntries.push({
+      path: relativePath,
+      size: Buffer.byteLength(content),
+    });
+  }
+  const summary: RemoteSummary = {
+    version: REMOTE_SUMMARY_VERSION,
+    id,
+    idPresent: true,
+    idNegativeZero: false,
+    name: null,
+    cwd,
+    parentSessionPath: options.parentSessionPath ?? null,
+    parentPresent: options.parentSessionPath !== undefined,
+    firstEntryId: "m1",
+    firstMessage: messages[0] ?? null,
+    created: "2025-01-01T00:00:00.000Z",
+    modified: new Date(
+      Date.UTC(2025, 0, 1, 0, 0, Math.max(1, messages.length)),
+    ).toISOString(),
+    archivedAt: "2025-02-01T00:00:00.000Z",
+    messageCount: messages.length,
+    jsonl: { path: layout.jsonlRelative, size: Buffer.byteLength(body) },
+    companions: companionEntries,
+    ...options.summary,
+  };
+  const summaryPath = remoteLocal(fixture, layout.summaryPath);
+  if (options.writeSummary !== false) {
+    writeFileSync(
+      summaryPath,
+      options.rawSummary ?? serializeRemoteSummary(summary),
+    );
+  }
+  return {
+    layout,
+    summary,
+    body,
+    bodyPath,
+    summaryPath,
+    companionPaths,
+  };
+}
+
+function readInvocations(fixture: Fixture): Invocation[] {
+  if (!existsSync(fixture.log)) return [];
+  const text = readFileSync(fixture.log, "utf8").trim();
+  if (!text) return [];
+  return text
+    .split("\n")
+    .filter(Boolean)
+    .map((line) => JSON.parse(line) as Invocation);
+}
+
+function clearLog(fixture: Fixture): void {
+  rmSync(fixture.log, { force: true });
+}
+
+const theme = {
+  fg: (_: string, value: string) => value,
+  bg: (_: string, value: string) => value,
+  bold: (value: string) => value,
+};
+
+const keybindings = {
+  matches: (data: string, action: string) =>
+    (action === "tui.select.cancel" && data === "\u001b") ||
+    (action === "tui.select.confirm" && data === "\r") ||
+    (action === "app.session.delete" && data === "\u0004") ||
+    (action === "app.session.rename" && data === "\u0012") ||
+    (action === "app.session.archive" && data === "\u0001") ||
+    (action === "app.tools.expand" && data === "\u000f"),
+};
+
+interface PickerHandle {
+  handleInput(data: string): void;
+  handleMouse(event: TuiMouseEvent): unknown;
+  render(width: number): string[];
+}
+
+interface DriverContext {
+  picker: PickerHandle;
+  frame: string;
+  notices: string[];
+  switched: string[];
+  refreshWatchdog(): void;
+}
+
+async function runTui(
+  args: string,
+  driver: (context: DriverContext) => void,
+  options: {
+    cwd?: string;
+    currentFile?: string;
+    currentId?: string;
+    timeoutMs?: number;
+  } = {},
+): Promise<{ notices: string[]; switched: string[] }> {
+  const notices: string[] = [];
+  const switched: string[] = [];
+  let refreshPicker: (() => void) | undefined;
+  const ctx = {
+    mode: "tui",
+    cwd: options.cwd ?? CWD,
+    sessionManager: {
+      getSessionFile: () => options.currentFile,
+      getSessionId: () => options.currentId,
+    },
+    ui: {
+      notify: (message: string) => {
+        notices.push(message);
+        refreshPicker?.();
+      },
+      custom: (factory: Function) =>
+        new Promise((done) => {
+          let picker: PickerHandle;
+          let queued = false;
+          let finished = false;
+          let watchdog: ReturnType<typeof setTimeout> | undefined;
+          const refreshWatchdog = () => {
+            if (watchdog) clearTimeout(watchdog);
+            watchdog = setTimeout(() => {
+              if (!finished) picker.handleInput("\u001b");
+            }, options.timeoutMs ?? 30_000);
+            watchdog.unref();
+          };
+          const tui = {
+            requestRender() {
+              if (queued || finished) return;
+              queued = true;
+              setTimeout(() => {
+                queued = false;
+                if (finished) return;
+                const frame = picker.render(120).join("\n");
+                driver({ picker, frame, notices, switched, refreshWatchdog });
+              }, 16);
+            },
+          };
+          refreshPicker = () => tui.requestRender();
+          picker = factory(tui, theme, keybindings, (result: unknown) => {
+            finished = true;
+            if (watchdog) clearTimeout(watchdog);
+            watchdog = undefined;
+            done(result);
+          });
+          picker.render(120);
+          refreshWatchdog();
+        }),
+    },
+    switchSession: async (path: string) => {
+      switched.push(path);
+      return { cancelled: false };
+    },
+  } as unknown as ExtensionCommandContext;
+  await runSessions({} as ExtensionAPI, ctx, args);
+  return { notices, switched };
+}
+
+function fakePrintCtx(
+  select: (labels: string[]) => string | undefined,
+): {
+  ctx: ExtensionCommandContext;
+  switched: string[];
+  notices: string[];
+  labels: () => string[];
+} {
+  const switched: string[] = [];
+  const notices: string[] = [];
+  let shown: string[] = [];
+  const ctx = {
+    mode: "print",
+    cwd: CWD,
+    sessionManager: { getSessionFile: () => undefined },
+    ui: {
+      notify: (message: string) => notices.push(message),
+      select: async (_title: string, labels: string[]) => {
+        shown = labels;
+        return select(labels);
+      },
+    },
+    switchSession: async (path: string) => {
+      switched.push(path);
+      return { cancelled: false };
+    },
+  } as unknown as ExtensionCommandContext;
+  return { ctx, switched, notices, labels: () => shown };
+}
+
+function deletefilePaths(fixture: Fixture): string[] {
+  return readInvocations(fixture)
+    .filter((entry) => entry.command === "deletefile")
+    .map((entry) => entry.args.at(-1)!)
+    .sort();
+}
+
+function setAuthFailure(command: string, match?: string): void {
+  process.env.FAKE_RCLONE_FAIL_COMMAND = command;
+  process.env.FAKE_RCLONE_FAIL_STDERR =
+    "authentication failed: 401 Unauthorized token=FAKE_AUTH_TOKEN_12345 password=hunter2";
+  if (match === undefined) delete process.env.FAKE_RCLONE_FAIL_MATCH;
+  else process.env.FAKE_RCLONE_FAIL_MATCH = match;
+}
+
+function assertPreflightNotice(
+  notice: string,
+  operation: "archive" | "restore",
+  localPaths: readonly string[],
+  remotePaths: readonly string[],
+): void {
+  assert.ok(notice.includes(`Remote ${operation} preflight failed`), notice);
+  assert.equal(notice.match(/completed 0 sessions/g)?.length, 1, notice);
+  assert.ok(notice.includes("no transfers or cleanup attempted"), notice);
+  assert.ok(notice.includes("status unconfirmed"), notice);
+  assert.match(notice, /authentication failed/i);
+  for (const path of [...localPaths, ...remotePaths]) assert.ok(notice.includes(path), `${path}\n${notice}`);
+  assert.doesNotMatch(notice, /FAKE_AUTH_TOKEN_12345|hunter2/);
+}
+
+function assertNoRemoteMutation(fixture: Fixture): void {
+  const commands = readInvocations(fixture).map((entry) => entry.command);
+  assert.ok(
+    commands.every((command) => !["copy", "copyto", "deletefile"].includes(command)),
+    commands.join(", "),
+  );
+}
+
+test("Enter and fallback open restore remote sessions and keep the file when cwd is missing", () =>
+  withFixture(async (fixture) => {
+    const existingCwd = join(fixture.dir, "existing-project");
+    mkdirSync(existingCwd, { recursive: true });
+    const existing = seedRemoteSession(fixture, {
+      filename: "a_existing.jsonl",
+      id: "existing-id",
+      cwd: existingCwd,
+      messages: ["existing title"],
+      companions: { "a_existing/notes.txt": "existing note\n" },
+    });
+    const existingChild = seedRemoteSession(fixture, {
+      filename: "a_existing_child.jsonl",
+      id: "existing-child-id",
+      cwd: existingCwd,
+      messages: ["existing child title"],
+      parentSessionPath: existing.layout.jsonlPath,
+      companions: { "a_existing_child/note.txt": "child note\n" },
+    });
+    const missingCwd = join(fixture.dir, "missing-project");
+    const missing = seedRemoteSession(fixture, {
+      filename: "b_missing.jsonl",
+      id: "missing-id",
+      cwd: missingCwd,
+      messages: ["missing title"],
+    });
+    const missingChild = seedRemoteSession(fixture, {
+      filename: "b_missing_child.jsonl",
+      id: "missing-child-id",
+      cwd: missingCwd,
+      messages: ["missing child title"],
+      parentSessionPath: missing.layout.jsonlPath,
+    });
+    const fallback = seedRemoteSession(fixture, {
+      filename: "c_fallback.jsonl",
+      id: "fallback-id",
+      cwd: existingCwd,
+      messages: ["fallback title"],
+    });
+    const fallbackChild = seedRemoteSession(fixture, {
+      filename: "c_fallback_child.jsonl",
+      id: "fallback-child-id",
+      cwd: existingCwd,
+      messages: ["fallback child title"],
+      parentSessionPath: fallback.layout.jsonlPath,
+    });
+
+    let sawPrompt = false;
+    await runTui("archived", ({ picker, frame }) => {
+      if (frame.includes("Unarchive ") || frame.includes("Archive this"))
+        sawPrompt = true;
+      if (!frame.includes("Loading") && frame.includes("existing title")) {
+        picker.handleInput("\r");
+      }
+    });
+    assert.equal(sawPrompt, false);
+    const existingLocal = join(
+      sessionsRoot(),
+      slug,
+      "a_existing.jsonl",
+    );
+    assert.equal(existsSync(existingLocal), true);
+    assert.equal(readFileSync(existingLocal, "utf8"), existing.body);
+    assert.equal(existsSync(existing.bodyPath), false);
+    assert.equal(existsSync(existing.summaryPath), false);
+    assert.equal(
+      existsSync(join(sessionsRoot(), slug, "a_existing", "notes.txt")),
+      true,
+    );
+    assert.equal(
+      existsSync(existing.companionPaths["a_existing/notes.txt"]!),
+      false,
+    );
+    const existingChildLocal = join(
+      sessionsRoot(),
+      slug,
+      "a_existing_child.jsonl",
+    );
+    assert.equal(existsSync(existingChildLocal), true);
+    assert.equal(
+      readFileSync(existingChildLocal, "utf8"),
+      existingChild.body,
+    );
+    assert.equal(existsSync(existingChild.bodyPath), false);
+    assert.equal(existsSync(existingChild.summaryPath), false);
+    assert.equal(
+      readFileSync(
+        join(sessionsRoot(), slug, "a_existing_child", "note.txt"),
+        "utf8",
+      ),
+      "child note\n",
+    );
+    assert.equal(
+      existsSync(existingChild.companionPaths["a_existing_child/note.txt"]!),
+      false,
+    );
+
+    const missingRun = await runTui(
+      "archived",
+      ({ picker, frame }) => {
+        if (!frame.includes("Loading") && frame.includes("missing title")) {
+          picker.handleInput("\r");
+        }
+      },
+    );
+    assert.deepEqual(missingRun.switched, []);
+    const missingLocal = join(sessionsRoot(), slug, "b_missing.jsonl");
+    assert.equal(existsSync(missingLocal), true);
+    assert.equal(readFileSync(missingLocal, "utf8"), missing.body);
+    assert.equal(existsSync(missing.bodyPath), false);
+    assert.equal(existsSync(missing.summaryPath), false);
+    const missingChildLocal = join(
+      sessionsRoot(),
+      slug,
+      "b_missing_child.jsonl",
+    );
+    assert.equal(existsSync(missingChildLocal), true);
+    assert.equal(
+      readFileSync(missingChildLocal, "utf8"),
+      missingChild.body,
+    );
+    assert.equal(existsSync(missingChild.bodyPath), false);
+    assert.equal(existsSync(missingChild.summaryPath), false);
+    assert.ok(
+      missingRun.notices.some(
+        (message) =>
+          message.includes("working directory does not exist") &&
+          message.includes(missingCwd),
+      ),
+      JSON.stringify(missingRun.notices),
+    );
+
+    const printRun = fakePrintCtx((labels) =>
+      labels.find((label) => label.includes("fallback title")),
+    );
+    await runSessions({} as ExtensionAPI, printRun.ctx, "archived");
+    const fallbackLocal = join(
+      sessionsRoot(),
+      slug,
+      "c_fallback.jsonl",
+    );
+    assert.deepEqual(printRun.switched, [fallbackLocal]);
+    assert.equal(existsSync(fallbackLocal), true);
+    assert.equal(existsSync(fallback.bodyPath), false);
+    assert.equal(existsSync(fallback.summaryPath), false);
+    const fallbackChildLocal = join(
+      sessionsRoot(),
+      slug,
+      "c_fallback_child.jsonl",
+    );
+    assert.equal(existsSync(fallbackChildLocal), true);
+    assert.equal(
+      readFileSync(fallbackChildLocal, "utf8"),
+      fallbackChild.body,
+    );
+    assert.equal(existsSync(fallbackChild.bodyPath), false);
+    assert.equal(existsSync(fallbackChild.summaryPath), false);
+    assert.ok(
+      printRun.notices.includes("Restored to the active sessions list"),
+    );
+  }));
+
+test("Enter and print fallback report remote restore preflight failures without changing either side", () =>
+  withFixture(async (fixture) => {
+    const enterRemote = seedRemoteSession(fixture, {
+      filename: "a_enter_preflight.jsonl",
+      id: "enter-preflight-id",
+      messages: ["enter preflight title"],
+    });
+    const enterLocal = enterRemote.layout.localJsonlPath;
+    const enterBody = readFileSync(enterRemote.bodyPath);
+    const enterSummary = readFileSync(enterRemote.summaryPath);
+    let stage = 0;
+    const enterRun = await runTui("archived", ({ picker, frame }) => {
+      if (stage === 0 && !frame.includes("Loading") && frame.includes("enter preflight title")) {
+        stage = 1;
+        setAuthFailure("cat", enterRemote.layout.summaryPath);
+        picker.handleInput("\r");
+      }
+    });
+    delete process.env.FAKE_RCLONE_FAIL_COMMAND;
+    delete process.env.FAKE_RCLONE_FAIL_MATCH;
+    delete process.env.FAKE_RCLONE_FAIL_STDERR;
+    const enterNotice = enterRun.notices.find((message) => message.startsWith("Failed to resume session:"));
+    assert.ok(enterNotice, JSON.stringify(enterRun.notices));
+    assertPreflightNotice(
+      enterNotice,
+      "restore",
+      [enterLocal],
+      [enterRemote.layout.jsonlPath, enterRemote.layout.summaryPath],
+    );
+    assert.equal(enterRun.switched.length, 0);
+    assert.equal(existsSync(enterLocal), false);
+    assert.deepEqual(readFileSync(enterRemote.bodyPath), enterBody);
+    assert.deepEqual(readFileSync(enterRemote.summaryPath), enterSummary);
+
+    const fallbackRemote = seedRemoteSession(fixture, {
+      filename: "b_fallback_preflight.jsonl",
+      id: "fallback-preflight-id",
+      messages: ["fallback preflight title"],
+    });
+    const fallbackLocal = fallbackRemote.layout.localJsonlPath;
+    const fallbackBody = readFileSync(fallbackRemote.bodyPath);
+    const fallbackSummary = readFileSync(fallbackRemote.summaryPath);
+    const printRun = fakePrintCtx((labels) => {
+      const selected = labels.find((label) => label.includes("fallback preflight title"));
+      assert.ok(selected, labels.join("\\n"));
+      setAuthFailure("cat", fallbackRemote.layout.summaryPath);
+      return selected;
+    });
+    await runSessions({} as ExtensionAPI, printRun.ctx, "archived");
+    const fallbackNotice = printRun.notices.find((message) => message.startsWith("Failed to resume session:"));
+    assert.ok(fallbackNotice, JSON.stringify(printRun.notices));
+    assertPreflightNotice(
+      fallbackNotice,
+      "restore",
+      [fallbackLocal],
+      [fallbackRemote.layout.jsonlPath, fallbackRemote.layout.summaryPath],
+    );
+    assert.equal(printRun.switched.length, 0);
+    assert.equal(existsSync(fallbackLocal), false);
+    assert.deepEqual(readFileSync(fallbackRemote.bodyPath), fallbackBody);
+    assert.deepEqual(readFileSync(fallbackRemote.summaryPath), fallbackSummary);
+    delete process.env.FAKE_RCLONE_FAIL_COMMAND;
+    delete process.env.FAKE_RCLONE_FAIL_MATCH;
+    delete process.env.FAKE_RCLONE_FAIL_STDERR;
+    assertNoRemoteMutation(fixture);
+  }));
+
+test("Ctrl+A remote restore reports a post-confirmation preflight failure without installing or cleaning up", () =>
+  withFixture(async (fixture) => {
+    const remote = seedRemoteSession(fixture, {
+      filename: "a_toggle_preflight.jsonl",
+      id: "toggle-preflight-id",
+      messages: ["toggle preflight title"],
+    });
+    const local = remote.layout.localJsonlPath;
+    const body = readFileSync(remote.bodyPath);
+    const summary = readFileSync(remote.summaryPath);
+    let stage = 0;
+    const run = await runTui("archived", ({ picker, frame, notices }) => {
+      if (stage === 0 && !frame.includes("Loading") && frame.includes("toggle preflight title")) {
+        stage = 1;
+        picker.handleInput("\u0001");
+      } else if (stage === 1 && frame.includes("Unarchive 1 session?")) {
+        stage = 2;
+        setAuthFailure("cat", remote.layout.summaryPath);
+        picker.handleInput("\r");
+      } else if (stage === 2 && notices.some((message) => message.includes("Remote restore preflight failed"))) {
+        stage = 3;
+        picker.handleInput("\u001b");
+      }
+    });
+    delete process.env.FAKE_RCLONE_FAIL_COMMAND;
+    delete process.env.FAKE_RCLONE_FAIL_MATCH;
+    delete process.env.FAKE_RCLONE_FAIL_STDERR;
+    assert.equal(stage, 3, JSON.stringify(run.notices));
+    const notice = run.notices.find((message) => message.includes("Remote restore preflight failed"));
+    assert.ok(notice, JSON.stringify(run.notices));
+    assertPreflightNotice(
+      notice,
+      "restore",
+      [local],
+      [remote.layout.jsonlPath, remote.layout.summaryPath],
+    );
+    assert.equal(existsSync(local), false);
+    assert.deepEqual(readFileSync(remote.bodyPath), body);
+    assert.deepEqual(readFileSync(remote.summaryPath), summary);
+    assertNoRemoteMutation(fixture);
+  }));
+
+test("Ctrl+A local remote-archive listing and source preflight failures retain source and avoid transfers", () =>
+  withFixture(async (fixture) => {
+    const cases = [
+      { filename: "a_list_preflight.jsonl", id: "list-preflight", title: "list preflight title", match: undefined },
+      { filename: "b_stat_preflight.jsonl", id: "stat-preflight", title: "stat preflight title", match: "--stat" },
+    ] as const;
+    for (const item of cases) {
+      const local = seedLive(item.filename, item.id, [item.title]);
+      const localBefore = readFileSync(local);
+      const remoteLayout = remoteSessionLayout(LOCATION, {
+        slug,
+        filename: item.filename,
+      });
+      let stage = 0;
+      const run = await runTui("active", ({ picker, frame, notices }) => {
+        if (stage === 0 && !frame.includes("Loading") && frame.includes(item.title)) {
+          stage = 1;
+          picker.handleInput("\u0001");
+        } else if (stage === 1 && frame.includes("Archive 1 session?")) {
+          stage = 2;
+          setAuthFailure("lsjson", item.match);
+          picker.handleInput("\r");
+        } else if (stage === 2 && notices.some((message) => message.startsWith("Failed to archive session:"))) {
+          stage = 3;
+          picker.handleInput("\u001b");
+        }
+      });
+      delete process.env.FAKE_RCLONE_FAIL_COMMAND;
+      delete process.env.FAKE_RCLONE_FAIL_MATCH;
+      delete process.env.FAKE_RCLONE_FAIL_STDERR;
+      assert.equal(stage, 3, JSON.stringify(run.notices));
+      const notice = run.notices.find((message) => message.startsWith("Failed to archive session:"));
+      assert.ok(notice, JSON.stringify(run.notices));
+      assertPreflightNotice(
+        notice,
+        "archive",
+        [local],
+        [remoteLayout.jsonlPath, remoteLayout.summaryPath],
+      );
+      assert.deepEqual(readFileSync(local), localBefore);
+      assert.equal(existsSync(remoteLocal(fixture, remoteLayout.jsonlPath)), false);
+      assert.equal(existsSync(remoteLocal(fixture, remoteLayout.summaryPath)), false);
+      rmSync(local);
+    }
+    assertNoRemoteMutation(fixture);
+  }));
+
+test("Enter refuses to open a same-ID replacement installed during remote cleanup", () =>
+  withFixture(async (fixture) => {
+    const cwd = join(fixture.dir, "project");
+    mkdirSync(cwd, { recursive: true });
+    const remote = seedRemoteSession(fixture, {
+      filename: "a_replaced.jsonl",
+      id: "same-id",
+      cwd,
+      messages: ["replacement identity title"],
+    });
+    const local = join(sessionsRoot(), slug, "a_replaced.jsonl");
+    process.env.FAKE_RCLONE_HOOK_COMMAND = "deletefile";
+    process.env.FAKE_RCLONE_HOOK_MATCH = remote.layout.jsonlPath;
+    process.env.FAKE_RCLONE_HOOK_ACTION = "replace";
+    process.env.FAKE_RCLONE_HOOK_TARGET = local;
+    process.env.FAKE_RCLONE_HOOK_CONTENT = remote.body;
+    let stage = 0;
+    const run = await runTui("archived", ({ picker, frame, notices }) => {
+      if (stage === 0 && !frame.includes("Loading") && frame.includes("replacement identity title")) {
+        stage = 1;
+        picker.handleInput("\r");
+      } else if (stage === 1 && notices.some((message) => message.startsWith("Failed to resume session:"))) {
+        stage = 2;
+        picker.handleInput("\u001b");
+      }
+    });
+    assert.deepEqual(run.switched, []);
+    assert.equal(existsSync(local), true);
+    assert.equal(readFileSync(local, "utf8"), remote.body);
+    assert.ok(run.notices.some((message) => /Session target identity changed/.test(message)));
+  }));
+
+test("remote archive execution blocks conflicting picker actions until upload settles", () =>
+  withFixture(async (fixture) => {
+    const live = seedLive("a_gated.jsonl", "gated-id", ["gated archive title"]);
+    const layout = remoteSessionLayout(LOCATION, {
+      slug,
+      filename: "a_gated.jsonl",
+    });
+    const releaseGate = join(fixture.dir, "release-upload");
+    process.env.FAKE_RCLONE_HOOK_COMMAND = "copyto";
+    process.env.FAKE_RCLONE_HOOK_MATCH = layout.jsonlPath;
+    process.env.FAKE_RCLONE_HOOK_ACTION = "wait";
+    process.env.FAKE_RCLONE_HOOK_TARGET = releaseGate;
+    process.env.FAKE_RCLONE_HOOK_TIMEOUT_MS = "15000";
+    let picker: PickerHandle | undefined;
+    let switched: string[] = [];
+    let stage = 0;
+    let pickerClosed = false;
+    const running = runTui("active", (context) => {
+      picker = context.picker;
+      switched = context.switched;
+      if (stage === 0 && !context.frame.includes("Loading") && context.frame.includes("gated archive title")) {
+        stage = 1;
+        context.picker.handleInput("\u0001");
+      } else if (stage === 1 && context.frame.includes("Archive 1 session?")) {
+        stage = 2;
+        context.picker.handleInput("\r");
+      }
+    }).then((result) => {
+      pickerClosed = true;
+      return result;
+    });
+    const waitUntil = async (predicate: () => boolean): Promise<void> => {
+      const deadline = Date.now() + 12_000;
+      while (!predicate() && Date.now() < deadline)
+        await new Promise((resolve) => setTimeout(resolve, 10));
+      assert.equal(predicate(), true, "condition was not met before timeout");
+    };
+    await waitUntil(() =>
+      readInvocations(fixture).some(
+        (entry) => entry.command === "copyto" && entry.args.includes(layout.jsonlPath),
+      ),
+    );
+    assert.equal(pickerClosed, false);
+    assert.ok(picker);
+    picker.handleInput("\r");
+    picker.handleInput("\u0001");
+    picker.handleInput("\u0004");
+    assert.equal(pickerClosed, false);
+    assert.deepEqual(switched, []);
+    const beforeRelease = readInvocations(fixture);
+    assert.equal(
+      beforeRelease.filter(
+        (entry) => entry.command === "copyto" && entry.args.includes(layout.jsonlPath),
+      ).length,
+      1,
+    );
+    assert.equal(beforeRelease.some((entry) => entry.command === "deletefile"), false);
+    assert.equal(existsSync(live), true);
+    writeFileSync(releaseGate, "release\n");
+    await waitUntil(
+      () =>
+        existsSync(remoteLocal(fixture, layout.summaryPath)) &&
+        !existsSync(live),
+    );
+    assert.deepEqual(switched, []);
+    picker.handleInput("\u0014");
+    assert.match(picker.render(120).join("\n"), /Filter: Archived/);
+    picker.handleInput("\u001b");
+    const run = await running;
+    assert.deepEqual(run.switched, []);
+    assert.equal(existsSync(remoteLocal(fixture, layout.jsonlPath)), true);
+  }));
+
+test("closing during a remote archive prevents its settlement from reloading the catalog", () =>
+  withFixture(async (fixture) => {
+    const live = seedLive("a_closed_gated.jsonl", "closed-gated-id", ["closed gated title"]);
+    const layout = remoteSessionLayout(LOCATION, {
+      slug,
+      filename: "a_closed_gated.jsonl",
+    });
+    const releaseGate = join(fixture.dir, "release-closed-upload");
+    process.env.FAKE_RCLONE_HOOK_COMMAND = "copyto";
+    process.env.FAKE_RCLONE_HOOK_MATCH = layout.jsonlPath;
+    process.env.FAKE_RCLONE_HOOK_ACTION = "wait";
+    process.env.FAKE_RCLONE_HOOK_TARGET = releaseGate;
+    process.env.FAKE_RCLONE_HOOK_TIMEOUT_MS = "15000";
+    let picker: PickerHandle | undefined;
+    let stage = 0;
+    const running = runTui("all", (context) => {
+      picker = context.picker;
+      if (stage === 0 && !context.frame.includes("Loading") && context.frame.includes("closed gated title")) {
+        stage = 1;
+        context.picker.handleInput("\u0001");
+      } else if (stage === 1 && context.frame.includes("Archive 1 session?")) {
+        stage = 2;
+        context.picker.handleInput("\r");
+      }
+    });
+    const waitUntil = async (predicate: () => boolean): Promise<void> => {
+      const deadline = Date.now() + 12_000;
+      while (!predicate() && Date.now() < deadline)
+        await new Promise((resolve) => setTimeout(resolve, 10));
+      assert.equal(predicate(), true, "condition was not met before timeout");
+    };
+    await waitUntil(() =>
+      readInvocations(fixture).some(
+        (entry) => entry.command === "copyto" && entry.args.includes(layout.jsonlPath),
+      ),
+    );
+    assert.ok(picker);
+    picker.handleInput("\u001b");
+    await running;
+    const isRemoteCatalogList = (entry: Invocation): boolean =>
+      entry.command === "lsjson" && !entry.args.includes("--stat");
+    const remoteListCallsBeforeRelease = readInvocations(fixture).filter(
+      isRemoteCatalogList,
+    ).length;
+    writeFileSync(releaseGate, "release\n");
+    await waitUntil(
+      () =>
+        existsSync(remoteLocal(fixture, layout.summaryPath)) &&
+        !existsSync(live),
+    );
+    await new Promise((resolve) => setTimeout(resolve, 150));
+    const lateLists = readInvocations(fixture).filter(isRemoteCatalogList);
+    assert.equal(lateLists.length, remoteListCallsBeforeRelease, JSON.stringify(lateLists.slice(remoteListCallsBeforeRelease)));
+  }));
+
+test("Ctrl+A restores a remote session without requiring cwd and archives a local session to remote", () =>
+  withFixture(async (fixture) => {
+    const missingCwd = join(fixture.dir, "missing-cwd");
+    const remote = seedRemoteSession(fixture, {
+      filename: "a_remote.jsonl",
+      id: "remote-id",
+      cwd: missingCwd,
+      messages: ["remote restore title"],
+    });
+    let prompt = "";
+    let stage = 0;
+    await runTui("archived", ({ picker, frame, notices }) => {
+      if (stage === 0 && !frame.includes("Loading") && frame.includes("remote restore title")) {
+        stage = 1;
+        picker.handleInput("\u0001");
+      } else if (stage === 1 && frame.includes("Unarchive 1 session?")) {
+        stage = 2;
+        prompt = frame;
+        picker.handleInput("\r");
+      } else if (stage === 2 && notices.some((message) => message.startsWith("Restored "))) {
+        stage = 3;
+        picker.handleInput("\u001b");
+      }
+    });
+    assert.match(prompt, /Unarchive 1 session\?/);
+    const local = join(sessionsRoot(), slug, "a_remote.jsonl");
+    assert.equal(existsSync(local), true);
+    assert.equal(readFileSync(local, "utf8"), remote.body);
+    assert.equal(existsSync(remote.bodyPath), false);
+    assert.equal(existsSync(remote.summaryPath), false);
+    rmSync(local, { force: true });
+
+    const live = seedLive("b_live.jsonl", "live-id", ["live archive title"]);
+    const companion = join(sessionsRoot(), slug, "b_live", "notes.txt");
+    mkdirSync(dirname(companion), { recursive: true });
+    writeFileSync(companion, "live companion\n");
+    let archivePrompt = "";
+    let archiveStage = 0;
+    await runTui(
+      "active",
+      ({ picker, frame, notices }) => {
+        if (archiveStage === 0 && !frame.includes("Loading") && frame.includes("live archive title")) {
+          archiveStage = 1;
+          picker.handleInput("\u0001");
+        } else if (archiveStage === 1 && frame.includes("Archive 1 session?")) {
+          archiveStage = 2;
+          archivePrompt = frame;
+          picker.handleInput("\r");
+        } else if (archiveStage === 2 && notices.some((message) => message.startsWith("Archived "))) {
+          archiveStage = 3;
+          picker.handleInput("\u001b");
+        }
+      },
+      { cwd: CWD },
+    );
+    assert.match(archivePrompt, /Archive 1 session\?/);
+    assert.equal(existsSync(live), false);
+    assert.equal(existsSync(companion), false);
+    const archivedLayout = remoteSessionLayout(LOCATION, {
+      slug,
+      filename: "b_live.jsonl",
+    });
+    assert.equal(existsSync(remoteLocal(fixture, archivedLayout.jsonlPath)), true);
+    assert.equal(
+      existsSync(remoteLocal(fixture, archivedLayout.summaryPath)),
+      true,
+    );
+    assert.equal(
+      existsSync(
+        remoteLocal(
+          fixture,
+          remotePathFor(archivedLayout, "b_live/notes.txt"),
+        ),
+      ),
+      true,
+    );
+  }));
+
+test("live remote-archive plans and execution preflight every selected descendant destination", () =>
+  withFixture(async (fixture) => {
+    const parent = seedLive("a_plan_parent.jsonl", "plan-parent", ["plan parent title"]);
+    const childPath = join(sessionsRoot(), slug, "b_plan_child.jsonl");
+    seedLive("b_plan_child.jsonl", "plan-child", ["plan child title"], {
+      parent: parent,
+    });
+    const collision = seedRemoteSession(fixture, {
+      filename: "b_plan_child.jsonl",
+      id: "remote-child-collision",
+      messages: ["existing remote destination"],
+    });
+    let confirmationSeen = false;
+    let stage = 0;
+    const preflight = await runTui("active", ({ picker, frame, notices }) => {
+      if (frame.includes("Archive ") && frame.includes("session?"))
+        confirmationSeen = true;
+      if (stage === 0 && !frame.includes("Loading") && frame.includes("plan parent title")) {
+        stage = 1;
+        picker.handleInput("\u0001");
+      } else if (
+        stage === 1 &&
+        notices.some((message) => message.startsWith("Failed to check session operation:"))
+      ) {
+        stage = 2;
+        picker.handleInput("\u001b");
+      }
+    });
+    assert.equal(confirmationSeen, false);
+    assert.ok(
+      preflight.notices.some(
+        (message) =>
+          message.includes(collision.layout.jsonlPath) ||
+          message.includes(collision.layout.summaryPath),
+      ),
+      JSON.stringify(preflight.notices),
+    );
+    assert.equal(existsSync(parent), true);
+    assert.equal(existsSync(childPath), true);
+    assert.equal(
+      readInvocations(fixture).some((entry) => entry.command === "copyto"),
+      false,
+    );
+    assert.equal(existsSync(collision.bodyPath), true);
+    rmSync(parent);
+    rmSync(childPath);
+
+    const parent2 = seedLive("c_exec_parent.jsonl", "exec-parent", ["exec parent title"]);
+    const child2 = join(sessionsRoot(), slug, "d_exec_child.jsonl");
+    seedLive("d_exec_child.jsonl", "exec-child", ["exec child title"], {
+      parent: parent2,
+    });
+    let promptSeen = false;
+    let execStage = 0;
+    const execution = await runTui("active", ({ picker, frame, notices }) => {
+      if (execStage === 0 && !frame.includes("Loading") && frame.includes("exec parent title")) {
+        execStage = 1;
+        picker.handleInput("\u0001");
+      } else if (execStage === 1 && frame.includes("Archive 2 sessions?")) {
+        promptSeen = true;
+        execStage = 2;
+        seedRemoteSession(fixture, {
+          filename: "d_exec_child.jsonl",
+          id: "remote-exec-collision",
+          messages: ["execution collision"],
+        });
+        picker.handleInput("\r");
+      } else if (
+        execStage === 2 &&
+        notices.some((message) =>
+          message.startsWith("Failed to archive session:") ||
+          message.startsWith("Failed to archive session after partial changes:") ||
+          message.startsWith("Archived "),
+        )
+      ) {
+        execStage = 3;
+        picker.handleInput("\u001b");
+      }
+    });
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    assert.equal(promptSeen, true);
+    assert.ok(
+      execution.notices.some((message) => /Remote target already exists/.test(message)),
+      JSON.stringify(execution.notices),
+    );
+    assert.equal(existsSync(parent2), true);
+    assert.equal(existsSync(child2), true);
+    const parent2Layout = remoteSessionLayout(LOCATION, {
+      slug,
+      filename: "c_exec_parent.jsonl",
+    });
+    assert.equal(existsSync(remoteLocal(fixture, parent2Layout.jsonlPath)), false);
+  }));
+
+test("Ctrl+A plans and archives a noncurrent session through a symlinked sessions root", (t) =>
+  withFixture(async (fixture) => {
+    const logicalRoot = sessionsRoot();
+    const physicalRoot = join(fixture.agentDir, "physical-sessions");
+    renameSync(logicalRoot, physicalRoot);
+    symlinkSync(physicalRoot, logicalRoot);
+    const live = seedLive("a_symlink_archive.jsonl", "symlink-archive", ["symlink archive title"]);
+    const external = join(fixture.dir, "outside.jsonl");
+    writeFileSync(external, sessionText("outside-id", ["outside"]));
+    const fileLink = join(logicalRoot, slug, "z_file_link.jsonl");
+    symlinkSync(external, fileLink);
+    const { planSubtree } = await import("../../src/fork/subtree-plan.ts");
+    assert.deepEqual(planSubtree(fileLink, "archive"), {
+      kind: "refused",
+      reason: "invalid-destination",
+    });
+    assert.deepEqual(planSubtree(external, "archive"), {
+      kind: "refused",
+      reason: "invalid-destination",
+    });
+    const layout = remoteSessionLayout(LOCATION, {
+      slug,
+      filename: "a_symlink_archive.jsonl",
+    });
+    let scans = 0;
+    t.after(
+      setReadProbe((event) => {
+        if (event.kind === "scan" && event.path === live) scans++;
+      }),
+    );
+    let stage = 0;
+    let sawPlan = false;
+    let confirmation = "";
+    const run = await runTui("active", ({ picker, frame, notices }) => {
+      if (frame.includes("Checking session plan")) sawPlan = true;
+      if (stage === 0 && !frame.includes("Loading") && frame.includes("symlink archive title")) {
+        scans = 0;
+        stage = 1;
+        picker.handleInput("\u0001");
+      } else if (stage === 1 && frame.includes("Archive 1 session?")) {
+        stage = 2;
+        confirmation = frame;
+        picker.handleInput("\r");
+      } else if (stage === 2 && notices.some((message) => message.startsWith("Archived "))) {
+        stage = 3;
+        picker.handleInput("\u001b");
+      }
+    });
+    assert.equal(scans, 2);
+    assert.equal(sawPlan, true);
+    assert.match(confirmation, /Archive 1 session\?/);
+    assert.equal(stage, 3);
+    assert.equal(existsSync(live), false);
+    assert.equal(existsSync(remoteLocal(fixture, layout.jsonlPath)), true);
+    assert.match(run.notices.find((message) => message.startsWith("Archived ")) ?? "", /Archived/);
+  }));
+
+test("Enter reports partial remote restore, records completed mutations, and preserves failed pending source", () =>
+  withFixture(async (fixture) => {
+    const parent = seedRemoteSession(fixture, {
+      filename: "a_enter_parent.jsonl",
+      id: "enter-parent-id",
+      messages: ["enter partial parent"],
+    });
+    const child = seedRemoteSession(fixture, {
+      filename: "b_enter_child.jsonl",
+      id: "enter-child-id",
+      messages: ["enter partial child"],
+      parentSessionPath: parent.layout.jsonlPath,
+    });
+    setPending("parent", {
+      path: parent.layout.jsonlPath,
+      cwd: CWD,
+      requestedAt: new Date().toISOString(),
+    });
+    setPending("child", {
+      path: child.layout.jsonlPath,
+      cwd: CWD,
+      requestedAt: new Date().toISOString(),
+    });
+    process.env.FAKE_RCLONE_HOOK_COMMAND = "copyto";
+    process.env.FAKE_RCLONE_HOOK_MATCH = parent.layout.filename;
+    process.env.FAKE_RCLONE_HOOK_ACTION = "append";
+    process.env.FAKE_RCLONE_HOOK_TARGET = child.bodyPath;
+    process.env.FAKE_RCLONE_HOOK_CONTENT = "\n# changed during parent restore\n";
+    const write = fs.writeFileSync;
+    fs.writeFileSync = ((path: import("node:fs").PathOrFileDescriptor, ...args: unknown[]) => {
+      if (String(path).endsWith("pi-sessions-state.json.tmp"))
+        throw new Error("pending bookkeeping denied");
+      return (write as Function)(path, ...args);
+    }) as typeof fs.writeFileSync;
+    syncBuiltinESMExports();
+    let run: { notices: string[]; switched: string[] };
+    try {
+      run = await runTui("archived", ({ picker, frame }) => {
+        if (!frame.includes("Loading") && frame.includes("enter partial parent"))
+          picker.handleInput("\r");
+      });
+    } finally {
+      fs.writeFileSync = write;
+      syncBuiltinESMExports();
+    }
+    delete process.env.FAKE_RCLONE_HOOK_COMMAND;
+    delete process.env.FAKE_RCLONE_HOOK_MATCH;
+    delete process.env.FAKE_RCLONE_HOOK_ACTION;
+    delete process.env.FAKE_RCLONE_HOOK_TARGET;
+    delete process.env.FAKE_RCLONE_HOOK_CONTENT;
+    assert.deepEqual(run.switched, []);
+    assert.ok(
+      run.notices.some(
+        (message) =>
+          message.startsWith("Failed to resume session:") &&
+          message.includes("completed 1 session") &&
+          message.includes(child.layout.jsonlPath) &&
+          message.includes("pending bookkeeping denied"),
+      ),
+      JSON.stringify(run.notices),
+    );
+    assert.equal(existsSync(parent.layout.localJsonlPath), true);
+    assert.equal(existsSync(parent.bodyPath), false);
+    assert.equal(existsSync(parent.summaryPath), false);
+    assert.equal(existsSync(child.layout.localJsonlPath), false);
+    assert.equal(existsSync(child.bodyPath), true);
+    assert.equal(readFileSync(child.bodyPath, "utf8").includes("changed during parent restore"), true);
+    assert.ok(readPending().parent);
+    assert.ok(readPending().child);
+  }));
+
+test("restore succeeds and reports pending-marker write failure without masking the move", () =>
+  withFixture(async (fixture) => {
+    const session = seedRemoteSession(fixture, {
+      filename: "a_pending_restore.jsonl",
+      id: "pending-restore-id",
+      messages: ["pending restore title"],
+    });
+    setPending("restore", {
+      path: session.layout.localJsonlPath,
+      cwd: CWD,
+      requestedAt: new Date().toISOString(),
+    });
+    const write = fs.writeFileSync;
+    fs.writeFileSync = ((path: import("node:fs").PathOrFileDescriptor, ...args: unknown[]) => {
+      if (String(path).endsWith("pi-sessions-state.json.tmp"))
+        throw new Error("pending bookkeeping denied");
+      return (write as Function)(path, ...args);
+    }) as typeof fs.writeFileSync;
+    syncBuiltinESMExports();
+    let stage = 0;
+    let run: { notices: string[]; switched: string[] };
+    try {
+      run = await runTui("archived", ({ picker, frame, notices }) => {
+        if (stage === 0 && !frame.includes("Loading") && frame.includes("pending restore title")) {
+          stage = 1;
+          picker.handleInput("\r");
+        } else if (stage === 1 && notices.some((message) => message.includes("pending archive marker cleanup failed"))) {
+          stage = 2;
+          picker.handleInput("\u001b");
+        }
+      });
+    } finally {
+      fs.writeFileSync = write;
+      syncBuiltinESMExports();
+    }
+    assert.equal(stage, 1);
+    assert.deepEqual(run.switched, []);
+    assert.ok(run.notices.some((message) => message.includes("pending bookkeeping denied")), JSON.stringify(run.notices));
+    assert.equal(existsSync(session.bodyPath), false);
+    assert.equal(existsSync(session.layout.localJsonlPath), true);
+    assert.ok(readPending().restore);
+
+    const noPending = readPending();
+    let writes = 0;
+    fs.writeFileSync = ((path: import("node:fs").PathOrFileDescriptor, ...args: unknown[]) => {
+      if (String(path).endsWith("pi-sessions-state.json.tmp")) writes++;
+      return (write as Function)(path, ...args);
+    }) as typeof fs.writeFileSync;
+    syncBuiltinESMExports();
+    try {
+      assert.equal(readPending()["missing-marker"], undefined);
+      const { clearRemotePending } = await import("../../src/fork/storage/remote-actions.ts");
+      assert.equal(clearRemotePending("missing-marker"), undefined);
+      assert.equal(writes, 0);
+      assert.ok(noPending.restore);
+    } finally {
+      fs.writeFileSync = write;
+      syncBuiltinESMExports();
+    }
+  }));
+
+test("Ctrl+A reports one accurate success-with-pending-cleanup warning", () =>
+  withFixture(async (fixture) => {
+    const remote = seedRemoteSession(fixture, {
+      filename: "a_toggle_restore.jsonl",
+      id: "toggle-restore-id",
+      messages: ["toggle restore title"],
+    });
+    setPending("restore", {
+      path: remote.layout.localJsonlPath,
+      cwd: CWD,
+      requestedAt: new Date().toISOString(),
+    });
+    const write = fs.writeFileSync;
+    fs.writeFileSync = ((path: import("node:fs").PathOrFileDescriptor, ...args: unknown[]) => {
+      if (String(path).endsWith("pi-sessions-state.json.tmp"))
+        throw new Error("pending bookkeeping denied");
+      return (write as Function)(path, ...args);
+    }) as typeof fs.writeFileSync;
+    syncBuiltinESMExports();
+    let stage = 0;
+    let run: { notices: string[]; switched: string[] };
+    try {
+      run = await runTui("archived", ({ picker, frame, notices }) => {
+        if (stage === 0 && !frame.includes("Loading") && frame.includes("toggle restore title")) {
+          stage = 1;
+          picker.handleInput("\u0001");
+        } else if (stage === 1 && frame.includes("Unarchive 1 session?")) {
+          stage = 2;
+          picker.handleInput("\r");
+        } else if (stage === 2 && notices.some((message) => message.includes("pending bookkeeping denied"))) {
+          stage = 3;
+          picker.handleInput("\u001b");
+        }
+      });
+    } finally {
+      fs.writeFileSync = write;
+      syncBuiltinESMExports();
+    }
+    assert.equal(stage, 3, JSON.stringify(run.notices));
+    const cleanupWarnings = run.notices.filter((message) => message.includes("pending bookkeeping denied"));
+    assert.equal(cleanupWarnings.length, 1, JSON.stringify(run.notices));
+    assert.match(cleanupWarnings[0]!, /Restored 1 session/);
+    assert.ok(cleanupWarnings[0]!.includes(remote.layout.localJsonlPath));
+    assert.doesNotMatch(cleanupWarnings[0]!, /could not be moved|partial failure/i);
+    assert.deepEqual(run.switched, []);
+    assert.equal(existsSync(remote.layout.localJsonlPath), true);
+    assert.equal(existsSync(remote.bodyPath), false);
+    assert.ok(readPending().restore);
+  }));
+
+test("Enter reports a delete error after confirmed removal and preserves remaining remote files", () =>
+  withFixture(async (fixture) => {
+    const session = seedRemoteSession(fixture, {
+      filename: "a_cleanup_error.jsonl",
+      id: "cleanup-error-id",
+      messages: ["cleanup error title"],
+      companions: { "a_cleanup_error/notes.txt": "remote note\n" },
+    });
+    const companionPath = remotePathFor(
+      session.layout,
+      "a_cleanup_error/notes.txt",
+    );
+    process.env.FAKE_RCLONE_DELETE_THEN_FAIL_MATCH = companionPath;
+    process.env.FAKE_RCLONE_DELETE_THEN_FAIL_STDERR =
+      "simulated delete error after removal";
+    let stage = 0;
+    const run = await runTui("archived", ({ picker, frame, notices }) => {
+      if (stage === 0 && !frame.includes("Loading") && frame.includes("cleanup error title")) {
+        stage = 1;
+        picker.handleInput("\r");
+      } else if (
+        stage === 1 &&
+        notices.some((message) => message.startsWith("Failed to resume session:"))
+      ) {
+        stage = 2;
+        picker.handleInput("\u001b");
+      }
+    });
+
+    assert.equal(run.switched.length, 0);
+    assert.ok(
+      run.notices.some(
+        (message) =>
+          message.startsWith("Failed to resume session:") &&
+          message.includes("local installation is complete") &&
+          message.includes(session.layout.jsonlPath) &&
+          message.includes(session.layout.summaryPath),
+      ),
+      JSON.stringify(run.notices),
+    );
+    assert.equal(existsSync(session.layout.localJsonlPath), true);
+    assert.equal(existsSync(session.bodyPath), true);
+    assert.equal(existsSync(session.summaryPath), true);
+    assert.equal(existsSync(session.companionPaths["a_cleanup_error/notes.txt"]!), false);
+    assert.equal(
+      readInvocations(fixture).filter((entry) => entry.command === "deletefile").length,
+      1,
+    );
+  }));
+
+test("remote archive bookkeeping failure keeps completed counts distinct from unattempted sessions", () =>
+  withFixture(async () => {
+    const parent = seedLive("a_pending_parent.jsonl", "pending-parent-id", ["pending parent"]);
+    const child = seedLive("b_pending_child.jsonl", "pending-child-id", ["pending child"], { parent });
+    setPending("parent", {
+      path: parent,
+      cwd: CWD,
+      requestedAt: new Date().toISOString(),
+    });
+    const write = fs.writeFileSync;
+    fs.writeFileSync = ((path: import("node:fs").PathOrFileDescriptor, ...args: unknown[]) => {
+      if (String(path).endsWith("pi-sessions-state.json.tmp"))
+        throw new Error("pending bookkeeping denied");
+      return (write as Function)(path, ...args);
+    }) as typeof fs.writeFileSync;
+    syncBuiltinESMExports();
+    let stage = 0;
+    let run: { notices: string[]; switched: string[] };
+    try {
+      run = await runTui("active", ({ picker, frame, notices }) => {
+        if (stage === 0 && !frame.includes("Loading") && frame.includes("pending parent")) {
+          stage = 1;
+          picker.handleInput("\u0001");
+        } else if (stage === 1 && frame.includes("Archive 2 sessions?")) {
+          stage = 2;
+          picker.handleInput("\r");
+        } else if (stage === 2 && notices.some((message) => message.includes("pending bookkeeping denied"))) {
+          stage = 3;
+          picker.handleInput("\u001b");
+        }
+      });
+    } finally {
+      fs.writeFileSync = write;
+      syncBuiltinESMExports();
+    }
+    assert.equal(stage, 3, JSON.stringify(run.notices));
+    const notice = run.notices.find((message) => message.includes("pending bookkeeping denied"));
+    assert.ok(notice);
+    assert.match(notice, /Completed 1 session/);
+    assert.ok(notice.includes(parent));
+    assert.match(notice, /Not attempted/);
+    assert.ok(notice.includes(child));
+    assert.equal(existsSync(parent), false);
+    assert.equal(existsSync(child), true);
+    assert.ok(readPending().parent);
+  }));
+
+test("remote picker archive and restore clear pending keys for completed descendants", () =>
+  withFixture(async () => {
+    const parent = seedLive("a_parent_parent-id.jsonl", "parent-id", ["pending parent"]);
+    const child = seedLive(
+      "b_child_child-id.jsonl",
+      "child-id",
+      ["pending child"],
+      { parent },
+    );
+    for (const [id, path] of [["parent-id", parent], ["child-id", child]] as const)
+      setPending(id, {
+        path,
+        cwd: CWD,
+        requestedAt: new Date().toISOString(),
+      });
+
+    let archiveStage = 0;
+    await runTui("active", ({ picker, frame, notices }) => {
+      if (archiveStage === 0 && !frame.includes("Loading") && frame.includes("pending parent")) {
+        archiveStage = 1;
+        picker.handleInput("\u0001");
+      } else if (archiveStage === 1 && frame.includes("Archive 2 sessions?")) {
+        archiveStage = 2;
+        picker.handleInput("\r");
+      } else if (archiveStage === 2 && notices.some((message) => message.startsWith("Archived "))) {
+        archiveStage = 3;
+        picker.handleInput("\u001b");
+      }
+    });
+    assert.equal(readPending()["parent-id"], undefined);
+    assert.equal(readPending()["child-id"], undefined);
+
+    for (const [id, path] of [["parent-id", parent], ["child-id", child]] as const)
+      setPending(id, {
+        path,
+        cwd: CWD,
+        requestedAt: new Date().toISOString(),
+      });
+    let restoreStage = 0;
+    const restore = await runTui("archived", ({ picker, frame, notices }) => {
+      if (restoreStage === 0 && !frame.includes("Loading") && frame.includes("pending parent")) {
+        restoreStage = 1;
+        picker.handleInput("\u0001");
+      } else if (restoreStage === 1 && frame.includes("Unarchive 2 sessions?")) {
+        restoreStage = 2;
+        picker.handleInput("\r");
+      } else if (restoreStage === 2 && notices.some((message) => message.startsWith("Restored 2 sessions"))) {
+        restoreStage = 3;
+        picker.handleInput("\u001b");
+      }
+    });
+    assert.ok(restore.notices.includes("Restored 2 sessions"), JSON.stringify(restore.notices));
+    assert.equal(readPending()["parent-id"], undefined);
+    assert.equal(readPending()["child-id"], undefined);
+  }));
+
+test("live remote archive pins descendants before the first upload", () =>
+  withFixture(async (fixture) => {
+    const parent = seedLive("a_pinned_parent.jsonl", "pinned-parent", ["pinned parent title"]);
+    const child = join(sessionsRoot(), slug, "b_pinned_child.jsonl");
+    seedLive("b_pinned_child.jsonl", "pinned-child", ["pinned child title"], {
+      parent,
+    });
+    const originalChild = readFileSync(child, "utf8");
+    let stage = 0;
+    const run = await runTui("active", ({ picker, frame, notices }) => {
+      if (stage === 0 && !frame.includes("Loading") && frame.includes("pinned parent title")) {
+        stage = 1;
+        picker.handleInput("\u0001");
+      } else if (stage === 1 && frame.includes("Archive 2 sessions?")) {
+        stage = 2;
+        process.env.FAKE_RCLONE_HOOK_COMMAND = "copyto";
+        process.env.FAKE_RCLONE_HOOK_MATCH = "a_pinned_parent.jsonl";
+        process.env.FAKE_RCLONE_HOOK_ACTION = "append";
+        process.env.FAKE_RCLONE_HOOK_TARGET = child;
+        process.env.FAKE_RCLONE_HOOK_CONTENT = "\n# changed during earlier transfer\n";
+        picker.handleInput("\r");
+      } else if (
+        stage === 2 &&
+        notices.some((message) =>
+          message.startsWith("Failed to archive session after partial changes:") ||
+          message.startsWith("Failed to archive session:") ||
+          message.startsWith("Archived "),
+        )
+      ) {
+        stage = 3;
+        picker.handleInput("\u001b");
+      }
+    });
+    delete process.env.FAKE_RCLONE_HOOK_COMMAND;
+    delete process.env.FAKE_RCLONE_HOOK_MATCH;
+    delete process.env.FAKE_RCLONE_HOOK_ACTION;
+    delete process.env.FAKE_RCLONE_HOOK_TARGET;
+    delete process.env.FAKE_RCLONE_HOOK_CONTENT;
+    assert.equal(existsSync(parent), false);
+    assert.equal(existsSync(child), true);
+    assert.equal(readFileSync(child, "utf8"), `${originalChild}\n# changed during earlier transfer\n`);
+    const childLayout = remoteSessionLayout(LOCATION, {
+      slug,
+      filename: "b_pinned_child.jsonl",
+    });
+    const childNotice = run.notices.find((message) => message.includes(child));
+    assert.ok(childNotice, JSON.stringify(run.notices));
+    assert.ok(childNotice.includes("1 completed session"), childNotice);
+    assert.ok(childNotice.includes(childLayout.jsonlPath), childNotice);
+    assert.ok(childNotice.includes(childLayout.summaryPath), childNotice);
+    assert.ok(childNotice.includes(`local source retained: ${child}`), childNotice);
+    assert.match(childNotice, /remote destination status unconfirmed/i);
+    assert.match(childNotice, /no transfer or cleanup attempted for this session/i);
+    const parentLayout = remoteSessionLayout(LOCATION, {
+      slug,
+      filename: "a_pinned_parent.jsonl",
+    });
+    assert.equal(existsSync(remoteLocal(fixture, parentLayout.jsonlPath)), true);
+    assert.equal(existsSync(remoteLocal(fixture, childLayout.jsonlPath)), false);
+    assert.equal(existsSync(remoteLocal(fixture, childLayout.summaryPath)), false);
+    const transferInvocations = readInvocations(fixture).filter(
+      (entry) => entry.command === "copyto" || entry.command === "deletefile",
+    );
+    assert.ok(
+      transferInvocations.every(
+        (entry) =>
+          !entry.args.includes(childLayout.jsonlPath) &&
+          !entry.args.includes(childLayout.summaryPath),
+      ),
+      JSON.stringify(transferInvocations),
+    );
+  }));
+
+test("Ctrl+A child deletion during the parent upload reports unconfirmed child status without contradicting source state", () =>
+  withFixture(async (fixture) => {
+    const parent = seedLive("a_delete_preflight_parent.jsonl", "delete-preflight-parent", ["delete preflight parent"]);
+    const child = seedLive("b_delete_preflight_child.jsonl", "delete-preflight-child", ["delete preflight child"], { parent });
+    const parentLayout = remoteSessionLayout(LOCATION, { slug, filename: "a_delete_preflight_parent.jsonl" });
+    const childLayout = remoteSessionLayout(LOCATION, { slug, filename: "b_delete_preflight_child.jsonl" });
+    process.env.FAKE_RCLONE_HOOK_COMMAND = "copyto";
+    process.env.FAKE_RCLONE_HOOK_MATCH = parentLayout.jsonlPath;
+    process.env.FAKE_RCLONE_HOOK_ACTION = "delete";
+    process.env.FAKE_RCLONE_HOOK_TARGET = child;
+    let stage = 0;
+    const run = await runTui("active", ({ picker, frame, notices }) => {
+      if (stage === 0 && !frame.includes("Loading") && frame.includes("delete preflight parent")) {
+        stage = 1;
+        picker.handleInput("\u0001");
+      } else if (stage === 1 && frame.includes("Archive 2 sessions?")) {
+        stage = 2;
+        picker.handleInput("\r");
+      } else if (stage === 2 && notices.some((message) => message.includes("remote destination status unconfirmed"))) {
+        stage = 3;
+        picker.handleInput("\u001b");
+      }
+    });
+    delete process.env.FAKE_RCLONE_HOOK_COMMAND;
+    delete process.env.FAKE_RCLONE_HOOK_MATCH;
+    delete process.env.FAKE_RCLONE_HOOK_ACTION;
+    delete process.env.FAKE_RCLONE_HOOK_TARGET;
+    assert.equal(stage, 3, JSON.stringify(run.notices));
+    const notice = run.notices.find((message) => message.includes("remote destination status unconfirmed"));
+    assert.ok(notice, JSON.stringify(run.notices));
+    assert.match(notice, /1 completed session/i);
+    assert.ok(notice.includes(parent));
+    assert.ok(notice.includes(child));
+    assert.ok(notice.includes(childLayout.jsonlPath));
+    assert.ok(notice.includes(childLayout.summaryPath));
+    assert.match(notice, /local source status unconfirmed/);
+    assert.doesNotMatch(notice, /local source (?:retained|missing): .*b_delete_preflight_child/);
+    assert.match(notice, /no transfer or cleanup attempted for this session/i);
+    assert.equal(existsSync(parent), false);
+    assert.equal(existsSync(child), false);
+    assert.equal(existsSync(remoteLocal(fixture, parentLayout.jsonlPath)), true);
+    assert.equal(existsSync(remoteLocal(fixture, parentLayout.summaryPath)), true);
+    assert.equal(existsSync(remoteLocal(fixture, childLayout.jsonlPath)), false);
+    assert.equal(existsSync(remoteLocal(fixture, childLayout.summaryPath)), false);
+    const invocations = readInvocations(fixture);
+    assert.ok(!invocations.some((entry) => entry.command === "copyto" && entry.args.includes(childLayout.jsonlPath)));
+    assert.ok(!invocations.some((entry) => entry.command === "deletefile"));
+  }));
+
+test("remote restore planning checks companion roots and unsafe target ancestors", () =>
+  withFixture(async (fixture) => {
+    const conflict = seedRemoteSession(fixture, {
+      filename: "a_companion_conflict.jsonl",
+      id: "companion-conflict-id",
+      messages: ["companion root conflict"],
+      companions: { "a_companion_conflict/note.txt": "note\n" },
+    });
+    const companionRoot = join(sessionsRoot(), slug, "a_companion_conflict");
+    mkdirSync(companionRoot, { recursive: true });
+    let prompted = false;
+    let stage = 0;
+    const conflictRun = await runTui("archived", ({ picker, frame, notices }) => {
+      if (frame.includes("Unarchive ")) prompted = true;
+      if (stage === 0 && !frame.includes("Loading") && frame.includes("companion root conflict")) {
+        stage = 1;
+        picker.handleInput("\u0001");
+      } else if (stage === 1 && notices.some((message) => /live copy already exists/i.test(message))) {
+        stage = 2;
+        picker.handleInput("\u001b");
+      }
+    });
+    assert.equal(prompted, false);
+    assert.ok(conflictRun.notices.some((message) => /live copy already exists/i.test(message)));
+    assert.equal(existsSync(conflict.bodyPath), true);
+    rmSync(conflict.bodyPath);
+    rmSync(conflict.summaryPath);
+    rmSync(companionRoot, { recursive: true, force: true });
+
+    const unsafe = seedRemoteSession(fixture, {
+      filename: "b_unsafe_parent.jsonl",
+      id: "unsafe-parent-id",
+      messages: ["unsafe restore target"],
+      companions: { "b_unsafe_parent/note.txt": "unsafe note\n" },
+    });
+    const outside = join(fixture.dir, "outside-companion-root");
+    mkdirSync(outside, { recursive: true });
+    symlinkSync(outside, join(sessionsRoot(), slug, "b_unsafe_parent"));
+    let unsafePrompt = false;
+    let unsafeStage = 0;
+    const unsafeRun = await runTui("archived", ({ picker, frame, notices }) => {
+      if (frame.includes("Unarchive ")) unsafePrompt = true;
+      if (unsafeStage === 0 && !frame.includes("Loading") && frame.includes("unsafe restore target")) {
+        unsafeStage = 1;
+        picker.handleInput("\u0001");
+      } else if (unsafeStage === 1 && notices.includes("Invalid session destination")) {
+        unsafeStage = 2;
+        picker.handleInput("\u001b");
+      }
+    });
+    assert.equal(unsafePrompt, false);
+    assert.ok(unsafeRun.notices.includes("Invalid session destination"));
+    assert.equal(existsSync(unsafe.bodyPath), true);
+    assert.equal(existsSync(join(outside, "note.txt")), false);
+  }));
+
+test("Ctrl+R refuses remote rename with a restore hint and leaves remote bytes unchanged", () =>
+  withFixture(async (fixture) => {
+    const remote = seedRemoteSession(fixture, {
+      filename: "a_rename.jsonl",
+      id: "rename-id",
+      messages: ["rename target title"],
+    });
+    const bodyBefore = readFileSync(remote.bodyPath);
+    const summaryBefore = readFileSync(remote.summaryPath);
+    let sawRenamePanel = false;
+    let stage = 0;
+    const run = await runTui("archived", ({ picker, frame, notices }) => {
+      if (frame.includes("Rename Session")) sawRenamePanel = true;
+      if (stage === 0 && !frame.includes("Loading") && frame.includes("rename target title")) {
+        stage = 1;
+        picker.handleInput("\u0012");
+      } else if (stage === 1 && notices.some((message) => /restore.*renam/i.test(message))) {
+        stage = 2;
+        picker.handleInput("\u001b");
+      }
+    });
+    assert.equal(sawRenamePanel, false);
+    assert.ok(
+      run.notices.some((message) => /restore.*renam/i.test(message)),
+      JSON.stringify(run.notices),
+    );
+    assert.deepEqual(readFileSync(remote.bodyPath), bodyBefore);
+    assert.deepEqual(readFileSync(remote.summaryPath), summaryBefore);
+    assert.equal(
+      readInvocations(fixture).some(
+        (entry) =>
+          entry.command === "copyto" || entry.command === "deletefile",
+      ),
+      false,
+    );
+  }));
+
+test("Ctrl+D remote delete shows shared impact, includes newly added descendants, and deletes exact remote files", () =>
+  withFixture(async (fixture) => {
+    const parent = seedRemoteSession(fixture, {
+      filename: "a_parent.jsonl",
+      id: "parent-id",
+      messages: ["parent title"],
+      companions: { "a_parent/notes.txt": "parent note\n" },
+    });
+    const externalParent = join(
+      fixture.dir,
+      "agent-a",
+      "sessions",
+      slug,
+      "a_parent.jsonl",
+    );
+    const child = seedRemoteSession(fixture, {
+      filename: "b_child.jsonl",
+      id: "child-id",
+      messages: ["child one title"],
+      parentSessionPath: externalParent,
+      companions: { "b_child/data.txt": "child data\n" },
+    });
+    const unrelated = seedRemoteSession(fixture, {
+      filename: "z_unrelated.jsonl",
+      id: "unrelated-id",
+      messages: ["unrelated title"],
+    });
+    const liveTwin = seedLive(
+      "b_child.jsonl",
+      "child-id",
+      ["live child title"],
+    );
+    const liveTwinBytes = readFileSync(liveTwin);
+    const localUnrelated = seedLive(
+      "z_local.jsonl",
+      "local-id",
+      ["local unrelated"],
+    );
+    const localUnrelatedBytes = readFileSync(localUnrelated);
+
+    let confirmation = "";
+    let sawPlanPending = false;
+    let stage = 0;
+    const run = await runTui("archived", ({ picker, frame, notices }) => {
+      if (frame.includes("Checking session plan")) sawPlanPending = true;
+      if (stage === 0 && !frame.includes("Loading") && frame.includes("parent title")) {
+        stage = 1;
+        picker.handleInput("\u0004");
+      } else if (stage === 1 && frame.includes("Delete 2 sessions?")) {
+        stage = 2;
+        confirmation = frame;
+        seedRemoteSession(fixture, {
+          filename: "c_child2.jsonl",
+          id: "child2-id",
+          messages: ["child two title"],
+          parentSessionPath: parent.layout.jsonlPath,
+          companions: { "c_child2/new.txt": "new child\n" },
+        });
+        picker.handleInput("\r");
+      } else if (stage === 2 && notices.some((message) => message.includes("Deleted 3 sessions"))) {
+        stage = 3;
+        picker.handleInput("\u001b");
+      }
+    });
+    assert.equal(sawPlanPending, true);
+    assert.match(confirmation, /Delete 2 sessions\?/);
+    assert.match(confirmation, /shared remote/i);
+    assert.match(confirmation, /other devices/i);
+    assert.match(confirmation, /recycle bin/i);
+    assert.ok(
+      run.notices.includes("Deleted 3 sessions"),
+      JSON.stringify(run.notices),
+    );
+
+    const child2Layout = remoteSessionLayout(LOCATION, {
+      slug,
+      filename: "c_child2.jsonl",
+    });
+    for (const path of [
+      parent.bodyPath,
+      parent.summaryPath,
+      parent.companionPaths["a_parent/notes.txt"]!,
+      child.bodyPath,
+      child.summaryPath,
+      child.companionPaths["b_child/data.txt"]!,
+      remoteLocal(fixture, child2Layout.jsonlPath),
+      remoteLocal(fixture, child2Layout.summaryPath),
+      remoteLocal(
+        fixture,
+        remotePathFor(child2Layout, "c_child2/new.txt"),
+      ),
+    ])
+      assert.equal(existsSync(path), false, path);
+    assert.equal(existsSync(unrelated.bodyPath), true);
+    assert.equal(existsSync(unrelated.summaryPath), true);
+    assert.deepEqual(readFileSync(liveTwin), liveTwinBytes);
+    assert.deepEqual(readFileSync(localUnrelated), localUnrelatedBytes);
+
+    const expectedDeletes = [
+      remotePathFor(parent.layout, "a_parent/notes.txt"),
+      parent.layout.jsonlPath,
+      parent.layout.summaryPath,
+      remotePathFor(child.layout, "b_child/data.txt"),
+      child.layout.jsonlPath,
+      child.layout.summaryPath,
+      remotePathFor(child2Layout, "c_child2/new.txt"),
+      child2Layout.jsonlPath,
+      child2Layout.summaryPath,
+    ].sort();
+    assert.deepEqual(deletefilePaths(fixture), expectedDeletes);
+    assert.equal(
+      readInvocations(fixture).some((entry) => entry.command === "copyto"),
+      false,
+    );
+  }));
+
+for (const unsafe of [false, true])
+  test(`Ctrl+A excludes an ambiguous child through the logical symlink slug (unsafe companion: ${unsafe})`, (t) =>
+    withFixture(async (fixture) => {
+      const physicalSlug = "physical-archive-alias";
+      const logicalDir = join(sessionsRoot(), slug);
+      mkdirSync(join(sessionsRoot(), physicalSlug), { recursive: true });
+      symlinkSync(join(sessionsRoot(), physicalSlug), logicalDir, "dir");
+      const parentFilename = "a_alias_archive_parent.jsonl";
+      const parent = seedLive(parentFilename, "alias-archive-parent", [
+        "alias archive parent",
+      ]);
+      const child = seedLive(
+        "b_alias_archive_child.jsonl",
+        "alias-archive-child",
+        ["alias archive child"],
+        { parent: `/other/agent/sessions/${slug}/${parentFilename}` },
+      );
+      const companion = join(
+        dirname(child),
+        "b_alias_archive_child",
+        "notes.txt",
+      );
+      mkdirSync(dirname(companion), { recursive: true });
+      const payload = unsafe ? join(fixture.dir, "outside.txt") : companion;
+      writeFileSync(payload, "keep child companion\n");
+      if (unsafe) symlinkSync(payload, companion);
+      let plans = 0;
+      t.after(
+        setReadProbe((event) => {
+          if (event.kind === "subtreePlan") plans++;
+        }),
+      );
+      const remoteCollision = seedRemoteSession(fixture, {
+        slug,
+        filename: parentFilename,
+        id: "different-archive-parent",
+        messages: ["remote logical collision"],
+      });
+      const childBytes = readFileSync(child);
+      const physicalLayout = remoteSessionLayout(LOCATION, {
+        slug: physicalSlug,
+        filename: parentFilename,
+      });
+      let confirmation = "";
+      let stage = 0;
+      const run = await runTui("active", ({ picker, frame, notices }) => {
+        if (
+          stage === 0 &&
+          !frame.includes("Loading") &&
+          frame.includes("alias archive parent")
+        ) {
+          stage = 1;
+          picker.handleInput("\u0001");
+        } else if (stage === 1 && frame.includes("Archive 1 session?")) {
+          confirmation = frame;
+          stage = 2;
+          picker.handleInput("\r");
+        } else if (
+          stage === 2 &&
+          notices.some((message) => message.startsWith("Archived "))
+        ) {
+          stage = 3;
+          picker.handleInput("\u001b");
+        }
+      });
+      assert.equal(plans, 1);
+      assert.equal(readFileSync(payload, "utf8"), "keep child companion\n");
+      assert.equal(stage, 3, JSON.stringify(run.notices));
+      assert.match(confirmation, /Archive 1 session\?/);
+      assert.equal(existsSync(parent), false);
+      assert.equal(existsSync(child), true);
+      assert.deepEqual(readFileSync(child), childBytes);
+      assert.equal(existsSync(companion), true);
+      assert.equal(existsSync(remoteCollision.bodyPath), true);
+      assert.equal(
+        existsSync(remoteLocal(fixture, physicalLayout.jsonlPath)),
+        true,
+      );
+    }));
+
+test("Ctrl+D keeps a foreign remote child when a file alias makes its parent key ambiguous", () =>
+  withFixture(async (fixture) => {
+    const parentFilename = "a_remote_parent_alias.jsonl";
+    const localTarget = seedLive("z_local_target.jsonl", "local-parent-id", [
+      "local target title",
+    ]);
+    const localAlias = join(sessionsRoot(), slug, parentFilename);
+    symlinkSync(localTarget, localAlias, "file");
+    const parent = seedRemoteSession(fixture, {
+      filename: parentFilename,
+      id: "remote-parent-id",
+      messages: ["remote aliased parent title"],
+    });
+    const child = seedRemoteSession(fixture, {
+      filename: "b_foreign_child.jsonl",
+      id: "foreign-child-id",
+      messages: ["foreign child title"],
+      parentSessionPath: `/other/agent/sessions/${slug}/${parentFilename}`,
+      companions: { "b_foreign_child/notes.txt": "retain child companion\n" },
+    });
+    const targetBytes = readFileSync(localTarget);
+    const childBody = remoteLocal(fixture, child.layout.jsonlPath);
+    const childSummary = remoteLocal(fixture, child.layout.summaryPath);
+    const childCompanion = remoteLocal(
+      fixture,
+      remotePathFor(child.layout, "b_foreign_child/notes.txt"),
+    );
+    const mixedRows = await new SessionCatalog().load("current", CWD, {
+      sources: ["live", "archive"],
+      archiveFilter: "all",
+      remoteClient: createRcloneClient(),
+    });
+    const childRow = mixedRows.find(
+      (row) => row.info.path === child.layout.jsonlPath,
+    )!;
+    assert.equal(childRow.relation, undefined);
+    assert.equal(childRow.resolvedParentPath, null);
+
+    let confirmation = "";
+    let stage = 0;
+    const run = await runTui("archived", ({ picker, frame, notices }) => {
+      if (
+        stage === 0 &&
+        !frame.includes("Loading") &&
+        frame.includes("remote aliased parent title")
+      ) {
+        stage = 1;
+        picker.handleInput("\u0004");
+      } else if (stage === 1 && frame.includes("Delete 1 session?")) {
+        confirmation = frame;
+        stage = 2;
+        picker.handleInput("\r");
+      } else if (
+        stage === 2 &&
+        notices.includes("Deleted 1 session")
+      ) {
+        stage = 3;
+        picker.handleInput("\u001b");
+      }
+    });
+    assert.equal(stage, 3, JSON.stringify(run.notices));
+    assert.match(confirmation, /Delete 1 session\?/);
+    assert.match(confirmation, /service may not provide a recycle bin/i);
+    assert.equal(existsSync(parent.bodyPath), false);
+    assert.equal(existsSync(parent.summaryPath), false);
+    assert.equal(existsSync(childBody), true);
+    assert.equal(existsSync(childSummary), true);
+    assert.equal(existsSync(childCompanion), true);
+    assert.deepEqual(readFileSync(localTarget), targetBytes);
+    assert.equal(existsSync(localAlias), true);
+  }));
+
+test("Ctrl+D on a symlinked live directory leaves an ambiguous remote child and its companion untouched", () =>
+  withFixture(async (fixture) => {
+    const physicalSlug = "physical-alias";
+    const logicalDir = join(sessionsRoot(), slug);
+    mkdirSync(join(sessionsRoot(), physicalSlug), { recursive: true });
+    symlinkSync(join(sessionsRoot(), physicalSlug), logicalDir, "dir");
+    const parentFilename = "a_alias_parent.jsonl";
+    const parent = seedLive(parentFilename, "alias-parent-id", ["alias parent title"]);
+    const child = seedLive(
+      "b_ambiguous_child.jsonl",
+      "ambiguous-child-id",
+      ["ambiguous child title"],
+      { parent: `/other/agent/sessions/${physicalSlug}/${parentFilename}` },
+    );
+    const companion = join(dirname(child), "b_ambiguous_child", "notes.txt");
+    mkdirSync(dirname(companion), { recursive: true });
+    writeFileSync(companion, "keep companion\n");
+    const parentRemote = seedRemoteSession(fixture, {
+      slug: physicalSlug,
+      filename: parentFilename,
+      id: "different-remote-parent-id",
+      messages: ["different remote parent"],
+    });
+    const childBytes = readFileSync(child);
+    let confirmation = "";
+    let stage = 0;
+    const run = await runTui("active", ({ picker, frame, notices }) => {
+      if (stage === 0 && !frame.includes("Loading") && frame.includes("alias parent title")) {
+        stage = 1;
+        picker.handleInput("\u0004");
+      } else if (stage === 1 && frame.includes("Delete 1 session?")) {
+        confirmation = frame;
+        stage = 2;
+        picker.handleInput("\r");
+      } else if (stage === 2 && notices.includes("Deleted 1 session")) {
+        stage = 3;
+        picker.handleInput("\u001b");
+      }
+    });
+    assert.equal(stage, 3, JSON.stringify(run.notices));
+    assert.match(confirmation, /Delete 1 session\?/);
+    assert.equal(existsSync(parent), false);
+    assert.equal(existsSync(child), true);
+    assert.deepEqual(readFileSync(child), childBytes);
+    assert.equal(existsSync(companion), true);
+    assert.equal(existsSync(parentRemote.bodyPath), true);
+    assert.equal(existsSync(parentRemote.summaryPath), true);
+  }));
+
+test("Ctrl+A preserves a true partial remote restore failure notification", () =>
+  withFixture(async (fixture) => {
+    const parent = seedRemoteSession(fixture, {
+      filename: "a_toggle_partial_parent.jsonl",
+      id: "toggle-partial-parent",
+      messages: ["toggle partial parent"],
+    });
+    const child = seedRemoteSession(fixture, {
+      filename: "b_toggle_partial_child.jsonl",
+      id: "toggle-partial-child",
+      messages: ["toggle partial child"],
+      parentSessionPath: parent.layout.jsonlPath,
+    });
+    process.env.FAKE_RCLONE_HOOK_COMMAND = "copyto";
+    process.env.FAKE_RCLONE_HOOK_MATCH = parent.layout.filename;
+    process.env.FAKE_RCLONE_HOOK_ACTION = "append";
+    process.env.FAKE_RCLONE_HOOK_TARGET = child.bodyPath;
+    process.env.FAKE_RCLONE_HOOK_CONTENT = "\n# changed during restore\n";
+    let stage = 0;
+    let run: { notices: string[]; switched: string[] };
+    try {
+      run = await runTui("archived", ({ picker, frame, notices }) => {
+        if (stage === 0 && !frame.includes("Loading") && frame.includes("toggle partial parent")) {
+          stage = 1;
+          picker.handleInput("\u0001");
+        } else if (stage === 1 && frame.includes("Unarchive 2 sessions?")) {
+          stage = 2;
+          picker.handleInput("\r");
+        } else if (stage === 2 && notices.some((message) => message.startsWith("Failed to restore session after partial changes:"))) {
+          stage = 3;
+          picker.handleInput("\u001b");
+        }
+      });
+    } finally {
+      delete process.env.FAKE_RCLONE_HOOK_COMMAND;
+      delete process.env.FAKE_RCLONE_HOOK_MATCH;
+      delete process.env.FAKE_RCLONE_HOOK_ACTION;
+      delete process.env.FAKE_RCLONE_HOOK_TARGET;
+      delete process.env.FAKE_RCLONE_HOOK_CONTENT;
+    }
+    assert.equal(stage, 3, JSON.stringify(run.notices));
+    const failures = run.notices.filter((message) => message.startsWith("Failed to restore session after partial changes:"));
+    assert.equal(failures.length, 1, JSON.stringify(run.notices));
+    assert.match(failures[0]!, /completed 1 session/);
+    assert.ok(failures[0]!.includes(parent.layout.localJsonlPath));
+    assert.ok(failures[0]!.includes(child.layout.jsonlPath));
+    assert.equal(run.notices.some((message) => message.startsWith("Restored ")), false);
+    assert.equal(existsSync(parent.layout.localJsonlPath), true);
+    assert.equal(existsSync(parent.bodyPath), false);
+    assert.equal(existsSync(child.layout.localJsonlPath), false);
+    assert.equal(existsSync(child.bodyPath), true);
+  }));
+
+test("remote delete mouse input cannot retarget a pending plan or confirmation", () =>
+  withFixture(async (fixture) => {
+    const parent = seedRemoteSession(fixture, {
+      filename: "a_mouse_target.jsonl",
+      id: "mouse-target",
+      messages: ["mouse target title"],
+    });
+    const other = seedRemoteSession(fixture, {
+      filename: "z_mouse_other.jsonl",
+      id: "mouse-other",
+      messages: ["mouse other title"],
+    });
+    let stage = 0;
+    let confirmation = "";
+    let otherY = -1;
+    const run = await runTui("archived", ({ picker, frame, notices }) => {
+      if (stage === 0 && !frame.includes("Loading") && frame.includes("mouse target title")) {
+        stage = 1;
+        process.env.FAKE_RCLONE_SLEEP_COMMAND = "lsjson";
+        process.env.FAKE_RCLONE_SLEEP_MATCH = "nas:pi-sessions";
+        process.env.FAKE_RCLONE_SLEEP_MS = "250";
+        picker.handleInput("\u0004");
+      } else if (stage === 1 && frame.includes("Checking session plan")) {
+        stage = 2;
+        otherY = frame.split("\n").findIndex((line) => line.includes("mouse other title"));
+        assert.ok(otherY >= 0);
+        const mouse = { type: "click", button: "left", x: 1, y: otherY, screenX: 1, screenY: otherY, width: 120, height: 40, shift: false, alt: false, ctrl: false } as TuiMouseEvent;
+        picker.handleMouse(mouse);
+        picker.handleMouse({ ...mouse, type: "wheel", wheelDelta: 1 });
+        picker.handleInput("\r");
+      } else if (stage === 2 && frame.includes("Delete 1 session?")) {
+        stage = 3;
+        confirmation = frame;
+        const mouse = { type: "click", button: "left", x: 1, y: otherY, screenX: 1, screenY: otherY, width: 120, height: 40, shift: false, alt: false, ctrl: false } as TuiMouseEvent;
+        picker.handleMouse(mouse);
+        picker.handleMouse({ ...mouse, type: "wheel", wheelDelta: -1 });
+        picker.handleInput("\r");
+      } else if (stage === 3 && notices.some((message) => message.includes("Deleted 1 session"))) {
+        stage = 4;
+        picker.handleInput("\u001b");
+      }
+    });
+    assert.equal(stage, 4);
+    assert.match(confirmation, /Delete 1 session\\?/);
+    assert.equal(existsSync(parent.bodyPath), false);
+    assert.equal(existsSync(other.bodyPath), true);
+    assert.deepEqual(deletefilePaths(fixture), [parent.layout.jsonlPath, parent.layout.summaryPath].sort());
+    assert.equal(deletefilePaths(fixture).includes(other.layout.jsonlPath), false);
+    assert.deepEqual(run.switched, []);
+  }));
+
+test("cancelling a pending remote plan never executes a late result", () =>
+  withFixture(async (fixture) => {
+    const remote = seedRemoteSession(fixture, {
+      filename: "a_cancel.jsonl",
+      id: "cancel-id",
+      messages: ["cancel title"],
+    });
+    let prompted = false;
+    let pendingStage = 0;
+    await runTui("archived", ({ picker, frame }) => {
+      if (frame.includes("Delete ")) prompted = true;
+      if (pendingStage === 0 && !frame.includes("Loading") && frame.includes("cancel title")) {
+        pendingStage = 1;
+        process.env.FAKE_RCLONE_SLEEP_COMMAND = "lsjson";
+        process.env.FAKE_RCLONE_SLEEP_MATCH = "nas:pi-sessions";
+        process.env.FAKE_RCLONE_SLEEP_MS = "400";
+        picker.handleInput("\u0004");
+        picker.handleInput("\r");
+      } else if (pendingStage === 1 && frame.includes("Checking session plan")) {
+        pendingStage = 2;
+        picker.handleInput("\u001b");
+      }
+    });
+    await new Promise((resolve) => setTimeout(resolve, 700));
+    delete process.env.FAKE_RCLONE_SLEEP_COMMAND;
+    delete process.env.FAKE_RCLONE_SLEEP_MATCH;
+    delete process.env.FAKE_RCLONE_SLEEP_MS;
+    assert.equal(prompted, false);
+    assert.equal(existsSync(remote.bodyPath), true);
+    assert.equal(existsSync(remote.summaryPath), true);
+    assert.deepEqual(deletefilePaths(fixture), []);
+
+    let confirmation = "";
+    let normalStage = 0;
+    const normal = await runTui("archived", ({ picker, frame }) => {
+      if (normalStage === 0 && !frame.includes("Loading") && frame.includes("cancel title")) {
+        normalStage = 1;
+        picker.handleInput("\u0004");
+      } else if (normalStage === 1 && frame.includes("Delete 1 session?")) {
+        normalStage = 2;
+        confirmation = frame;
+        picker.handleInput("\u001b");
+      } else if (normalStage === 2 && !frame.includes("Delete 1 session?")) {
+        normalStage = 3;
+        picker.handleInput("\u001b");
+      }
+    });
+    assert.match(confirmation, /Delete 1 session\?/);
+    assert.deepEqual(normal.notices, []);
+    assert.deepEqual(deletefilePaths(fixture), []);
+    assert.equal(existsSync(remote.bodyPath), true);
+    assert.equal(existsSync(remote.summaryPath), true);
+  }));
+
+test("partial remote delete counts completed sessions and separates unconfirmed and unattempted paths", () =>
+  withFixture(async (fixture) => {
+    const parentFilename = "a_partial-parent.jsonl";
+    const parent = seedRemoteSession(fixture, {
+      filename: parentFilename,
+      id: "partial-parent-id",
+      messages: ["partial parent"],
+    });
+    const child = seedRemoteSession(fixture, {
+      filename: "b_partial-child.jsonl",
+      id: "partial-child-id",
+      messages: ["partial child"],
+      parentSessionPath: join(sessionsRoot(), slug, parentFilename),
+    });
+    const rows = await new SessionCatalog().load("current", CWD, {
+      sources: ["archive"],
+      archiveFilter: "archived",
+      remoteClient: createRcloneClient(),
+    });
+    const record = rows.find((row) => row.remote?.layout.jsonlPath === parent.layout.jsonlPath);
+    assert.ok(record);
+    process.env.FAKE_RCLONE_FAIL_COMMAND = "deletefile";
+    process.env.FAKE_RCLONE_FAIL_MATCH = child.layout.jsonlPath;
+    process.env.FAKE_RCLONE_FAIL_STDERR = "simulated delete failure";
+    const notices: string[] = [];
+    let mutation: import("../../src/fork/mutation-log.ts").MutationResult | undefined;
+    const result = await deleteRemoteSession(
+      { ui: { notify: (message) => notices.push(message) } },
+      record,
+      (value) => {
+        mutation = value;
+      },
+    );
+    assert.equal(result.sessions, 1);
+    assert.equal(result.deleted.length, 2);
+    assert.deepEqual(result.failed, []);
+    assert.deepEqual(result.unconfirmed, [child.layout.jsonlPath]);
+    assert.deepEqual(result.notAttempted, [child.layout.summaryPath]);
+    assert.ok(
+      notices.some(
+        (message) =>
+          message.includes("Fully deleted 1 of 2 sessions") &&
+          message.includes("outcome is unconfirmed") &&
+          message.includes("later paths were not attempted"),
+      ),
+      JSON.stringify(notices),
+    );
+    assert.equal(mutation?.mutationUncertain, true);
+    assert.ok(mutation?.writeIntents.includes(child.layout.jsonlPath));
+    assert.deepEqual(deletefilePaths(fixture), [
+      parent.layout.jsonlPath,
+      parent.layout.summaryPath,
+      child.layout.jsonlPath,
+    ]);
+    assert.equal(existsSync(parent.bodyPath), false);
+    assert.equal(existsSync(parent.summaryPath), false);
+    assert.equal(existsSync(child.bodyPath), true);
+    assert.equal(existsSync(child.summaryPath), true);
+  }));
+
+test("remote delete rechecks the selected target at plan and execution time and refreshes on failure", () =>
+  withFixture(async (fixture) => {
+    const planStale = seedRemoteSession(fixture, {
+      filename: "a_plan_stale.jsonl",
+      id: "plan-stale-id",
+      messages: ["plan stale title"],
+    });
+    let prompted = false;
+    let planStage = 0;
+    const planRun = await runTui("archived", ({ picker, frame, notices }) => {
+      if (frame.includes("Delete ")) prompted = true;
+      if (planStage === 0 && !frame.includes("Loading") && frame.includes("plan stale title")) {
+        planStage = 1;
+        rmSync(planStale.bodyPath);
+        picker.handleInput("\u0004");
+      } else if (planStage === 1 && notices.some((message) => message.startsWith("Failed to check session operation:"))) {
+        planStage = 2;
+        picker.handleInput("\u001b");
+      }
+    });
+    assert.equal(prompted, false);
+    assert.ok(
+      planRun.notices.some((message) =>
+        message.includes("Failed to check session operation: Remote session target is missing"),
+      ),
+      JSON.stringify(planRun.notices),
+    );
+    assert.deepEqual(deletefilePaths(fixture), []);
+    assert.equal(existsSync(planStale.summaryPath), true);
+
+    const execStale = seedRemoteSession(fixture, {
+      filename: "b_exec_stale.jsonl",
+      id: "exec-stale-id",
+      messages: ["exec stale title"],
+      companions: { "b_exec_stale/note.txt": "keep note\n" },
+    });
+    let confirmation = "";
+    let reloadSeen = false;
+    let execStage = 0;
+    const execRun = await runTui("archived", ({ picker, frame, notices }) => {
+      if (execStage === 0 && !frame.includes("Loading") && frame.includes("exec stale title")) {
+        execStage = 1;
+        picker.handleInput("\u0004");
+      } else if (execStage === 1 && frame.includes("Delete 1 session?")) {
+        execStage = 2;
+        confirmation = frame;
+        rmSync(execStale.bodyPath);
+        picker.handleInput("\r");
+      } else if (execStage === 2 && notices.some((message) => message.startsWith("Failed to delete remote session:"))) {
+        if (!frame.includes("Loading") && !frame.includes("exec stale title")) {
+          reloadSeen = true;
+          execStage = 3;
+          picker.handleInput("\u001b");
+        }
+      } else if (execStage === 2) {
+        if (!frame.includes("Loading") && !frame.includes("exec stale title")) {
+          reloadSeen = true;
+          execStage = 3;
+          picker.handleInput("\u001b");
+        }
+      }
+    });
+    assert.match(confirmation, /Delete 1 session\?/);
+    assert.ok(
+      execRun.notices.some(
+        (message) =>
+          message.startsWith("Failed to delete remote session:") &&
+          message.includes("Remote session target is missing"),
+      ),
+      JSON.stringify(execRun.notices),
+    );
+    assert.equal(reloadSeen, true);
+    assert.deepEqual(deletefilePaths(fixture), []);
+    assert.equal(existsSync(execStale.summaryPath), true);
+    assert.equal(
+      existsSync(execStale.companionPaths["b_exec_stale/note.txt"]!),
+      true,
+    );
+  }));
+
+test("remote Full refreshes after a stale delete plan and drops old matches", () =>
+  withFixture(async (fixture) => {
+    const seeded = seedRemoteSession(fixture, {
+      filename: "a_full-refresh.jsonl",
+      id: "full-refresh-id",
+      messages: ["refresh title", "oldneedle"],
+    });
+    clearLog(fixture);
+    let stage = 0;
+    let lastFrame = "";
+    const stageTrace: string[] = [];
+    const run = await runTui("archived", ({ picker, frame, notices }) => {
+      lastFrame = frame;
+      if (
+        stage === 0 &&
+        !frame.includes("Loading") &&
+        frame.includes("refresh title")
+      ) {
+        stage = 1;
+        stageTrace.push("query-and-enable-full");
+        picker.handleInput("oldneedle");
+        picker.handleInput("\u000f");
+      } else if (
+        stage === 1 &&
+        frame.includes("Text: Full") &&
+        frame.includes("refresh title")
+      ) {
+        stage = 2;
+        stageTrace.push("full-body-ready");
+        picker.handleInput("\u0004");
+      } else if (stage === 2 && frame.includes("Delete 1 session?")) {
+        stage = 3;
+        stageTrace.push("replacement-written-during-confirmation");
+        const replacement = `${seeded.bodyPath}.replacement`;
+        const body = sessionText("full-refresh-id", ["refresh title", "newneedle"]);
+        assert.equal(Buffer.byteLength(body), Buffer.byteLength(seeded.body));
+        writeFileSync(replacement, body);
+        renameSync(replacement, seeded.bodyPath);
+        picker.handleInput("\r");
+      } else if (
+        stage === 3 &&
+        notices.some((message) =>
+          message.startsWith("Failed to delete remote session:"),
+        )
+      ) {
+        const bodyReads = readInvocations(fixture).filter(
+          (entry) =>
+            entry.command === "cat" &&
+            entry.args.at(-1) === seeded.layout.jsonlPath,
+        ).length;
+        if (
+          bodyReads >= 2 &&
+          !frame.includes("Loading") &&
+          !frame.includes("refresh title")
+        ) {
+          stage = 4;
+          assert.match(frame, /Text: Full/);
+          assert.match(frame, /No sessions match the current filter/);
+          stageTrace.push("refreshed-row-no-longer-matches-old-query");
+          for (let index = 0; index < "oldneedle".length; index++)
+            picker.handleInput("\u007f");
+          picker.handleInput("newneedle");
+          picker.handleInput("\u000f");
+        }
+      } else if (
+        stage === 4 &&
+        !frame.includes("Loading") &&
+        frame.includes("Text: Full") &&
+        frame.includes("refresh title")
+      ) {
+        stage = 5;
+        stageTrace.push("new-body-match-visible");
+        picker.handleInput("\u001b");
+      }
+    });
+    assert.equal(stage, 5, JSON.stringify({ stageTrace, lastFrame, notices: run.notices, invocations: readInvocations(fixture) }));
+    assert.ok(
+      run.notices.some((message) =>
+        message.startsWith("Failed to delete remote session:"),
+      ),
+    );
+    assert.equal(existsSync(seeded.bodyPath), true);
+    assert.deepEqual(deletefilePaths(fixture), []);
+    assert.ok(
+      readInvocations(fixture).filter(
+        (entry) =>
+          entry.command === "cat" &&
+          entry.args.at(-1) === seeded.layout.jsonlPath,
+      ).length >= 2,
+    );
+  }));
+
+test("active deletion recomputes foreign-parent ambiguity before deleting a live subtree", () =>
+  withFixture(async (fixture) => {
+    const localParent = seedLive("a_collision.jsonl", "collision-id", ["local collision"]);
+    const foreignParent = join(
+      fixture.dir,
+      "foreign-agent",
+      "sessions",
+      slug,
+      "a_collision.jsonl",
+    );
+    const child = seedLive("b_foreign_child.jsonl", "foreign-child", ["foreign child"], {
+      parent: foreignParent,
+    });
+    const remote = seedRemoteSession(fixture, {
+      filename: "a_collision.jsonl",
+      id: "collision-id",
+      messages: ["remote collision"],
+    });
+    const writeRemoteId = (id: string): void =>
+      writeFileSync(
+        remote.summaryPath,
+        serializeRemoteSummary({ ...remote.summary, id }),
+      );
+    writeRemoteId("different-remote-id");
+    const all = await new SessionCatalog().load("current", CWD, {
+      sources: ["live", "archive"],
+      archiveFilter: "all",
+      remoteClient: createRcloneClient(),
+    });
+    const allChild = all.find((row) => row.rawId === "foreign-child")!;
+    assert.equal(allChild.relation, "subagent");
+    assert.equal(allChild.resolvedParentPath, null);
+
+    writeRemoteId("collision-id");
+    let prompt = "";
+    let stage = 0;
+    const run = await runTui("active", ({ picker, frame, notices }) => {
+      if (stage === 0 && !frame.includes("Loading") && frame.includes("local collision")) {
+        stage = 1;
+        picker.handleInput("\u0004");
+      } else if (stage === 1 && frame.includes("Delete 2 sessions?")) {
+        prompt = frame;
+        stage = 2;
+        writeRemoteId("different-remote-id");
+        picker.handleInput("\r");
+      } else if (stage === 2 && notices.includes("Deleted 1 session")) {
+        stage = 3;
+        picker.handleInput("\u001b");
+      }
+    });
+    assert.match(prompt, /Delete 2 sessions\?/);
+    assert.ok(run.notices.includes("Deleted 1 session"));
+    assert.equal(existsSync(localParent), false);
+    assert.equal(existsSync(child), true);
+    assert.equal(existsSync(remote.bodyPath), true);
+    assert.equal(existsSync(remote.summaryPath), true);
+  }));
+
+test("physical parent slugs stay eligible when the managed sessions root and slug are symlinks", () =>
+  withFixture(async (fixture) => {
+    const physicalRoot = join(fixture.dir, "data", "live");
+    mkdirSync(physicalRoot, { recursive: true });
+    rmSync(join(fixture.agentDir, "sessions"), { recursive: true, force: true });
+    symlinkSync(physicalRoot, join(fixture.agentDir, "sessions"), "dir");
+    const physicalSlug = "B";
+    mkdirSync(join(physicalRoot, physicalSlug), { recursive: true });
+    symlinkSync(join(physicalRoot, physicalSlug), join(physicalRoot, slug), "dir");
+    const parentFilename = "a_root_alias_parent.jsonl";
+    const parent = seedLive(parentFilename, "root-alias-parent", ["root alias parent"]);
+    const child = seedLive(
+      "b_root_alias_child.jsonl",
+      "root-alias-child",
+      ["root alias child"],
+      { parent: `/other/agent/sessions/${physicalSlug}/${parentFilename}` },
+    );
+    const companion = join(dirname(child), "b_root_alias_child", "notes.txt");
+    mkdirSync(dirname(companion), { recursive: true });
+    writeFileSync(companion, "keep child companion\n");
+    const remote = seedRemoteSession(fixture, {
+      slug: physicalSlug,
+      filename: parentFilename,
+      id: "different-remote-parent",
+      messages: ["different remote parent"],
+    });
+    const childBytes = readFileSync(child);
+    let confirmation = "";
+    let stage = 0;
+    const run = await runTui("active", ({ picker, frame, notices }) => {
+      if (stage === 0 && !frame.includes("Loading") && frame.includes("root alias parent")) {
+        stage = 1;
+        picker.handleInput("\u0004");
+      } else if (stage === 1 && frame.includes("Delete 1 session?")) {
+        confirmation = frame;
+        stage = 2;
+        picker.handleInput("\r");
+      } else if (stage === 2 && notices.includes("Deleted 1 session")) {
+        stage = 3;
+        picker.handleInput("\u001b");
+      }
+    });
+    assert.equal(stage, 3, JSON.stringify(run.notices));
+    assert.match(confirmation, /Delete 1 session\?/);
+    assert.equal(existsSync(parent), false);
+    assert.equal(existsSync(child), true);
+    assert.deepEqual(readFileSync(child), childBytes);
+    assert.equal(existsSync(companion), true);
+    assert.equal(existsSync(remote.bodyPath), true);
+    assert.equal(existsSync(remote.summaryPath), true);
+  }));
+
+test("active delete in remote mode preserves remote twins and keeps existing filter dedup", () =>
+  withFixture(async (fixture) => {
+    const live = seedLive("a_same.jsonl", "same-id", ["live same title"]);
+    const liveCompanion = join(sessionsRoot(), slug, "a_same", "notes.txt");
+    mkdirSync(dirname(liveCompanion), { recursive: true });
+    writeFileSync(liveCompanion, "live note\n");
+    const remote = seedRemoteSession(fixture, {
+      filename: "a_same.jsonl",
+      id: "same-id",
+      messages: ["remote same title"],
+      companions: { "a_same/remote.txt": "remote note\n" },
+    });
+    const remoteBody = readFileSync(remote.bodyPath);
+    const remoteSummary = readFileSync(remote.summaryPath);
+    const remoteCompanion = readFileSync(
+      remote.companionPaths["a_same/remote.txt"]!,
+    );
+
+    const active = await new SessionCatalog().load("current", CWD, {
+      sources: ["live"],
+      archiveFilter: "active",
+    });
+    assert.deepEqual(active.map((row) => row.rawId), ["same-id"]);
+    assert.equal(active[0]?.archived, false);
+    const archived = await new SessionCatalog().load("current", CWD, {
+      sources: ["archive"],
+      archiveFilter: "archived",
+    });
+    assert.deepEqual(archived, []);
+    const all = await new SessionCatalog().load("current", CWD, {
+      sources: ["live", "archive"],
+      archiveFilter: "all",
+    });
+    assert.deepEqual(all.map((row) => row.rawId), ["same-id"]);
+    assert.equal(all[0]?.archived, false);
+    assert.equal(all[0]?.info.path, live);
+
+    clearLog(fixture);
+    let stage = 0;
+    const run = await runTui("active", ({ picker, frame, notices }) => {
+      if (stage === 0 && !frame.includes("Loading") && frame.includes("live same title")) {
+        stage = 1;
+        picker.handleInput("\u0004");
+      } else if (stage === 1 && frame.includes("Delete 1 session?")) {
+        stage = 2;
+        picker.handleInput("\r");
+      } else if (stage === 2 && notices.includes("Deleted 1 session")) {
+        stage = 3;
+        picker.handleInput("\u001b");
+      }
+    });
+    assert.ok(run.notices.includes("Deleted 1 session"));
+    assert.equal(existsSync(live), false);
+    assert.equal(existsSync(liveCompanion), false);
+    assert.equal(existsSync(remote.bodyPath), true);
+    assert.equal(existsSync(remote.summaryPath), true);
+    assert.deepEqual(readFileSync(remote.bodyPath), remoteBody);
+    assert.deepEqual(readFileSync(remote.summaryPath), remoteSummary);
+    assert.deepEqual(
+      readFileSync(remote.companionPaths["a_same/remote.txt"]!),
+      remoteCompanion,
+    );
+    assert.equal(
+      readInvocations(fixture).some(
+        (entry) =>
+          entry.command === "deletefile" || entry.command === "copyto",
+      ),
+      false,
+    );
+  }));
+
+test("Ctrl+A restores the actual remote same-slug subtree, skips existing and protected branches, and includes a child added during confirmation", () =>
+  withFixture(async (fixture) => {
+    const parent = seedRemoteSession(fixture, {
+      filename: "a_parent.jsonl",
+      id: "parent-id",
+      messages: ["parent restore title"],
+      companions: { "a_parent/parent.txt": "parent companion\n" },
+    });
+    const externalParent = join(
+      fixture.dir,
+      "other-agent",
+      "sessions",
+      slug,
+      "a_parent.jsonl",
+    );
+    const child = seedRemoteSession(fixture, {
+      filename: "b_child.jsonl",
+      id: "child-id",
+      messages: ["child restore title"],
+      parentSessionPath: externalParent,
+      companions: { "b_child/child.txt": "child companion\n" },
+    });
+    const protectedRemote = seedRemoteSession(fixture, {
+      filename: "c_protected.jsonl",
+      id: "protected-remote-id",
+      messages: ["protected remote title"],
+      parentSessionPath: parent.layout.jsonlPath,
+      companions: {
+        "c_protected/protected.txt": "protected companion\n",
+      },
+    });
+    const grandchild = seedRemoteSession(fixture, {
+      filename: "d_grandchild.jsonl",
+      id: "grandchild-id",
+      messages: ["grandchild title"],
+      parentSessionPath: protectedRemote.layout.jsonlPath,
+      companions: { "d_grandchild/grand.txt": "grandchild companion\n" },
+    });
+    const existingRemote = seedRemoteSession(fixture, {
+      filename: "e_existing.jsonl",
+      id: "existing-remote-id",
+      messages: ["existing child title"],
+      parentSessionPath: parent.layout.jsonlPath,
+      companions: { "e_existing/existing.txt": "existing companion\n" },
+    });
+    const unrelated = seedRemoteSession(fixture, {
+      filename: "z_unrelated.jsonl",
+      id: "unrelated-id",
+      messages: ["unrelated remote title"],
+    });
+
+    const protectedLocal = seedLive(
+      "c_protected.jsonl",
+      "live-current-id",
+      ["live protected title"],
+    );
+    const protectedBefore = readFileSync(protectedLocal);
+    const existingLocal = seedLive(
+      "e_existing.jsonl",
+      "existing-local-id",
+      ["existing local title"],
+    );
+    const existingBefore = readFileSync(existingLocal);
+
+    let prompt = "";
+    let added: SeededRemote | undefined;
+    let sawPending = false;
+    let stage = 0;
+    const run = await runTui(
+      "archived",
+      ({ picker, frame, notices, refreshWatchdog }) => {
+        if (frame.includes("Checking session plan")) sawPending = true;
+        if (stage === 0 && !frame.includes("Loading") && frame.includes("parent restore title")) {
+          stage = 1;
+          picker.handleInput("\u0001");
+        } else if (stage === 1 && frame.includes("Unarchive 2 sessions?")) {
+          stage = 2;
+          prompt = frame;
+          added = seedRemoteSession(fixture, {
+            filename: "f_added.jsonl",
+            id: "added-id",
+            messages: ["added child title"],
+            parentSessionPath: parent.layout.jsonlPath,
+            companions: { "f_added/added.txt": "added companion\n" },
+          });
+          picker.handleInput("\r");
+          refreshWatchdog();
+        } else if (stage === 2 && notices.some((message) => message.startsWith("Restored "))) {
+          stage = 3;
+          picker.handleInput("\u001b");
+        }
+      },
+      { currentFile: protectedLocal, currentId: "live-current-id" },
+    );
+    assert.equal(sawPending, true);
+    assert.match(prompt, /Unarchive 2 sessions\?/);
+    assert.ok(
+      run.notices.includes("Restored 3 sessions"),
+      JSON.stringify(run.notices),
+    );
+    assert.deepEqual(run.switched, []);
+
+    assert.ok(added);
+    const addedLayout = added.layout;
+    const local = (filename: string): string =>
+      join(sessionsRoot(), slug, filename);
+    assert.equal(readFileSync(local("a_parent.jsonl"), "utf8"), parent.body);
+    assert.equal(
+      readFileSync(join(local("a_parent"), "parent.txt"), "utf8"),
+      "parent companion\n",
+    );
+    assert.equal(readFileSync(local("b_child.jsonl"), "utf8"), child.body);
+    assert.equal(
+      readFileSync(join(local("b_child"), "child.txt"), "utf8"),
+      "child companion\n",
+    );
+    assert.equal(
+      readFileSync(local("f_added.jsonl"), "utf8"),
+      added.body,
+    );
+    assert.equal(
+      readFileSync(join(local("f_added"), "added.txt"), "utf8"),
+      "added companion\n",
+    );
+    assert.equal(existsSync(local("d_grandchild.jsonl")), false);
+    assert.deepEqual(readFileSync(protectedLocal), protectedBefore);
+    assert.deepEqual(readFileSync(existingLocal), existingBefore);
+
+    for (const path of [
+      parent.bodyPath,
+      parent.summaryPath,
+      parent.companionPaths["a_parent/parent.txt"]!,
+      child.bodyPath,
+      child.summaryPath,
+      child.companionPaths["b_child/child.txt"]!,
+      remoteLocal(fixture, addedLayout.jsonlPath),
+      remoteLocal(fixture, addedLayout.summaryPath),
+      remoteLocal(fixture, remotePathFor(addedLayout, "f_added/added.txt")),
+    ])
+      assert.equal(existsSync(path), false, path);
+    for (const path of [
+      protectedRemote.bodyPath,
+      protectedRemote.summaryPath,
+      protectedRemote.companionPaths["c_protected/protected.txt"]!,
+      grandchild.bodyPath,
+      grandchild.summaryPath,
+      grandchild.companionPaths["d_grandchild/grand.txt"]!,
+      existingRemote.bodyPath,
+      existingRemote.summaryPath,
+      existingRemote.companionPaths["e_existing/existing.txt"]!,
+      unrelated.bodyPath,
+      unrelated.summaryPath,
+    ])
+      assert.equal(existsSync(path), true, path);
+
+    const expectedDeletes = [
+      remotePathFor(parent.layout, "a_parent/parent.txt"),
+      parent.layout.jsonlPath,
+      parent.layout.summaryPath,
+      remotePathFor(child.layout, "b_child/child.txt"),
+      child.layout.jsonlPath,
+      child.layout.summaryPath,
+      remotePathFor(addedLayout, "f_added/added.txt"),
+      addedLayout.jsonlPath,
+      addedLayout.summaryPath,
+    ].sort();
+    assert.deepEqual(deletefilePaths(fixture), expectedDeletes);
+  }));
+
+test("remote restore refuses an occupied root without prompting or touching either copy", () =>
+  withFixture(async (fixture) => {
+    const remote = seedRemoteSession(fixture, {
+      filename: "a_occupied.jsonl",
+      id: "occupied-id",
+      messages: ["occupied title"],
+      companions: { "a_occupied/note.txt": "remote note\n" },
+    });
+    const local = seedLive(
+      "a_occupied.jsonl",
+      "local-occupied-id",
+      ["local occupied title"],
+    );
+    const localBefore = readFileSync(local);
+    let prompted = false;
+    let stage = 0;
+    const run = await runTui("archived", ({ picker, frame, notices }) => {
+      if (frame.includes("Unarchive ")) prompted = true;
+      if (stage === 0 && !frame.includes("Loading") && frame.includes("occupied title")) {
+        stage = 1;
+        picker.handleInput("\u0001");
+      } else if (stage === 1 && notices.some((message) => message.includes("A live copy already exists"))) {
+        stage = 2;
+        picker.handleInput("\u001b");
+      }
+    });
+    assert.equal(prompted, false);
+    assert.ok(
+      run.notices.some((message) => message.includes("A live copy already exists")),
+      JSON.stringify(run.notices),
+    );
+    assert.deepEqual(readFileSync(local), localBefore);
+    assert.equal(existsSync(remote.bodyPath), true);
+    assert.equal(existsSync(remote.summaryPath), true);
+    assert.deepEqual(deletefilePaths(fixture), []);
+    assert.equal(
+      readInvocations(fixture).some((entry) => entry.command === "copyto"),
+      false,
+    );
+  }));
+
+test("remote picker restores a valid owned subagent companion run", () =>
+  withFixture(async (fixture) => {
+    const ownerId = "01a0bbbb-0000-7000-8000-000000000041";
+    const filename = `a_${ownerId}.jsonl`;
+    const runName = "run_valid";
+    const companions: Record<string, string> = {
+      [`subagent-artifacts/${runName}_meta.json`]: JSON.stringify({
+        parentSessionId: ownerId,
+      }),
+      [`subagent-artifacts/${runName}_input.md`]: "valid picker input\n",
+      [`subagent-artifacts/${runName}_output.md`]: "valid picker output\n",
+    };
+    const remote = seedRemoteSession(fixture, {
+      filename,
+      id: ownerId,
+      messages: ["valid subagent picker title"],
+      companions,
+    });
+    clearLog(fixture);
+    let stage = 0;
+    const pickerRun = await runTui(
+      "archived",
+      ({ picker, frame, notices }) => {
+        if (
+          stage === 0 &&
+          !frame.includes("Loading") &&
+          frame.includes("valid subagent picker title")
+        ) {
+          stage = 1;
+          picker.handleInput("\u0001");
+        } else if (
+          stage === 1 &&
+          frame.includes("Unarchive 1 session?")
+        ) {
+          stage = 2;
+          picker.handleInput("\r");
+        } else if (
+          stage === 2 &&
+          notices.some((message) => message.startsWith("Restored "))
+        ) {
+          stage = 3;
+          picker.handleInput("\u001b");
+        }
+      },
+    );
+    assert.ok(
+      pickerRun.notices.some((message) =>
+        message.startsWith("Restored "),
+      ),
+      JSON.stringify(pickerRun.notices),
+    );
+    assert.deepEqual(pickerRun.switched, []);
+    const local = (relative: string) =>
+      join(sessionsRoot(), slug, ...relative.split("/"));
+    assert.equal(readFileSync(local(filename), "utf8"), remote.body);
+    for (const [relative, content] of Object.entries(companions))
+      assert.equal(readFileSync(local(relative), "utf8"), content);
+
+    for (const path of [
+      remote.bodyPath,
+      remote.summaryPath,
+      ...Object.values(remote.companionPaths),
+    ])
+      assert.equal(existsSync(path), false, path);
+    assert.equal(
+      deletefilePaths(fixture).some((path) =>
+        path.endsWith(`${runName}_meta.json`),
+      ),
+      true,
+    );
+    const cats = readInvocations(fixture).filter(
+      (entry) => entry.command === "cat",
+    );
+    assert.equal(
+      cats.some((entry) => entry.args.at(-1) === remote.layout.jsonlPath),
+      false,
+    );
+  }));
+
+test("remote picker rejects forged subagent metadata for restore and delete without mutating either side", () =>
+  withFixture(async (fixture) => {
+    const ownerId = "01a0bbbb-0000-7000-8000-000000000042";
+    const filename = `a_${ownerId}.jsonl`;
+    const runName = "forged_run";
+    const remote = seedRemoteSession(fixture, {
+      filename,
+      id: ownerId,
+      messages: ["forged subagent picker title"],
+      companions: {
+        [`subagent-artifacts/${runName}_meta.json`]: JSON.stringify({
+          parentSessionId: "unrelated-owner-id",
+        }),
+        [`subagent-artifacts/${runName}_input.md`]: "forged picker input\n",
+      },
+    });
+    const remoteSnapshot = new Map(
+      [
+        remote.bodyPath,
+        remote.summaryPath,
+        ...Object.values(remote.companionPaths),
+      ].map((path) => [path, readFileSync(path)]),
+    );
+    clearLog(fixture);
+
+    for (const [action, key, promptText] of [
+      ["delete", "\u0004", "Delete "],
+      ["restore", "\u0001", "Unarchive "],
+    ] as const) {
+      clearLog(fixture);
+      let prompted = false;
+      let stage = 0;
+      const pickerRun = await runTui(
+        "archived",
+        ({ picker, frame, notices }) => {
+          if (frame.includes(promptText)) prompted = true;
+          if (
+            stage === 0 &&
+            !frame.includes("Loading") &&
+            frame.includes("forged subagent picker title")
+          ) {
+            stage = 1;
+            picker.handleInput(key);
+          } else if (
+            stage === 1 &&
+            notices.some((message) =>
+              message.startsWith("Failed to check session operation:"),
+            )
+          ) {
+            stage = 2;
+            picker.handleInput("\u001b");
+          }
+        },
+      );
+      assert.equal(prompted, false, action);
+      assert.ok(
+        pickerRun.notices.some(
+          (message) =>
+            message.startsWith("Failed to check session operation:") &&
+            /subagent|metadata|unverified|parentSessionId/i.test(message),
+        ),
+        `${action}: ${JSON.stringify(pickerRun.notices)}`,
+      );
+      const invocations = readInvocations(fixture);
+      assert.equal(
+        invocations.some(
+          (entry) =>
+            entry.command === "copyto" || entry.command === "deletefile",
+        ),
+        false,
+        action,
+      );
+      assert.equal(
+        invocations.some(
+          (entry) =>
+            entry.command === "cat" &&
+            entry.args.at(-1) === remote.layout.jsonlPath,
+        ),
+        false,
+        action,
+      );
+      assert.equal(existsSync(remote.layout.localJsonlPath), false, action);
+      for (const [path, bytes] of remoteSnapshot)
+        assert.deepEqual(readFileSync(path), bytes, `${action}: ${path}`);
+    }
+  }));

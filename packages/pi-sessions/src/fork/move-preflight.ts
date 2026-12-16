@@ -1,5 +1,5 @@
 import { statSync } from "node:fs";
-import { basename } from "node:path";
+import { basename, join, relative } from "node:path";
 import { archiveRoot, sessionsRoot } from "../paths.ts";
 import {
   safeCompanions,
@@ -11,13 +11,21 @@ import {
   sameFile,
   sameProspectiveFile,
 } from "./file-identity.ts";
+import {
+  CrossDeviceArchiveError,
+  assertLocalMoveSameDevice,
+} from "./storage/config.ts";
 
 type MoveCheck =
   | { kind: "ok"; companions: string[] }
   | { kind: "skip" }
   | {
       kind: "refused";
-      reason: "protected" | "live-exists" | "invalid-destination";
+      reason:
+        | "protected"
+        | "live-exists"
+        | "invalid-destination"
+        | "cross-device";
     };
 /** Shared, operation-specific disk plan used before any session moves. */
 export function preflightMoveCandidate(
@@ -45,6 +53,19 @@ export function preflightMoveCandidate(
   const target = safeJoinTarget(to, basename(file), targetRoot);
   if (target.kind === "unsafe")
     return { kind: "refused", reason: "invalid-destination" };
+  try {
+    assertLocalMoveSameDevice([
+      { source: file, target: target.path },
+      ...companions.map((companion) => ({
+        source: companion,
+        target: join(to, relative(from, companion)),
+      })),
+    ]);
+  } catch (error) {
+    if (error instanceof CrossDeviceArchiveError)
+      return { kind: "refused", reason: "cross-device" };
+    throw error;
+  }
   if (
     protect.some(
       (p) => sameFile(target.path, p) || sameProspectiveFile(target.path, p),

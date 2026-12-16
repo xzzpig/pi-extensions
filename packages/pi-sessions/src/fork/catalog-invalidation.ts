@@ -1,8 +1,26 @@
 import { dirname, resolve } from "node:path";
-import { archiveRoot, sessionsRoot, underRoot } from "../paths.ts";
+import { sessionsRoot, underRoot } from "../paths.ts";
+import { resolveArchiveLocation } from "./storage/config.ts";
 import { clearLiteCache, forgetScanCache } from "./lite-session-info.ts";
 import type { MutationResult } from "./mutation-log.ts";
 import type { SessionCatalog } from "./session-catalog.ts";
+
+function localArchiveRoot(): string | undefined {
+  try {
+    const location = resolveArchiveLocation({ validateOverlap: false });
+    return location.kind === "local" ? location.root : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function remoteArchiveSelected(): boolean {
+  try {
+    return resolveArchiveLocation({ validateOverlap: false }).kind === "rclone";
+  } catch {
+    return false;
+  }
+}
 
 /** Consume one drained operation; write intent alone is not an invalidation. */
 export function invalidateCatalog(
@@ -10,7 +28,13 @@ export function invalidateCatalog(
   result: MutationResult,
   capturedPhysicalPaths: readonly string[] = [],
 ): void {
+  if (
+    [...result.touched, ...result.writeIntents].some((path) => /^[^/]+:/.test(path))
+  )
+    catalog.forgetRemote();
+  const remoteArchive = remoteArchiveSelected();
   if (result.mutationUncertain) {
+    const archiveRoot = localArchiveRoot();
     const affected = [
       ...result.touched,
       ...result.writeIntents,
@@ -23,8 +47,13 @@ export function invalidateCatalog(
         const parent = resolve(dirname(path));
         if (parent === resolve(sessionsRoot()))
           catalog.forgetMembership("live");
-        if (parent === resolve(archiveRoot()))
+        if (archiveRoot !== undefined && parent === resolve(archiveRoot))
           catalog.forgetMembership("archive");
+        if (remoteArchive) {
+          const live = underRoot(sessionsRoot(), path);
+          const slug = live?.split("/")[0];
+          if (slug) catalog.forgetMembershipIfMissing("live", slug);
+        }
       }
     } else {
       clearLiteCache();
@@ -45,9 +74,11 @@ export function invalidateCatalog(
     return;
   }
   const paths = result.touched;
+  const archiveRoot = localArchiveRoot();
   const slugDirectory = (path: string): boolean => {
     const live = underRoot(sessionsRoot(), path);
-    const archive = underRoot(archiveRoot(), path);
+    const archive =
+      archiveRoot === undefined ? undefined : underRoot(archiveRoot, path);
     return Boolean(
       (live && !live.includes("/")) || (archive && !archive.includes("/")),
     );
@@ -56,7 +87,8 @@ export function invalidateCatalog(
   if (files.length === 0 && paths.length > 0) {
     for (const path of paths) {
       const live = underRoot(sessionsRoot(), path);
-      const archive = underRoot(archiveRoot(), path);
+      const archive =
+        archiveRoot === undefined ? undefined : underRoot(archiveRoot, path);
       if (live && !live.includes("/")) catalog.forgetMembership("live");
       if (archive && !archive.includes("/"))
         catalog.forgetMembership("archive");
@@ -77,7 +109,12 @@ export function invalidateCatalog(
     const parent = dirname(path);
     if (resolve(parent) === resolve(sessionsRoot()))
       catalog.forgetMembership("live");
-    if (resolve(parent) === resolve(archiveRoot()))
+    if (archiveRoot !== undefined && resolve(parent) === resolve(archiveRoot))
       catalog.forgetMembership("archive");
+    if (remoteArchive) {
+      const live = underRoot(sessionsRoot(), path);
+      const slug = live?.split("/")[0];
+      if (slug) catalog.forgetMembershipIfMissing("live", slug);
+    }
   }
 }

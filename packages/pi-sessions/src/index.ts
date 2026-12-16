@@ -23,8 +23,15 @@ import { runUndo } from "./undo.ts";
 import { archiveRoot, isArchived, sessionsRoot } from "./paths.ts";
 import { clearPending, readPending } from "./state.ts";
 import { assertDistinctSessionRoots } from "./fork/session-catalog.ts";
+import { ArchiveConfigError, CrossDeviceArchiveError } from "./fork/storage/config.ts";
+import { reportShutdownFailure } from "./fork/shutdown-failure.ts";
 import { managedSessionPath, sameFile } from "./fork/file-identity.ts";
 import { publishMutation } from "./fork/mutation-events.ts";
+import {
+	archivePendingSessionToRemote,
+	isLocallyArchivedSession,
+	remoteShutdownLocation,
+} from "./fork/remote-shutdown.ts";
 
 /** A thrown value's message, for a one-line notification. */
 function errorMessage(error: unknown): string {
@@ -39,9 +46,17 @@ function errorMessage(error: unknown): string {
 function sessionStart(ctx: ExtensionContext): void {
 	const id = ctx.sessionManager.getSessionId();
 	if (!readPending()[id]) return;
-	try { assertDistinctSessionRoots(); } catch { ctx.ui.notify("Session roots overlap", "warning"); return; }
+	try { assertDistinctSessionRoots(); } catch (error) {
+		ctx.ui.notify(
+			error instanceof ArchiveConfigError
+				? "Invalid archive configuration (PI_SESSIONS_ARCHIVE_DIR)"
+				: "Session roots overlap",
+			"warning",
+		);
+		return;
+	}
 	const file = ctx.sessionManager.getSessionFile();
-	if (file !== undefined && (isArchived(file) || managedSessionPath(file, archiveRoot()) !== undefined)) clearPending(id);
+	if (file !== undefined && isLocallyArchivedSession(file)) clearPending(id);
 }
 
 /**
@@ -54,13 +69,23 @@ function sessionStart(ctx: ExtensionContext): void {
  * A file that is already archived or gone only needs its pending entry
  * dropped; a failure to move is notified and leaves the request pending.
  */
-function sessionShutdown(pi: ExtensionAPI, event: SessionShutdownEvent, ctx: ExtensionContext): void {
-	try { assertDistinctSessionRoots(); } catch { ctx.ui.notify("Session roots overlap", "warning"); return; }
+function sessionShutdown(pi: ExtensionAPI, event: SessionShutdownEvent, ctx: ExtensionContext): Promise<void> | void {
+	try { assertDistinctSessionRoots(); } catch (error) {
+		const configurationError = error instanceof ArchiveConfigError;
+		const message = configurationError ? "Archive failed: invalid archive configuration (PI_SESSIONS_ARCHIVE_DIR)" : "Session roots overlap";
+		reportShutdownFailure(ctx, event, message, "warning", {
+			stderrOnQuit: configurationError,
+		});
+		return;
+	}
 	const id = ctx.sessionManager.getSessionId();
 	if (!readPending()[id]) return;
 	if (event.reason === "reload") return;
 	const file = ctx.sessionManager.getSessionFile();
 	if (!file || (event.targetSessionFile !== undefined && sameFile(event.targetSessionFile, file))) return;
+	const remoteLocation = remoteShutdownLocation();
+	if (remoteLocation !== undefined)
+		return archivePendingSessionToRemote(pi, event, ctx, id, file, remoteLocation);
 	if (isArchived(file) || managedSessionPath(file, archiveRoot()) !== undefined || !existsSync(file)) {
 		clearPending(id);
 		return;
@@ -72,15 +97,16 @@ function sessionShutdown(pi: ExtensionAPI, event: SessionShutdownEvent, ctx: Ext
 			protect: event.targetSessionFile === undefined ? [] : [event.targetSessionFile],
 		});
 	publishMutation(result.mutationResult);
+	const crossDeviceFailure = result.error instanceof CrossDeviceArchiveError;
 	if (result.mutationResult.conflicts.length) {
-		ctx.ui.notify("Archive continuation conflict; session files were retained for manual repair", "warning");
+		reportShutdownFailure(ctx, event, "Archive continuation conflict; session files were retained for manual repair", "warning");
 	} else if (result.error && result.mutationResult.performed && result.mutationResult.partial) {
-		ctx.ui.notify(`Archive failed after partial changes: ${errorMessage(result.error)}`, "warning");
+		reportShutdownFailure(ctx, event, `Archive failed after partial changes: ${errorMessage(result.error)}`, "warning", { stderrOnQuit: crossDeviceFailure });
 	} else if (result.error) {
-		ctx.ui.notify(`Archive failed: ${errorMessage(result.error)}`, "error");
+		reportShutdownFailure(ctx, event, `Archive failed: ${errorMessage(result.error)}`, "error", { stderrOnQuit: crossDeviceFailure });
 	} else if (result.mutationResult.refusal) {
 		const reason = result.mutationResult.refusal === "invalid-destination" ? "Invalid session destination" : result.mutationResult.refusal === "protected" ? "A protected file cannot be archived" : result.mutationResult.refusal;
-		ctx.ui.notify(`Archive failed: ${reason}`, "warning");
+		reportShutdownFailure(ctx, event, `Archive failed: ${reason}`, "warning");
 	}
 }
 
@@ -103,9 +129,9 @@ export default function piSessions(pi: ExtensionAPI): void {
 		description: "Archive the current session when it closes. Use when the user says work is complete.",
 		parameters: Type.Object({}),
 		execute: async (_toolCallId, _params, _signal, _onUpdate, ctx) => {
-			deferArchive(pi, ctx);
+			const deferred = deferArchive(pi, ctx);
 			return {
-				content: [{ type: "text", text: "Session will be archived when it closes" }],
+				content: [{ type: "text", text: deferred ? "Session will be archived when it closes" : "Session was not scheduled for archiving" }],
 				details: undefined,
 			};
 		},

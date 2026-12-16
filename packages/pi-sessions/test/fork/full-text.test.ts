@@ -1948,7 +1948,19 @@ test("catalog-only same-range reload aborts catalog but not an in-flight Full sc
         `id${i}`,
         "needle " + "x".repeat(150000),
       );
-    let picker: any, releaseCatalog!: () => void, releaseText!: () => void;
+    let picker: any,
+      releaseCatalog!: () => void,
+      releaseText!: () => void,
+      watchdog: ReturnType<typeof setTimeout> | undefined;
+    const refreshWatchdog = () => {
+      if (watchdog) clearTimeout(watchdog);
+      watchdog = setTimeout(() => {
+        releaseCatalog();
+        releaseText();
+        picker.handleInput("\u001b");
+      }, 5000);
+      watchdog.unref();
+    };
     const cg = new Promise<void>((r) => (releaseCatalog = r)),
       tg = new Promise<void>((r) => (releaseText = r));
     const signals: AbortSignal[] = [],
@@ -1982,6 +1994,7 @@ test("catalog-only same-range reload aborts catalog but not an in-flight Full sc
               reloaded = true;
               setTimeout(() => {
                 picker.props.onReload(picker.props.state.scope);
+                refreshWatchdog();
                 textAliveAtReload = firstTextSignal?.aborted === false;
                 releaseCatalog();
                 releaseText();
@@ -2038,13 +2051,13 @@ test("catalog-only same-range reload aborts catalog but not an in-flight Full sc
                 }, 16);
               },
             };
-            picker = factory(tui, theme, bindings, done);
+            picker = factory(tui, theme, bindings, (result: unknown) => {
+              if (watchdog) clearTimeout(watchdog);
+              watchdog = undefined;
+              done(result);
+            });
             picker.render(120);
-            setTimeout(() => {
-              releaseCatalog();
-              releaseText();
-              picker.handleInput("\u001b");
-            }, 5000).unref();
+            refreshWatchdog();
           }),
       },
     };
@@ -2060,6 +2073,7 @@ test("catalog-only same-range reload aborts catalog but not an in-flight Full sc
     } finally {
       releaseCatalog();
       releaseText();
+      if (watchdog) clearTimeout(watchdog);
       FullTextStore.prototype.scan = origText;
       SessionCatalog.prototype.load = origLoad;
     }

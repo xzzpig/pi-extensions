@@ -67,9 +67,10 @@ export function clearLiteCache(): void {
   cache.clear();
 }
 export function forgetScanCache(paths: string | string[]): void {
-  const targets = (typeof paths === "string" ? [paths] : paths).map((path) =>
-    resolve(path),
+  const localPaths = (typeof paths === "string" ? [paths] : paths).filter(
+    (path) => !/^[A-Za-z0-9_.-]+:/.test(path),
   );
+  const targets = localPaths.map((path) => resolve(path));
   const physical = new Set(targets);
   const inodes = new Set<string>();
   for (const path of targets) {

@@ -54,6 +54,7 @@ export class PickerState {
 	/** Resolved path of the session the session manager is writing. */
 	private readonly currentPath: string | undefined;
 	private readonly planFor: ((record: SessionRecord, kind: OperationKind) => SubtreePlan) | undefined;
+	private readonly planForAsync: ((record: SessionRecord, kind: OperationKind) => Promise<SubtreePlan> | undefined) | undefined;
 	/** Resolved path of the selected row; undefined when nothing is selected. */
 	private selectedKey: string | undefined;
 	/** Last valid row index, used to clamp when the selected path disappears. */
@@ -75,8 +76,9 @@ export class PickerState {
 	private loadingLoadedValue = 0;
 	private loadingTotalValue = 0;
 
-	constructor(records: SessionRecord[], currentFile: string | undefined, _currentCwd: string, planFor?: (record: SessionRecord, kind: OperationKind) => SubtreePlan) {
+	constructor(records: SessionRecord[], currentFile: string | undefined, _currentCwd: string, planFor?: (record: SessionRecord, kind: OperationKind) => SubtreePlan, planForAsync?: (record: SessionRecord, kind: OperationKind) => Promise<SubtreePlan> | undefined) {
 		this.planFor = planFor;
+		this.planForAsync = planForAsync;
 		this.records = records;
 		this.currentPath = currentFile === undefined ? undefined : resolve(currentFile);
 		this.selectedKey = this.currentPath;
@@ -273,7 +275,9 @@ export class PickerState {
 	 */
 	private isCurrentPath(path: string): boolean {
 		if (this.currentPath === undefined) return false;
-		return twinPaths(path).some((twin) => resolve(twin) === this.currentPath);
+		let twins: string[];
+		try { twins = twinPaths(path); } catch { twins = [resolve(path)]; }
+		return twins.some((twin) => resolve(twin) === this.currentPath);
 	}
 
 	/** True when the running session hangs somewhere below `record`. */
@@ -289,6 +293,11 @@ export class PickerState {
 	 */
 	operationPlan(record: SessionRecord, kind: OperationKind): SubtreePlan | undefined {
 		return this.planFor?.(record, kind);
+	}
+
+	/** Async plan seam for remote rows; undefined keeps the synchronous local path. */
+	operationPlanAsync(record: SessionRecord, kind: OperationKind): Promise<SubtreePlan> | undefined {
+		return this.planForAsync?.(record, kind);
 	}
 
 	deleteAction(): DeleteAction {

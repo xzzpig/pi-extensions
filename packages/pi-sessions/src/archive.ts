@@ -22,17 +22,23 @@ import { fileIdentity, matchesIdentity, regularSession, sameFile, sameProspectiv
 import { isSessionName } from "./fork/lite-session-info.ts";
 import { captureCompanionIdentities, moveCompanionSafely, safeCompanions, type CompanionIdentity } from "./fork/companions.ts";
 import { physicalTwinCandidates } from "./fork/physical-twins.ts";
-import { parentCandidatePaths, matchesParentCandidate } from "./fork/parent-candidates.ts";
+import { parentCandidatePaths, matchesParentCandidate, matchesManagedRelativeKey } from "./fork/parent-candidates.ts";
+import { localManagedRoots, parseRelativeParentKey } from "./fork/relative-parent.ts";
 import type { ContinuationOps } from "./fork/continuation.ts";
 import { guardedContinuation } from "./fork/guarded-continuation.ts";
 import type { MutationScope, MutationResult } from "./fork/mutation-log.ts";
 import { writeFileAtomic } from "./fork/atomic-write.ts";
 import { readSafeSessionFile } from "./fork/safe-read.ts";
 import { noteGuard } from "./fork/guard-probe.ts";
+import { crossDeviceError, isExdev } from "./fork/storage/config.ts";
+
+function localTreeFor(file: string): { root: string; tree: "live" | "archive" } | undefined {
+	return localManagedRoots().find((entry) => underRoot(entry.root, file) !== undefined);
+}
 
 /** Discover companions through the fork's descriptor-bound reader. */
 export function findCompanions(dir: string, file: string): string[] {
-	const root = underRoot(sessionsRoot(), dir) !== undefined ? sessionsRoot() : underRoot(archiveRoot(), dir) !== undefined ? archiveRoot() : dir;
+	const root = localTreeFor(dir)?.root ?? dir;
 	return (safeCompanions(dir, file, root) ?? []).map((path) => relative(dir, path));
 }
 
@@ -46,10 +52,13 @@ export function moveCompanions(fromDir: string, toDir: string, file: string, val
 		try {
 			noteGuard({ kind: "companion-before-move", path: join(fromDir, rel), target });
 			assertDistinctSessionRoots();
-			if (!moveCompanionSafely(join(fromDir, rel), fromDir, toDir, sourceRoot ?? (isArchived(fromDir) ? archiveRoot() : sessionsRoot()), isArchived(target) ? archiveRoot() : sessionsRoot(), identities)) { mutation?.markPartial(); continue; }
+			if (!moveCompanionSafely(join(fromDir, rel), fromDir, toDir, sourceRoot ?? (localTreeFor(fromDir)?.root ?? sessionsRoot()), localTreeFor(target)?.root ?? sessionsRoot(), identities)) { mutation?.markPartial(); continue; }
 			mutation?.recordTouched(join(fromDir, rel));
 			mutation?.recordTouched(target);
-		} catch { mutation?.markPartial(); }
+		} catch (error) {
+			mutation?.markPartial();
+			if (isExdev(error)) throw crossDeviceError(error);
+		}
 	}
 }
 
@@ -95,9 +104,14 @@ export function stripLegacyTag(file: string, expected?: FileIdentity, onRewrite?
  * Parent headers may point at either the live or archived path of a file,
  * so twin paths are compared as well.
  */
-export function descendantFiles(dir: string, rootFile: string): string[] {
+export function descendantFiles(
+  dir: string,
+  rootFile: string,
+  ambiguousForeignParentKeys: ReadonlySet<string> = new Set(),
+): string[] {
 	const parents = new Map<string, string | undefined>();
-	const root = isArchived(rootFile) ? archiveRoot() : sessionsRoot();
+	const root = localTreeFor(rootFile)?.root;
+	if (!root) throw new Error("Session root unavailable");
 	const identity = fileIdentity(rootFile);
 	if (!identity) throw new Error("Session identity unavailable");
 	for (const entry of verifiedDirectoryEntries(dir, root)) {
@@ -116,10 +130,17 @@ export function descendantFiles(dir: string, rootFile: string): string[] {
 		if (!matchesIdentity(rootFile, identity)) throw new Error("Session identity changed");
 		const current = queue.shift()!;
 		const keys = new Set(parentCandidatePaths(current));
-		for (const [path, parent] of parents) {
-			if (!matchesIdentity(rootFile, identity)) throw new Error("Session identity changed");
-			if (!parent || seen.has(resolve(path))) continue;
-			if (!matchesParentCandidate(parent, keys)) continue;
+      for (const [path, parent] of parents) {
+        if (!matchesIdentity(rootFile, identity)) throw new Error("Session identity changed");
+        if (!parent || seen.has(resolve(path))) continue;
+        const relativeParent = parseRelativeParentKey(parent);
+        if (
+          relativeParent &&
+          ambiguousForeignParentKeys.has(relativeParent.key) &&
+          localTreeFor(parent) === undefined
+        )
+          continue;
+        if (!matchesParentCandidate(parent, keys)) continue;
 			seen.add(resolve(path));
 			result.push(path);
 			queue.push(path);
@@ -166,8 +187,10 @@ export function protectedKeys(protect: readonly string[] | undefined): Set<strin
 	const keys = new Set<string>();
 	for (const path of protect ?? []) {
 		for (const twin of physicalTwinCandidates(path)) keys.add(resolve(twin));
-		for (const twin of twinPaths(path)) {
-			const root = isArchived(twin) ? archiveRoot() : sessionsRoot();
+		let twins: string[];
+		try { twins = twinPaths(path); } catch { twins = [resolve(path)]; }
+		for (const twin of twins) {
+			const root = localTreeFor(twin)?.root ?? sessionsRoot();
 			if (twinInTree(twin, root).kind === "missing") keys.add(resolve(twin));
 		}
 	}
@@ -187,11 +210,14 @@ export function protectedKeys(protect: readonly string[] | undefined): Set<strin
 export function movableFiles(files: string[], _dir: string, keys: ReadonlySet<string>): string[] {
 	if (keys.size === 0) return files;
 	const [root, ...descendants] = files;
+	const localArchiveAvailable = localManagedRoots().some((entry) => entry.tree === "archive");
 	const blocked = new Set<string>();
 	for (const key of keys) {
 		const matched = descendants.filter((file) => {
+			if (sameFile(file, key) || matchesManagedRelativeKey(file, key)) return true;
+			if (!localArchiveAvailable) return false;
 			const destination = join(isArchived(file) ? sessionsRoot() : archiveRoot(), basename(realpathSync(dirname(file))), basename(file));
-			return sameFile(file, key) || [destination, ...twinPaths(file)].some((twin) => sameFile(twin, key) || sameProspectiveFile(twin, key));
+			return [destination, ...twinPaths(file)].some((twin) => sameFile(twin, key) || sameProspectiveFile(twin, key));
 		});
 		const queue = [...matched];
 		while (queue.length > 0) {

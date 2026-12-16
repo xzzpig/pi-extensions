@@ -37,6 +37,8 @@ export interface DeleteOptions {
 	 * delete instead of leaving a half tree behind.
 	 */
 	protect?: readonly string[];
+	/** Foreign parent keys known ambiguous against the current remote archive. */
+	ambiguousForeignParentKeys?: ReadonlySet<string>;
 	ops?: Partial<DeleteOps>;
 }
 

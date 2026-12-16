@@ -9,6 +9,7 @@ import {
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
+import { ARCHIVE_DIR_ENV, ArchiveConfigError } from "../../src/fork/storage/config.ts";
 import { SessionCatalog } from "../../src/fork/session-catalog.ts";
 import { clearLiteCache } from "../../src/fork/lite-session-info.ts";
 import { setReadProbe, type ProbeEvent } from "../../src/fork/io-probe.ts";
@@ -122,6 +123,51 @@ test("archived filter hides matching valid twins but keeps other IDs and headerl
     clearLiteCache();
     if (old === undefined) delete process.env.PI_CODING_AGENT_DIR;
     else process.env.PI_CODING_AGENT_DIR = old;
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("a file archive root warns and preserves live catalog results; an absent root stays allowed", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "catalog-file-archive-root-"));
+  const oldAgent = process.env.PI_CODING_AGENT_DIR;
+  const oldArchive = process.env[ARCHIVE_DIR_ENV];
+  process.env.PI_CODING_AGENT_DIR = dir;
+  const slug = cwdDirName("/project");
+  try {
+    const live = join(dir, "sessions", slug, "live.jsonl");
+    fixture(live, "live-id");
+    const archiveFile = join(dir, "archive-file");
+    writeFileSync(archiveFile, "not a directory");
+    process.env[ARCHIVE_DIR_ENV] = archiveFile;
+    const warnings: string[] = [];
+    const records = await new SessionCatalog().load("current", "/project", {
+      sources: ["live", "archive"],
+      onWarning: (warning) => warnings.push(warning),
+    });
+    assert.deepEqual(records.map((record) => record.info.path), [live]);
+    assert.ok(warnings.some((warning) => /Failed to load archive sessions/.test(warning) && /must be a directory/i.test(warning)));
+    await assert.rejects(
+      new SessionCatalog().load("current", "/project", {
+        sources: ["archive"],
+      }),
+      ArchiveConfigError,
+    );
+
+    const missing = join(dir, "missing-archive");
+    process.env[ARCHIVE_DIR_ENV] = missing;
+    const missingWarnings: string[] = [];
+    const missingRootRecords = await new SessionCatalog().load("current", "/project", {
+      sources: ["live", "archive"],
+      onWarning: (warning) => missingWarnings.push(warning),
+    });
+    assert.deepEqual(missingRootRecords.map((record) => record.info.path), [live]);
+    assert.deepEqual(missingWarnings, []);
+  } finally {
+    clearLiteCache();
+    if (oldAgent === undefined) delete process.env.PI_CODING_AGENT_DIR;
+    else process.env.PI_CODING_AGENT_DIR = oldAgent;
+    if (oldArchive === undefined) delete process.env[ARCHIVE_DIR_ENV];
+    else process.env[ARCHIVE_DIR_ENV] = oldArchive;
     rmSync(dir, { recursive: true, force: true });
   }
 });
@@ -399,6 +445,118 @@ test("external parent is probed, but a cross-tree parent alias is not", async ()
     clearLiteCache();
     if (old === undefined) delete process.env.PI_CODING_AGENT_DIR;
     else process.env.PI_CODING_AGENT_DIR = old;
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("live rows retain direct external-parent first-entry reads with a remote archive configured", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "catalog-rclone-external-parent-"));
+  const oldAgent = process.env.PI_CODING_AGENT_DIR;
+  const oldArchive = process.env[ARCHIVE_DIR_ENV];
+  process.env.PI_CODING_AGENT_DIR = dir;
+  process.env[ARCHIVE_DIR_ENV] = "rclone://nas/pi-sessions";
+  try {
+    const slug = cwdDirName("/project");
+    const live = join(dir, "sessions", slug);
+    const external = join(dir, "external", "ordinary-parent.jsonl");
+    fixture(external, "external");
+    const foreignManaged = join(
+      dir,
+      "other-agent",
+      "sessions",
+      slug,
+      "foreign-parent.jsonl",
+    );
+    fixture(foreignManaged, "foreign");
+    const child = join(live, "child.jsonl");
+    const foreignChild = join(live, "foreign-child.jsonl");
+    mkdirSync(live, { recursive: true });
+    writeFileSync(
+      child,
+      [
+        JSON.stringify({
+          type: "session",
+          version: 3,
+          id: "child",
+          timestamp: "2025-01-01",
+          cwd: "/project",
+          parentSession: external,
+        }),
+        JSON.stringify({
+          type: "message",
+          id: "m",
+          message: { role: "user", content: "child" },
+        }),
+      ].join("\n") + "\n",
+    );
+    writeFileSync(
+      foreignChild,
+      [
+        JSON.stringify({
+          type: "session",
+          version: 3,
+          id: "foreign-child",
+          timestamp: "2025-01-01",
+          cwd: "/project",
+          parentSession: foreignManaged,
+        }),
+        JSON.stringify({
+          type: "message",
+          id: "m",
+          message: { role: "user", content: "foreign child" },
+        }),
+      ].join("\n") + "\n",
+    );
+    const events: ProbeEvent[] = [];
+    const stop = setReadProbe((event) => events.push(event));
+    const calls: string[] = [];
+    try {
+      const rows = await new SessionCatalog().load("current", "/project", {
+        sources: ["live"],
+        remoteClient: {
+          lsjson: async () => {
+            calls.push("lsjson");
+            return [];
+          },
+          cat: async () => {
+            calls.push("cat");
+            return Buffer.alloc(0);
+          },
+        } as never,
+      });
+      assert.equal(rows.find((row) => row.rawId === "child")?.relation, "fork");
+      assert.ok(
+        events.some((event) => event.path === external && event.kind === "firstEntry"),
+      );
+      assert.equal(
+        events.some((event) => event.path === foreignManaged && event.kind === "firstEntry"),
+        false,
+      );
+      assert.deepEqual(calls, []);
+      for (const offline of [false, true]) {
+        const mixed = await new SessionCatalog().load("current", "/project", {
+          sources: ["live", "archive"],
+          archiveFilter: "all",
+          remoteClient: {
+            lsjson: async () => {
+              if (offline) throw new Error("offline");
+              return [];
+            },
+            cat: async () => Buffer.alloc(0),
+          } as never,
+        });
+        assert.equal(mixed.find((row) => row.rawId === "child")?.relation, "fork");
+        assert.equal(mixed.find((row) => row.rawId === "foreign-child")?.relation, undefined);
+      }
+    } finally {
+      stop();
+    }
+  } finally {
+    clearLiteCache();
+    if (oldAgent === undefined) delete process.env.PI_CODING_AGENT_DIR;
+    else process.env.PI_CODING_AGENT_DIR = oldAgent;
+    if (oldArchive === undefined) delete process.env[ARCHIVE_DIR_ENV];
+    else process.env[ARCHIVE_DIR_ENV] = oldArchive;
     rmSync(dir, { recursive: true, force: true });
   }
 });

@@ -6,6 +6,21 @@
  * other.
  */
 import type { SessionInfo } from "@earendil-works/pi-coding-agent";
+import type { RcloneArchiveLocation } from "./fork/storage/config.ts";
+import type {
+  RemoteSessionLayout,
+  RemoteSummary,
+} from "./fork/storage/remote.ts";
+
+/** Remote archive facts attached to catalog rows backed by an rclone location. */
+export interface RemoteSessionRef {
+  location: RcloneArchiveLocation;
+  layout: RemoteSessionLayout;
+  summary?: RemoteSummary;
+  error?: string;
+  jsonl?: { size?: number; modTime?: string; version?: string };
+  summaryFile?: { size?: number; modTime?: string; version?: string };
+}
 
 /** Which sessions the picker loads: this working directory or every one. */
 export type Scope = "current" | "all";
@@ -43,6 +58,10 @@ export interface SessionRecord {
 	titleText?: string;
 	resolvedParentPath?: string | null;
 	physicalIdentity?: { realPath: string; dev: number; ino: number; size: number; mtimeMs: number };
+	/** Present for rows backed by the configured remote archive. */
+	remote?: RemoteSessionRef;
+	/** False for display-only remote rows whose summary or payload is invalid. */
+	actionable?: boolean;
 	info: SessionInfo;
 	archived: boolean;
 	/** Archive time from the index, falling back to `info.modified`. */

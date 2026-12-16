@@ -10,17 +10,28 @@ import {
 } from "node:fs";
 import { isAbsolute, relative, sep } from "node:path";
 import { StringDecoder } from "node:string_decoder";
-import { archiveRoot, isArchived, sessionsRoot, underRoot } from "../paths.ts";
+import { sessionsRoot, underRoot } from "../paths.ts";
+import { resolveArchiveLocation } from "./storage/config.ts";
 import type { FileIdentity } from "./file-identity.ts";
 import { hostCapabilities } from "./host-capabilities.ts";
 import { readGuardedFd } from "./guarded-fd-read.ts";
+
+function sessionRootFor(file: string): string {
+  const location = resolveArchiveLocation({ validateOverlap: false });
+  if (location.kind === "local")
+    return underRoot(location.root, file) !== undefined
+      ? location.root
+      : sessionsRoot();
+  if (underRoot(sessionsRoot(), file) !== undefined) return sessionsRoot();
+  throw new Error("Unsafe session access");
+}
 
 export function openVerified(
   file: string,
   flags: number,
   expected?: FileIdentity,
 ): number {
-  const root = isArchived(file) ? archiveRoot() : sessionsRoot();
+  const root = sessionRootFor(file);
   if (
     underRoot(root, file) === undefined ||
     !hostCapabilities().jsonl ||
@@ -73,9 +84,7 @@ export function readSafeSessionFile(
 ): string {
   const fd = openVerified(file, constants.O_RDONLY, expected);
   try {
-    const root = realpathSync(
-      isArchived(file) ? archiveRoot() : sessionsRoot(),
-    );
+    const root = realpathSync(sessionRootFor(file));
     const bytes = readGuardedFd(fd, root, file);
     try {
       return new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(
@@ -97,9 +106,7 @@ export function readSdkHeaderId(
   let fd: number | undefined;
   try {
     fd = openVerified(file, constants.O_RDONLY, expected);
-    const root = realpathSync(
-      isArchived(file) ? archiveRoot() : sessionsRoot(),
-    );
+    const root = realpathSync(sessionRootFor(file));
     const decoder = new StringDecoder("utf8");
     const buffer = Buffer.allocUnsafe(64 * 1024);
     let pending = "";

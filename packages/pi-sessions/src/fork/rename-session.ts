@@ -1,8 +1,9 @@
 import { invalidateUncertainScan } from "./scan-invalidation.ts";
 import { statSync } from "node:fs";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
-import { archiveRoot, isArchived, sessionsRoot } from "../paths.ts";
+import { sessionsRoot, underRoot } from "../paths.ts";
 import { assertDistinctSessionRoots } from "./session-catalog.ts";
+import { resolveArchiveLocation } from "./storage/config.ts";
 import {
   fileIdentity,
   matchesIdentity,
@@ -35,7 +36,10 @@ export function renameSessionFileImpl(
   const mutation = scope ?? beginMutation();
   try {
     assertDistinctSessionRoots();
-    const root = isArchived(file) ? archiveRoot() : sessionsRoot();
+    const location = resolveArchiveLocation({ validateOverlap: false });
+    const archived =
+      location.kind === "local" && underRoot(location.root, file) !== undefined;
+    const root = archived ? location.root : sessionsRoot();
     if (!regularSession(file, root)) {
       mutation.refuse("invalid-destination");
       return false;
@@ -52,10 +56,10 @@ export function renameSessionFileImpl(
     const before = statSync(identity.realPath);
     mutation.noteWriteIntent(file);
     mutation.noteWriteIntent(identity.realPath);
-    const priorSidecar = isArchived(file) ? readSidecar(file) : undefined;
+    const priorSidecar = archived ? readSidecar(file) : undefined;
     const shared = revokeSharedSidecars(identity.realPath, mutation);
     if (
-      isArchived(file) &&
+      archived &&
       !shared.some((item) => item.file === identity.realPath)
     )
       removeSidecar(file, mutation);
@@ -121,7 +125,7 @@ export function renameSessionFileImpl(
     }
     refreshSharedSidecars(shared, true, mutation);
     if (
-      isArchived(file) &&
+      archived &&
       !shared.some((item) => item.file === identity.realPath)
     ) {
       if (

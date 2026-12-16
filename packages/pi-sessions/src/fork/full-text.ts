@@ -11,6 +11,10 @@ import { dirname, isAbsolute, relative, resolve, sep } from "node:path";
 import { archiveRoot, sessionsRoot } from "../paths.ts";
 import type { SessionRecord } from "../types.ts";
 import { hostCapabilities } from "./host-capabilities.ts";
+import {
+  createRcloneClient,
+  type RcloneClient,
+} from "./rclone/client.ts";
 import { noteGuard } from "./guard-probe.ts";
 import { noteRead } from "./io-probe.ts";
 import { openVerified } from "./safe-read.ts";
@@ -27,14 +31,50 @@ interface TextEntry {
   dev: number;
   ino: number;
   text: string;
+  remoteFingerprint?: string;
 }
 export interface FullTextScanOptions {
   signal?: AbortSignal;
   requestId?: string;
   readBlock?: (read: () => Promise<number>) => Promise<number>;
 }
+export interface FullTextStoreOptions {
+  remoteClient?: RcloneClient;
+}
 export class FullTextCapabilityError extends Error {}
 let nextScan = 0;
+
+function isRemoteIdentifier(path: string): boolean {
+  return /^[A-Za-z0-9_.-]+:/.test(path);
+}
+
+function recordKey(record: SessionRecord): string {
+  if (record.remote === undefined) return resolve(record.info.path);
+  return `${record.info.path}\0${remoteFingerprint(record) ?? ""}`;
+}
+
+export function remoteFingerprint(record: SessionRecord): string | undefined {
+  const remote = record.remote;
+  if (!remote?.summary || record.actionable === false) return undefined;
+  const summary = remote.summary;
+  return [
+    remote.layout.location.target,
+    remote.layout.jsonlPath,
+    summary.version,
+    summary.jsonl.size,
+    summary.archivedAt,
+    summary.modified ?? "",
+    summary.messageCount,
+    summary.firstEntryId ?? "",
+    summary.firstMessage ?? "",
+    remote.jsonl?.size ?? "",
+    remote.jsonl?.modTime ?? "",
+    remote.jsonl?.version ?? "",
+    remote.summaryFile?.size ?? "",
+    remote.summaryFile?.modTime ?? "",
+    remote.summaryFile?.version ?? "",
+  ].join("\0");
+}
 
 export function canFullText(): boolean {
   if (
@@ -158,7 +198,20 @@ function messageText(line: string): string | undefined {
 /** Per-picker cache; source records never retain bodies after the caller releases projections. */
 export class FullTextStore {
   private readonly bodies = new Map<string, TextEntry>();
+  private readonly remoteClient?: RcloneClient;
+  private remoteClientInstance?: RcloneClient;
   private epochValue = 0;
+
+  constructor(options: FullTextStoreOptions = {}) {
+    this.remoteClient = options.remoteClient;
+  }
+
+  private remoteClientForScan(): RcloneClient {
+    if (this.remoteClient !== undefined) return this.remoteClient;
+    this.remoteClientInstance ??= createRcloneClient();
+    return this.remoteClientInstance;
+  }
+
   get epoch(): number {
     return this.epochValue;
   }
@@ -170,10 +223,22 @@ export class FullTextStore {
     this.bodies.clear();
   }
   has(record: SessionRecord): boolean {
-    const key = resolve(record.info.path),
-      entry = this.bodies.get(key),
-      current = identity(record);
+    const key = recordKey(record),
+      entry = this.bodies.get(key);
     if (!entry) return false;
+    if (record.remote !== undefined) {
+      const fingerprint = remoteFingerprint(record);
+      if (fingerprint === undefined || entry.remoteFingerprint !== fingerprint) {
+        this.bodies.delete(key);
+        return false;
+      }
+      return true;
+    }
+    if (entry.remoteFingerprint !== undefined) {
+      this.bodies.delete(key);
+      return false;
+    }
+    const current = identity(record);
     if (!current || !sameIdentity(entry, current)) {
       this.bodies.delete(key);
       return false;
@@ -201,13 +266,13 @@ export class FullTextStore {
     return records.map((record) => {
       const text =
         enabled && this.has(record)
-          ? this.bodies.get(resolve(record.info.path))!.text
+          ? this.bodies.get(recordKey(record))!.text
           : (record.titleText ?? "");
       return { ...record, info: { ...record.info, allMessagesText: text } };
     });
   }
   prune(records: readonly SessionRecord[]): void {
-    const keys = new Set(records.map((r) => resolve(r.info.path)));
+    const keys = new Set(records.map(recordKey));
     for (const key of this.bodies.keys())
       if (!keys.has(key)) this.bodies.delete(key);
   }
@@ -215,8 +280,11 @@ export class FullTextStore {
     paths: readonly string[],
     recordedInodes: readonly { dev: number; ino: number }[] = [],
   ): void {
-    const targets = new Set(paths.map((p) => resolve(p))),
-      physical = new Set(targets),
+    const lexical = new Set(paths);
+    const remotePaths = new Set(paths.filter(isRemoteIdentifier));
+    const localPaths = paths.filter((path) => !isRemoteIdentifier(path));
+    const targets = new Set(localPaths.map((p) => resolve(p))),
+      physical = new Set([...targets, ...localPaths]),
       inodes = new Set(recordedInodes.map(({ dev, ino }) => `${dev}:${ino}`));
     for (const path of targets) {
       try {
@@ -230,7 +298,10 @@ export class FullTextStore {
     }
     for (const [path, entry] of this.bodies)
       if (
+        lexical.has(path) ||
         targets.has(path) ||
+        (entry.remoteFingerprint !== undefined &&
+          remotePaths.has(entry.realPath)) ||
         physical.has(entry.realPath) ||
         inodes.has(`${entry.dev}:${entry.ino}`)
       )
@@ -238,16 +309,28 @@ export class FullTextStore {
     this.epochValue++;
   }
   forgetTextUnder(directories: readonly string[], incrementEpoch = true): void {
-    const dirs = directories.flatMap((p) => {
-      const path = resolve(p);
-      try {
-        return [path, realpathSync(path)];
-      } catch {
-        return [path];
-      }
-    });
+    const remoteDirs = directories.filter(isRemoteIdentifier);
+    const dirs = directories
+      .filter((p) => !isRemoteIdentifier(p))
+      .flatMap((p) => {
+        const path = resolve(p);
+        const values = [path];
+        if (p !== path) values.push(p);
+        try {
+          values.push(realpathSync(path));
+        } catch {
+          /* Missing directories retain their lexical forms. */
+        }
+        return values;
+      });
     for (const [path, entry] of this.bodies)
       if (
+        (entry.remoteFingerprint !== undefined &&
+          remoteDirs.some(
+            (dir) =>
+              entry.realPath === dir ||
+              entry.realPath.startsWith(`${dir}${sep}`),
+          )) ||
         dirs.some((dir) =>
           [path, entry.realPath].some(
             (p) => p === dir || p.startsWith(`${dir}${sep}`),
@@ -266,6 +349,7 @@ export class FullTextStore {
     }
     if (!result.performed) return;
     const files = result.touched.filter((path) => {
+      if (isRemoteIdentifier(path)) return true;
       try {
         return !statSync(path).isDirectory();
       } catch {
@@ -294,6 +378,8 @@ export class FullTextStore {
     record: SessionRecord,
     options: FullTextScanOptions = {},
   ): Promise<string | undefined> {
+    if (record.remote !== undefined)
+      return await this.scanRemote(record, options);
     if (!canFullText())
       throw new FullTextCapabilityError(
         "Full-text search is unavailable: safe descriptor verification is not supported",
@@ -375,6 +461,72 @@ export class FullTextStore {
       return undefined;
     } finally {
       if (fd !== undefined) closeSync(fd);
+    }
+  }
+
+  private async scanRemote(
+    record: SessionRecord,
+    options: FullTextScanOptions = {},
+  ): Promise<string | undefined> {
+    const remote = record.remote;
+    if (!remote?.summary || record.actionable === false) return undefined;
+    if (!canFullText())
+      throw new FullTextCapabilityError(
+        "Full-text search is unavailable: safe descriptor verification is not supported",
+      );
+    options.signal?.throwIfAborted();
+    const fingerprint = remoteFingerprint(record);
+    if (fingerprint === undefined) return undefined;
+    const client = this.remoteClientForScan();
+    const layout = remote.layout;
+    const summary = remote.summary;
+    const key = recordKey(record);
+    const epoch = this.epochValue;
+    const expectedSize = summary.jsonl.size;
+    const decoder = new TextDecoder("utf-8", { ignoreBOM: true });
+    const parts: string[] = [];
+    let pending = "";
+    let offset = 0;
+    try {
+      await client.catStream(layout.jsonlPath, (chunk) => {
+        offset += chunk.length;
+        if (offset > expectedSize)
+          throw new Error(`Remote session body exceeded summary size: ${layout.jsonlPath}`);
+        if (epoch !== this.epochValue) return;
+        pending += decoder.decode(chunk, { stream: true });
+        let at = pending.indexOf("\n");
+        while (at >= 0) {
+          const text = messageText(pending.slice(0, at));
+          if (text) parts.push(text);
+          pending = pending.slice(at + 1);
+          at = pending.indexOf("\n");
+        }
+      }, options.signal ? { signal: options.signal } : {});
+      if (offset !== expectedSize)
+        throw new Error(
+          `Remote session body ended before summary size: ${layout.jsonlPath}`,
+        );
+      pending += decoder.decode();
+      if (pending) {
+        const text = messageText(pending);
+        if (text) parts.push(text);
+      }
+      options.signal?.throwIfAborted();
+      if (epoch !== this.epochValue) return undefined;
+      const text = parts.join(" ");
+      this.bodies.set(key, {
+        size: expectedSize,
+        mtimeMs: Date.parse(summary.archivedAt),
+        realPath: layout.jsonlPath,
+        dev: 0,
+        ino: 0,
+        text,
+        remoteFingerprint: fingerprint,
+      });
+      return text;
+    } catch (error) {
+      options.signal?.throwIfAborted();
+      throw error;
     }
   }
 }

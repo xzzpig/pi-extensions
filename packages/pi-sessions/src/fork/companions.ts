@@ -71,6 +71,23 @@ function managedSessionTarget(real: string, root: string): boolean {
   const parts = relative(root, real).split(sep);
   return parts.length === 2 && isSessionName(parts[1]!);
 }
+/** Parse the existing subagent companion metadata parent rule from raw bytes. */
+export function parseMetadataParent(bytes: string | Buffer): string | undefined {
+  try {
+    const value: unknown = JSON.parse(
+      typeof bytes === "string" ? bytes : bytes.toString("utf8"),
+    );
+    return value &&
+      typeof value === "object" &&
+      "parentSessionId" in value &&
+      typeof value.parentSessionId === "string"
+      ? value.parentSessionId
+      : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 function metadataParent(path: string, root: string): string | undefined {
   const real = physical(path, root);
   if (managedSessionTarget(real, root))
@@ -94,17 +111,7 @@ function metadataParent(path: string, root: string): string | undefined {
     )
       throw new Error("Companion metadata changed");
     const bytes = readGuardedFd(fd, root, path, true);
-    try {
-      const value: unknown = JSON.parse(bytes.toString("utf8"));
-      return value &&
-        typeof value === "object" &&
-        "parentSessionId" in value &&
-        typeof value.parentSessionId === "string"
-        ? value.parentSessionId
-        : undefined;
-    } catch {
-      return undefined;
-    }
+    return parseMetadataParent(bytes);
   } finally {
     closeSync(fd);
   }

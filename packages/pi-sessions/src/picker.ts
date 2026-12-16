@@ -27,6 +27,9 @@ import type { TreeRow } from "./sessions.ts";
 import type { Scope, SessionRecord } from "./types.ts";
 import type { SubtreePlan } from "./fork/subtree-plan.ts";
 
+/** Array.push-style callbacks may return a number; only promises signal completion. */
+type PickerActionResult = void | Promise<void> | number;
+
 /** Rows rendered at once, matching the native session picker. */
 const MAX_VISIBLE = 10;
 
@@ -57,6 +60,7 @@ type Confirmation =
 		record: SessionRecord;
 		children: number;
 		sessions?: number;
+		shared?: boolean;
 	  };
 
 export interface SessionPickerProps {
@@ -76,16 +80,22 @@ export interface SessionPickerProps {
 	 * Delete the record together with its subtree. Optional like `onRename`: no
 	 * handler means the picker does not claim `ctrl+d`.
 	 */
-	onDelete?(record: SessionRecord): void;
+	onDelete?(record: SessionRecord): PickerActionResult;
 	/** Explain why `ctrl+d` did nothing: the running session, or its subtree. */
 	onDeleteRefused?(reason: "current" | "protected"): void;
 	/** Archive or unarchive the record; the owner refreshes the rows. */
-	onToggleArchive(record: SessionRecord): void;
+	onToggleArchive(record: SessionRecord): PickerActionResult;
+	/** Keep remote mutations serialized with picker interaction until they settle. */
+	waitForAction?(record: SessionRecord): boolean;
+	onActionError?(error: unknown): void;
 	onCancel(): void;
 	/** Called on a host-scheduled frame, including the initial mounted render. */
 	onRender?(): void;
 	canAct?(record: SessionRecord): boolean;
+	canRename?(record: SessionRecord): boolean;
+	onRenameRefused?(record: SessionRecord): void;
 	onPlanRefused?(reason: Extract<SubtreePlan, { kind: "refused" }>["reason"]): void;
+	onPlanError?(error: unknown): void;
 	onLoadingAction?(): void;
 	/** Text mode and query lifecycle are owned by the command layer. */
 	onTextModeChange?(enabled: boolean): void;
@@ -145,6 +155,11 @@ export class SessionPicker implements Component {
 	private readonly input: Input;
 	/** Set while `ctrl+a` waits for Enter on a parent with children. */
 	private confirming: Confirmation | undefined;
+	/** Set while an asynchronous remote plan is being resolved. */
+	private planning: { token: number; record: SessionRecord; kind: "archive" | "delete" } | undefined;
+	private planToken = 0;
+	/** Set while a remote archive/delete action is executing. */
+	private executing = false;
 	/** Set while `ctrl+r` edits the selected session's name. */
 	private rename: { record: SessionRecord; input: Input } | undefined;
 	/** Rows rendered last, for mapping a click's row back to the selection. */
@@ -161,6 +176,13 @@ export class SessionPicker implements Component {
 
 	handleInput(data: string): void {
 		const { keybindings: kb, state, tui } = this.props;
+
+		if (this.executing) {
+			if (kb.matches(data, "tui.select.cancel") || matchesKey(data, "ctrl+c"))
+				this.props.onCancel();
+			tui.requestRender();
+			return;
+		}
 
 		// The rename panel owns every key while it is open: Enter saves, Esc
 		// cancels, the rest is text.
@@ -184,10 +206,24 @@ export class SessionPicker implements Component {
 			if (kb.matches(data, "tui.select.confirm")) {
 				const pending = this.confirming;
 				this.confirming = undefined;
-				if (pending.kind === "archive") this.props.onToggleArchive(pending.record);
-				else this.props.onDelete?.(pending.record);
+				if (pending.kind === "archive")
+					this.runConfirmedAction(pending.record, () => this.props.onToggleArchive(pending.record));
+				else if (this.props.onDelete !== undefined)
+					this.runConfirmedAction(pending.record, () => this.props.onDelete!(pending.record));
 			} else if (kb.matches(data, "tui.select.cancel") || matchesKey(data, "ctrl+c")) {
 				this.confirming = undefined;
+			}
+			tui.requestRender();
+			return;
+		}
+
+		// A pending remote plan owns every key: Enter cannot submit before the
+		// real plan arrives, and cancel invalidates the late result.
+		if (this.planning !== undefined) {
+			if (kb.matches(data, "tui.select.cancel") || matchesKey(data, "ctrl+c")) {
+				this.planning = undefined;
+				this.planToken++;
+				this.props.onCancel();
 			}
 			tui.requestRender();
 			return;
@@ -241,7 +277,9 @@ export class SessionPicker implements Component {
 		if (kb.matches(data, "app.session.rename") && this.props.onRename !== undefined) {
 			if (state.loading) return;
 			const row = state.selectedRow();
-			if (row !== undefined && (this.props.canAct?.(row.record) ?? true)) {
+			if (row !== undefined && this.props.canRename !== undefined && !this.props.canRename(row.record)) {
+				this.props.onRenameRefused?.(row.record);
+			} else if (row !== undefined && (this.props.canAct?.(row.record) ?? true)) {
 				const input = new Input({ prompt: "> " });
 				// Type the name in rather than `setValue`: `setValue` leaves the
 				// cursor at 0, so the first typed character would land in front of
@@ -321,6 +359,8 @@ export class SessionPicker implements Component {
 	}
 
 	handleMouse(event: TuiMouseEvent): TuiMouseEventResult | undefined {
+		if (this.executing || this.planning !== undefined || this.confirming !== undefined)
+			return { handled: true };
 		if (event.type === "wheel") {
 			const delta = event.wheelDelta ?? 0;
 			if (delta === 0) return undefined;
@@ -351,9 +391,10 @@ export class SessionPicker implements Component {
 			];
 		}
 		const lines = [...this.renderHeader(safeWidth), ...this.input.render(safeWidth)];
+		const planningLine = this.planning === undefined ? undefined : theme.fg("dim", truncateToWidth("  Checking session plan…", safeWidth, "…"));
 		lines.push(this.props.state.loading
 			? theme.fg("dim", truncateToWidth(`  ${this.loadingText()}`, safeWidth, "…"))
-			: "");
+			: (planningLine ?? ""));
 
 		const rows = state.rows();
 		// `selectedRow()` re-anchors the selection after a filter change; calling
@@ -427,12 +468,20 @@ export class SessionPicker implements Component {
 		if (state.loading) { this.props.onLoadingAction?.(); return; }
 		const row = state.selectedRow();
 		if (row === undefined || !(this.props.canAct?.(row.record) ?? true)) return;
-		const plan = state.operationPlan(row.record, row.record.archived ? "restore" : "archive");
+		const kind = row.record.archived ? "restore" : "archive";
+		const asyncPlan = state.operationPlanAsync(row.record, kind);
+		if (asyncPlan) { this.beginAsyncPlan(row.record, "archive", asyncPlan); return; }
+		const plan = state.operationPlan(row.record, kind);
+		this.openArchiveConfirmation(row.record, plan);
+	}
+
+	private openArchiveConfirmation(record: SessionRecord, plan: SubtreePlan | undefined): void {
+		const { state } = this.props;
 		if (plan?.kind === "refused") { this.props.onPlanRefused?.(plan.reason); return; }
-		const action = plan ? (plan.kind === "deferred" ? "deferred-archive" : row.record.archived ? "unarchive" : "archive") : state.archiveAction();
+		const action = plan ? (plan.kind === "deferred" ? "deferred-archive" : record.archived ? "unarchive" : "archive") : state.archiveAction();
 		if (action === "none") return;
-		const children = plan?.kind === "ok" ? Math.max(0, plan.sessions - 1) : plan?.kind === "deferred" ? 0 : state.descendantCount(row.record);
-		this.confirming = { kind: "archive", record: row.record, action, children, sessions: plan?.kind === "ok" ? plan.sessions : undefined };
+		const children = plan?.kind === "ok" ? Math.max(0, plan.sessions - 1) : plan?.kind === "deferred" ? 0 : state.descendantCount(record);
+		this.confirming = { kind: "archive", record, action, children, sessions: plan?.kind === "ok" ? plan.sessions : undefined };
 	}
 
 	/** `ctrl+d`: ask first, and never for the session pi is still writing. */
@@ -441,7 +490,14 @@ export class SessionPicker implements Component {
 		if (state.loading) { this.props.onLoadingAction?.(); return; }
 		const row = state.selectedRow();
 		if (row === undefined || !(this.props.canAct?.(row.record) ?? true)) return;
+		const asyncPlan = state.operationPlanAsync(row.record, "delete");
+		if (asyncPlan) { this.beginAsyncPlan(row.record, "delete", asyncPlan); return; }
 		const plan = state.operationPlan(row.record, "delete");
+		this.openDeleteConfirmation(row.record, plan);
+	}
+
+	private openDeleteConfirmation(record: SessionRecord, plan: SubtreePlan | undefined): void {
+		const { state } = this.props;
 		if (plan?.kind === "refused") { this.props.onPlanRefused?.(plan.reason); return; }
 		const action = plan?.kind === "ok" ? "delete" : state.deleteAction();
 		if (action === "none") {
@@ -454,16 +510,65 @@ export class SessionPicker implements Component {
 		}
 		// Count every loaded descendant, as the archive prompt does: a query or a
 		// hidden subagent subtree must not make the number lie.
-		this.confirming = { kind: "delete", record: row.record, children: plan?.kind === "ok" ? Math.max(0, plan.sessions - 1) : state.descendantCount(row.record), sessions: plan?.kind === "ok" ? plan.sessions : undefined };
+		this.confirming = { kind: "delete", record, children: plan?.kind === "ok" ? Math.max(0, plan.sessions - 1) : state.descendantCount(record), sessions: plan?.kind === "ok" ? plan.sessions : undefined, ...(record.remote === undefined ? {} : { shared: true }) };
+	}
+
+	private beginAsyncPlan(record: SessionRecord, kind: "archive" | "delete", promise: Promise<SubtreePlan>): void {
+		const token = ++this.planToken;
+		this.planning = { token, record, kind };
+		this.confirming = undefined;
+		promise.then((plan) => {
+			if (this.planning?.token !== token) return;
+			this.planning = undefined;
+			if (kind === "delete") this.openDeleteConfirmation(record, plan);
+			else this.openArchiveConfirmation(record, plan);
+			this.props.tui.requestRender();
+		}, (error) => {
+			if (this.planning?.token !== token) return;
+			this.planning = undefined;
+			this.props.onPlanError?.(error);
+			this.props.tui.requestRender();
+		});
+		this.props.tui.requestRender();
 	}
 
 	/** The title is deliberately omitted: a long title must not hide the action. */
+	private runConfirmedAction(record: SessionRecord, action: () => PickerActionResult): void {
+		if (!(this.props.waitForAction?.(record) ?? false)) {
+			action();
+			return;
+		}
+		this.executing = true;
+		this.props.tui.requestRender();
+		let result: PickerActionResult;
+		try {
+			result = action();
+		} catch (error) {
+			this.executing = false;
+			this.props.onActionError?.(error);
+			this.props.tui.requestRender();
+			return;
+		}
+		if (result !== null && typeof result === "object" && typeof (result as PromiseLike<unknown>).then === "function") {
+			void Promise.resolve(result)
+				.catch((error) => this.props.onActionError?.(error))
+				.finally(() => {
+					this.executing = false;
+					this.props.tui.requestRender();
+				});
+		} else {
+			this.executing = false;
+			this.props.tui.requestRender();
+		}
+	}
+
 	private confirmationPrompt(): string {
 		const pending = this.confirming!;
 		if (pending.kind === "delete") {
-			if (pending.sessions !== undefined) return `Delete ${pending.sessions} session${pending.sessions === 1 ? "" : "s"}? enter confirm · esc/ctrl+c cancel`;
+			const shared = pending.shared ? " Shared remote storage: affects other devices; the service may not provide a recycle bin." : "";
+			if (pending.sessions !== undefined) return `Delete ${pending.sessions} session${pending.sessions === 1 ? "" : "s"}?${shared} enter confirm · esc/ctrl+c cancel`;
 			const scope = pending.children > 0 ? ` this session and ${pending.children} child sessions?` : " this session?";
-			return `Delete${scope} enter confirm · esc/ctrl+c cancel`;
+			return `Delete${scope}${shared} enter confirm · esc/ctrl+c cancel`;
 		}
 		const { action, children } = pending;
 		if (action === "deferred-archive") {
@@ -499,6 +604,7 @@ export class SessionPicker implements Component {
 				"",
 			];
 		}
+		if (this.executing) return [titleLine, theme.fg("muted", "Working…"), ""];
 
 		const sep = theme.fg("muted", " · ");
 		// Match the native picker: dim key names, muted descriptions.

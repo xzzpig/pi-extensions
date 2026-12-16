@@ -29,6 +29,7 @@ import {
 } from "../paths.ts";
 import type {
   ArchiveFilter,
+  RemoteSessionRef,
   Scope,
   SessionRecord,
   SessionRelation,
@@ -44,20 +45,73 @@ import {
 } from "./lite-session-info.ts";
 import { noteRead } from "./io-probe.ts";
 import { noteGuard } from "./guard-probe.ts";
-import { authoritativeParentPath } from "./parent-candidates.ts";
+import { resolveParentReference } from "./parent-candidates.ts";
+import {
+  parseRelativeParentKey,
+  resolveRelativeParent,
+  type ParentCandidateDescriptor,
+} from "./relative-parent.ts";
 import {
   hydrateSidecar,
   readSidecar,
   rebuildSidecar,
 } from "./archive-sidecar.ts";
 import { hostCapabilities } from "./host-capabilities.ts";
+import { createRcloneClient, type RcloneClient } from "./rclone/client.ts";
+import {
+  ArchiveConfigError,
+  resolveArchiveLocation,
+  type ArchiveLocation,
+  type RcloneArchiveLocation,
+} from "./storage/config.ts";
+import {
+  listRemoteSessions,
+  listRemoteSlugs,
+  type RemoteCatalogEntry,
+} from "./storage/remote-catalog.ts";
 
-type CatalogInfo = LiteSessionInfo & { archiveDate?: Date };
+type LocalCatalogInfo = LiteSessionInfo & { archiveDate?: Date };
+interface RemoteCatalogInfo
+  extends Omit<LiteSessionInfo, "identity"> {
+  identity?: undefined;
+  archiveDate: Date;
+  remote: RemoteSessionRef;
+  actionable: boolean;
+}
+type CatalogInfo = LocalCatalogInfo | RemoteCatalogInfo;
+
+function isRemoteCatalogInfo(info: CatalogInfo): info is RemoteCatalogInfo {
+  return "remote" in info && info.remote !== undefined;
+}
+
+function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
+function isRemoteIdentifier(path: string): boolean {
+  return /^[^/]+:/.test(path);
+}
+
+function isForeignRelativeParent(value: unknown, localArchiveRoot?: string): boolean {
+  return (
+    parseRelativeParentKey(value) !== undefined &&
+    typeof value === "string" &&
+    underRoot(sessionsRoot(), value) === undefined &&
+    (localArchiveRoot === undefined || underRoot(localArchiveRoot, value) === undefined)
+  );
+}
+
+function hasForeignManagedSessionPath(value: string): boolean {
+  if (parseRelativeParentKey(value) === undefined) return false;
+  const parts = value.replace(/\\/g, "/").split("/").filter(Boolean);
+  const tree = parts[parts.length - 3];
+  return tree === "sessions" || tree === "sessions-archive";
+}
 
 export interface CatalogRecord extends SessionRecord {
   rawId: RawId;
   titleText: string;
-  physicalIdentity: LiteSessionInfo["identity"];
+  physicalIdentity?: LiteSessionInfo["identity"];
 }
 export interface CatalogProgress {
   loaded: number;
@@ -69,6 +123,8 @@ export interface CatalogOptions {
   archiveFilter?: ArchiveFilter;
   signal?: AbortSignal;
   readBlock?: (read: () => Promise<number>) => Promise<number>;
+  remoteClient?: RcloneClient;
+  remoteBatchSize?: number;
   onProgress?: (records: CatalogRecord[], progress: CatalogProgress) => unknown;
   onWarning?: (message: string) => void;
 }
@@ -109,9 +165,17 @@ function resolvedProspective(path: string): string {
 
 export class SessionRootsOverlapError extends Error {}
 
-export function assertDistinctSessionRoots(): void {
+export function assertDistinctSessionRoots(liveOnly = false): void {
+  let location: ArchiveLocation;
+  try {
+    location = resolveArchiveLocation({ validateOverlap: false });
+  } catch (error) {
+    if (liveOnly && error instanceof ArchiveConfigError) return;
+    throw error;
+  }
+  if (location.kind !== "local") return;
   const live = resolvedProspective(sessionsRoot());
-  const archived = resolvedProspective(archiveRoot());
+  const archived = resolvedProspective(location.root);
   if (within(live, archived) || within(archived, live)) {
     throw new SessionRootsOverlapError(
       "Session roots overlap; session discovery is disabled",
@@ -187,7 +251,7 @@ function lexical(a: string, b: string): number {
   return a < b ? -1 : a > b ? 1 : 0;
 }
 
-function compareInfo(a: LiteSessionInfo, b: LiteSessionInfo): number {
+function compareInfo(a: CatalogInfo, b: CatalogInfo): number {
   const av = Number.isNaN(a.modified.getTime())
     ? -Infinity
     : a.modified.getTime();
@@ -195,9 +259,9 @@ function compareInfo(a: LiteSessionInfo, b: LiteSessionInfo): number {
     ? -Infinity
     : b.modified.getTime();
   if (av !== bv) return av > bv ? -1 : 1;
-  return (
-    lexical(a.identity.realPath, b.identity.realPath) || lexical(a.path, b.path)
-  );
+  const aPath = a.identity?.realPath ?? a.path;
+  const bPath = b.identity?.realPath ?? b.path;
+  return lexical(aPath, bPath) || lexical(a.path, b.path);
 }
 
 function toRecord(
@@ -226,7 +290,10 @@ function toRecord(
     relation,
     rawId: raw.id,
     titleText,
-    physicalIdentity: raw.identity,
+    ...(raw.identity === undefined ? {} : { physicalIdentity: raw.identity }),
+    ...(isRemoteCatalogInfo(raw)
+      ? { remote: raw.remote, actionable: raw.actionable }
+      : {}),
   };
 }
 
@@ -243,10 +310,88 @@ function directoryIdentity(dir: string, root: string): string | undefined {
   }
 }
 
+function listingDate(value: string | undefined): Date {
+  if (value === undefined) return new Date(NaN);
+  const time = Date.parse(value);
+  return new Date(Number.isFinite(time) ? time : NaN);
+}
+
+function remoteCatalogInfo(entry: RemoteCatalogEntry): RemoteCatalogInfo {
+  const { layout } = entry;
+  const remote: RemoteSessionRef = {
+    location: layout.location,
+    layout,
+    ...(entry.summary === undefined ? {} : { summary: entry.summary }),
+    ...(entry.error === undefined ? {} : { error: entry.error }),
+    jsonl: entry.jsonl,
+    ...(entry.summaryFile === undefined
+      ? {}
+      : { summaryFile: entry.summaryFile }),
+  };
+  if (entry.summary === undefined) {
+    const filename = layout.filename;
+    const reason = entry.error ?? "Invalid remote session metadata";
+    const modified = listingDate(entry.jsonl.modTime);
+    const archiveDate = Number.isFinite(modified.getTime())
+      ? modified
+      : new Date(0);
+    return {
+      path: layout.jsonlPath,
+      id: undefined,
+      idPresent: false,
+      cwd: "",
+      name: `${filename} — ${reason}`,
+      created: modified,
+      modified,
+      messageCount: 0,
+      firstMessage: reason,
+      firstEntryId: undefined,
+      uncertifiableTail: false,
+      stats: { retainedMessageTextChars: reason.length },
+      archiveDate,
+      remote,
+      actionable: false,
+    };
+  }
+  const summary = entry.summary;
+  const id: RawId = !summary.idPresent
+    ? undefined
+    : summary.idNegativeZero
+      ? -0
+      : summary.id;
+  const created =
+    summary.created === null ? new Date(NaN) : new Date(summary.created);
+  const modified =
+    summary.modified === null ? new Date(NaN) : new Date(summary.modified);
+  return {
+    path: layout.jsonlPath,
+    id,
+    idPresent: summary.idPresent,
+    cwd: summary.cwd,
+    name: summary.name ?? undefined,
+    parentSessionPath: summary.parentPresent
+      ? summary.parentSessionPath
+      : undefined,
+    created,
+    modified,
+    messageCount: summary.messageCount,
+    firstMessage: summary.firstMessage ?? undefined,
+    firstEntryId: summary.firstEntryId ?? undefined,
+    uncertifiableTail: false,
+    stats: {
+      retainedMessageTextChars: summary.firstMessage?.length ?? 0,
+    },
+    archiveDate: new Date(summary.archivedAt),
+    remote,
+    actionable: true,
+  };
+}
+
 export class SessionCatalog {
   private readonly entries = new Map<string, CatalogInfo[]>();
   private readonly membership = new Map<Tree, string[]>();
   private readonly pendingWrites = new Set<string>();
+  private readonly remoteArchiveKeys = new Set<string>();
   private warnedCapability = false;
   private warnedIdentity = false;
 
@@ -254,6 +399,14 @@ export class SessionCatalog {
     this.entries.clear();
     this.membership.clear();
     this.pendingWrites.clear();
+    this.remoteArchiveKeys.clear();
+  }
+
+  /** Drop remote snapshots and their slug index after a mutation or stale plan. */
+  forgetRemote(): void {
+    for (const key of this.remoteArchiveKeys) this.entries.delete(key);
+    this.remoteArchiveKeys.clear();
+    this.membership.delete("archive");
   }
 
   isPending(file: string): boolean {
@@ -264,9 +417,46 @@ export class SessionCatalog {
     this.membership.delete(tree);
   }
 
+  /** Invalidate a warm root index only when a mutation adds an unseen slug. */
+  forgetMembershipIfMissing(tree: Tree, slug: string): void {
+    const cached = this.membership.get(tree);
+    if (cached !== undefined && !cached.includes(slug))
+      this.membership.delete(tree);
+  }
+
   forget(paths: readonly string[]): void {
-    const targetDirs = new Set(paths.map((path) => resolve(dirname(path))));
-    for (const path of paths) {
+    const localPaths = paths.filter((path) => !/^[^/]+:/.test(path));
+    const remotePaths = paths.filter((path) => /^[^/]+:/.test(path));
+    for (const path of remotePaths) {
+      const key = [...this.remoteArchiveKeys].find((candidate) => {
+        const slug = candidate.slice("archive\0".length);
+        return path.split("/").includes(slug);
+      });
+      if (key) {
+        this.entries.delete(key);
+        this.remoteArchiveKeys.delete(key);
+      }
+    }
+    let localArchivePath: string | undefined;
+    try {
+      const location = resolveArchiveLocation({ validateOverlap: false });
+      if (location.kind === "local") localArchivePath = location.root;
+    } catch {
+      /* invalid archive config has no local archive slugs */
+    }
+    const localSlugKeys = new Set<string>();
+    for (const path of localPaths) {
+      const livePart = underRoot(sessionsRoot(), path);
+      if (livePart !== undefined)
+        localSlugKeys.add(`live\0${livePart.split("/")[0]}`);
+      if (localArchivePath !== undefined) {
+        const archivePart = underRoot(localArchivePath, path);
+        if (archivePart !== undefined)
+          localSlugKeys.add(`archive\0${archivePart.split("/")[0]}`);
+      }
+    }
+    const targetDirs = new Set(localPaths.map((path) => resolve(dirname(path))));
+    for (const path of localPaths) {
       try {
         targetDirs.add(realpathSync(dirname(path)));
       } catch {
@@ -274,7 +464,7 @@ export class SessionCatalog {
       }
     }
     const inodes = new Set<string>();
-    for (const path of paths) {
+    for (const path of localPaths) {
       try {
         const stat = statSync(path);
         if (stat.isFile()) inodes.add(`${stat.dev}:${stat.ino}`);
@@ -282,48 +472,56 @@ export class SessionCatalog {
         /* Removed paths can still be matched against cached identities. */
       }
     }
+    const lexicalPaths = new Set(localPaths);
+    const resolvedPaths = new Set(localPaths.map((path) => resolve(path)));
+    const matchesPath = (info: CatalogInfo): boolean =>
+      lexicalPaths.has(info.path) ||
+      resolvedPaths.has(resolve(info.path)) ||
+      (info.identity !== undefined &&
+        (lexicalPaths.has(info.identity.realPath) ||
+          resolvedPaths.has(resolve(info.identity.realPath))));
     for (const infos of this.entries.values())
       for (const info of infos)
-        if (
-          paths.some(
-            (path) =>
-              resolve(path) === info.path ||
-              resolve(path) === info.identity.realPath,
-          )
-        )
+        if (matchesPath(info) && info.identity)
           inodes.add(`${info.identity.dev}:${info.identity.ino}`);
     for (const [key, infos] of this.entries) {
-      for (const info of infos) {
-        if (
-          paths.some(
-            (path) =>
-              resolve(path) === info.path ||
-              resolve(path) === info.identity.realPath,
-          )
-        )
-          forgetScanCache(info.path);
+      for (const info of infos)
+        if (matchesPath(info)) forgetScanCache(info.path);
+      const hasRemote = infos.some(isRemoteCatalogInfo);
+      let matched = localSlugKeys.has(key) || infos.some((info) => matchesPath(info));
+      if (!matched && hasRemote) {
+        const directories = paths.map((path) => path.replace(/\/+$/, ""));
+        matched = infos.some((info) =>
+          directories.some(
+            (dir) => info.path === dir || info.path.startsWith(`${dir}/`),
+          ),
+        );
       }
-      const [, slug] = key.split("\0");
-      const root = key.startsWith("live\0") ? sessionsRoot() : archiveRoot();
-      let physical: string | undefined;
-      try {
-        physical = realpathSync(join(root, slug!));
-      } catch {
-        /* removed directory */
+      if (!matched && !hasRemote) {
+        const [, slug] = key.split("\0");
+        let root: string | undefined;
+        if (key.startsWith("live\0")) root = sessionsRoot();
+        else root = localArchivePath;
+        let physical: string | undefined;
+        if (root !== undefined && !this.remoteArchiveKeys.has(key)) {
+          try {
+            physical = realpathSync(join(root, slug!));
+          } catch {
+            /* removed directory */
+          }
+        }
+        matched =
+          (root !== undefined &&
+            targetDirs.has(resolve(join(root, slug!)))) ||
+          (physical !== undefined && targetDirs.has(physical)) ||
+          infos.some(
+            (info) =>
+              (info.identity !== undefined &&
+                inodes.has(`${info.identity.dev}:${info.identity.ino}`)) ||
+              matchesPath(info),
+          );
       }
-      if (
-        targetDirs.has(resolve(join(root, slug!))) ||
-        (physical && targetDirs.has(physical)) ||
-        infos.some(
-          (info) =>
-            inodes.has(`${info.identity.dev}:${info.identity.ino}`) ||
-            paths.some(
-              (path) =>
-                resolve(path) === info.path ||
-                resolve(path) === info.identity.realPath,
-            ),
-        )
-      ) {
+      if (matched) {
         this.entries.delete(key);
         for (const info of infos) this.pendingWrites.delete(resolve(info.path));
       }
@@ -352,12 +550,144 @@ export class SessionCatalog {
     return dirs;
   }
 
+  private async remoteSlugs(
+    location: RcloneArchiveLocation,
+    client: RcloneClient,
+    options: CatalogOptions,
+  ): Promise<string[]> {
+    const cached = this.membership.get("archive");
+    if (cached) return cached;
+    const slugs = await listRemoteSlugs(
+      client,
+      location,
+      options.signal === undefined ? {} : { signal: options.signal },
+    );
+    options.signal?.throwIfAborted();
+    this.membership.set("archive", slugs);
+    return slugs;
+  }
+
+  private async loadRemoteArchive(args: {
+    location: RcloneArchiveLocation;
+    client: RcloneClient;
+    scope: Scope;
+    cwd: string;
+    options: CatalogOptions;
+    loaded: { tree: Tree; slug: string; info: CatalogInfo }[];
+    completedKeys: Set<string>;
+    infos: () => CatalogRecord[];
+  }): Promise<void> {
+    const {
+      location,
+      client,
+      scope,
+      cwd,
+      options,
+      loaded,
+      completedKeys,
+      infos,
+    } = args;
+    const slugs =
+      scope === "current"
+        ? [cwdDirName(cwd)]
+        : await this.remoteSlugs(location, client, options);
+    for (const slug of slugs) {
+      options.signal?.throwIfAborted();
+      const key = `archive\0${slug}`;
+      const cached = this.entries.get(key);
+      if (cached) {
+        const total = cached.length;
+        for (let offset = 0; offset < total; offset += 32) {
+          options.signal?.throwIfAborted();
+          const batch = cached.slice(offset, offset + 32);
+          loaded.push(
+            ...batch.map((info) => ({
+              tree: "archive" as const,
+              slug,
+              info,
+            })),
+          );
+          await options.onProgress?.(infos(), {
+            loaded: Math.min(offset + 32, total),
+            total,
+            phase: "archive",
+          });
+          await new Promise<void>((resolve) => setImmediate(resolve));
+        }
+        completedKeys.add(key);
+        if (total === 0)
+          await options.onProgress?.(infos(), {
+            loaded: 0,
+            total: 0,
+            phase: "archive",
+          });
+        continue;
+      }
+      const items: CatalogInfo[] = [];
+      const listOptions = {
+        ...(options.signal === undefined ? {} : { signal: options.signal }),
+        ...(options.remoteBatchSize === undefined
+          ? {}
+          : { batchSize: options.remoteBatchSize }),
+        onBatch: async (
+          batchEntries: readonly RemoteCatalogEntry[],
+          progress: { loaded: number; total: number },
+        ) => {
+          const batchInfos = batchEntries.map(remoteCatalogInfo);
+          items.push(...batchInfos);
+          loaded.push(
+            ...batchInfos.map((info) => ({
+              tree: "archive" as const,
+              slug,
+              info,
+            })),
+          );
+          await options.onProgress?.(infos(), {
+            loaded: progress.loaded,
+            total: progress.total,
+            phase: "archive",
+          });
+        },
+      };
+      await listRemoteSessions(client, location, slug, listOptions);
+      options.signal?.throwIfAborted();
+      this.entries.set(key, items);
+      this.remoteArchiveKeys.add(key);
+      completedKeys.add(key);
+    }
+  }
+
   async load(
     scope: Scope,
     cwd: string,
     options: CatalogOptions = {},
   ): Promise<CatalogRecord[]> {
-    assertDistinctSessionRoots();
+    const sources = options.sources ?? ["live", "archive"];
+    const liveOnly = !sources.includes("archive");
+    let archiveLocation: ArchiveLocation | undefined;
+    let archiveConfigFailure: unknown;
+    try {
+      assertDistinctSessionRoots(liveOnly);
+      archiveLocation = resolveArchiveLocation({ validateOverlap: false });
+    } catch (error) {
+      if (
+        error instanceof ArchiveConfigError &&
+        (liveOnly ||
+          (!/overlap/i.test(error.message) && sources.includes("live")))
+      ) {
+        archiveConfigFailure = error;
+      } else {
+        throw error;
+      }
+    }
+    const remoteLocation =
+      archiveLocation?.kind === "rclone" ? archiveLocation : undefined;
+    const localArchiveRoot =
+      archiveLocation?.kind === "local" ? archiveLocation.root : undefined;
+    const localArchiveAvailable = localArchiveRoot !== undefined;
+    const allowInvalidArchive = liveOnly || archiveConfigFailure !== undefined;
+    const assertCatalogRoots = (): void =>
+      assertDistinctSessionRoots(allowInvalidArchive);
     const requestId = `range-${++rangeSequence}`;
     const capabilities = hostCapabilities();
     if (!capabilities.directory)
@@ -377,7 +707,7 @@ export class SessionCatalog {
       ...options,
       readBlock: (read) => {
         const guardedRead = () => {
-          assertDistinctSessionRoots();
+          assertCatalogRoots();
           return read();
         };
         return options.readBlock
@@ -385,11 +715,11 @@ export class SessionCatalog {
           : guardedRead();
       },
     };
-    const sources = options.sources ?? ["live", "archive"];
     const loaded: { tree: Tree; slug: string; info: CatalogInfo }[] = [];
     const completedKeys = new Set<string>();
     const completedTrees = new Set<Tree>();
     const twinHeaders = new Map<string, ReturnType<typeof hasSessionHeader>>();
+    const parentIds = new Map<string, string | undefined>();
     const infos = (): CatalogRecord[] =>
       this.merge(
         loaded,
@@ -400,16 +730,47 @@ export class SessionCatalog {
         completedKeys,
         completedTrees,
         twinHeaders,
+        parentIds,
+        localArchiveAvailable,
+        localArchiveRoot,
+        remoteLocation !== undefined,
       );
     for (const tree of sources) {
       options.signal?.throwIfAborted();
-      assertDistinctSessionRoots();
+      assertCatalogRoots();
+      if (tree === "archive") {
+        if (remoteLocation) {
+          const client = options.remoteClient ?? createRcloneClient();
+          try {
+            await this.loadRemoteArchive({
+              location: remoteLocation,
+              client,
+              scope,
+              cwd,
+              options,
+              loaded,
+              completedKeys,
+              infos,
+            });
+          } catch (error) {
+            options.signal?.throwIfAborted();
+            if (!sources.includes("live")) throw error;
+            options.onWarning?.(
+              `Failed to load remote archive: ${errorMessage(error)}`,
+            );
+            continue;
+          }
+          completedTrees.add(tree);
+          continue;
+        }
+        if (archiveConfigFailure !== undefined) continue;
+      }
       const root = tree === "live" ? sessionsRoot() : archiveRoot();
       const slugs =
         scope === "current" ? [cwdDirName(cwd)] : this.slugs(tree, root);
       for (const slug of slugs) {
         options.signal?.throwIfAborted();
-        assertDistinctSessionRoots();
+        assertCatalogRoots();
         const key = `${tree}\0${slug}`;
         const directory = join(root, slug);
         let items = this.entries.get(key);
@@ -422,11 +783,14 @@ export class SessionCatalog {
           const total = items.length;
           for (let offset = 0; offset < total; offset += 32) {
             options.signal?.throwIfAborted();
-            assertDistinctSessionRoots();
+            assertCatalogRoots();
             const batch: CatalogInfo[] = [];
             for (const info of items.slice(offset, offset + 32)) {
               options.signal?.throwIfAborted();
-              const pending = tree === "archive" && this.isPending(info.path);
+              const pending =
+                tree === "archive" &&
+                !isRemoteCatalogInfo(info) &&
+                this.isPending(info.path);
               const current = pending
                 ? await this.archiveInfo(info.path, guardedOptions, requestId)
                 : info;
@@ -453,7 +817,7 @@ export class SessionCatalog {
             await new Promise<void>((done) => setImmediate(done));
           }
           options.signal?.throwIfAborted();
-          assertDistinctSessionRoots();
+          assertCatalogRoots();
           completedKeys.add(key);
           if (total === 0)
             await options.onProgress?.(infos(), {
@@ -479,7 +843,7 @@ export class SessionCatalog {
             const batch = files.slice(offset, offset + 32);
             for (let start = 0; start < batch.length; start += 10) {
               options.signal?.throwIfAborted();
-              assertDistinctSessionRoots();
+              assertCatalogRoots();
               const results = await Promise.all(
                 batch.slice(start, start + 10).map((file) =>
                   tree === "archive"
@@ -493,7 +857,7 @@ export class SessionCatalog {
                 ),
               );
               options.signal?.throwIfAborted();
-              assertDistinctSessionRoots();
+              assertCatalogRoots();
               for (const info of results)
                 if (info) {
                   items.push(info);
@@ -508,7 +872,7 @@ export class SessionCatalog {
             await new Promise<void>((done) => setImmediate(done));
           }
           options.signal?.throwIfAborted();
-          assertDistinctSessionRoots();
+          assertCatalogRoots();
           if (directoryIdentity(directory, root) === directoryId) {
             this.entries.set(key, items);
           }
@@ -518,7 +882,11 @@ export class SessionCatalog {
       completedTrees.add(tree);
     }
     options.signal?.throwIfAborted();
-    assertDistinctSessionRoots();
+    assertCatalogRoots();
+    if (archiveConfigFailure !== undefined)
+      options.onWarning?.(
+        `Failed to load archive sessions: ${errorMessage(archiveConfigFailure)}`,
+      );
     return infos();
   }
 
@@ -526,7 +894,7 @@ export class SessionCatalog {
     file: string,
     options: CatalogOptions,
     requestId: string,
-  ): Promise<CatalogInfo | undefined> {
+  ): Promise<LocalCatalogInfo | undefined> {
     const identityChanged = (): undefined => {
       this.pendingWrites.delete(resolve(file));
       if (!this.warnedIdentity) {
@@ -606,28 +974,56 @@ export class SessionCatalog {
     completedKeys: ReadonlySet<string>,
     completedTrees: ReadonlySet<Tree>,
     twinHeaders: Map<string, ReturnType<typeof hasSessionHeader>>,
+    parentIds: Map<string, string | undefined>,
+    localArchiveAvailable: boolean,
+    localArchiveRoot: string | undefined,
+    allowExternalNativeParents: boolean,
   ): CatalogRecord[] {
     const ordered = [...rows].sort((a, b) => {
       if (a.tree !== b.tree) return a.tree === "live" ? -1 : 1;
       return lexical(a.slug, b.slug) || compareInfo(a.info, b.info);
     });
-    const facts = new Map(
-      ordered.map((row) => [resolve(row.info.path), row.info]),
-    );
+    const facts = new Map<string, CatalogInfo>();
+    for (const row of ordered) {
+      const key = isRemoteCatalogInfo(row.info)
+        ? row.info.path
+        : resolve(row.info.path);
+      facts.set(key, row.info);
+    }
+    const parentCandidates: ParentCandidateDescriptor[] = [];
+    ordered.forEach((row, index) => {
+      const info = row.info;
+      if (isRemoteCatalogInfo(info) && !info.actionable) return;
+      parentCandidates.push({
+        path: info.path,
+        remote: isRemoteCatalogInfo(info),
+        key: isRemoteCatalogInfo(info)
+          ? `${info.remote.layout.slug}/${info.remote.layout.filename}`
+          : `${row.slug}/${basename(info.path)}`,
+        id: info.id,
+        idKnown: true,
+        kind: "session",
+        preference: index,
+      });
+    });
     const seen = new Set<RawId>();
-    const parentIds = new Map<string, string | undefined>();
     const parentRawIds = new Map<string, RawId>();
     const result: CatalogRecord[] = [];
     for (const row of ordered) {
       const raw = row.info;
+      const remote = isRemoteCatalogInfo(raw);
       if (raw.id && seen.has(raw.id)) continue;
       if (row.tree === "archive" && filter === "archived") {
-        const twin = twinPaths(raw.path)[1];
-        if (twin) {
+        if (remote) {
+          const twin = join(
+            sessionsRoot(),
+            raw.remote.layout.slug,
+            raw.remote.layout.filename,
+          );
           try {
             const live = realpathSync(sessionsRoot());
             const target = realpathSync(twin);
-            if (target !== raw.identity.realPath && within(live, target)) {
+            if (within(live, target)) {
               let header = twinHeaders.get(twin);
               if (!header) {
                 header = hasSessionHeader(twin, sessionsRoot());
@@ -644,96 +1040,311 @@ export class SessionCatalog {
           } catch {
             /* A missing or inaccessible twin is not a reason to hide a row. */
           }
+        } else if (localArchiveAvailable) {
+          const twin = twinPaths(raw.path)[1];
+          if (twin) {
+            try {
+              const live = realpathSync(sessionsRoot());
+              const target = realpathSync(twin);
+              if (target !== raw.identity.realPath && within(live, target)) {
+                let header = twinHeaders.get(twin);
+                if (!header) {
+                  header = hasSessionHeader(twin, sessionsRoot());
+                  twinHeaders.set(twin, header);
+                }
+                if (
+                  header.kind === "session" &&
+                  header.id &&
+                  raw.id &&
+                  header.id === raw.id
+                )
+                  continue;
+              }
+            } catch {
+              /* A missing or inaccessible twin is not a reason to hide a row. */
+            }
+          }
         }
       }
       if (raw.id) seen.add(raw.id);
       let relation: SessionRelation | undefined;
       let resolvedParentPath: string | null = null;
-      if (raw.parentSessionPath) {
-        const parent = authoritativeParentPath(raw.parentSessionPath);
-        resolvedParentPath = parent ?? null;
-        if (parent) {
-          const managedRoot =
-            underRoot(sessionsRoot(), parent) !== undefined
-              ? sessionsRoot()
-              : underRoot(archiveRoot(), parent) !== undefined
-                ? archiveRoot()
-                : undefined;
-          let permitted = false;
-          try {
-            permitted = statSync(parent).isFile();
-          } catch {
-            /* inaccessible parent */
-          }
-          if (managedRoot && permitted) {
-            try {
-              permitted = within(
-                realpathSync(managedRoot),
-                realpathSync(parent),
-              );
-            } catch {
-              permitted = false;
+      if (remote) {
+        if (raw.parentSessionPath) {
+          const resolution = resolveRelativeParent(raw.parentSessionPath, {
+            candidates: parentCandidates,
+            includeLocalRoots: true,
+            excludePaths: [raw.path],
+            headerCache: twinHeaders,
+          });
+          const parent =
+            resolution.status === "matched" ? resolution.path : undefined;
+          if (parent) {
+            resolvedParentPath = parent;
+            const loadedParent =
+              facts.get(parent) ?? facts.get(resolve(parent));
+            if (loadedParent) {
+              parentRawIds.set(resolve(parent), loadedParent.id);
+              relation =
+                raw.firstEntryId === loadedParent.firstEntryId
+                  ? "fork"
+                  : "subagent";
+            } else {
+              let managedRoot: string | undefined;
+              if (underRoot(sessionsRoot(), parent) !== undefined)
+                managedRoot = sessionsRoot();
+              else if (
+                localArchiveRoot !== undefined &&
+                underRoot(localArchiveRoot, parent) !== undefined
+              )
+                managedRoot = localArchiveRoot;
+              let permitted = false;
+              if (managedRoot) {
+                try {
+                  permitted = statSync(parent).isFile();
+                  if (permitted)
+                    permitted = within(
+                      realpathSync(managedRoot),
+                      realpathSync(parent),
+                    );
+                } catch {
+                  permitted = false;
+                }
+              }
+              if (permitted && managedRoot) {
+                const parentSidecar =
+                  localArchiveRoot !== undefined &&
+                  managedRoot === localArchiveRoot
+                    ? readSidecar(parent)
+                    : undefined;
+                if (parentSidecar)
+                  parentRawIds.set(
+                    resolve(parent),
+                    parentSidecar.idPresent
+                      ? parentSidecar.idNegativeZero
+                        ? -0
+                        : parentSidecar.id
+                      : undefined,
+                  );
+                if (!parentSidecar && !parentIds.has(parent))
+                  parentIds.set(
+                    parent,
+                    readFirstEntryId(parent, managedRoot, (id) =>
+                      parentRawIds.set(resolve(parent), id),
+                    ),
+                  );
+                const parentId = parentSidecar
+                  ? (parentSidecar.firstEntryId ?? undefined)
+                  : parentIds.get(parent);
+                const parentKnown = Boolean(
+                  parentSidecar || hostCapabilities().jsonl,
+                );
+                relation =
+                  parentKnown && raw.firstEntryId === parentId
+                    ? "fork"
+                    : "subagent";
+              } else {
+                relation = "subagent";
+              }
             }
           }
-          const loadedParent = facts.get(resolve(parent));
-          const parentSidecar =
-            permitted && !loadedParent && managedRoot === archiveRoot()
-              ? readSidecar(parent)
-              : undefined;
-          if (loadedParent) parentRawIds.set(resolve(parent), loadedParent.id);
-          else if (parentSidecar)
-            parentRawIds.set(
-              resolve(parent),
-              parentSidecar.idPresent
-                ? parentSidecar.idNegativeZero
-                  ? -0
-                  : parentSidecar.id
-                : undefined,
-            );
-          const tree =
-            managedRoot === sessionsRoot()
-              ? "live"
-              : managedRoot === archiveRoot()
-                ? "archive"
+        }
+      } else if (raw.parentSessionPath) {
+        if (localArchiveAvailable) {
+          const resolved = resolveParentReference(raw.parentSessionPath, {
+            candidates: parentCandidates,
+            includeLocalRoots: true,
+            excludePaths: [raw.path],
+            headerCache: twinHeaders,
+          });
+          const parent = resolved.path;
+          if (resolved.status === "ambiguous") {
+            resolvedParentPath = null;
+            relation = "subagent";
+          } else {
+            resolvedParentPath = parent ?? null;
+            if (parent) {
+              const managedRoot =
+                underRoot(sessionsRoot(), parent) !== undefined
+                  ? sessionsRoot()
+                  : localArchiveRoot !== undefined &&
+                      underRoot(localArchiveRoot, parent) !== undefined
+                    ? localArchiveRoot
+                    : undefined;
+              let permitted = false;
+              try {
+                permitted = statSync(parent).isFile();
+              } catch {
+                /* inaccessible parent */
+              }
+              if (managedRoot && permitted) {
+                try {
+                  permitted = within(
+                    realpathSync(managedRoot),
+                    realpathSync(parent),
+                  );
+                } catch {
+                  permitted = false;
+                }
+              }
+              const loadedParent = facts.get(resolve(parent));
+              const parentSidecar =
+                permitted &&
+                !loadedParent &&
+                localArchiveRoot !== undefined &&
+                managedRoot === localArchiveRoot
+                  ? readSidecar(parent)
+                  : undefined;
+              if (loadedParent)
+                parentRawIds.set(resolve(parent), loadedParent.id);
+              else if (parentSidecar)
+                parentRawIds.set(
+                  resolve(parent),
+                  parentSidecar.idPresent
+                    ? parentSidecar.idNegativeZero
+                      ? -0
+                      : parentSidecar.id
+                    : undefined,
+                );
+              const tree =
+                managedRoot === sessionsRoot()
+                  ? "live"
+                : localArchiveRoot !== undefined &&
+                    managedRoot === localArchiveRoot
+                  ? "archive"
+                    : undefined;
+              const part = managedRoot
+                ? underRoot(managedRoot, parent)
                 : undefined;
-          const part = managedRoot ? underRoot(managedRoot, parent) : undefined;
-          const slug = part?.split(/[\\/]/)[0];
-          const parentRequested =
-            tree !== undefined &&
-            sources.includes(tree) &&
-            slug !== undefined &&
-            (scope === "all" || slug === cwdDirName(cwd));
-          if (
-            permitted &&
-            !loadedParent &&
-            !parentSidecar &&
-            (!parentRequested ||
-              completedKeys.has(`${tree}\0${slug}`) ||
-              completedTrees.has(tree!)) &&
-            !parentIds.has(parent)
-          )
-            parentIds.set(
-              parent,
-              readFirstEntryId(parent, managedRoot, (id) =>
-                parentRawIds.set(resolve(parent), id),
-              ),
-            );
-          const parentId = permitted
-            ? loadedParent
-              ? loadedParent.firstEntryId
-              : parentSidecar
-                ? (parentSidecar.firstEntryId ?? undefined)
-                : parentIds.get(parent)
-            : undefined;
-          const parentKnown = Boolean(
-            loadedParent || parentSidecar || hostCapabilities().jsonl,
-          );
-          relation =
-            permitted && parentKnown && raw.firstEntryId === parentId
-              ? "fork"
-              : "subagent";
+              const slug = part?.split(/[\\/]/)[0];
+              const parentRequested =
+                tree !== undefined &&
+                sources.includes(tree) &&
+                slug !== undefined &&
+                (scope === "all" || slug === cwdDirName(cwd));
+              if (
+                permitted &&
+                !loadedParent &&
+                !parentSidecar &&
+                (!parentRequested ||
+                  completedKeys.has(`${tree}\0${slug}`) ||
+                  completedTrees.has(tree!)) &&
+                !parentIds.has(parent)
+              )
+                parentIds.set(
+                  parent,
+                  readFirstEntryId(parent, managedRoot, (id) =>
+                    parentRawIds.set(resolve(parent), id),
+                  ),
+                );
+              const parentId = permitted
+                ? loadedParent
+                  ? loadedParent.firstEntryId
+                  : parentSidecar
+                    ? (parentSidecar.firstEntryId ?? undefined)
+                    : parentIds.get(parent)
+                : undefined;
+              const parentKnown = Boolean(
+                loadedParent || parentSidecar || hostCapabilities().jsonl,
+              );
+              relation =
+                permitted && parentKnown && raw.firstEntryId === parentId
+                  ? "fork"
+                  : "subagent";
+            } else {
+              relation =
+                resolved.status === "none" &&
+                isForeignRelativeParent(raw.parentSessionPath, localArchiveRoot)
+                  ? undefined
+                  : "subagent";
+            }
+          }
         } else {
-          relation = "subagent";
+          const resolved = resolveParentReference(raw.parentSessionPath, {
+            candidates: parentCandidates,
+            includeLocalRoots: true,
+            excludePaths: [raw.path],
+            headerCache: twinHeaders,
+          });
+          const parent =
+            resolved.status === "matched" || resolved.status === "direct"
+              ? resolved.path
+              : undefined;
+          if (resolved.status === "ambiguous" || !parent) {
+            resolvedParentPath = null;
+            relation =
+              resolved.status === "none" &&
+              isForeignRelativeParent(raw.parentSessionPath, localArchiveRoot)
+                ? undefined
+                : "subagent";
+          } else {
+            resolvedParentPath = parent;
+            const loadedParent =
+              facts.get(parent) ?? facts.get(resolve(parent));
+            const remoteParent =
+              loadedParent !== undefined && isRemoteCatalogInfo(loadedParent);
+            const liveParent = underRoot(sessionsRoot(), parent) !== undefined;
+            const externalNativeParent =
+              allowExternalNativeParents &&
+              row.tree === "live" &&
+              resolved.status === "direct" &&
+              !liveParent &&
+              !hasForeignManagedSessionPath(raw.parentSessionPath);
+            let permitted = remoteParent;
+            if (!remoteParent) {
+              try {
+                permitted =
+                  statSync(parent).isFile() &&
+                  (liveParent || externalNativeParent);
+              } catch {
+                permitted = false;
+              }
+              if (permitted && liveParent) {
+                try {
+                  permitted = within(
+                    realpathSync(sessionsRoot()),
+                    realpathSync(parent),
+                  );
+                } catch {
+                  permitted = false;
+                }
+              } else if (permitted && externalNativeParent) {
+                try {
+                  const physicalParent = realpathSync(parent);
+                  permitted =
+                    !hasForeignManagedSessionPath(physicalParent) ||
+                    underRoot(sessionsRoot(), physicalParent) !== undefined;
+                } catch {
+                  permitted = false;
+                }
+              }
+            }
+            if (permitted) {
+              if (loadedParent)
+                parentRawIds.set(resolve(parent), loadedParent.id);
+              if (!loadedParent && !parentIds.has(parent))
+                parentIds.set(
+                  parent,
+                  readFirstEntryId(
+                    parent,
+                    liveParent ? sessionsRoot() : undefined,
+                    (id) => parentRawIds.set(resolve(parent), id),
+                  ),
+                );
+              const parentId = loadedParent
+                ? loadedParent.firstEntryId
+                : parentIds.get(parent);
+              const parentKnown = Boolean(
+                loadedParent || hostCapabilities().jsonl,
+              );
+              relation =
+                parentKnown && raw.firstEntryId === parentId
+                  ? "fork"
+                  : "subagent";
+            } else {
+              relation = "subagent";
+            }
+          }
         }
       }
       result.push({
@@ -752,19 +1363,36 @@ export class SessionCatalog {
       if (!parentId) continue;
       const visible = visibleById.get(parentId);
       let physicalParent: string | undefined;
-      try {
-        physicalParent = realpathSync(record.resolvedParentPath);
-      } catch {
-        /* unavailable parent */
+      if (!isRemoteIdentifier(record.resolvedParentPath)) {
+        try {
+          physicalParent = realpathSync(record.resolvedParentPath);
+        } catch {
+          /* unavailable parent */
+        }
       }
+      const twinMatch =
+        localArchiveAvailable &&
+        record.remote === undefined &&
+        !isRemoteIdentifier(record.resolvedParentPath)
+          ? twinPaths(record.resolvedParentPath).some(
+              (candidate) =>
+                resolve(candidate) === resolve(visible?.info.path ?? "") ||
+                resolve(candidate) === visible?.physicalIdentity?.realPath,
+            )
+          : false;
+      const remoteTwinMatch =
+        visible !== undefined &&
+        (record.remote !== undefined || visible.remote !== undefined) &&
+        parseRelativeParentKey(record.resolvedParentPath)?.key ===
+          parseRelativeParentKey(visible.info.path)?.key;
       if (
         visible &&
-        (physicalParent === visible.physicalIdentity?.realPath ||
-          twinPaths(record.resolvedParentPath).some(
-            (candidate) =>
-              resolve(candidate) === resolve(visible.info.path) ||
-              resolve(candidate) === visible.physicalIdentity?.realPath,
-          ))
+        ((physicalParent !== undefined &&
+          visible.physicalIdentity !== undefined &&
+          physicalParent === visible.physicalIdentity.realPath) ||
+          twinMatch ||
+          remoteTwinMatch ||
+          resolve(record.resolvedParentPath) === resolve(visible.info.path))
       )
         record.resolvedParentPath = visible.info.path;
     }

@@ -10,25 +10,42 @@
   "upstreamCommit": "5f49f02df6aa4fc99d3828e9adea6429b11b3251",
   "squash": true,
   "lastSyncedAt": "2026-12-09T20:42:13+08:00",
-  "notes": "Session browser/archive plugin. Fork adds a per-archived-session sidecar metadata file and progressive, on-demand session loading so the picker never scans a JSONL body it does not need. Behaviour contract lives in openspec/specs/session-catalog/.",
+  "notes": "Session browser/archive plugin. Fork adds a per-archived-session sidecar metadata file, configurable archive storage (local PI_SESSIONS_ARCHIVE_DIR root or rclone remote with noninteractive CLI transport), and progressive, on-demand session loading so the picker never scans a JSONL body it does not need. Behaviour contract lives in openspec/specs/session-catalog/.",
   "reapplyOnSync": [
     "package.json keeps the scoped @xzzpig/pi-sessions identity, FORK-CHANGELOG.md route, FORK.md files allowlist, pinned SDK 1.4.0 and test:oracle/setup-baseline entry point.",
+    "src/paths.ts delegates archiveRoot to fork/storage/config.ts so PI_SESSIONS_ARCHIVE_DIR selects the local archive root (default getAgentDir()/sessions-archive).",
     "sessions.ts delegates loadSessions, sources and archiveFilter to the fork catalog; findParent uses catalog-resolved parent facts without re-reading JSONL during rendering.",
     "src/fork/lite-session-info.ts mirrors the upstream bounded first-entry reader and SessionInfo derivation; re-align both with the pinned Pi SDK when it changes.",
     "src/fork/safe-header.ts, companions.ts and continuation.ts mirror upstream header, companion and continuation handling; re-align them when those upstream routines change.",
-    "archive.ts and delete.ts delegate lifecycle orchestration to fork/archive-with-mutation.ts and fork/delete-with-mutation.ts, use per-session sidecars instead of writing the legacy index, maintain metadata before pending bookkeeping, and apply identity, companion and mutation guards; archive.ts descendant discovery uses the shared reserved-name filter and rechecks the selected physical identity before reading children; archive/restore and disk planning share fork/move-preflight.ts, and moveCompanions pins companion identities and parent descriptors at the rename boundary, keep appendIfContinuation's boolean wrapper with root-overlap guard, and delegate moveSessionFile continuation handling to the detailed fork helper; stripLegacyTag delegates rewriting to the exclusive atomic temp writer.",
-    "rename.ts delegates to fork/rename-session.ts which checks selected identity and SDK header, revokes shared-inode sidecars before SDK open, rechecks source, canonical identity and ownership immediately before SDK append, uses pre/post stat and append-success mutation logging, and rebuilds sidecars after success.",
-    "commands.ts delegates resume-target and rename operations to fork/command-operations.ts and delegates progressive picker mounting and Full lifecycle to fork/pick-in-tui.ts and resume orchestration to fork/resume.ts; non-TUI runSessions passes filter-scoped sources; toggleArchive/deferArchive recheck current physical identity and root ownership, map verified canonical paths and permit safely missing fresh sessions before pending writes; resolveResumeTarget checks target containment and strict physical twins; returned identities and delete counts use mutation roles; failed archive after disk changes reports partial progress, and late rename refusals notify once after the mutation drain. Its current-session pi.setSessionName branch revokes shared-inode sidecars before SDK write and refreshes them afterward; resume keeps one scope, canonical SDK path and withSession replacement-context notifications.",
-    "picker.ts and picker-state.ts expose loading and wait notifications for archive/delete attempts, host-first-render scheduling, disk-plan refusal notifications, Title/Full key dispatch and query cleanup; picker.ts checks canAct on the published identity before opening the rename prompt and clears rendered rows at Full lifecycle boundaries, bound by pick-in-tui.ts; types.ts carries rawId, titleText, resolved parent and published physical fingerprint.",
+    "archive.ts and delete.ts keep the upstream dispatch seams into fork-owned lifecycle helpers; retain per-session sidecar and identity checks at their move/delete boundaries, relative-parent checks and the ambiguous foreign-parent key exclusion in descendantFiles and movableFiles, the DeleteOptions seam for that exclusion, companion identity pinning in moveCompanions, and the appendIfContinuation boolean wrapper with its root-overlap guard.",
+    "rename.ts delegates the upstream rename entry point to fork/rename-session.ts; retain that call-site boundary and SDK-facing signature.",
+    "commands.ts routes resume, rename, progressive picker and remote-config operations through fork helpers while keeping the upstream command/tool entry points and current-session pending registration seam; retain the optional ambiguous foreign-parent keys passed to local deletion, avoid local captured-path probes for remote rows, and report a completed remote Ctrl+A restore with one pending-marker warning distinct from a true partial-move failure.",
+    "picker.ts and picker-state.ts retain the async operation-plan provider, submit and mouse-selection blocking during pending plans/confirmations/execution, loading/refusal UI, remote action execution blocking, Title/Full dispatch seams, and a shared-delete warning that says the service may not provide a recycle bin; types.ts carries the catalog row fields needed by those call sites.",
     "README.md links FORK.md and corrects upstream-only index checks, same-name Enter safety, deletion and pending-state concurrency descriptions.",
-    "index.ts checks session-root ownership at startup and shutdown, maps verified SDK canonical paths to managed archive/live paths and drains an independent shutdown archive result to notify continuation conflicts, nonthrowing refusals and partial changes, preserving the SDK pending key; test/commands.test.ts drives the mounted asynchronous picker before closure and its existing-live-twin resume fixture uses matching raw IDs.",
+    "index.ts delegates remote-config shutdown work to fork/remote-shutdown.ts and sanitized shutdown failure delivery to fork/shutdown-failure.ts while preserving the upstream session lifecycle hooks and pending key; session_start distinguishes invalid archive configuration from overlapping roots without clearing pending or exposing the setting; test/commands.test.ts waits for the mounted asynchronous picker and aligns the live-twin fixture IDs.",
     "test/archive.test.ts and test/delete.test.ts assert per-session sidecar lifecycle and that legacy index.json remains unchanged instead of upstream index mutations."
   ],
   "doNotReintroduce": [
-    "Never derive archive state from the sidecar files: a session is archived iff its JSONL lives under sessions-archive/.",
+    "Never derive archive state from the sidecar files: a session is archived iff its JSONL lives under the configured archive root.",
     "Never read a JSONL body to list an archived session that already has a valid sidecar.",
     "Never reintroduce a global archive index.json write path for new archives; index.json is read-only legacy input.",
-    "Never add a persistent full-text index, database, daemon or file watcher."
+    "Never add a persistent full-text index, database, daemon or file watcher.",
+    "Never silently fall back to the default archive root for invalid PI_SESSIONS_ARCHIVE_DIR configuration or copy across filesystems when a local archive/restore crosses devices; reject with an rclone hint.",
+    "Never invoke rclone sync or purge; remote transfers use copy/copyto with rclone default verification and no forced checksum or extra content readback.",
+    "Never overwrite an existing local or remote transfer target, publish the remote summary before body and companions, or delete the remote summary before companions and body; failures report completed/retained/residual/unconfirmed paths for manual reconciliation instead of automatic retry or rollback.",
+    "Never follow symlinks inside remote companion payloads or accept unsafe remote keys, summary paths, or payload paths that escape the exact session layout.",
+    "Never issue rclone requests for active-only browsing, and never download remote JSONL bodies while listing catalog rows; only explicit Full reads remote bodies in bounded chunks with cancellation.",
+    "Never emit rows for orphan remote summaries or make abnormal remote rows actionable; display the filename and concrete reason without automatic body download or repair.",
+    "Never disguise a remote archive listing failure as an empty library; keep active rows usable and report the concrete remote failure.",
+    "Never rename a remote archived session or rewrite its summary/body from Ctrl+R; refuse with a restore-first hint while leaving local rename behavior unchanged.",
+    "Never require an existing cwd for direct remote open before restoring or auto-map a missing cwd; restore the local file, report the missing working directory and retain the file, while Ctrl+A restore does not require cwd.",
+    "Never delete remote sessions through cross-side twin discovery or touch local files during remote delete; recompute the same-side remote subtree and manifest companions at execution, revalidate the selected target, and call deletefile only for exact files with shared-impact/no-recycle-bin confirmation. Never add a dedicated picker action for a hidden same-path/same-ID remote twin; use the configured rclone client for manual cleanup.",
+    "Never let active-side local delete include remote twins or archive-root sidecar cleanup in remote mode.",
+    "Never restore only the selected remote root when same-slug relative-parent descendants are eligible, or restore a protected branch/existing child target; restore the actual audited subtree, skip existing child targets and pruned protected branches, refuse an occupied root and report the real count/paths/contents.",
+    "Never classify an unmatched foreign relative parent as a hidden local subagent or cascade operations through an ambiguous parent key; unmatched references display independently, ambiguity stays unlinked, native missing managed references match only their exact two-segment managed key (including an exact remote counterpart), and safely readable in-tree file aliases may establish ambiguity but never mutation eligibility.",
+    "Never store an archive destination or pre-authorized set in pending, fire-and-forget deferred remote upload, or clear pending while the local root source remains after a failed transfer; execute at actual shutdown with the then-current configuration and actual subtree, await upload, protect targetSessionFile branches, skip reload/same-file events, and retain source/pending on failure.",
+    "Never add authorization prompts or retry state for a changed archive destination, and never surface unsanitized rclone errors when quit has stopped the TUI; cross-device local archive errors at quit use sanitized stderr even if hasUI remains true, while unrelated errors get no extra rclone hint. A remaining pending marker executes against the newly configured destination with actual moved-item reporting and redacted stderr errors.",
+    "Never allow a remote async plan to be submitted before it resolves or execute a late plan after cancellation; pending remote confirmation blocks submit and cancel invalidates late results. While a remote mutation executes, block conflicting resume/mutation inputs until settlement, allow picker cancellation and suppress catalog reloads after closure."
   ],
   "knownDebt": [
     {
@@ -44,9 +61,22 @@
       "reason": "[policy] After restore and rearchive without writes, a failed new sidecar write may reuse a trusted legacy archivedAt date. Remove this debt when the deferred behavior is implemented or the policy changes."
     },
     {
+      "kind": "lint",
+      "path": "packages/pi-sessions/src/paths.ts",
+      "reason": "[baseline] Upstream CONTROL_CHARS regex triggers no-control-regex; the upstream line stays byte-stable because the seam only changes archiveRoot. Remove this entry if upstream adopts a Unicode property class."
+    },
+    {
       "kind": "noise",
       "path": "packages/pi-sessions/src/commands.ts",
       "reason": "[artifact] Mutation scopes and non-TUI routing structurally nest existing upstream lines; their required indentation differs, without a whole-file reformat. Reassess after a future upstream refactor changes the affected hunk."
+    },
+    {
+      "kind": "other",
+      "reason": "[policy] Remote archive/restore failures leave completed or partial files on both sides for manual reconciliation; no automatic retry or rollback is attempted. Remove this debt when transactional remote cleanup/retry is designed."
+    },
+    {
+      "kind": "other",
+      "reason": "[policy] Remote summary v1 omits device/inode fingerprints and content hashes; cross-device restore relies on summary path/size/format validation and rclone default verification, so backends without comparable hashes may only verify size or modification time. Remove this debt when stronger remote integrity metadata is designed."
     }
   ]
 }

@@ -8,6 +8,13 @@ import {
   type DeleteResult,
   type DeleteOps,
 } from "../delete.ts";
+import type { SessionRecord } from "../types.ts";
+import { createRcloneClient } from "./rclone/client.ts";
+import { resolveArchiveLocation } from "./storage/config.ts";
+import {
+  RemoteDeleteError,
+  deleteRemoteSubtree,
+} from "./storage/remote-actions.ts";
 import { assertDistinctSessionRoots } from "./session-catalog.ts";
 import {
   fileIdentity,
@@ -22,7 +29,11 @@ import {
   isSessionName,
 } from "./lite-session-info.ts";
 import { hasProtectedCompanion, safeCompanions } from "./companions.ts";
-import { beginMutation, type MutationScope } from "./mutation-log.ts";
+import {
+  beginMutation,
+  type MutationResult,
+  type MutationScope,
+} from "./mutation-log.ts";
 import {
   captureDeleteIdentity,
   deleteIdentityMatches,
@@ -69,9 +80,19 @@ export function deleteWithMutation(
     mutation.refuse("invalid-destination");
     return { deleted: [], failed: [], refused: true };
   }
+  let remote = false;
+  try {
+    remote =
+      resolveArchiveLocation({ validateOverlap: false }).kind === "rclone";
+  } catch {
+    mutation.refuse("invalid-destination");
+    return { deleted: [], failed: [], refused: true };
+  }
+  const treeFor = (path: string): string =>
+    remote ? sessionsRoot() : isArchived(path) ? archiveRoot() : sessionsRoot();
   const root = resolve(file);
   const selectedIdentity = options.expectedIdentity ?? fileIdentity(root);
-  const tree = isArchived(root) ? archiveRoot() : sessionsRoot();
+  const tree = treeFor(root);
   if (
     !isSessionName(basename(root)) ||
     underRoot(tree, root) === undefined ||
@@ -90,11 +111,23 @@ export function deleteWithMutation(
   }
 
   // Session files first, root first: their twins and descendants follow.
-  const sessions = unique([root, ...descendantFiles(dirname(root), root)]);
-  const sessionFiles = unique(
-    sessions.flatMap((sessionFile) =>
-      physicalTwinCandidates(sessionFile).filter((twin) => existsSync(twin)),
+  // Remote mode deletes only the selected local side, never a remote twin.
+  const sessions = unique([
+    root,
+    ...descendantFiles(
+      dirname(root),
+      root,
+      options.ambiguousForeignParentKeys,
     ),
+  ]);
+  const sessionFiles = unique(
+    remote
+      ? sessions
+      : sessions.flatMap((sessionFile) =>
+          physicalTwinCandidates(sessionFile).filter((twin) =>
+            existsSync(twin),
+          ),
+        ),
   );
   if (
     sessionFiles.some(
@@ -108,7 +141,7 @@ export function deleteWithMutation(
   }
   const foundCompanions: string[] = [];
   for (const sessionFile of sessionFiles) {
-    const sourceTree = isArchived(sessionFile) ? archiveRoot() : sessionsRoot();
+    const sourceTree = treeFor(sessionFile);
     const found = safeCompanions(dirname(sessionFile), sessionFile, sourceTree);
     if (!found) {
       mutation.refuse("invalid-destination");
@@ -136,14 +169,12 @@ export function deleteWithMutation(
   );
   const pendingKeys = new Map<string, string[]>();
   for (const session of sessionFiles) {
-    const sessionTree = isArchived(session) ? archiveRoot() : sessionsRoot();
+    const sessionTree = treeFor(session);
     const header = hasSessionHeader(session, sessionTree);
     for (const [key, pending] of Object.entries(readPending())) {
       if (typeof pending.path !== "string" || pending.path.trim() === "")
         continue;
-      const pendingTree = isArchived(pending.path)
-        ? archiveRoot()
-        : sessionsRoot();
+      const pendingTree = treeFor(pending.path);
       const pendingHeader = hasSessionHeader(pending.path, pendingTree);
       const sameId =
         header.kind === "session" &&
@@ -182,7 +213,7 @@ export function deleteWithMutation(
       path,
       captureDeleteIdentity(
         path,
-        isArchived(aliases.get(path) ?? path) ? archiveRoot() : sessionsRoot(),
+        treeFor(aliases.get(path) ?? path),
       ),
     ]),
   );
@@ -239,7 +270,7 @@ export function deleteWithMutation(
   for (const path of deleted) {
     const alias = aliases.get(path) ?? path;
     if (!identities.has(alias)) continue;
-    if (underRoot(archiveRoot(), alias) !== undefined) {
+    if (!remote && underRoot(archiveRoot(), alias) !== undefined) {
       try {
         removeSidecar(alias, mutation);
       } catch {
@@ -258,6 +289,93 @@ export function deleteWithMutation(
   }
 
   return { deleted, failed, refused: false };
+}
+
+function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
+/** Delete one remote session and its same-side descendants through the picker. */
+export async function deleteRemoteSession(
+  ctx: { ui: { notify(message: string, level?: string): void } },
+  record: SessionRecord,
+  onMutation?: (result: MutationResult) => void,
+): Promise<
+  DeleteResult & {
+    sessions: number;
+    unconfirmed?: string[];
+    notAttempted?: string[];
+  }
+> {
+  const mutation = beginMutation();
+  let result: DeleteResult & {
+    sessions: number;
+    unconfirmed?: string[];
+    notAttempted?: string[];
+  } = {
+    deleted: [],
+    failed: [],
+    refused: false,
+    sessions: 0,
+  };
+  let failure: unknown;
+  let detail: MutationResult;
+  try {
+    const remote = record.remote;
+    if (!remote || record.actionable === false || !remote.summary) {
+      mutation.refuse("invalid-destination");
+      result = { ...result, refused: true };
+    } else {
+      const client = createRcloneClient();
+      const outcome = await deleteRemoteSubtree(
+        client,
+        remote.location,
+        { slug: remote.layout.slug, filename: remote.layout.filename },
+        { expected: remote },
+      );
+      result = {
+        ...result,
+        deleted: outcome.deletedPaths,
+        sessions: outcome.sessions,
+      };
+      for (const path of outcome.deletedPaths) mutation.recordTouched(path);
+    }
+  } catch (error) {
+    failure = error;
+    if (error instanceof RemoteDeleteError) {
+      mutation.markUncertain();
+      mutation.noteWriteIntent(error.failedPath);
+      result = {
+        ...result,
+        deleted: [...error.deletedPaths],
+        sessions: error.fullyDeletedSessions,
+        unconfirmed: [error.failedPath],
+        notAttempted: [...error.notAttemptedPaths],
+      };
+      for (const path of error.deletedPaths) mutation.recordTouched(path);
+    } else mutation.markPartial();
+  } finally {
+    detail = mutation.endMutation();
+    forgetScanCache(
+      detail.mutationUncertain
+        ? [...detail.touched, ...detail.writeIntents]
+        : detail.touched,
+    );
+    onMutation?.(detail);
+  }
+  if (failure !== undefined)
+    ctx.ui.notify(
+      `Failed to delete remote session: ${errorMessage(failure)}`,
+      "error",
+    );
+  else if (result.refused)
+    ctx.ui.notify("Invalid session destination", "warning");
+  else
+    ctx.ui.notify(
+      `Deleted ${result.sessions} session${result.sessions === 1 ? "" : "s"}`,
+      "info",
+    );
+  return result;
 }
 
 export function deleteSessionFileImpl(

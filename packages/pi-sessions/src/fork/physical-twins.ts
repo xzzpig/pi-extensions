@@ -1,6 +1,7 @@
 import { realpathSync } from "node:fs";
 import { isAbsolute, join, relative, sep } from "node:path";
 import { archiveRoot, isArchived, sessionsRoot, twinPaths } from "../paths.ts";
+import { resolveArchiveLocation } from "./storage/config.ts";
 import { hasSessionHeader } from "./lite-session-info.ts";
 import { twinInTree } from "./file-identity.ts";
 
@@ -12,6 +13,14 @@ export function physicalTwinCandidates(file: string): string[] {
   } catch {
     return [file];
   }
+  let remote = false;
+  try {
+    remote =
+      resolveArchiveLocation({ validateOverlap: false }).kind === "rclone";
+  } catch {
+    /* invalid configuration is rejected by the caller's root checks */
+  }
+  if (remote) return [file];
   const sourceRoot = isArchived(file) ? archiveRoot() : sessionsRoot();
   const source = hasSessionHeader(file, sourceRoot);
   const result = [file];

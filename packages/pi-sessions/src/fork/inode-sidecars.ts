@@ -1,6 +1,7 @@
 import { existsSync, lstatSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { archiveRoot } from "../paths.ts";
+import { resolveArchiveLocation } from "./storage/config.ts";
 import {
   readSidecar,
   rebuildSidecarSync,
@@ -24,6 +25,14 @@ export function revokeSharedSidecars(
 ): RevokedSidecar[] {
   const target = statSync(file);
   if (target.nlink <= 1) return [];
+  let remote = false;
+  try {
+    remote =
+      resolveArchiveLocation({ validateOverlap: false }).kind === "rclone";
+  } catch {
+    /* invalid configuration is rejected by the caller's root checks */
+  }
+  if (remote) return [];
   const root = archiveRoot(),
     files: string[] = [];
   if (!existsSync(root)) return [];
@@ -68,8 +77,9 @@ export function refreshSharedSidecars(
         const result = rebuildSidecarSync(item.file, {
           archivedAt: item.sidecar?.archivedAt,
         });
-        if (result.status !== "written") mutation.markPartial();
-        else mutation.recordTouched(sidecarPath(item.file));
+        if (result.status === "written")
+          mutation.recordTouched(sidecarPath(item.file));
+        else mutation.markPartial();
       } else if (item.sidecar) {
         writeSidecar(item.file, item.sidecar);
         mutation.recordTouched(sidecarPath(item.file));

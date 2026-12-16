@@ -4,6 +4,14 @@ Release history for `@xzzpig/pi-sessions`; version headings refer only to this f
 Upstream does not provide CHANGELOG.md at the recorded baseline.
 Current upstream baseline (not a claim about older releases): [0.2.0 / 5f49f02df6aa](https://github.com/Sion10032/pi-extensions/tree/5f49f02df6aa4fc99d3828e9adea6429b11b3251).
 
+## [0.1.1] - 2026-12-16
+
+### Fork changes
+
+- **Configurable archive location and rclone remote storage.** `PI_SESSIONS_ARCHIVE_DIR` selects a local archive root or `rclone://` remote with exact layout, versioned summaries, noninteractive rclone transfer, no-overwrite conflict handling and manual failure reports; unknown settings fail loudly instead of falling back.
+- **Remote-aware catalog, picker and operations.** Archived remote rows load through batched summary reads, Full scans stream bounded chunks with cancellation, relative parent matching works across agent roots, and archive/restore/delete keep same-side subtree and protection semantics with target revalidation. Remote `Ctrl+D` affects only the selected side of shared storage, warns that other devices are affected and no recycle bin is guaranteed, and reports the execution-time subtree (including eligible descendants added after confirmation); same-path/same-ID remote twins hidden by existing dedup require manual rclone-client cleanup. Missing/invalid local sidecars self-heal on later loads, while abnormal remote rows are display-only and never auto-download or repair.
+- **Deferred archive completes on shutdown.** `/archive`, the `archive_session` tool and the current picker row reuse pending markers; shutdown uses the execution-time configuration and actual same-root subtree, protects `targetSessionFile` branches, awaits asynchronous remote upload, stops at the first failure, reports completed/failed/not-attempted paths and actual counts, and writes sanitized errors to stderr once the TUI has stopped. A later destination change points the pending entry at the new library without extra authorization or retry state.
+
 ## [0.1.0] - 2026-12-09
 
 Initial `@xzzpig` fork of `Sion10032/pi-sessions` at upstream `0.2.0`.

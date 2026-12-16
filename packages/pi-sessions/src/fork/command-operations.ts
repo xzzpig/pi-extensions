@@ -99,6 +99,10 @@ export function renameSession(
 ): boolean {
   const next = name.trim();
   if (next === "") return false;
+  if (record.remote) {
+    ctx.ui.notify("Restore this remote session before renaming", "warning");
+    return false;
+  }
   const mutation = beginMutation();
   let refusedWithoutNotice = false;
   try {

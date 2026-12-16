@@ -22,6 +22,8 @@ import {
 
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
 
+import { archiveRootForPaths } from "./fork/storage/config.ts";
+
 /** Legacy marker some session names carry; stripped for display and on restore. */
 export const ARCHIVE_TAG = "[ARCHIVE] ";
 
@@ -41,7 +43,7 @@ export function sessionsRoot(): string {
 
 /** Where this extension moves archived sessions. */
 export function archiveRoot(): string {
-	return join(getAgentDir(), "sessions-archive");
+	return archiveRootForPaths();
 }
 
 /** Same encoding pi uses for per-cwd session subdirectories. */
