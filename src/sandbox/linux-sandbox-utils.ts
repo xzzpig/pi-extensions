@@ -752,6 +752,14 @@ function buildSandboxCommand(
  * carve-outs expressed against the symlink path (e.g. /bin on usr-merged
  * systems).
  */
+function isSymlink(p: string): boolean {
+  try {
+    return fs.lstatSync(p).isSymbolicLink()
+  } catch {
+    return false
+  }
+}
+
 function resolveSymlinkDenyDest(normalizedPath: string): string {
   try {
     if (fs.lstatSync(normalizedPath).isSymbolicLink()) {
@@ -764,10 +772,18 @@ function resolveSymlinkDenyDest(normalizedPath: string): string {
 }
 
 /**
- * Mount a tmpfs over a read-denied directory, then restore the allowed write
- * paths and allowRead paths the tmpfs just wiped. Used by the denyRead loop
- * in generateFilesystemArgs and again when a late denyWrite ro-bind re-exposes
- * a read-denied directory and the tmpfs must be re-applied on top.
+ * Mount a tmpfs over a read-denied directory, then restore the allowRead
+ * paths and the allowed write paths the tmpfs just wiped. Used by the
+ * denyRead loop in generateFilesystemArgs and again when a late denyWrite
+ * ro-bind re-exposes a read-denied directory and the tmpfs must be
+ * re-applied on top.
+ *
+ * Order matters: bwrap applies binds in order, so the write re-binds are
+ * emitted AFTER the allowRead re-binds. An allowRead path can be an
+ * ancestor of an allowed-write path (e.g. allowRead: [~/src],
+ * allowWrite: [~/src/repo]); emitting the ancestor's ro-bind last would
+ * silently cover the descendant's rw bind and leave the write path —
+ * often the cwd — read-only again.
  */
 function pushReadDenyDirMounts(
   args: string[],
@@ -777,16 +793,6 @@ function pushReadDenyDirMounts(
 ): void {
   const denySep = normalizedPath === '/' ? '/' : normalizedPath + '/'
   args.push('--tmpfs', normalizedPath)
-
-  // tmpfs wiped any earlier write binds under this path — restore them.
-  for (const writePath of allowedWritePaths) {
-    if (writePath.startsWith(denySep) || writePath === normalizedPath) {
-      args.push('--bind', writePath, writePath)
-      logForDebugging(
-        `[Sandbox Linux] Re-bound write path wiped by denyRead tmpfs: ${writePath}`,
-      )
-    }
-  }
 
   // Re-allow specific paths within the denied directory (allowRead overrides denyRead).
   // After mounting tmpfs over the denied dir, bind back the allowed subdirectories
@@ -799,7 +805,7 @@ function pushReadDenyDirMounts(
         )
         continue
       }
-      // Skip only if a write path was re-bound just above AND covers
+      // Skip only if a write path below will be re-bound AND covers
       // allowPath. A write path that's an ancestor of the deny dir isn't
       // re-bound (it wasn't wiped), so allowPath under it still needs
       // its own ro-bind here.
@@ -816,6 +822,18 @@ function pushReadDenyDirMounts(
       args.push('--ro-bind', allowPath, allowPath)
       logForDebugging(
         `[Sandbox Linux] Re-allowed read access within denied region: ${allowPath}`,
+      )
+    }
+  }
+
+  // tmpfs wiped any earlier write binds under this path — restore them.
+  // Emitted after the allowRead re-binds so an rw bind always wins over a
+  // read-only re-bind of one of its ancestors (see doc comment).
+  for (const writePath of allowedWritePaths) {
+    if (writePath.startsWith(denySep) || writePath === normalizedPath) {
+      args.push('--bind', writePath, writePath)
+      logForDebugging(
+        `[Sandbox Linux] Re-bound write path wiped by denyRead tmpfs: ${writePath}`,
       )
     }
   }
@@ -1098,7 +1116,13 @@ async function generateFilesystemArgs(
   for (const p of readConfig?.denyOnly || []) {
     if (normalizePathForSandbox(p) === '/') {
       for (const child of fs.readdirSync('/')) {
-        if (!rootSkip.has(child)) readDenyPaths.push('/' + child)
+        if (rootSkip.has(child)) continue
+        // A top-level symlink (/bin -> usr/bin on usr-merged systems) points
+        // under another top-level directory that is masked in its own right.
+        // Masking it again at its target would re-hide that subtree after an
+        // allowRead such as /usr had restored it.
+        if (isSymlink('/' + child)) continue
+        readDenyPaths.push('/' + child)
       }
     } else {
       readDenyPaths.push(p)
@@ -1118,9 +1142,31 @@ async function generateFilesystemArgs(
   // Normalize then sort shallow-first so tmpfs over ancestor dirs lands before
   // /dev/null masks on descendant files. Otherwise a file-deny listed before
   // a dir-deny in denyRead gets wiped when the ancestor tmpfs is applied.
+  // Depth is measured at the resolved target, which is where the mount lands.
+  const depth = (p: string) => resolveSymlinkDenyDest(p).split('/').length
   const normalizedDenyPaths = readDenyPaths
     .map(p => normalizePathForSandbox(p))
-    .sort((a, b) => a.split('/').length - b.split('/').length)
+    .sort((a, b) => depth(a) - depth(b))
+
+  // A read-denied directory symlink is masked at its target (see below).
+  // Record the symlink spellings of each target so allow and write paths
+  // written through the symlink (/var/run/user under /var/run -> /run) are
+  // re-bound at the target too.
+  const tmpfsAliases = new Map<string, string[]>()
+  for (const denyPath of normalizedDenyPaths) {
+    const target = resolveSymlinkDenyDest(denyPath)
+    if (target === denyPath || target === '/') continue
+    tmpfsAliases.set(target, [...(tmpfsAliases.get(target) ?? []), denyPath])
+  }
+  const throughAliases = (dir: string, paths: string[]): string[] => {
+    const aliases = tmpfsAliases.get(dir) ?? []
+    const translated = aliases.flatMap(alias =>
+      paths
+        .filter(p => p === alias || p.startsWith(alias + '/'))
+        .map(p => dir + p.slice(alias.length)),
+    )
+    return translated.length ? [...new Set([...paths, ...translated])] : paths
+  }
 
   for (const normalizedPath of normalizedDenyPaths) {
     if (!fs.existsSync(normalizedPath)) {
@@ -1132,12 +1178,29 @@ async function generateFilesystemArgs(
 
     const readDenyStat = fs.statSync(normalizedPath)
     if (readDenyStat.isDirectory()) {
-      tmpfsDirs.push(normalizedPath)
+      // bwrap refuses a symlink mount destination ("Can't mount on symlink
+      // destination"), which aborted every command for e.g. denyRead:
+      // ['/var/run']. Mount the tmpfs on the resolved target instead: it is
+      // the only inode the deny can protect, since the directory stays
+      // readable by its real name otherwise. normalizePathForSandbox keeps
+      // the symlink path when the target is "outside the boundary" (/var/run
+      // -> /run); that check guards allow paths against broadening, while
+      // resolving a deny can only narrow access. A symlink to / is left as
+      // is (bwrap fails closed) rather than masking the whole filesystem.
+      const resolvedDir = resolveSymlinkDenyDest(normalizedPath)
+      const denyDir = resolvedDir === '/' ? normalizedPath : resolvedDir
+      if (tmpfsDirs.includes(denyDir)) {
+        logForDebugging(
+          `[Sandbox Linux] Skipping read deny already masked at ${denyDir}: ${normalizedPath}`,
+        )
+        continue
+      }
+      tmpfsDirs.push(denyDir)
       pushReadDenyDirMounts(
         args,
-        normalizedPath,
-        allowedWritePaths,
-        readAllowPaths,
+        denyDir,
+        throughAliases(denyDir, allowedWritePaths),
+        throughAliases(denyDir, readAllowPaths),
       )
     } else {
       // For files, only an exact allowRead match overrides the deny. A
@@ -1189,10 +1252,11 @@ async function generateFilesystemArgs(
   //   if an allowed write path at-or-under that tmpfs covers the dest, the
   //   denyRead loop re-bound it (the .git/hooks case) and the write-deny bind
   //   is still required on top.
-  // tmpfsDirs and allowedWritePaths hold unresolved paths while dest has been
-  // canonicalized, so each dest is tested under both spellings: they name the
-  // same inode after bwrap resolves the mount destinations, and a hit on
-  // either means the tmpfs really does cover this bind.
+  // allowedWritePaths hold unresolved paths (tmpfsDirs are resolved targets)
+  // while dest has been canonicalized, so each dest is tested under both
+  // spellings: they name the same inode after bwrap resolves the mount
+  // destinations, and a hit on either means the tmpfs really does cover this
+  // bind.
   const isHiddenByTmpfs = (dest: string): boolean =>
     tmpfsDirs.some(tmpfsDir => {
       const underTmpfs = dest === tmpfsDir || dest.startsWith(tmpfsDir + '/')
@@ -1233,7 +1297,12 @@ async function generateFilesystemArgs(
       logForDebugging(
         `[Sandbox Linux] Re-applying denyRead tmpfs re-exposed by denyWrite bind: ${tmpfsDir}`,
       )
-      pushReadDenyDirMounts(args, tmpfsDir, allowedWritePaths, readAllowPaths)
+      pushReadDenyDirMounts(
+        args,
+        tmpfsDir,
+        throughAliases(tmpfsDir, allowedWritePaths),
+        throughAliases(tmpfsDir, readAllowPaths),
+      )
     }
   }
   // Same problem for masked files: the mask landed before the denyWrite
