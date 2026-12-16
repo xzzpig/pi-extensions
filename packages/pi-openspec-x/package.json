@@ -1,6 +1,6 @@
 {
   "name": "@xzzpig/pi-openspec-x",
-  "version": "0.4.2",
+  "version": "0.4.3",
   "description": "OpenSpec workflow skeletons and a unified /opsx:flow command for independent specification review and Goal-X implementation in Pi.",
   "keywords": [
     "pi-package",
@@ -20,7 +20,9 @@
   },
   "homepage": "https://github.com/xzzpig/pi-extensions/tree/main/packages/pi-openspec-x#readme",
   "publishConfig": {
-    "access": "public"
+    "access": "public",
+    "directory": "dist-pkg",
+    "linkDirectory": false
   },
   "files": [
     "index.ts",
@@ -67,6 +69,7 @@
     "src/project-records.ts",
     "src/sandbox-profiles.ts",
     "src/requirements-schema.ts",
+    "src/requirements-dialog.ts",
     "src/requirements.ts",
     "src/session-role.ts",
     "src/skills-cache.ts",
@@ -90,18 +93,21 @@
     "test:host-peer": "node scripts/host-peer-contracts.mjs test",
     "typecheck:host-peer": "node scripts/host-peer-contracts.mjs typecheck",
     "build:types": "rollup -c rollup.dts.config.mjs",
-    "prepack": "pnpm run build:types"
+    "prepack": "pnpm --filter @xzzpig/pi-components run build && pnpm run build:types && node ../../scripts/fork-stage-diff-consumer.mjs"
   },
   "dependencies": {
     "@earendil-works/pi-schema": "1.5.0",
-    "yaml": "2.9.0"
+    "yaml": "2.9.0",
+    "diff": "8.0.4",
+    "@xzzpig/pi-components": "workspace:*"
   },
   "peerDependencies": {
     "@earendil-works/pi-ai": ">=1.5.2 <1.6.0",
     "@earendil-works/pi-coding-agent": ">=1.5.2 <1.6.0",
     "@xzzpig/pi-goal-x": ">=0.12.7 <0.13.0",
     "@xzzpig/pi-sandbox": ">=0.9.4 <0.10.0",
-    "@xzzpig/pi-subagents": ">=0.25.4 <0.26.0"
+    "@xzzpig/pi-subagents": ">=0.25.4 <0.26.0",
+    "@earendil-works/pi-tui": ">=1.5.2 <1.6.0"
   },
   "devDependencies": {
     "@earendil-works/pi-coding-agent": "1.5.0",
@@ -112,6 +118,10 @@
     "rollup": "^4.62.2",
     "rollup-plugin-dts": "^6.4.1",
     "typescript": "catalog:",
-    "vitest": "catalog:"
-  }
+    "vitest": "catalog:",
+    "@earendil-works/pi-tui": "1.5.0"
+  },
+  "bundledDependencies": [
+    "@xzzpig/pi-components"
+  ]
 }

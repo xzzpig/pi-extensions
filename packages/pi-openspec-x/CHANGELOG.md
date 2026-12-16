@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.4.3 — 2026-12-16
+
+- Review `requirements.md` in a scrollable dialog with fixed actions. Initial approval shows Markdown; edits appear side by side at 120 content columns or wider and as a unified diff on narrower screens.
+- Enter multiline feedback without losing the preview. Use the keyboard or click a button once to select it and again to act. Approval still writes the original candidate text, and external changes still require a fresh review.
+
 ## 0.4.2 — 2026-12-15
 
 - Fix planning for existing changes with a zero-byte `requirements.md`, including read-only placeholders created by Linux bubblewrap. OPSX now requests full-text approval without manual file edits and rejects empty requirements at review time. Non-empty files still require local edits and diff approval.

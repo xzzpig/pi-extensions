@@ -3,7 +3,11 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 const componentName = "@xzzpig/pi-components";
-const consumers = new Set(["@xzzpig/pi-goal-x", "@xzzpig/pi-tool-display"]);
+const consumers = new Set([
+  "@xzzpig/pi-goal-x",
+  "@xzzpig/pi-tool-display",
+  "@xzzpig/pi-openspec-x",
+]);
 const readJson = (file) => JSON.parse(fs.readFileSync(file, "utf8"));
 
 /** Stage each consumer independently; never package workspace symlinks or TS

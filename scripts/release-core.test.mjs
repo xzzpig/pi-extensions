@@ -89,7 +89,7 @@ test("clean-workspace checks build public artifacts before self/consumer checks"
 test("each standalone diff consumer gates the private component build before its own prepack", () => {
   const root = path.resolve(import.meta.dirname, "..");
   const all = discover(root);
-  for (const dir of ["pi-goal-x", "pi-tool-display"]) {
+  for (const dir of ["pi-goal-x", "pi-tool-display", "pi-openspec-x"]) {
     const consumer = all.find((item) => item.dir === dir);
     assert.ok(consumer);
     const gates = gatePackages(all, [consumer]);
@@ -351,6 +351,12 @@ test("packed diff consumers require private compiled JS, declarations and no lea
   const read = () => JSON.stringify(component);
   checkPackedSharedDiff(p, packed, entries, read);
   checkPackedSharedDiff(pkg("pi-tool-display"), packed, entries, read);
+  const opsx = pkg("pi-openspec-x");
+  checkPackedSharedDiff(opsx, packed, entries, read);
+  assert.throws(
+    () => checkPackedSharedDiff(opsx, packed, entries.slice(0, 2), read),
+    /compiled/,
+  );
   assert.throws(
     () => checkPackedSharedDiff(p, packed, entries.slice(0, 2), read),
     /compiled/,

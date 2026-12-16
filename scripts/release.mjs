@@ -42,9 +42,13 @@ export function gatePackages(all, candidates) {
   // checks and package staging, including a tool-display-only release.
   if (
     candidates.some((p) =>
-      ["pi-btw", "pi-subagents", "pi-goal-x", "pi-tool-display"].includes(
-        p.dir,
-      ),
+      [
+        "pi-btw",
+        "pi-subagents",
+        "pi-goal-x",
+        "pi-tool-display",
+        "pi-openspec-x",
+      ].includes(p.dir),
     )
   )
     needed.add("@xzzpig/pi-components");

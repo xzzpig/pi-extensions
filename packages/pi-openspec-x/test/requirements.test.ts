@@ -112,3 +112,11 @@ test("外部正文取代占位时不沿用全文批准", async () => {
   expect(select).toHaveBeenCalledTimes(1);
   expect(fs.readFileSync(file, "utf8")).toBe("外部正文");
 });
+
+test("无交互界面不批准补录", async () => {
+  const { ctx, scope, body, file } = supplement(false);
+  await expect(
+    updateRequirements({ ...ctx, hasUI: false }, scope, { body }),
+  ).rejects.toThrow(/交互界面/);
+  expect(fs.existsSync(file)).toBe(false);
+});

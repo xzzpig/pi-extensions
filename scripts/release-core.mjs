@@ -238,7 +238,8 @@ export function checkPackedManifest(p, packed, entries) {
 }
 /** Verify the private diff dependency inside each independently packed consumer. */
 export function checkPackedSharedDiff(p, packed, entries, readEntry) {
-  if (!["pi-goal-x", "pi-tool-display"].includes(p.dir)) return;
+  if (!["pi-goal-x", "pi-tool-display", "pi-openspec-x"].includes(p.dir))
+    return;
   const name = "@xzzpig/pi-components";
   const base = `package/node_modules/${name}`;
   if (!packed.bundledDependencies?.includes(name))

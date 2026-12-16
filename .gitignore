@@ -24,6 +24,7 @@ coverage/
 artifacts/
 /packages/pi-goal-x/dist-pkg/
 /packages/pi-tool-display/dist-pkg/
+/packages/pi-openspec-x/dist-pkg/
 /packages/pi-sessions/.baseline/
 # Local iterative test logs; the agreed original execution record is retained.
 /packages/pi-sessions/bench/evidence/*
