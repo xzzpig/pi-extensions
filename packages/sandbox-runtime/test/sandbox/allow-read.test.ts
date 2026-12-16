@@ -1,10 +1,28 @@
-import { describe, it, expect, beforeAll, afterAll } from 'bun:test'
+import {
+  describe,
+  it,
+  expect,
+  beforeAll,
+  afterAll,
+  beforeEach,
+  afterEach,
+} from 'bun:test'
 import { spawnSync } from 'node:child_process'
-import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { wrapCommandWithSandboxMacOS } from '../../src/sandbox/macos-sandbox-utils.js'
-import { wrapCommandWithSandboxLinux } from '../../src/sandbox/linux-sandbox-utils.js'
+import {
+  wrapCommandWithSandboxLinux,
+  cleanupBwrapMountPoints,
+} from '../../src/sandbox/linux-sandbox-utils.js'
 import type {
   FsReadRestrictionConfig,
   FsWriteRestrictionConfig,
@@ -454,7 +472,7 @@ describe('allowRead without denyRead does not trigger sandboxing', () => {
 
 // A literal denyRead path nested under a literal allowRead subpath must keep
 // its deny: Seatbelt is last-match-wins, so the deny is re-emitted after the
-// allow. (Glob paths are out of scope; denyReadAlways is the lever there.)
+// allow. Glob denies are covered in the next describe block.
 describe.if(isMacOS)('macOS denyRead nested under allowRead', () => {
   it('re-emits the deny after the allow so it stays denied', () => {
     const result = wrapCommandWithSandboxMacOS({
@@ -476,6 +494,97 @@ describe.if(isMacOS)('macOS denyRead nested under allowRead', () => {
     // original emit, then re-emit after allowWithinDeny.
     expect(firstDenySecrets).toBeLessThan(allowAt)
     expect(lastDenySecrets).toBeGreaterThan(allowAt)
+  })
+})
+
+// A glob denyRead whose static base directory is at or under a literal
+// allowRead subpath is the more specific rule, so it is re-emitted after the
+// allow like a nested literal. A broader glob stays overridden by the allow.
+describe.if(isMacOS)('macOS glob denyRead under allowRead', () => {
+  const profileFor = (denyOnly: string[], allowWithinDeny: string[]) =>
+    wrapCommandWithSandboxMacOS({
+      command: 'true',
+      needsNetworkRestriction: false,
+      readConfig: { denyOnly, allowWithinDeny },
+      writeConfig: undefined,
+    })
+  const denyRegexCount = (profile: string, fragment: string) =>
+    profile
+      .split('(deny file-read*')
+      .slice(1)
+      .filter(rule => rule.split('(with message')[0]!.includes(fragment)).length
+
+  it('re-emits a glob deny based at the allowed subpath', () => {
+    const profile = profileFor(['/work/**/*.pem'], ['/work'])
+    const allowAt = profile.indexOf('(allow file-read*\n  (subpath')
+    expect(allowAt).toBeGreaterThan(-1)
+    expect(denyRegexCount(profile, 'pem')).toBe(2)
+    expect(profile.lastIndexOf('pem')).toBeGreaterThan(allowAt)
+  })
+
+  it('re-emits a glob deny based under the allowed subpath', () => {
+    const profile = profileFor(['/work/secrets/*.json'], ['/work'])
+    expect(denyRegexCount(profile, 'json')).toBe(2)
+  })
+
+  it('does not re-emit a broader glob deny over a narrower allow', () => {
+    const profile = profileFor(['/work/**'], ['/work/public'])
+    const allowAt = profile.indexOf('(allow file-read*\n  (subpath')
+    expect(denyRegexCount(profile, '/work/')).toBe(1)
+    expect(profile.indexOf('(deny file-read*')).toBeLessThan(allowAt)
+  })
+
+  describe('enforcement', () => {
+    const base = join(
+      realpathSync(tmpdir()),
+      'glob-denyread-under-allowread-' + Date.now(),
+    )
+    const project = join(base, 'project')
+    const topPem = join(project, 'top.pem')
+    const nestedPem = join(project, 'certs', 'nested.pem')
+    const visible = join(project, 'visible.txt')
+
+    beforeAll(() => {
+      mkdirSync(join(project, 'certs'), { recursive: true })
+      writeFileSync(topPem, 'TOP_SECRET_PEM')
+      writeFileSync(nestedPem, 'NESTED_SECRET_PEM')
+      writeFileSync(visible, 'VISIBLE_DATA')
+    })
+
+    afterAll(() => {
+      rmSync(base, { recursive: true, force: true })
+    })
+
+    const run = (file: string) =>
+      spawnSync(
+        wrapCommandWithSandboxMacOS({
+          command: `cat ${file}`,
+          needsNetworkRestriction: false,
+          readConfig: {
+            denyOnly: [base, join(project, '**', '*.pem')],
+            allowWithinDeny: [project],
+          },
+          writeConfig: undefined,
+        }),
+        { shell: true, encoding: 'utf8', timeout: 5000 },
+      )
+
+    it('denies matching files at any depth inside the allowed subpath', () => {
+      for (const [file, content] of [
+        [topPem, 'TOP_SECRET_PEM'],
+        [nestedPem, 'NESTED_SECRET_PEM'],
+      ] as const) {
+        const result = run(file)
+        expect(result.status).not.toBe(0)
+        expect(result.stdout).not.toContain(content)
+      }
+    })
+
+    it('still allows other files in the allowed subpath', () => {
+      const result = run(visible)
+      expect(result.status).toBe(0)
+      expect(result.stdout).toContain('VISIBLE_DATA')
+    })
   })
 })
 
@@ -646,4 +755,121 @@ describe('rm in allowWrite under denyRead ancestor (issue #171)', () => {
       },
     )
   })
+})
+
+/**
+ * Regression: inside pushReadDenyDirMounts the write re-binds were emitted
+ * BEFORE the allowRead re-binds, so an allowRead path that is an ANCESTOR of
+ * an allowed-write path re-covered the rw bind with a read-only one (bwrap
+ * applies binds in order). The cwd went read-only again, and the mandatory
+ * deny mask for a non-existent DANGEROUS_FILE in cwd then failed to creat()
+ * its mount point — "Can't create file <cwd>/.gitconfig: Read-only file
+ * system" — and bwrap refused to start. The fix emits write re-binds after
+ * the allowRead re-binds so the rw bind always wins.
+ *
+ * Shape: denyRead: [denied] (tmpfs), allowRead: [denied/allowed] (ancestor
+ * of cwd), allowWrite: ['.'] (cwd under the allowRead path), cwd has no
+ * .gitconfig so the mandatory mask must create it inside cwd.
+ */
+describe('write re-bind under an allowRead ancestor of denyRead', () => {
+  const TEST_BASE_DIR = join(tmpdir(), 'allow-read-rebind-order-' + Date.now())
+  const TEST_DENIED_DIR = join(TEST_BASE_DIR, 'denied')
+  const TEST_ALLOWED_DIR = join(TEST_DENIED_DIR, 'allowed')
+  const TEST_CWD = join(TEST_ALLOWED_DIR, 'repo')
+  const TEST_ALLOWED_FILE = join(TEST_ALLOWED_DIR, 'visible.txt')
+  const TEST_SECRET_FILE = join(TEST_DENIED_DIR, 'secret.txt')
+  const SECRET_CONTENT = 'TOP_SECRET_REBIND'
+  const ALLOWED_CONTENT = 'VISIBLE_REBIND'
+  const WRITE_CONTENT = 'WRITE_OK_REBIND'
+  let originalCwd: string
+
+  const readConfig: FsReadRestrictionConfig = {
+    denyOnly: [TEST_DENIED_DIR],
+    allowWithinDeny: [TEST_ALLOWED_DIR],
+  }
+  const writeConfig: FsWriteRestrictionConfig = {
+    allowOnly: ['.'], // resolved against process.cwd() == TEST_CWD
+    denyWithinAllow: [],
+  }
+
+  beforeAll(() => {
+    if (!isSupportedPlatform) return
+
+    mkdirSync(TEST_CWD, { recursive: true })
+    writeFileSync(TEST_ALLOWED_FILE, ALLOWED_CONTENT)
+    writeFileSync(TEST_SECRET_FILE, SECRET_CONTENT)
+    // TEST_CWD deliberately contains no DANGEROUS_FILES: the mandatory deny
+    // masks must creat() their mount points inside cwd, which is exactly
+    // what hit EROFS when the ancestor ro-bind covered the rw re-bind.
+  })
+
+  beforeEach(() => {
+    if (!isSupportedPlatform) return
+    // Mandatory deny patterns are relative to process.cwd(); the wrap must
+    // be generated with cwd inside the sandboxed repo.
+    originalCwd = process.cwd()
+    process.chdir(TEST_CWD)
+  })
+
+  afterEach(() => {
+    if (!isSupportedPlatform) return
+    process.chdir(originalCwd)
+    cleanupBwrapMountPoints({ force: true })
+  })
+
+  afterAll(() => {
+    if (existsSync(TEST_BASE_DIR)) {
+      rmSync(TEST_BASE_DIR, { recursive: true, force: true })
+    }
+  })
+
+  it.if(isLinux)(
+    'should start and write in cwd when allowRead ancestors the allowWrite path',
+    async () => {
+      const wrappedCommand = await wrapCommandWithSandboxLinux({
+        command: `echo ${WRITE_CONTENT} > out.txt && cat out.txt`,
+        needsNetworkRestriction: false,
+        readConfig,
+        writeConfig,
+      })
+
+      const result = spawnSync(wrappedCommand, {
+        shell: true,
+        encoding: 'utf8',
+        cwd: TEST_CWD,
+        timeout: 5000,
+      })
+
+      expect(result.stderr).not.toContain('Read-only file system')
+      expect(result.status).toBe(0)
+      expect(result.stdout).toContain(WRITE_CONTENT)
+      expect(readFileSync(join(TEST_CWD, 'out.txt'), 'utf8')).toContain(
+        WRITE_CONTENT,
+      )
+    },
+  )
+
+  it.if(isLinux)(
+    'should keep the allowRead ancestor readable and denyRead hidden',
+    async () => {
+      const wrappedCommand = await wrapCommandWithSandboxLinux({
+        command: `cat ${TEST_ALLOWED_FILE}; cat ${TEST_SECRET_FILE} 2>/dev/null || echo SECRET_HIDDEN`,
+        needsNetworkRestriction: false,
+        readConfig,
+        writeConfig,
+      })
+
+      const result = spawnSync(wrappedCommand, {
+        shell: true,
+        encoding: 'utf8',
+        cwd: TEST_CWD,
+        timeout: 5000,
+      })
+
+      expect(result.status).toBe(0)
+      expect(result.stdout).toContain(ALLOWED_CONTENT)
+      expect(result.stdout).toContain('SECRET_HIDDEN')
+      expect(result.stdout).not.toContain(SECRET_CONTENT)
+    },
+  )
 })
