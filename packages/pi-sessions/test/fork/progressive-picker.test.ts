@@ -5254,7 +5254,7 @@ test("mounted disk confirmation tolerates two FIFO neighbors and FIFO metadata w
     const script = `import fs from 'node:fs';import {syncBuiltinESMExports} from 'node:module';const forbidden=new Set(${JSON.stringify([f1, f2, meta])});let calls=[];const open=fs.openSync;fs.openSync=function(p,...a){if(forbidden.has(String(p)))calls.push(String(p));return open.call(this,p,...a)};syncBuiltinESMExports();const {runSessions}=await import(${JSON.stringify(commands)});let stage=0,notices=[];const theme={fg:(_,s)=>s,bg:(_,s)=>s,bold:s=>s},bindings={matches:(d,k)=>(k==='tui.select.cancel'&&d==='\\u001b')||(k==='tui.select.confirm'&&d==='\\r')||(k==='app.session.delete'&&d==='\\u0004')};const ctx={mode:'tui',cwd:'/project',sessionManager:{getSessionFile:()=>undefined},ui:{notify:m=>notices.push(m),custom:factory=>new Promise(done=>{let picker,queued=false;const tui={requestRender(){if(queued)return;queued=true;setTimeout(()=>{queued=false;const frame=picker.render(120).join('\\n');if(stage===0&&!frame.includes('Loading')&&picker.props.state.records.length){stage=1;picker.handleInput('\\u0004')}else if(stage===1&&frame.includes('Delete 1 session?')){stage=2;picker.handleInput('\\r')}else if(stage===2&&notices.some(m=>m.startsWith('Deleted'))){stage=3;picker.handleInput('\\u001b')}},16)}};picker=factory(tui,theme,bindings,done);picker.render(120);setTimeout(()=>picker.handleInput('\\u001b'),5000).unref()})}};await runSessions({},ctx,'active');console.log(JSON.stringify({stage,notices,calls}));`;
     const output = execFileSync(
       process.execPath,
-      ["--input-type=module", "-e", script],
+      ["--import", "tsx", "--input-type=module", "-e", script],
       {
         encoding: "utf8",
         timeout: 30000,

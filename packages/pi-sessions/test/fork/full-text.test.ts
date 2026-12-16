@@ -4530,15 +4530,12 @@ test("closing picker after a completed Full hit releases map and detaches retain
                     ) {
                       stage = 2;
                       previousInfo = record.info;
-                      renderedBefore = picker.visibleRows.some(
-                        (row: any) =>
-                          row.record.info === previousInfo &&
-                          row.record.info.allMessagesText.includes(
-                            "completed-secret",
-                          ),
+                      renderedBefore = picker.list.visibleRows.some(
+                        (row: any) => row.key === previousInfo.path,
                       );
+                      assert.doesNotMatch(JSON.stringify(picker.list.visibleRows), /completed-secret/);
                       picker.handleInput("\u001b");
-                      renderedAfter = picker.visibleRows.length;
+                      renderedAfter = picker.list.visibleRows.length;
                       retained = state.records[0];
                       afterInfo = retained.info;
                       afterText = afterInfo.allMessagesText;
