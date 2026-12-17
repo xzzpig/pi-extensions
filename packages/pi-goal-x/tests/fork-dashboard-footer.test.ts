@@ -4,6 +4,7 @@ import { visibleWidth } from "@earendil-works/pi-tui";
 import { layoutDashboardFooter } from "../extensions/widgets/fork-dashboard-footer.ts";
 
 const frame = (text: string) => `\x1b[90m${text}\x1b[39m`;
+// eslint-disable-next-line no-control-regex -- intentionally match terminal control characters.
 const plain = (text: string) => text.replace(/\x1b\[[0-9;]*m/g, "");
 
 test("边框、ANSI 样式、中文宽度与可见动作范围一致", () => {

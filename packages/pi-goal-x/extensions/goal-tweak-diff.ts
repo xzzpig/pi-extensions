@@ -574,6 +574,7 @@ function sanitizeForUi(value: string): string {
  * labels so tabs/CR remain distinguishable without altering normal paths. */
 function sanitizeBodyUi(value: string): string {
 	const escaped = value.replaceAll("⟦", "⟦⟦").replaceAll("⏎", "⟦U+23CE⟧").replaceAll("\r", "⟦CR⟧").replaceAll("\t", "⟦TAB⟧")
+		// eslint-disable-next-line no-control-regex -- intentionally match terminal control characters.
 		.replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]|\p{White_Space}/gu, char => char === " " || char === "\n" ? char : `⟦U+${char.codePointAt(0)!.toString(16).toUpperCase().padStart(4, "0")}⟧`);
 	return sanitizeForDisplay(escaped);
 }

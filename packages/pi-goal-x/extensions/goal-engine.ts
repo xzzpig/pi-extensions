@@ -48,12 +48,12 @@ export function createGoalEngine(
 		const previous = handlers.get(name);
 		if (previous && (name === "session_start" || name === "session_shutdown")) {
 			handlers.set(name, async (event, ctx) => {
-				try { await previous(event, ctx); }
-				catch (error) { if (!isStaleExtensionContextError(error)) throw error; }
-				finally {
-					try { await handler(event, ctx); }
+				const invoke = async (callback: Handler) => {
+					try { await callback(event, ctx); }
 					catch (error) { if (!isStaleExtensionContextError(error)) throw error; }
-				}
+				};
+				try { await invoke(previous); }
+				finally { await invoke(handler); }
 			});
 			return;
 		}

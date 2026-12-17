@@ -142,6 +142,7 @@ test("expanded body preserves long Chinese and all evidence, control text cannot
     assert.ok(
       !rendered
         .join("")
+        // eslint-disable-next-line no-control-regex -- intentionally match terminal control characters.
         .replace(/\u001b\[[0-9;]*m/g, "")
         .includes("\u001b"),
     );

@@ -24,6 +24,7 @@ function cleanPreview(reason: string): string {
   return stripVTControlCharacters(reason)
     .replace(/\r\n?/g, "\n")
     .replace(/\t/g, " ")
+    // eslint-disable-next-line no-control-regex -- intentionally match terminal control characters.
     .replace(/[\x00-\x09\x0b-\x1f\x7f-\x9f]/g, "");
 }
 

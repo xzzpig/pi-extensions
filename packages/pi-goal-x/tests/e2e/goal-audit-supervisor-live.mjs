@@ -17,8 +17,8 @@
  *
  * Missing tmux / pi / credentials / required paths exit nonzero with no skip.
  */
-import { execFileSync, spawnSync } from "node:child_process";
-import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import os from "node:os";
 import path from "node:path";
@@ -422,9 +422,6 @@ async function runCase(kind, piVersion) {
 		// Only the child's contact_supervisor may carry the answer, and only inside the
 		// completion window (the parent legitimately reads its own decision elsewhere).
 		const childAlpha = trace.filter((t) => t.k === "tool_result" && t.side === "child" && /supervisor/i.test(String(t.tool)) && t.carriesAlpha === true && inWindow(t));
-		const otherAlpha = updateCalls.length > 0
-			? trace.filter((t) => t.k === "tool_result" && t.carriesAlpha === true && inWindow(t) && !(t.side === "child" && /supervisor/i.test(String(t.tool))))
-			: [];
 		// A detach would surface as an exitCode -2 / intercom-coordination result; none may exist.
 		// Detach is observed through the real pi-intercom detach event the fixture
 		// subscribes to, plus any detach-receipt text in the completion result.
@@ -441,9 +438,6 @@ async function runCase(kind, piVersion) {
 			&& handoffText.indexOf("{", handoffAt) < 0;
 		const supervisorRows = ledger.filter((e) => e.type === "audit_supervisor_usage");
 		const auditRows = ledger.filter((e) => e.type === "audit_usage");
-		const rowTokens = (row) => Number(row?.tokens ?? 0)
-			+ Number(row?.inputTokens ?? 0) + Number(row?.outputTokens ?? 0)
-			+ Number(row?.cacheReadTokens ?? 0) + Number(row?.cacheWriteTokens ?? 0) * 0;
 		const toolUsageTotal = Number(updateResult?.usage?.totalTokens ?? 0);
 		const ledgerTokens = Number(auditRows[0]?.tokens ?? 0) + Number(supervisorRows[0]?.tokens ?? 0);
 		const supervisorSelfConsistent = supervisorRows.length === 1
