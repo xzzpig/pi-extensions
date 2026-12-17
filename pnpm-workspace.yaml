@@ -36,6 +36,8 @@ overrides:
   "@xzzpig/pi-openspec-x>@earendil-works/pi-ai": "1.5.0"
   "@xzzpig/pi-openspec-x>@earendil-works/pi-coding-agent": "1.5.0"
   "@xzzpig/pi-openspec-x>@earendil-works/pi-tui": "1.5.0"
+  "@xzzpig/pi-permission-system>@earendil-works/pi-coding-agent": "1.7.0"
+  "@xzzpig/pi-permission-system>@earendil-works/pi-tui": "1.7.0"
   "@xzzpig/pi-tidy>@earendil-works/pi-coding-agent": "1.7.0"
   "@xzzpig/pi-tidy>@earendil-works/pi-tui": "1.7.0"
   "@xzzpig/pi-starline>@earendil-works/pi-ai": "1.5.2"

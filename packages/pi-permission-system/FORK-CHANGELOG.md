@@ -2,9 +2,18 @@
 
 Release history for `@xzzpig/pi-permission-system`; version headings refer only to this fork.
 Upstream history: [CHANGELOG.md](./CHANGELOG.md).
-Current upstream baseline (not a claim about older releases): [pi-permission-system-v42.0.0 / 112afd03558d](https://github.com/gotgenes/pi-packages/tree/112afd03558d89b55c12f92af90bce7fd21b96ce/packages/pi-permission-system).
+Current upstream baseline (not a claim about older releases): [pi-permission-system-v52.1.0 / 2b8b8be4a0b6](https://github.com/gotgenes/pi-packages/tree/2b8b8be4a0b6e63c7c68e36074b5a7a8d1d2e167/packages/pi-permission-system).
 
 Historical entries below were migrated from the repository's existing changelogs; missing dates and historical baselines have not been invented.
+
+## [1.9.0] - 2026-12-17
+
+### Upgrade notes
+
+- Synced upstream [52.1.0](https://github.com/gotgenes/pi-packages/tree/2b8b8be4a0b6e63c7c68e36074b5a7a8d1d2e167/packages/pi-permission-system). Move legacy policy into `extensions/pi-permission-system/config.json` under the Pi agent directory or the project's `.pi` directory. Put machine-only overrides in the adjacent `config.local.json`. No user files are migrated automatically.
+- Remove `yoloMode`; use `--auto-approve` or `/permission-system:auto-approve` for the current session. Config denies outrank session grants.
+- Named profiles compose global, global-local, trusted project and trusted project-local rules in order. Later broad matches can override earlier specific rules. Untrusted project registries are not read or counted.
+- Wrapper checks retain `wrapperFloors: fallback` and the optional `always` mode. Approvals show nested commands under their wrapper. Absolute aliases exclude executable names and arguments interpreted in another directory.
 
 ## [1.8.2] - 2026-11-20
 
@@ -45,7 +54,7 @@ Historical entries below were migrated from the repository's existing changelogs
 ### Upstream provenance
 
 - Upstream v40.1.2: [source dcb4cc3d9643](https://github.com/gotgenes/pi-packages/tree/dcb4cc3d96438652e824ff19fae15085cfeec2b0/packages/pi-permission-system); [recorded sync metadata](https://github.com/xzzpig/pi-extensions/blob/7ecf2299f09844d1730e6b86af8d791a6453e899/subtrees/pi-permission-system.json).
-- Upstream v42.0.0: [source 112afd03558d](https://github.com/gotgenes/pi-packages/tree/112afd03558d89b55c12f92af90bce7fd21b96ce/packages/pi-permission-system); [recorded sync metadata](https://github.com/xzzpig/pi-extensions/blob/0d42c7f516b6b773c900c79ec964761bbe0accb2/subtrees/pi-permission-system.json).
+- Upstream v42.0.0: [source 112afd03558d](https://github.com/gotgenes/pi-packages/tree/2b8b8be4a0b6e63c7c68e36074b5a7a8d1d2e167/packages/pi-permission-system); [recorded sync metadata](https://github.com/xzzpig/pi-extensions/blob/0d42c7f516b6b773c900c79ec964761bbe0accb2/subtrees/pi-permission-system.json).
 
 ## [1.7.0] — 2026-10-10
 
