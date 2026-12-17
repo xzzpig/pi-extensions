@@ -349,7 +349,7 @@ describe("async execution utilities", { skip: !available ? "pi packages not avai
 		const id = `async-file-only-${Date.now().toString(36)}`;
 		const resultPath = path.join(RESULTS_DIR, `${id}.json`);
 		const outputPath = path.join(tempDir, "async-file-only.md");
-		const run = executeAsyncSingle(id, {
+		const run = await executeAsyncSingle(id, {
 			agent: "analyst",
 			task: "Analyze without modifying files",
 			agentConfig: makeAgent("analyst", { tools: ["read", "grep", "find", "ls"] }),
@@ -432,7 +432,7 @@ describe("async execution utilities", { skip: !available ? "pi packages not avai
 		mockPi.onCall({ output: "async configured report" });
 		const id = `async-configured-output-base-${Date.now().toString(36)}`;
 		const outputBaseDir = path.join(tempDir, "async-configured-outputs");
-		const run = executeAsyncSingle(id, {
+		const run = await executeAsyncSingle(id, {
 			agent: "researcher",
 			task: "Write report",
 			agentConfig: makeAgent("researcher", { output: "context.md" }),
@@ -468,7 +468,7 @@ describe("async execution utilities", { skip: !available ? "pi packages not avai
 		mockPi.onCall({ output: "async override report" });
 		const id = `async-output-override-system-prompt-${Date.now().toString(36)}`;
 		const outputPath = path.join(tempDir, "async-custom-report.md");
-		const run = executeAsyncSingle(id, {
+		const run = await executeAsyncSingle(id, {
 			agent: "researcher",
 			task: "Write report",
 			agentConfig: makeAgent("researcher", {
@@ -504,7 +504,7 @@ describe("async execution utilities", { skip: !available ? "pi packages not avai
 	it("background single runs treat string false as disabled output", { skip: !isAsyncAvailable() ? "jiti not available" : undefined }, async () => {
 		mockPi.onCall({ output: "async inline report" });
 		const id = `async-string-false-output-${Date.now().toString(36)}`;
-		const run = executeAsyncSingle(id, {
+		const run = await executeAsyncSingle(id, {
 			agent: "worker",
 			task: "Do work",
 			agentConfig: makeAgent("worker", { output: "default-report.md" }),

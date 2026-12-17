@@ -460,7 +460,7 @@ describe("async execution utilities", { skip: !available ? "pi packages not avai
 		// A value no OS reader returns: the runner's status can only carry it if it came through the runner config.
 		primeBootId("boot-id-from-parent-pi");
 		try {
-			launchProtocolTest(id);
+			await launchProtocolTest(id);
 			assert.equal(JSON.parse(fs.readFileSync(path.join(ASYNC_DIR, id, "status.json"), "utf-8")).bootId, "boot-id-from-parent-pi");
 			await waitForAsyncResultFile(id);
 			const status = await waitForAsyncState(id, (candidate) => candidate.state === "complete");
@@ -475,7 +475,7 @@ describe("async execution utilities", { skip: !available ? "pi packages not avai
 	it("preserves effective thinking in the completed async result artifact", { skip: !isAsyncAvailable() ? "jiti not available" : undefined }, async () => {
 		mockPi.onCall({ output: "completed with thinking" });
 		const id = `async-result-thinking-${Date.now().toString(36)}`;
-		const launch = executeAsyncSingle(id, {
+		const launch = await executeAsyncSingle(id, {
 			agent: "worker",
 			task: "Report the configured reasoning level.",
 			agentConfig: makeAgent("worker", { model: "mock/test-model", thinking: "high" }),
@@ -544,7 +544,7 @@ describe("async execution utilities", { skip: !available ? "pi packages not avai
 	it("makes a launched async run immediately visible to exact status lookup", { skip: !isAsyncAvailable() || !resolveTargetedAsyncRun ? "jiti not available" : undefined }, async () => {
 		mockPi.onCall({ delay: 500, output: "visible async done" });
 		const id = `async-initial-status-${Date.now().toString(36)}`;
-		const launch = executeAsyncSingle(id, {
+		const launch = await executeAsyncSingle(id, {
 			agent: "worker",
 			task: "Remain visible while starting",
 			agentConfig: makeAgent("worker", { model: "mock/test-model" }),
@@ -567,7 +567,7 @@ describe("async execution utilities", { skip: !available ? "pi packages not avai
 	it("persists absent output provenance when async lifecycle text is synthetic", { skip: !isAsyncAvailable() ? "jiti not available" : undefined }, async () => {
 		mockPi.onCall({ jsonl: [mockAssistantMessage("", "tool_use")], stderr: "mock child failure", exitCode: 1 });
 		const id = `async-output-absent-${Date.now().toString(36)}`;
-		launchProtocolTest(id);
+		await launchProtocolTest(id);
 		const payload = await readAsyncPayload(id);
 		assert.equal(payload.success, false);
 		assert.equal(payload.results[0]?.outputState, "absent");
@@ -577,7 +577,7 @@ describe("async execution utilities", { skip: !available ? "pi packages not avai
 	it("persists present output provenance when async failure follows partial output", { skip: !isAsyncAvailable() ? "jiti not available" : undefined }, async () => {
 		mockPi.onCall({ output: "usable partial answer", stderr: "mock post-output failure", exitCode: 1 });
 		const id = `async-output-present-${Date.now().toString(36)}`;
-		launchProtocolTest(id);
+		await launchProtocolTest(id);
 		const payload = await readAsyncPayload(id);
 		assert.equal(payload.success, false);
 		assert.equal(payload.results[0]?.outputState, "present");
@@ -612,7 +612,7 @@ describe("async execution utilities", { skip: !available ? "pi packages not avai
 
 			mockPi.onCall({ output: "async contract comparison" });
 			const asyncId = `async-contract-equivalence-${Date.now().toString(36)}`;
-			const launch = executeAsyncSingle(asyncId, {
+			const launch = await executeAsyncSingle(asyncId, {
 				agent: agentName,
 				task,
 				agentConfig: discovered,
@@ -745,7 +745,7 @@ describe("async execution utilities", { skip: !available ? "pi packages not avai
 		const id = `async-launch-digest-${Date.now().toString(36)}`;
 		const privateExtension = path.join(tempDir, "extensions", "private-extension.ts");
 		const recoveryAgentConfig = makeAgent("worker", { extensions: [privateExtension], tools: ["read"], systemPrompt: "Base prompt" });
-		const launch = executeAsyncSingle(id, {
+		const launch = await executeAsyncSingle(id, {
 			agent: "worker",
 			task: "Exercise launch digest reporting",
 			agentConfig: { ...recoveryAgentConfig, tools: ["read", "intercom", "contact_supervisor"], systemPrompt: "Base prompt\n\nIntercom orchestration channel:" },
@@ -1464,7 +1464,7 @@ describe("async execution utilities", { skip: !available ? "pi packages not avai
 		] });
 		const id = `async-lifecycle-oversized-retry-${Date.now().toString(36)}`;
 		const startedAt = Date.now();
-		launchProtocolTest(id);
+		await launchProtocolTest(id);
 		const payload = await readAsyncPayload(id);
 		assert.equal(payload.success, true);
 		assert.equal(payload.results[0]?.output, "settled after oversized aggregate");
@@ -1478,7 +1478,7 @@ describe("async execution utilities", { skip: !available ? "pi packages not avai
 		] });
 		const id = `async-lifecycle-retry-${Date.now().toString(36)}`;
 		const startedAt = Date.now();
-		launchProtocolTest(id);
+		await launchProtocolTest(id);
 		const payload = await readAsyncPayload(id);
 		assert.equal(payload.success, true);
 		assert.equal(payload.results[0]?.output, "settled async response");
@@ -1492,7 +1492,7 @@ describe("async execution utilities", { skip: !available ? "pi packages not avai
 		] });
 		const id = `async-lifecycle-compaction-retry-${Date.now().toString(36)}`;
 		const startedAt = Date.now();
-		launchProtocolTest(id);
+		await launchProtocolTest(id);
 		const payload = await readAsyncPayload(id);
 		assert.equal(payload.success, true);
 		assert.equal(payload.results[0]?.output, "settled after compaction retry");
@@ -1503,7 +1503,7 @@ describe("async execution utilities", { skip: !available ? "pi packages not avai
 		mockPi.onCall({ jsonl: [mockAssistantMessage("settled async without a terminal assistant stop", "tool_use"), { type: "agent_settled" }], keepAliveAfterFinalMessageMs: 15_000 });
 		const id = `async-lifecycle-settled-${Date.now().toString(36)}`;
 		const startedAt = Date.now();
-		launchProtocolTest(id);
+		await launchProtocolTest(id);
 		const payload = await readAsyncPayload(id);
 		assert.equal(payload.success, true);
 		assert.equal(payload.results[0]?.error, undefined);
@@ -1514,7 +1514,7 @@ describe("async execution utilities", { skip: !available ? "pi packages not avai
 	it("background fails a settled child whose final assistant response hit the length limit", { skip: !isAsyncAvailable() ? "jiti not available" : undefined }, async () => {
 		mockPi.onCall({ jsonl: [mockAssistantMessage("partial async response", "length"), { type: "agent_settled" }], keepAliveAfterFinalMessageMs: 15_000 });
 		const id = `async-lifecycle-length-${Date.now().toString(36)}`;
-		launchProtocolTest(id);
+		await launchProtocolTest(id);
 		const payload = await readAsyncPayload(id);
 		assert.equal(payload.success, false);
 		assert.equal(payload.results[0]?.error, "Response was truncated: the model reached its maximum output length.");
@@ -1527,7 +1527,7 @@ describe("async execution utilities", { skip: !available ? "pi packages not avai
 			keepAliveAfterFinalMessageMs: 15_000,
 		});
 		const id = `async-lifecycle-compaction-success-${Date.now().toString(36)}`;
-		launchProtocolTest(id);
+		await launchProtocolTest(id);
 		const payload = await readAsyncPayload(id);
 		assert.equal(payload.success, true);
 		assert.equal(payload.results[0]?.success, true);

@@ -234,8 +234,8 @@ function mockAssistantMessage(text: string, stopReason: "stop" | "tool_use" | "l
 
 interface AsyncExecutionModule {
 	isAsyncAvailable(): boolean;
-	executeAsyncSingle(id: string, params: Record<string, unknown>): AsyncExecutionResult;
-	executeAsyncChain(id: string, params: Record<string, unknown>): AsyncExecutionResult;
+	executeAsyncSingle(id: string, params: Record<string, unknown>): AsyncExecutionResult | Promise<AsyncExecutionResult>;
+	executeAsyncChain(id: string, params: Record<string, unknown>): AsyncExecutionResult | Promise<AsyncExecutionResult>;
 }
 
 interface AsyncStatusModule {
@@ -640,8 +640,8 @@ export function installAsyncExecutionHooks(): void {
 		return JSON.parse(fs.readFileSync(resultPath, "utf-8")) as AsyncResultPayload;
 	}
 
-	function launchProtocolTest(id: string): void {
-		const receipt = executeAsyncSingle(id, {
+	async function launchProtocolTest(id: string): Promise<void> {
+		const receipt = await executeAsyncSingle(id, {
 			agent: "worker",
 			task: "Exercise child protocol",
 			agentConfig: makeAgent("worker"),

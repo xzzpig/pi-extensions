@@ -1173,7 +1173,7 @@ syncBuiltinESMExports();
 		const singleId = `async-handoff-single-${Date.now().toString(36)}`;
 		const wrappedTask = `Fork preamble: ${"execution ".repeat(20)}`;
 		const rawGoal = `Caller-facing goal: ${"raw ".repeat(40)}`;
-		const singleResult = executeAsyncSingle(singleId, {
+		const singleResult = await executeAsyncSingle(singleId, {
 			agent: "worker",
 			task: wrappedTask,
 			goal: rawGoal,
@@ -1191,7 +1191,7 @@ syncBuiltinESMExports();
 
 		mockPi.onCall({ output: "interactive done" });
 		const interactiveId = `async-handoff-interactive-${Date.now().toString(36)}`;
-		const interactiveResult = executeAsyncSingle(interactiveId, {
+		const interactiveResult = await executeAsyncSingle(interactiveId, {
 			agent: "worker",
 			task: "Interactive handoff",
 			agentConfig: makeAgent("worker"),
