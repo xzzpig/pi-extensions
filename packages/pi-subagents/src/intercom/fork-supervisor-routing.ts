@@ -25,7 +25,6 @@ import {
 	type SupervisorResponderOutcome,
 	type SupervisorResponderReason,
 	type SupervisorResponderRegistration,
-	type SupervisorResponderRegistrationRequest,
 	type SupervisorResponderRegistrationResult,
 	type SupervisorResponderRequest,
 	type SupervisorResponderScope,
