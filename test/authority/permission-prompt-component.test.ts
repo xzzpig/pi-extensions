@@ -10,9 +10,10 @@ import {
 } from "vitest";
 import type {
   RequestPermissionOptions,
-  UnattributedDecision,
+  UnattributedChoice,
 } from "#src/authority/permission-dialog";
 import {
+  confirmRuleSave,
   type PermissionPromptUi,
   type PermissionPromptView,
   type PromptPreferences,
@@ -54,7 +55,7 @@ type PromptFactory = (
   },
   theme: ReturnType<typeof plainTheme>,
   keybindings: { matches(data: string, action: string): boolean },
-  done: (decision: UnattributedDecision | undefined) => void,
+  done: (decision: UnattributedChoice | undefined) => void,
 ) => CapturedComponent;
 
 /** Pi's default binding for the `app.tools.expand` action. */
@@ -76,7 +77,7 @@ function makeFakeView(
     component?: CapturedComponent;
     options?: unknown;
     /** The host's `done`, as the dialog received it. */
-    done?: Mock<(decision: UnattributedDecision | undefined) => void>;
+    done?: Mock<(decision: UnattributedChoice | undefined) => void>;
   } = {};
   let toolsExpanded = false;
   const getToolsExpanded = vi.fn(() => toolsExpanded);
@@ -86,10 +87,10 @@ function makeFakeView(
   const custom = (
     factory: PromptFactory,
     options: unknown,
-  ): Promise<UnattributedDecision | undefined> => {
+  ): Promise<UnattributedChoice | undefined> => {
     captured.options = options;
-    return new Promise<UnattributedDecision | undefined>((resolve) => {
-      const done = vi.fn((decision: UnattributedDecision | undefined) => {
+    return new Promise<UnattributedChoice | undefined>((resolve) => {
+      const done = vi.fn((decision: UnattributedChoice | undefined) => {
         resolve(decision);
       });
       captured.done = done;
@@ -172,7 +173,7 @@ async function runPrompt(
   doublePressToConfirm: boolean,
   keys: string[],
   options?: RequestPermissionOptions,
-): Promise<UnattributedDecision | undefined> {
+): Promise<UnattributedChoice | undefined> {
   const { view, captured } = makeFakeView(doublePressToConfirm);
   const promise = presentInlinePermissionPrompt(
     view,
@@ -196,10 +197,23 @@ function decisionOptionKeys(captured: { component?: CapturedComponent }) {
 // ── Tests ─────────────────────────────────────────────────────────────────
 
 describe("presentInlinePermissionPrompt", () => {
-  it("renders inline (not as an overlay) with the request facts and hotkey labels", () => {
+  describe("host dialog options", () => {
+    it.each(["Permission Required", "Permission Required (Subagent)"])(
+      "mounts inline and reports the wait as blocked on a permission titled %s",
+      (title) => {
+        const { view, captured } = makeFakeView(true);
+        void presentInlinePermissionPrompt(view, title, ASK);
+        expect(captured.options).toEqual({
+          overlay: false,
+          blocked: { kind: "permission", message: title },
+        });
+      },
+    );
+  });
+
+  it("renders the request facts and hotkey labels", () => {
     const { view, captured } = makeFakeView(true);
     void presentInlinePermissionPrompt(view, "Permission Required", ASK);
-    expect(captured.options).toEqual({ overlay: false });
     const text = captured.component?.render(80).join("\n") ?? "";
     expect(text).toContain("tool : read");
     expect(text).toContain("path : /repo/secret.txt");
@@ -921,6 +935,233 @@ describe("presentInlinePermissionPrompt", () => {
         denialReason: "e",
       });
       expect(setToolsExpanded).not.toHaveBeenCalled();
+    });
+  });
+
+  describe("save as a rule", () => {
+    const PROPOSAL = [{ surface: "bash", pattern: "git push *" }];
+
+    it("opens with the banner above the title", () => {
+      const { view, captured } = makeFakeView(false);
+      void presentInlinePermissionPrompt(view, "T", ASK, {
+        banner: "Could not save to /a/config.local.json: torn",
+      });
+      expect(captured.component?.render(80).slice(0, 2)).toEqual([
+        "Could not save to /a/config.local.json: torn",
+        "T",
+      ]);
+    });
+
+    it("lists where the proposal can be saved, and hands back the chosen row", async () => {
+      const { view, captured } = makeFakeView(false);
+      const promise = presentInlinePermissionPrompt(view, "T", ASK, {
+        proposal: PROPOSAL,
+        saveScopes: ["project", "global"],
+      });
+      expect(decisionOptionKeys(captured)).toEqual([
+        "y",
+        "s",
+        "n",
+        "r",
+        "e",
+        "p",
+      ]);
+
+      captured.component?.handleInput("p");
+      expect(captured.component?.render(80)).toEqual([
+        "T",
+        'Save "git push *" as:',
+        "",
+        "▶ Allow in this project",
+        "  Allow everywhere",
+        "  Deny in this project",
+        "  Deny everywhere",
+        "",
+        "↑/↓ move · enter confirm · esc back",
+      ]);
+
+      captured.component?.handleInput(ARROW_DOWN);
+      captured.component?.handleInput(ENTER);
+      expect(await promise).toEqual({
+        save: { action: "allow", scope: "global", grants: PROPOSAL },
+      });
+    });
+
+    it("renders a row with no hotkey when a remapped decision took its letter", () => {
+      const { view, captured } = makeFakeView(false, {
+        dialogKeys: {
+          approve: "y",
+          approveSession: "s",
+          approveSessionBoth: "b",
+          deny: "p",
+          denyWithReason: "r",
+          editPattern: "e",
+        },
+      });
+      void presentInlinePermissionPrompt(view, "T", ASK, {
+        proposal: PROPOSAL,
+        saveScopes: ["global"],
+      });
+      expect(captured.component?.render(80)).toContain("  Save as a rule…");
+      expect(decisionOptionKeys(captured)).toEqual(["y", "s", "p", "r", "e"]);
+    });
+  });
+
+  describe("edit pattern", () => {
+    const PROPOSAL = [
+      { surface: "path_read", pattern: "/repo" },
+      { surface: "path_read", pattern: "/repo/*" },
+    ];
+
+    it("offers the edit row only for an ask with a proposal", () => {
+      const { view, captured } = makeFakeView(false);
+      void presentInlinePermissionPrompt(view, "T", ASK, {
+        proposal: PROPOSAL,
+      });
+      expect(decisionOptionKeys(captured)).toEqual(["y", "s", "n", "r", "e"]);
+      expect(captured.component?.render(80)).toContain("  (e) Edit pattern");
+    });
+
+    it("shows each grant's surface and pattern in a prefilled editor", () => {
+      const { view, captured } = makeFakeView(false);
+      void presentInlinePermissionPrompt(view, "T", ASK, {
+        proposal: PROPOSAL,
+      });
+      captured.component?.handleInput("e");
+      const lines = captured.component?.render(80) ?? [];
+      expect(lines).toContain("Pattern 1 of 2 (path_read):");
+      expect(lines.join("\n")).toContain("/repo");
+    });
+
+    it("appends typing at the end of the prefilled pattern, and grants the edited patterns", async () => {
+      const decision = await runPrompt(
+        false,
+        ["e", "/", "a", ENTER, ESCAPE, ESCAPE],
+        {
+          proposal: PROPOSAL,
+        },
+      );
+      // Escape from the second grant backs out with the proposal unchanged,
+      // and escape on the decision step denies.
+      expect(decision).toEqual({ approved: false, state: "denied" });
+
+      const granted = await runPrompt(
+        false,
+        ["e", "/", "a", ENTER, ENTER, "s"],
+        { proposal: PROPOSAL },
+      );
+      expect(granted).toEqual({
+        approved: true,
+        state: "approved_for_session",
+        narrowedGrants: [
+          { surface: "path_read", pattern: "/repo/a" },
+          { surface: "path_read", pattern: "/repo/*" },
+        ],
+      });
+    });
+
+    it("labels the session row with the edited patterns", () => {
+      const { view, captured } = makeFakeView(false);
+      void presentInlinePermissionPrompt(view, "T", ASK, {
+        sessionLabel: 'Yes, allow reads to "/repo/*" for this session',
+        proposal: [{ surface: "bash", pattern: "git push *" }],
+      });
+      captured.component?.handleInput("e");
+      captured.component?.handleInput("\u007f");
+      captured.component?.handleInput("\u007f");
+      captured.component?.handleInput(paste(" origin *"));
+      captured.component?.handleInput(ENTER);
+      expect(captured.component?.render(80)).toContain(
+        '  (s) Yes, for this session: "git push origin *"',
+      );
+    });
+
+    it("shows the error when the last grant would be dropped", () => {
+      const { view, captured } = makeFakeView(false);
+      void presentInlinePermissionPrompt(view, "T", ASK, {
+        proposal: [{ surface: "bash", pattern: "ls" }],
+      });
+      captured.component?.handleInput("e");
+      captured.component?.handleInput("\u007f");
+      captured.component?.handleInput("\u007f");
+      captured.component?.handleInput(ENTER);
+      expect(captured.component?.render(80)).toContain(
+        "At least one pattern is required.",
+      );
+    });
+  });
+});
+
+describe("confirmRuleSave", () => {
+  const SUMMARY = {
+    file: "/a/config.local.json",
+    lines: [
+      "allow  bash  git push *",
+      "",
+      "Scope: everywhere (global)",
+      "File:  /a/config.local.json",
+    ],
+  };
+
+  describe("in the TUI", () => {
+    it("shows the summary, declared as a wait on a permission decision", () => {
+      const { view, captured } = makeFakeView(false);
+      void confirmRuleSave(view, "Permission Required", SUMMARY);
+      expect(captured.component?.render(80)).toEqual([
+        "Permission Required",
+        ...SUMMARY.lines,
+        "",
+        "enter save · esc back",
+      ]);
+      expect(captured.options).toEqual({
+        overlay: false,
+        blocked: { kind: "permission", message: "Permission Required" },
+      });
+    });
+
+    it("confirms on enter", async () => {
+      const { view, captured } = makeFakeView(false);
+      const confirmed = confirmRuleSave(view, "T", SUMMARY);
+      captured.component?.handleInput(ENTER);
+      await expect(confirmed).resolves.toBe(true);
+    });
+
+    it("backs out on escape", async () => {
+      const { view, captured } = makeFakeView(false);
+      const confirmed = confirmRuleSave(view, "T", SUMMARY);
+      captured.component?.handleInput(ESCAPE);
+      await expect(confirmed).resolves.toBe(false);
+    });
+  });
+
+  describe("through the select fallback", () => {
+    function makeSelectView(answer: string | undefined) {
+      const select = vi.fn(
+        (_title: string, _options: string[]): Promise<string | undefined> =>
+          Promise.resolve(answer),
+      );
+      const view = makeView("rpc", {
+        select,
+        input: vi.fn(),
+        custom: vi.fn(),
+        getToolsExpanded: vi.fn(() => false),
+        setToolsExpanded: vi.fn(),
+      });
+      return { view, select };
+    }
+
+    it("asks with the summary, confirming on the save option", async () => {
+      const { view, select } = makeSelectView("Save to /a/config.local.json");
+      await expect(confirmRuleSave(view, "T", SUMMARY)).resolves.toBe(true);
+      expect(select).toHaveBeenCalledWith(`T\n${SUMMARY.lines.join("\n")}`, [
+        "Save to /a/config.local.json",
+        "Back",
+      ]);
+    });
+
+    it.each([["Back"], [undefined]])("backs out on %s", async (answer) => {
+      const { view } = makeSelectView(answer);
+      await expect(confirmRuleSave(view, "T", SUMMARY)).resolves.toBe(false);
     });
   });
 });

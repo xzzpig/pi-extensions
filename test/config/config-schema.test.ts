@@ -72,6 +72,19 @@ describe("unifiedConfigSchema", () => {
       }
     });
 
+    it("accepts projectSaveSummary off, and rejects a non-boolean one", () => {
+      expect(
+        unifiedConfigSchema.safeParse({ projectSaveSummary: false }).success,
+      ).toBe(true);
+      const result = unifiedConfigSchema.safeParse({
+        projectSaveSummary: "no",
+      });
+      expect(result.success).toBe(false);
+      if (!result.success) {
+        expect(result.error.issues[0]?.path).toEqual(["projectSaveSummary"]);
+      }
+    });
+
     it("rejects a non-integer toolInputPreviewMaxLength", () => {
       expect(
         unifiedConfigSchema.safeParse({ toolInputPreviewMaxLength: 1.5 })
@@ -628,6 +641,23 @@ describe("buildPermissionsJsonSchema", () => {
       Record<string, unknown>
     >;
     expect(typeof properties.yoloMode.markdownDescription).toBe("string");
+  });
+
+  it("documents each authorizerChain entry as a registered link name", () => {
+    const properties = schema.properties as Record<
+      string,
+      Record<string, unknown>
+    >;
+    const chain = properties.authorizerChain;
+    const item = chain.items as Record<string, unknown>;
+
+    expect(item.description).toEqual(
+      expect.stringContaining("registers as model-judge"),
+    );
+    expect(item.markdownDescription).toEqual(
+      expect.stringContaining("registerAuthorizer"),
+    );
+    expect(chain.examples).toEqual([["model-judge"]]);
   });
 
   it("preserves the permission examples", () => {

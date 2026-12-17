@@ -1,14 +1,10 @@
 import { mkdirSync } from "node:fs";
-import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
 import {
   OWNER_ONLY_DIRECTORY_MODE,
   restrictExistingPathToOwner,
 } from "#src/logging/log-file-permissions";
-import type {
-  ShellToolsConfig,
-  UnifiedPermissionConfig,
-} from "./config-loader";
+import type { DeepReadonly } from "#src/types";
+import type { ReadonlyUnifiedConfig, ShellToolsConfig } from "./config-loader";
 import type { PromptNotificationChannel } from "./config-schema";
 import type { DialogKeyOverrides } from "./dialog-keys";
 
@@ -17,9 +13,10 @@ export const EXTENSION_ID = "pi-permission-system";
 export interface PermissionSystemExtensionConfig {
   debugLog: boolean;
   permissionReviewLog: boolean;
-  yoloMode: boolean;
   /** Require a confirming second press of a decision hotkey in the inline TUI dialog. Defaults to true. */
   doublePressToConfirm: boolean;
+  /** Show the summary before saving a rule into this project; a global save always does. */
+  projectSaveSummary: boolean;
   /** Additional directories to auto-allow for reads as Pi infrastructure. */
   piInfrastructureReadPaths?: string[];
   /** How long a subagent waits for the parent's answer to a forwarded ask, in ms. Defaults to 600000. */
@@ -42,18 +39,50 @@ export interface PermissionSystemExtensionConfig {
   authorizerChain?: string[];
 }
 
+/**
+ * The runtime config as the store hands it out: read-only all the way down,
+ * since its nested values are the config parse every reader of a file shares.
+ */
+export type ReadonlyExtensionConfig =
+  DeepReadonly<PermissionSystemExtensionConfig>;
+
 export const DEFAULT_EXTENSION_CONFIG: PermissionSystemExtensionConfig = {
   debugLog: false,
   permissionReviewLog: true,
-  yoloMode: false,
   doublePressToConfirm: true,
+  projectSaveSummary: true,
 };
 
-function resolveExtensionRoot(moduleUrl = import.meta.url): string {
-  return join(dirname(fileURLToPath(moduleUrl)), "..");
+/** The boolean runtime knobs the `/permission-system` modal edits, in display order. */
+export const RUNTIME_KNOB_KEYS = [
+  "permissionReviewLog",
+  "debugLog",
+  "doublePressToConfirm",
+  "projectSaveSummary",
+] as const;
+
+export type RuntimeKnob = (typeof RUNTIME_KNOB_KEYS)[number];
+
+export type RuntimeKnobValues = Pick<
+  PermissionSystemExtensionConfig,
+  RuntimeKnob
+>;
+
+export function isRuntimeKnob(id: string): id is RuntimeKnob {
+  return (RUNTIME_KNOB_KEYS as readonly string[]).includes(id);
 }
 
-export const EXTENSION_ROOT = resolveExtensionRoot();
+/** The runtime knobs of `config`, and nothing else. */
+export function runtimeKnobValues(
+  config: RuntimeKnobValues,
+): RuntimeKnobValues {
+  return {
+    permissionReviewLog: config.permissionReviewLog,
+    debugLog: config.debugLog,
+    doublePressToConfirm: config.doublePressToConfirm,
+    projectSaveSummary: config.projectSaveSummary,
+  };
+}
 
 const PERMISSION_POLICY_KEYS: ReadonlySet<string> = new Set([
   "defaultPolicy",
@@ -72,13 +101,16 @@ export function detectMisplacedPermissionKeys(
 }
 
 export function normalizePermissionSystemConfig(
-  raw: UnifiedPermissionConfig,
-): PermissionSystemExtensionConfig {
-  const result: PermissionSystemExtensionConfig = {
+  raw: ReadonlyUnifiedConfig,
+): ReadonlyExtensionConfig {
+  // Its own keys are assigned below; its nested values stay the shared parse.
+  const result: {
+    -readonly [K in keyof ReadonlyExtensionConfig]: ReadonlyExtensionConfig[K];
+  } = {
     debugLog: raw.debugLog === true,
     permissionReviewLog: raw.permissionReviewLog !== false,
-    yoloMode: raw.yoloMode === true,
     doublePressToConfirm: raw.doublePressToConfirm !== false,
+    projectSaveSummary: raw.projectSaveSummary !== false,
   };
   if (raw.piInfrastructureReadPaths !== undefined) {
     result.piInfrastructureReadPaths = raw.piInfrastructureReadPaths;
@@ -115,13 +147,6 @@ export function normalizePermissionSystemConfig(
     result.authorizerChain = raw.authorizerChain;
   }
   return result;
-}
-
-export function isYoloModeEnabled(
-  config: PermissionSystemExtensionConfig,
-): boolean {
-  // eslint-disable-next-line @typescript-eslint/no-unnecessary-type-conversion -- typed as boolean but may be undefined at runtime (untyped callers); Boolean() guards against that
-  return Boolean(config.yoloMode);
 }
 
 export function ensurePermissionSystemLogsDirectory(

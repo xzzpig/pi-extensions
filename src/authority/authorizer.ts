@@ -1,4 +1,5 @@
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { RuleSaver } from "#src/config/rule-saver";
 import type { DebugReviewLogger } from "#src/logging/session-logger";
 import type { AuthorizerLog, PermissionQuery } from "#src/service";
 import type { PermissionEventBus } from "#src/service/permission-events";
@@ -12,6 +13,7 @@ import type { PermissionPromptDecision } from "./permission-dialog";
 import type { PermissionForwardingTarget } from "./permission-forwarding";
 import { resolvePermissionForwardingTarget } from "./permission-forwarding";
 import type {
+  confirmRuleSave,
   PromptPreferences,
   requestPermissionDecision,
 } from "./permission-prompt-component";
@@ -23,11 +25,18 @@ import type { SubagentSessionRegistry } from "./subagent-registry";
  * A non-terminal chain link's ruling on an `ask`: decide (`allow`/`deny`) or
  * pass the ask on to the next link (`defer`). A `deny` carries an optional
  * teaching `reason` the invoking model sees, so it can self-correct.
+ *
+ * `allow_units` decides part of a bash chain's ask: the named asking units
+ * (by their `details.accessIntent.askingUnits[].command` text) are allowed, and
+ * the ask continues to the next link, and in the end the terminal, narrowed to
+ * the units still asking. Naming every asking unit allows the call; naming
+ * none of them defers (ADR 0007 §9).
  */
 export type AuthorizerVerdict =
   | { kind: "allow" }
   | { kind: "deny"; reason?: string }
-  | { kind: "defer" };
+  | { kind: "defer" }
+  | { kind: "allow_units"; units: readonly string[] };
 
 /**
  * A non-terminal link in the live-authority chain: reviews an `ask` and may
@@ -122,8 +131,12 @@ export interface AuthorizerSelectionDeps {
   getPromptPreferences: () => PromptPreferences;
   /** Injected for testability; production callers pass the real function. */
   requestPermissionDecision: typeof requestPermissionDecision;
+  /** Injected for testability; production callers pass the real function. */
+  confirmRuleSave: typeof confirmRuleSave;
   /** Forwarding directory `ParentAuthorizer` reads/writes request and response files under. */
   forwardingDir: string;
+  /** The agent directory, whose global `config.local.json` a prompt may save into. */
+  agentDir: string;
   /** In-process subagent session registry for forwarding target resolution. */
   registry?: SubagentSessionRegistry;
   /** Whether a forwarding target is draining its inbox, on whichever channel can say. */
@@ -158,9 +171,16 @@ export function selectAuthorizer(
           dialogs: deps.dialogs,
           getPromptPreferences: deps.getPromptPreferences,
           requestPermissionDecision: deps.requestPermissionDecision,
+          confirmRuleSave: deps.confirmRuleSave,
           describeSession: () => ({
             name: ctx.sessionManager.getSessionName(),
             cwd: ctx.cwd,
+          }),
+          rules: new RuleSaver({
+            agentDir: deps.agentDir,
+            cwd: ctx.cwd,
+            isProjectTrusted: () => ctx.isProjectTrusted(),
+            logger: deps.logger,
           }),
         }),
         adjudicatesLocally: true,

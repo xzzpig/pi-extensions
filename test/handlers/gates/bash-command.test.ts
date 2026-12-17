@@ -2,21 +2,20 @@ import { homedir } from "node:os";
 import { beforeAll, describe, expect, it } from "vitest";
 
 import { warmBashParser } from "#src/access-intent/bash/parser";
-import { type BashCommand, BashProgram } from "#src/access-intent/bash/program";
+import type { BashCommand } from "#src/access-intent/bash/program";
 import { resolveBashCommandCheck } from "#src/handlers/gates/bash-command";
-import { pathFlavorForPlatform } from "#src/path/path-flavor";
-import { PathNormalizer } from "#src/path/path-normalizer";
-import { PermissionResolver } from "#src/policy/permission-resolver";
 import type { Ruleset } from "#src/policy/rule";
 import { suggestBashPattern } from "#src/presentation/pattern-suggest";
 import type { PermissionCheckResult, PermissionState } from "#src/types";
 
-import { bashCommandOf, makeResolver } from "#test/helpers/gate-fixtures";
-import { makeCheckResult } from "#test/helpers/handler-fixtures";
 import {
-  createInMemoryManager,
-  sessionRule,
-} from "#test/helpers/manager-harness";
+  bashCommandOf,
+  decideBashChain as decide,
+  makeResolver,
+  bashResolverOver as resolverOver,
+} from "#test/helpers/gate-fixtures";
+import { makeCheckResult } from "#test/helpers/handler-fixtures";
+import { sessionRule } from "#test/helpers/manager-harness";
 
 /** Build a bash-surface check result for a single command unit. */
 function bashResult(
@@ -160,6 +159,67 @@ describe("resolveBashCommandCheck", () => {
       spellings: [],
       agentName: undefined,
     });
+  });
+
+  it("reports the origin of the rule the whole command resolved to when it floors", () => {
+    const resolver = makeResolver(
+      makeCheckResult({
+        state: "allow",
+        source: "bash",
+        command: "( rm x )",
+        matchedPattern: "*",
+        origin: { layer: "config", scope: "project", file: "/project.json" },
+      }),
+    );
+
+    const result = resolveBashCommandCheck("( rm x )", [], undefined, resolver);
+
+    expect(result.state).toBe("ask");
+    expect(result.origin).toEqual({
+      layer: "config",
+      scope: "project",
+      file: "/project.json",
+    });
+  });
+
+  it("keeps the fail-closed floor of the rule the whole command resolved to", () => {
+    const resolver = makeResolver(
+      makeCheckResult({
+        state: "ask",
+        source: "bash",
+        command: "( rm x )",
+        matchedPattern: "*",
+        origin: { layer: "config", scope: "global", file: "/global.json" },
+        ruleFloor: "fail-closed",
+      }),
+    );
+
+    const result = resolveBashCommandCheck("( rm x )", [], undefined, resolver);
+
+    expect(result.state).toBe("ask");
+    expect(result.ruleFloor).toBe("fail-closed");
+  });
+
+  it("asks over a session grant covering the whole command, naming the grant it overrode", () => {
+    // The unparseable floor exempts only a deny, so a session grant matching
+    // the whole string still asks; like every floor, it keeps the origin of
+    // the rule it overrode, which here is the session rule.
+    const resolver = makeResolver(
+      makeCheckResult({
+        state: "allow",
+        source: "session",
+        command: "( rm x )",
+        matchedPattern: "*",
+        origin: { layer: "session", grantedBy: "prompt" },
+      }),
+    );
+
+    const result = resolveBashCommandCheck("( rm x )", [], undefined, resolver);
+
+    expect(result.state).toBe("ask");
+    expect(result.source).toBe("bash");
+    expect(result.matchedPattern).toBe("<unparseable-bash-command>");
+    expect(result.origin).toEqual({ layer: "session", grantedBy: "prompt" });
   });
 
   it("returns the explicit deny when an unparseable command matches a deny rule", () => {
@@ -559,6 +619,207 @@ describe("resolveBashCommandCheck", () => {
     });
   });
 
+  describe("a wrapper unit's executed command", () => {
+    /** `sudo rm x` as the enumerator emits it. */
+    const sudoRm: BashCommand = {
+      text: "sudo rm x",
+      wrapperKind: "indirection",
+      executedUnit: "rm x",
+      executedCommandUnits: [{ text: "rm x" }],
+    };
+
+    /**
+     * A resolver answering per command text; unlisted commands fall through
+     * to the universal `*` rule at `fallbackState`, echoing their command.
+     */
+    function resolverByCommand(
+      answers: Record<string, PermissionCheckResult>,
+      fallbackState: PermissionCheckResult["state"] = "allow",
+    ) {
+      const resolver = makeResolver();
+      resolver.resolve.mockImplementation((intent) => {
+        const command = bashCommandOf(intent) ?? "";
+        return answers[command] ?? bashResult(fallbackState, command, "*");
+      });
+      return resolver;
+    }
+
+    it("denies the wrapper when a rule denies the command it runs", () => {
+      const resolver = resolverByCommand({
+        "rm x": bashResult("deny", "rm x", "rm *"),
+      });
+
+      const result = resolveBashCommandCheck(
+        "sudo rm x",
+        [sudoRm],
+        undefined,
+        resolver,
+      );
+
+      // The rule that decided, named on what runs.
+      expect(result).toEqual({
+        ...bashResult("deny", "sudo rm x", "rm *"),
+        executedUnit: "rm x",
+      });
+    });
+
+    it("keeps the wrapper's own deny without consulting what it runs", () => {
+      const resolver = resolverByCommand({
+        "sudo rm x": bashResult("deny", "sudo rm x", "sudo *"),
+        "rm x": bashResult("deny", "rm x", "rm *"),
+      });
+
+      const result = resolveBashCommandCheck(
+        "sudo rm x",
+        [sudoRm],
+        undefined,
+        resolver,
+      );
+
+      expect(result.state).toBe("deny");
+      expect(result.matchedPattern).toBe("sudo *");
+      expect(resolver.resolve).toHaveBeenCalledTimes(1);
+    });
+
+    it("denies past an explicit ask on the wrapper", () => {
+      const resolver = resolverByCommand({
+        "sudo rm x": bashResult("ask", "sudo rm x", "sudo *"),
+        "rm x": bashResult("deny", "rm x", "rm *"),
+      });
+
+      const result = resolveBashCommandCheck(
+        "sudo rm x",
+        [sudoRm],
+        undefined,
+        resolver,
+      );
+
+      expect(result.state).toBe("deny");
+      expect(result.matchedPattern).toBe("rm *");
+    });
+
+    it("denies past a session grant on the wrapper", () => {
+      const resolver = resolverByCommand({
+        "sudo rm x": makeCheckResult({
+          state: "allow",
+          source: "session",
+          command: "sudo rm x",
+          matchedPattern: "sudo rm *",
+        }),
+        "rm x": bashResult("deny", "rm x", "rm *"),
+      });
+
+      const result = resolveBashCommandCheck(
+        "sudo rm x",
+        [sudoRm],
+        undefined,
+        resolver,
+      );
+
+      expect(result.state).toBe("deny");
+      expect(result.matchedPattern).toBe("rm *");
+    });
+
+    it("leaves the wrapper floor and its one asking unit when what it runs asks", () => {
+      const resolver = resolverByCommand({
+        "rm x": bashResult("ask", "rm x", "rm *"),
+      });
+
+      const result = resolveBashCommandCheck(
+        "sudo rm x",
+        [sudoRm],
+        undefined,
+        resolver,
+      );
+
+      expect(result.state).toBe("ask");
+      expect(result.matchedPattern).toBe("<indirection-bash-wrapper>");
+      expect(result.askingUnits).toEqual([
+        {
+          command: "sudo rm x",
+          matchedPattern: "<indirection-bash-wrapper>",
+          floor: "<indirection-bash-wrapper>",
+          executedCommands: [{ command: "rm x" }],
+        },
+      ]);
+    });
+
+    it("denies when the command it runs runs a denied command in turn", () => {
+      const resolver = resolverByCommand({
+        "rm x": bashResult("deny", "rm x", "rm *"),
+      });
+
+      const result = resolveBashCommandCheck(
+        "bash -c 'sudo rm x'",
+        [
+          {
+            text: "bash -c 'sudo rm x'",
+            wrapperKind: "opaque-payload",
+            executedUnit: "sudo rm x",
+            executedCommandUnits: [sudoRm],
+          },
+        ],
+        undefined,
+        resolver,
+      );
+
+      expect(result.state).toBe("deny");
+      expect(result.matchedPattern).toBe("rm *");
+      expect(result.command).toBe("bash -c 'sudo rm x'");
+    });
+
+    it("reports the first denied command in source order", () => {
+      const resolver = resolverByCommand({
+        "rm x": bashResult("deny", "rm x", "rm *"),
+        "git push": bashResult("deny", "git push", "git push*"),
+      });
+
+      const result = resolveBashCommandCheck(
+        "bash -c 'git push; rm x'",
+        [
+          {
+            text: "bash -c 'git push; rm x'",
+            wrapperKind: "opaque-payload",
+            executedUnit: "git push; rm x",
+            executedCommandUnits: [{ text: "git push" }, { text: "rm x" }],
+          },
+        ],
+        undefined,
+        resolver,
+      );
+
+      expect(result.matchedPattern).toBe("git push*");
+    });
+
+    it("matches the command it runs in that command's own spellings", () => {
+      const resolver = resolverByCommand({});
+
+      resolveBashCommandCheck(
+        "sudo ~/bin/tool",
+        [
+          {
+            text: "sudo ~/bin/tool",
+            wrapperKind: "indirection",
+            executedUnit: "~/bin/tool",
+            executedCommandUnits: [
+              { text: "~/bin/tool", spellings: ["/home/u/bin/tool"] },
+            ],
+          },
+        ],
+        "reviewer",
+        resolver,
+      );
+
+      expect(resolver.resolve).toHaveBeenCalledWith({
+        kind: "bash-command",
+        surface: "bash",
+        command: "~/bin/tool",
+        spellings: ["/home/u/bin/tool"],
+        agentName: "reviewer",
+      });
+    });
+  });
+
   describe("unresolved-parse floor (#840)", () => {
     // Valid bash the grammar cannot parse: a heredoc redirect combined with
     // `2>&1` and a pipe. The recovery drops `rm -rf /tmp/x` from enumeration
@@ -760,22 +1021,6 @@ describe("resolveBashCommandCheck: home-prefixed rules and commands", () => {
     await warmBashParser();
   });
 
-  function decide(
-    bash: Record<string, PermissionState>,
-    command: string,
-    sessionGrants: Ruleset = [],
-  ): PermissionCheckResult {
-    const manager = createInMemoryManager({
-      global: { permission: { bash } },
-    });
-    const resolver = new PermissionResolver(manager, {
-      getRuleset: () => sessionGrants,
-    });
-    const units = commandsOf(command);
-    if (units === null) throw new Error("parser not warm");
-    return resolveBashCommandCheck(command, units, undefined, resolver);
-  }
-
   describe("a rule written with ~ matches the command however its home is spelled", () => {
     it.each([
       "~/.pi/agent/bin/memory-index",
@@ -961,6 +1206,222 @@ describe("resolveBashCommandCheck: a rule written with an absolute path", () => 
       expect(result.state).toBe("allow");
     });
   });
+
+  describe("denies the command a wrapper runs in its absolute spelling", () => {
+    const policy = { "*": "allow", "rm /tmp/agent-builds/*": "deny" } as const;
+
+    it.each([
+      "fd -C sub -x rm sub/a",
+      "fd -x rm sub/a \\; -C sub",
+      "sudo fd -x rm sub/a \\; -C sub",
+      "time fd -x rm sub/a \\; -C sub",
+      "parallel --wd=sub rm sub/a ::: x",
+    ])(
+      "keeping a relative deny for %s, which may run its command elsewhere",
+      (wrapped) => {
+        const result = decide(
+          { "*": "allow", "rm sub/*": "deny", [`rm ${cwd}/sub/*`]: "allow" },
+          wrapped,
+        );
+        expect(result.state).toBe("deny");
+        expect(result.matchedPattern).toBe("rm sub/*");
+      },
+    );
+
+    it.each([
+      "sudo rm agent-builds/x",
+      "xargs rm agent-builds/x",
+      "time rm agent-builds/x",
+      "time sudo rm agent-builds/x",
+    ])("behind %s", (wrapped) => {
+      const result = decide(policy, `cd /tmp && ${wrapped}`);
+      expect({
+        state: result.state,
+        command: result.command,
+        matchedPattern: result.matchedPattern,
+        matchedSpelling: result.matchedSpelling,
+      }).toEqual({
+        state: "deny",
+        command: wrapped,
+        matchedPattern: "rm /tmp/agent-builds/*",
+        matchedSpelling: "rm /tmp/agent-builds/x",
+      });
+    });
+
+    it("but not for a command find runs in each match's directory", () => {
+      // `-execdir` runs `rm sub/a` beside each match, so the working
+      // directory's absolute spelling names a different file; `-exec` runs
+      // it here, so the later absolute allow lifts the deny as for `rm sub/a`.
+      const lifted = {
+        "*": "allow",
+        "rm sub/*": "deny",
+        [`rm ${cwd}/sub/*`]: "allow",
+      } as const;
+      const elsewhere = decide(lifted, "find . -execdir rm sub/a \\;");
+      expect(elsewhere.state).toBe("deny");
+      expect(elsewhere.matchedPattern).toBe("rm sub/*");
+      const here = decide(lifted, "find . -exec rm sub/a \\;");
+      expect(here.state).toBe("ask");
+      expect(here.matchedPattern).toBe("<indirection-bash-wrapper>");
+    });
+
+    it("and lifts it where a later absolute allow lifts the bare command's", () => {
+      const lifted = {
+        "*": "allow",
+        "rm agent-builds/*": "deny",
+        "rm /tmp/agent-builds/*": "allow",
+      } as const;
+      expect(decide(lifted, "cd /tmp && rm agent-builds/x").state).toBe(
+        "allow",
+      );
+      expect(decide(lifted, "cd /tmp && time rm agent-builds/x").state).toBe(
+        "allow",
+      );
+      const floored = decide(lifted, "cd /tmp && sudo rm agent-builds/x");
+      expect(floored.state).toBe("ask");
+      expect(floored.matchedPattern).toBe("<indirection-bash-wrapper>");
+    });
+
+    describe("matching a pattern-first command's pattern as typed", () => {
+      const patterned = {
+        "*": "allow",
+        "sed s/a/*": "deny",
+        [`sed ${cwd}/*`]: "allow",
+      } as const;
+
+      it("for the bare command, whose collector skips the pattern", () => {
+        expect(decide(patterned, "sed s/a/b/ f").state).toBe("deny");
+      });
+
+      // A wrapper's arguments are collected as plain arguments, so the
+      // pattern of a pattern-first command behind it is spelled as a path
+      // (#1186).
+      it.fails("behind a wrapper, as for the bare command", () => {
+        expect(decide(patterned, "time sed s/a/b/ f").state).toBe("deny");
+      });
+    });
+
+    it("but not inside an inline shell's payload, whose words are unresolved", () => {
+      const result = decide(policy, "cd /tmp && bash -c 'rm agent-builds/x'");
+      expect(result.state).toBe("ask");
+      expect(result.matchedPattern).toBe("<opaque-bash-wrapper>");
+    });
+  });
+
+  it.each([
+    "fd -x cat b/a \\; -C sub",
+    "sudo fd -x cat b/a \\; -C sub",
+    "time fd -x cat b/a \\; -C sub",
+  ])(
+    "asks for a reader %s runs in another directory, as the bare reader asks",
+    (command) => {
+      // `cat` is a pure reader, so the wrapper resolves by its rule; behind
+      // `-C sub` it reads `sub/b/a`, which the working directory's absolute
+      // spelling would misname.
+      const result = decide(
+        { "*": "allow", "cat *": "ask", [`cat ${cwd}/b/a`]: "allow" },
+        command,
+      );
+      expect(result.state).toBe("ask");
+      expect(result.matchedPattern).toBe("cat *");
+    },
+  );
+
+  it.each(["time rm x \\; /etc/passwd", "timeout 5 rm x + /etc/passwd"])(
+    "denies the whole command %s runs, past a word only find or fd ends on",
+    (command) => {
+      const result = decide({ "*": "allow", "rm *passwd": "deny" }, command);
+      expect(result.state).toBe("deny");
+      expect(result.matchedPattern).toBe("rm *passwd");
+    },
+  );
+
+  describe("decides an execution modifier's command in its absolute spelling", () => {
+    it.each([
+      "time rm agent-builds/x",
+      "timeout 5 rm agent-builds/x",
+      "nice -n 5 rm agent-builds/x",
+    ])("asking for %s on the absolute ask", (wrapped) => {
+      const result = decide(
+        { "*": "allow", "rm /tmp/agent-builds/*": "ask" },
+        `cd /tmp && ${wrapped}`,
+      );
+      expect({
+        state: result.state,
+        command: result.command,
+        matchedPattern: result.matchedPattern,
+        matchedSpelling: result.matchedSpelling,
+        floorExemption: result.floorExemption,
+      }).toEqual({
+        state: "ask",
+        command: wrapped,
+        matchedPattern: "rm /tmp/agent-builds/*",
+        matchedSpelling: "rm /tmp/agent-builds/x",
+        floorExemption: "execution-modifier",
+      });
+    });
+
+    describe("under an absolute allow after the broader ask", () => {
+      const policy = {
+        "*": "allow",
+        "rm *": "ask",
+        "rm /tmp/agent-builds/*": "allow",
+      } as const;
+
+      it("allowing it, as the bare command is allowed", () => {
+        const result = decide(policy, "cd /tmp && time rm agent-builds/x");
+        expect(result.state).toBe("allow");
+        expect(decide(policy, "cd /tmp && rm agent-builds/x").state).toBe(
+          "allow",
+        );
+      });
+
+      it("keeping the floor on a wrapper that is not exempt", () => {
+        const result = decide(policy, "cd /tmp && sudo rm agent-builds/x");
+        expect(result.state).toBe("ask");
+        expect(result.matchedPattern).toBe("<indirection-bash-wrapper>");
+      });
+
+      it("asking for a glob, which is matched as typed", () => {
+        const result = decide(policy, "cd /tmp && time rm agent-builds/*");
+        expect(result.state).toBe("ask");
+        expect(result.matchedPattern).toBe("rm *");
+      });
+    });
+
+    describe("spelling no command name the bare command leaves as typed", () => {
+      it.each([
+        ["./deploy.sh prod", { "./deploy.sh *": "ask", "/tmp/*": "allow" }],
+        ["src --help", { "src *": "ask", [`${cwd}/*`]: "allow" }],
+      ] as const)(
+        "so time %s asks as the bare command does",
+        (inner, rules) => {
+          const policy: Record<string, PermissionState> = {
+            "*": "allow",
+            ...rules,
+          };
+          const prefix = inner.startsWith("./") ? "cd /tmp && " : "";
+          const bare = decide(policy, `${prefix}${inner}`);
+          const wrapped = decide(policy, `${prefix}time ${inner}`);
+          expect(bare.state).toBe("ask");
+          expect({
+            state: wrapped.state,
+            matchedPattern: wrapped.matchedPattern,
+          }).toEqual({ state: "ask", matchedPattern: bare.matchedPattern });
+        },
+      );
+    });
+
+    it("never relieves an ask on the wrapper's own text", () => {
+      const result = decide(
+        { "*": "ask", "cd *": "allow", "rm /tmp/agent-builds/*": "allow" },
+        "cd /tmp && time rm agent-builds/x",
+      );
+      expect(result.state).toBe("ask");
+      expect(result.command).toBe("time rm agent-builds/x");
+      expect(result.matchedPattern).toBe("*");
+    });
+  });
 });
 
 describe("resolveBashCommandCheck: the floor that raised an ask", () => {
@@ -1062,8 +1523,8 @@ describe("resolveBashCommandCheck: the units a chain leaves asking", () => {
     it("lists each rule-asking unit in chain order", () => {
       const result = decide({ "*": "ask" }, "ls && rm -rf /tmp/x");
       expect(result.askingUnits).toStrictEqual([
-        { command: "ls" },
-        { command: "rm -rf /tmp/x" },
+        { command: "ls", matchedPattern: "*" },
+        { command: "rm -rf /tmp/x", matchedPattern: "*" },
       ]);
     });
 
@@ -1072,7 +1533,9 @@ describe("resolveBashCommandCheck: the units a chain leaves asking", () => {
         { "*": "ask", "ls*": "allow" },
         "ls && rm -rf /tmp/x",
       );
-      expect(result.askingUnits).toStrictEqual([{ command: "rm -rf /tmp/x" }]);
+      expect(result.askingUnits).toStrictEqual([
+        { command: "rm -rf /tmp/x", matchedPattern: "*" },
+      ]);
     });
 
     it("names each unit's own floor", () => {
@@ -1081,8 +1544,13 @@ describe("resolveBashCommandCheck: the units a chain leaves asking", () => {
         "git push origin main && sudo rm y",
       );
       expect(result.askingUnits).toStrictEqual([
-        { command: "git push origin main" },
-        { command: "sudo rm y", floor: "<indirection-bash-wrapper>" },
+        { command: "git push origin main", matchedPattern: "git push *" },
+        {
+          command: "sudo rm y",
+          matchedPattern: "<indirection-bash-wrapper>",
+          floor: "<indirection-bash-wrapper>",
+          executedCommands: [{ command: "rm y" }],
+        },
       ]);
     });
 
@@ -1093,7 +1561,7 @@ describe("resolveBashCommandCheck: the units a chain leaves asking", () => {
         [sessionRule("bash", "sudo rm y")],
       );
       expect(result.askingUnits).toStrictEqual([
-        { command: "git push origin main" },
+        { command: "git push origin main", matchedPattern: "git push *" },
       ]);
     });
 
@@ -1105,7 +1573,257 @@ describe("resolveBashCommandCheck: the units a chain leaves asking", () => {
         resolverOver({ "*": "allow" }),
       );
       expect(result.askingUnits).toStrictEqual([
-        { command: "rm x (", floor: "<unparsed-bash-subtree>" },
+        {
+          command: "rm x (",
+          matchedPattern: "<unparsed-bash-subtree>",
+          floor: "<unparsed-bash-subtree>",
+        },
+      ]);
+    });
+  });
+
+  describe("each unit carries the spellings of the command it names", () => {
+    const home = homedir();
+    const cwd = process.cwd();
+
+    it("a unit typed with a home prefix", () => {
+      const result = decide({ "*": "ask" }, "~/bin/x");
+      expect(result.askingUnits).toStrictEqual([
+        {
+          command: "~/bin/x",
+          spellings: [`${home}/bin/x`],
+          matchedPattern: "*",
+        },
+      ]);
+    });
+
+    it("only the spelled unit of a chain", () => {
+      const result = decide({ "*": "ask" }, "ls && ~/bin/x");
+      expect(result.askingUnits).toStrictEqual([
+        { command: "ls", matchedPattern: "*" },
+        {
+          command: "~/bin/x",
+          spellings: [`${home}/bin/x`],
+          matchedPattern: "*",
+        },
+      ]);
+    });
+
+    it("a floored wrapper, beside its floor", () => {
+      const result = decide({ "*": "allow" }, "sudo ~/bin/x");
+      expect(result.askingUnits).toStrictEqual([
+        {
+          command: "sudo ~/bin/x",
+          spellings: [`sudo ${home}/bin/x`],
+          matchedPattern: "<indirection-bash-wrapper>",
+          floor: "<indirection-bash-wrapper>",
+          executedCommands: [
+            { command: "~/bin/x", spellings: [`${home}/bin/x`] },
+          ],
+        },
+      ]);
+    });
+
+    it("an exempt wrapper, by its own text", () => {
+      const result = decide(
+        { "*": "allow", "rm *": "ask" },
+        "time rm builds/x",
+      );
+      expect(result.askingUnits).toStrictEqual([
+        {
+          command: "time rm builds/x",
+          spellings: [`time rm ${cwd}/builds/x`],
+          matchedPattern: "rm *",
+          executedCommands: [
+            { command: "rm builds/x", spellings: [`rm ${cwd}/builds/x`] },
+          ],
+        },
+      ]);
+    });
+
+    it("none on an unresolved subtree, which names the whole command", () => {
+      const result = resolveBashCommandCheck(
+        "~/bin/x (",
+        [{ text: "~/bin/x", spellings: ["/h/bin/x"], parseUnresolved: true }],
+        undefined,
+        resolverOver({ "*": "allow" }),
+      );
+      expect(result.askingUnits).toStrictEqual([
+        {
+          command: "~/bin/x (",
+          matchedPattern: "<unparsed-bash-subtree>",
+          floor: "<unparsed-bash-subtree>",
+        },
+      ]);
+    });
+  });
+
+  describe("each wrapper unit carries the commands it runs", () => {
+    it("nested where a command it runs is a wrapper in turn", () => {
+      const result = decide({ "*": "ask" }, "bash -c 'sudo rm x'");
+      expect(result.askingUnits).toStrictEqual([
+        {
+          command: "bash -c 'sudo rm x'",
+          matchedPattern: "*",
+          floor: "<opaque-bash-wrapper>",
+          executedCommands: [
+            { command: "sudo rm x", executedCommands: [{ command: "rm x" }] },
+          ],
+        },
+      ]);
+    });
+
+    it("only on the wrapper unit of a chain", () => {
+      const result = decide({ "*": "ask" }, "ls && sudo rm x");
+      expect(result.askingUnits).toStrictEqual([
+        { command: "ls", matchedPattern: "*" },
+        {
+          command: "sudo rm x",
+          matchedPattern: "*",
+          floor: "<indirection-bash-wrapper>",
+          executedCommands: [{ command: "rm x" }],
+        },
+      ]);
+    });
+
+    it("still, on an unresolved subtree that names the whole command", () => {
+      // An exempt wrapper keeps its `allow`, so the unresolved-subtree floor,
+      // not the wrapper floor, raises the ask.
+      const result = resolveBashCommandCheck(
+        "time rm x (",
+        [
+          {
+            text: "time rm x",
+            parseUnresolved: true,
+            wrapperKind: "indirection",
+            executedUnit: "rm x",
+            floorExemption: "execution-modifier",
+            executedCommandUnits: [{ text: "rm x" }],
+          },
+        ],
+        undefined,
+        resolverOver({ "*": "allow" }),
+      );
+      expect(result.askingUnits).toStrictEqual([
+        {
+          command: "time rm x (",
+          matchedPattern: "<unparsed-bash-subtree>",
+          floor: "<unparsed-bash-subtree>",
+          executedCommands: [{ command: "rm x" }],
+        },
+      ]);
+    });
+  });
+
+  describe("each asking unit carries the floor its allow takes", () => {
+    it("names an indirection wrapper's floor though its own rule asked", () => {
+      const result = decide({ "*": "ask" }, "sudo rm x");
+      expect(result.askingUnits).toStrictEqual([
+        {
+          command: "sudo rm x",
+          matchedPattern: "*",
+          floor: "<indirection-bash-wrapper>",
+          executedCommands: [{ command: "rm x" }],
+        },
+      ]);
+    });
+
+    it.each([
+      ["bash -c 'git status'", "git status"],
+      ["eval ls", "ls"],
+    ])(
+      "names an opaque payload's floor on %s though its own rule asked",
+      (command, executed) => {
+        const result = decide({ "*": "ask" }, command);
+        expect(result.askingUnits).toStrictEqual([
+          {
+            command,
+            matchedPattern: "*",
+            floor: "<opaque-bash-wrapper>",
+            executedCommands: [{ command: executed }],
+          },
+        ]);
+      },
+    );
+
+    it("names the unresolved-subtree floor on every unit of a partly parsed command", () => {
+      const result = decide(
+        { "*": "ask" },
+        "git commit -F - <<'MSG' 2>&1 | tail -4\nmsg\nMSG",
+      );
+      const floors = new Set(result.askingUnits?.map((unit) => unit.floor));
+      expect(floors).toStrictEqual(new Set(["<unparsed-bash-subtree>"]));
+    });
+
+    it.each(["xargs grep -l foo", "sudo ls", "time rm x", "env", "ls"])(
+      "names no floor on %s, which the floor does not cover",
+      (command) => {
+        const result = decide({ "*": "ask" }, command);
+        expect(result.askingUnits).toHaveLength(1);
+        expect(result.askingUnits?.[0]).not.toHaveProperty("floor");
+      },
+    );
+
+    it("names the wrapper floor on a covered wrapper the parse left unresolved", () => {
+      const result = resolveBashCommandCheck(
+        "sudo rm x (",
+        [
+          {
+            text: "sudo rm x",
+            parseUnresolved: true,
+            wrapperKind: "indirection",
+            executedUnit: "rm x",
+            executedCommandUnits: [{ text: "rm x" }],
+          },
+        ],
+        undefined,
+        resolverOver({ "*": "ask" }),
+      );
+      expect(result.askingUnits).toStrictEqual([
+        {
+          command: "sudo rm x",
+          matchedPattern: "*",
+          floor: "<indirection-bash-wrapper>",
+          executedCommands: [{ command: "rm x" }],
+        },
+      ]);
+    });
+
+    it("names the unresolved-subtree floor on an exempt wrapper the parse left unresolved", () => {
+      const result = resolveBashCommandCheck(
+        "time rm x (",
+        [
+          {
+            text: "time rm x",
+            parseUnresolved: true,
+            wrapperKind: "indirection",
+            executedUnit: "rm x",
+            floorExemption: "execution-modifier",
+            executedCommandUnits: [{ text: "rm x" }],
+          },
+        ],
+        undefined,
+        resolverOver({ "*": "ask" }),
+      );
+      expect(result.askingUnits).toStrictEqual([
+        {
+          command: "time rm x",
+          matchedPattern: "*",
+          floor: "<unparsed-bash-subtree>",
+          executedCommands: [{ command: "rm x" }],
+        },
+      ]);
+    });
+
+    it("keeps the floor the child's allow raised as it was", () => {
+      const result = decide({ "*": "allow" }, "sudo rm x");
+      expect(result.askingUnits).toStrictEqual([
+        {
+          command: "sudo rm x",
+          matchedPattern: "<indirection-bash-wrapper>",
+          floor: "<indirection-bash-wrapper>",
+          executedCommands: [{ command: "rm x" }],
+        },
       ]);
     });
   });
@@ -1254,8 +1972,6 @@ describe("resolveBashCommandCheck: a sudo layer's own options", () => {
       ["sudo -ne cat", "a cluster carrying e is sudoedit"],
       ["sudo --ed cat", "an abbreviation of --edit is sudoedit"],
       ["timeout 5 sudo -e cat", "sudoedit behind an outer wrapper"],
-      ["sudo -nu cat rm x", "the cluster's -u takes cat, so rm runs"],
-      ["sudo --user cat rm x", "--user takes cat, so rm runs"],
       ["sudo -D /etc cat shadow", "cat reads /etc/shadow, not ./shadow"],
       ["sudo -s cat x", "a root shell runs the operand"],
     ])("for %s (%s)", (command) => {
@@ -1292,12 +2008,6 @@ describe("resolveBashCommandCheck: env, xargs, and doas option grammars", () => 
     it.each([
       ["xargs -J cat rm x", "-J takes cat as its replstr, so rm runs"],
       ["xargs -J % cat %", "-J may put input in the utility position"],
-      ["xargs -i rm cat x", "GNU -i takes no following word, so rm runs"],
-      ["xargs -l rm cat x", "GNU -l takes no following word, so rm runs"],
-      [
-        "xargs --max-lines rm cat x",
-        "GNU --max-lines takes no following word, so rm runs",
-      ],
       ["env -P cat rm x", "rm runs, searched for in cat"],
       ["env --unset rm cat x", "BSD env reads -u nset, so rm runs"],
       ["env -Srm cat", "-S splits rm into the command"],
@@ -1337,6 +2047,139 @@ describe("resolveBashCommandCheck: env, xargs, and doas option grammars", () => 
       expect(result.state).toBe("allow");
       expect(result.matchedPattern).toBe("*");
       expect(result.floorExemption).toBe("core-reader");
+    });
+  });
+});
+
+describe("resolveBashCommandCheck: a wrapper whose executed command a rule denies", () => {
+  beforeAll(async () => {
+    await warmBashParser();
+  });
+
+  describe("a peel that names the denied command", () => {
+    const policy: Record<string, PermissionState> = {
+      "*": "allow",
+      "rm *": "deny",
+    };
+
+    it.each([
+      ["sudo -nu cat rm x", "the cluster's -u takes cat, so rm runs"],
+      ["sudo --user cat rm x", "--user takes cat, so rm runs"],
+      ["xargs -i rm cat x", "GNU -i takes no following word, so rm runs"],
+      ["xargs -l rm cat x", "GNU -l takes no following word, so rm runs"],
+      [
+        "xargs --max-lines rm cat x",
+        "GNU --max-lines takes no following word, so rm runs",
+      ],
+    ])("denies %s (%s)", (command) => {
+      const result = decide(policy, command);
+      expect(result.state).toBe("deny");
+      expect(result.matchedPattern).toBe("rm *");
+      expect(result.command).toBe(command);
+    });
+  });
+
+  describe("under a catch-all ask", () => {
+    const policy: Record<string, PermissionState> = {
+      "*": "ask",
+      "rm *": "deny",
+      "git status": "allow",
+    };
+
+    it.each([
+      ["rm x", "deny", "rm *"],
+      ["for f in a; do rm $f; done", "deny", "rm *"],
+      ["echo $(rm x)", "deny", "rm *"],
+      ["git status", "allow", "git status"],
+      ["time git status", "ask", "*"],
+      ["bash -c 'git status'", "ask", "*"],
+    ])("decides %s as %s (%s)", (command, state, pattern) => {
+      const result = decide(policy, command);
+      expect(result.state).toBe(state);
+      expect(result.matchedPattern).toBe(pattern);
+    });
+
+    it.each([
+      "sudo rm x",
+      "xargs rm",
+      "find . -exec rm {} \\;",
+      "bash -c 'rm x'",
+      "time rm x",
+      "bash -c 'cd /tmp && rm x'",
+      "sudo bash -c 'ls; rm x'",
+      "xargs -I{} sh -c 'rm {}'",
+      "bash -c 'sudo rm x'",
+    ])("denies %s past the catch-all", (command) => {
+      const result = decide(policy, command);
+      expect(result.state).toBe("deny");
+      expect(result.matchedPattern).toBe("rm *");
+      expect(result.command).toBe(command);
+    });
+
+    it("lists only the wrapper as asking when the command it runs asks", () => {
+      const result = decide({ "*": "ask", "rm *": "ask" }, "sudo rm x");
+      expect(result.state).toBe("ask");
+      expect(result.askingUnits?.map((unit) => unit.command)).toEqual([
+        "sudo rm x",
+      ]);
+    });
+  });
+
+  describe("under a catch-all allow", () => {
+    const policy: Record<string, PermissionState> = {
+      "*": "allow",
+      "rm *": "deny",
+    };
+
+    it.each([
+      ["rm x", "deny", "rm *"],
+      ["time rm x", "deny", "rm *"],
+      ["git status", "allow", "*"],
+      ["time git status", "allow", "*"],
+      ["bash -c 'git status'", "ask", "<opaque-bash-wrapper>"],
+    ])("decides %s as %s (%s)", (command, state, pattern) => {
+      const result = decide(policy, command);
+      expect(result.state).toBe(state);
+      expect(result.matchedPattern).toBe(pattern);
+    });
+
+    it.each([
+      ["sudo rm x", "<indirection-bash-wrapper>"],
+      ["xargs rm", "<indirection-bash-wrapper>"],
+      ["find . -exec rm {} \\;", "<indirection-bash-wrapper>"],
+      ["bash -c 'rm x'", "<opaque-bash-wrapper>"],
+      ["bash -c 'cd /tmp && rm x'", "<opaque-bash-wrapper>"],
+      ["sudo bash -c 'ls; rm x'", "<indirection-bash-wrapper>"],
+    ])("denies %s rather than flooring it (%s)", (command) => {
+      const result = decide(policy, command);
+      expect(result.state).toBe("deny");
+      expect(result.matchedPattern).toBe("rm *");
+    });
+
+    it("reports a timed subshell's denied command where it runs", () => {
+      const result = decide(policy, "time (rm x)");
+      expect(result.state).toBe("deny");
+      expect(result.command).toBe("rm x");
+      expect(result.commandContext).toBe("subshell");
+    });
+
+    it.each([
+      ["timeout --sig KILL 5 rm -rf /", "an abbreviation misplaces rm"],
+      ["watch cat x \\; rm y", "the re-parse reads \\; literally"],
+      ["env -a cat rm x", "a refused mode names nothing"],
+    ])("keeps the floor for %s (%s)", (command) => {
+      const result = decide(policy, command);
+      expect(result.state).toBe("ask");
+      expect(result.matchedPattern).toBe("<indirection-bash-wrapper>");
+    });
+  });
+
+  describe("under a deny-by-default catch-all", () => {
+    it("denies a wrapper its own rule allows when the command it runs is denied", () => {
+      const result = decide({ "*": "deny", "sudo *": "allow" }, "sudo rm x");
+      expect(result.state).toBe("deny");
+      expect(result.matchedPattern).toBe("*");
+      expect(result.command).toBe("sudo rm x");
     });
   });
 });
@@ -1501,38 +2344,3 @@ describe("resolveBashCommandCheck: a wrapper's session grant", () => {
     });
   });
 });
-
-function resolverOver(
-  bash: Record<string, PermissionState>,
-  sessionGrants: Ruleset = [],
-): PermissionResolver {
-  return new PermissionResolver(
-    createInMemoryManager({ global: { permission: { bash } } }),
-    { getRuleset: () => sessionGrants },
-  );
-}
-
-function decide(
-  bash: Record<string, PermissionState>,
-  command: string,
-  sessionGrants: Ruleset = [],
-): PermissionCheckResult {
-  const units = commandsOf(command);
-  if (units === null) throw new Error("parser not warm");
-  return resolveBashCommandCheck(
-    command,
-    units,
-    undefined,
-    resolverOver(bash, sessionGrants),
-  );
-}
-
-const normalizer = new PathNormalizer(
-  pathFlavorForPlatform(process.platform),
-  process.cwd(),
-);
-
-/** The units the synchronous parse enumerates, or `null` while cold. */
-function commandsOf(command: string): BashCommand[] | null {
-  return BashProgram.parseSync(command, normalizer)?.commands() ?? null;
-}

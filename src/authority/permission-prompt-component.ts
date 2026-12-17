@@ -18,26 +18,33 @@ import {
   renderPromptDialog,
 } from "#src/presentation/dialog-renderer";
 import { fitLinesToWidth } from "#src/presentation/line-fitting";
+import { buildEditedSessionLabels } from "#src/presentation/pattern-suggest";
 import {
   type PromptNotice,
   renderPromptNotification,
 } from "#src/presentation/prompt-notification";
 import type { PromptPayload } from "#src/presentation/prompt-payload";
+import {
+  saveRowLabel,
+  saveStepHeader,
+} from "#src/presentation/rule-save-summary";
 import { AnswerWindow } from "./answer-window";
 import { collapsePastedNewlines } from "./bracketed-paste";
-import type { DecisionSource, UserDecisionSurface } from "./decision-source";
+import type { Decider, UserDecisionSurface } from "./decider";
 import {
-  type PermissionPromptDecision,
+  type PromptChoice,
   type RequestPermissionOptions,
   requestPermissionDecisionFromUi,
-  type UnattributedDecision,
+  type UnattributedChoice,
 } from "./permission-dialog";
 import {
+  currentProposal,
   initialPromptState,
   type PromptEvent,
   type PromptModelConfig,
   type PromptViewState,
   reducePrompt,
+  saveRows,
   visibleActions,
 } from "./permission-prompt-decision";
 
@@ -48,13 +55,19 @@ import {
  * module is the thin adapter that renders the model's state to lines, maps raw
  * keystrokes to {@link PromptEvent}s, and resolves the `ctx.ui.custom` promise
  * with the committed {@link PermissionPromptDecision}. The component renders
- * inline (never as an overlay).
+ * inline (never as an overlay), and declares itself a wait on a permission
+ * decision, so Pi reports the session as blocked while it is shown.
  */
 
 /** The subset of the session UI surface the inline dialog needs. */
 export type PermissionPromptUi = Pick<
   ExtensionUIContext,
-  "select" | "input" | "custom" | "getToolsExpanded" | "setToolsExpanded"
+  | "select"
+  | "input"
+  | "custom"
+  | "notify"
+  | "getToolsExpanded"
+  | "setToolsExpanded"
 >;
 
 /** The keybindings surface the dialog consults; only `matches` is read (ISP). */
@@ -71,6 +84,8 @@ export interface PermissionPromptView extends PromptPreferences {
 /** Live prompt-behavior preferences read at prompt time (see `doublePressToConfirm`). */
 export interface PromptPreferences {
   doublePressToConfirm: boolean;
+  /** Show the summary before a project save; a global save always shows it. */
+  projectSaveSummary: boolean;
   /** How much room a render has; the terminal width is added per frame. */
   budget: RenderBudget;
   /** The character bound to each decision. */
@@ -102,7 +117,7 @@ export async function requestPermissionDecision(
   title: string,
   payload: PromptPayload,
   options?: RequestPermissionOptions,
-): Promise<PermissionPromptDecision> {
+): Promise<PromptChoice> {
   const window = AnswerWindow.open(view.promptTimeoutMs);
   const surface = chooseDecisionSurface(view, title, payload, options);
   try {
@@ -122,7 +137,7 @@ export async function requestPermissionDecision(
  */
 interface DecisionSurface {
   via: UserDecisionSurface;
-  ask: (window: DialogClock) => Promise<UnattributedDecision | undefined>;
+  ask: (window: DialogClock) => Promise<UnattributedChoice | undefined>;
 }
 
 /**
@@ -161,7 +176,7 @@ function askThroughFallback(
   payload: PromptPayload,
   options: RequestPermissionOptions | undefined,
   signal: AbortSignal | undefined,
-): Promise<UnattributedDecision | undefined> {
+): Promise<UnattributedChoice | undefined> {
   // The fallback renders once and cannot re-render, so it neither paints nor
   // offers an expansion; it substitutes a nominal width for the terminal size
   // it is never told, and the host's own select wraps from there.
@@ -179,11 +194,11 @@ function askThroughFallback(
 }
 
 function attributeToHuman(
-  decision: UnattributedDecision,
+  choice: UnattributedChoice,
   via: UserDecisionSurface,
-): PermissionPromptDecision {
-  const decidedBy: DecisionSource = { kind: "user", via };
-  return { ...decision, decidedBy };
+): PromptChoice {
+  const decidedBy: Decider = { kind: "user", via };
+  return { ...choice, decidedBy };
 }
 
 /** The width the `select`/`input` fallback renders against. */
@@ -202,6 +217,8 @@ const OPTION_LABELS: Record<PromptAction, string> = {
   approveSessionBoth: "Yes, for this session in both directions",
   deny: "No",
   denyWithReason: "No, provide reason",
+  editPattern: "Edit pattern",
+  saveRule: "Save as a rule…",
 };
 
 /**
@@ -215,15 +232,20 @@ export function presentInlinePermissionPrompt(
   payload: PromptPayload,
   options?: RequestPermissionOptions,
   clock?: DialogClock,
-): Promise<UnattributedDecision | undefined> {
+): Promise<UnattributedChoice | undefined> {
   const config: PromptModelConfig = {
     doublePressToConfirm: view.doublePressToConfirm,
     sessionLabel: options?.sessionLabel ?? DEFAULT_SESSION_LABEL,
     widthLabel: options?.sessionWidth?.label,
     sessionScope: options?.sessionScope,
+    proposal: options?.proposal,
+    saveScopes: options?.saveScopes,
+    restriction: options?.restriction,
+    banner: options?.banner,
+    editedProposal: options?.editedProposal,
     keys: view.dialogKeys,
   };
-  return view.ui.custom<UnattributedDecision | undefined>(
+  return view.ui.custom<UnattributedChoice | undefined>(
     (tui, theme, keybindings, done) => {
       // The host's `done` is idempotent, so a human answer racing the abort
       // settles whichever arrives first.
@@ -257,8 +279,84 @@ export function presentInlinePermissionPrompt(
         clock,
       );
     },
-    { overlay: false },
+    // Pi 1.5.0+ reports `blocked` (OSC 7501) while the dialog is shown and
+    // restores the previous status when it closes; older Pi ignores the field.
+    // The title names no command, path, or target.
+    { overlay: false, blocked: { kind: "permission", message: title } },
   );
+}
+
+/** A save's summary as the confirmation shows it: its lines and its file. */
+export interface RuleSaveSummary {
+  readonly lines: readonly string[];
+  readonly file: string;
+}
+
+/**
+ * Ask the human to confirm a save before it writes (ADR 0016 §4), on the
+ * same surface the prompt used: an inline component in the TUI, a `select`
+ * otherwise. Answers `true` to save and `false` to go back; a dismissed
+ * fallback dialog goes back too.
+ */
+export async function confirmRuleSave(
+  view: Pick<PermissionPromptView, "mode" | "ui">,
+  title: string,
+  summary: RuleSaveSummary,
+): Promise<boolean> {
+  if (view.mode !== "tui") {
+    const save = `Save to ${summary.file}`;
+    const answer = await view.ui.select(
+      `${title}\n${summary.lines.join("\n")}`,
+      [save, "Back"],
+    );
+    return answer === save;
+  }
+  return view.ui.custom<boolean>(
+    (tui, theme, _keybindings, done) =>
+      new RuleSaveConfirmation(theme, title, summary, done, () => {
+        tui.requestRender();
+      }),
+    // Declared like the prompt it continues, so the session still reads as
+    // waiting on a permission decision.
+    { overlay: false, blocked: { kind: "permission", message: title } },
+  );
+}
+
+/** The inline confirmation: the summary, enter to save, escape to go back. */
+class RuleSaveConfirmation implements Component {
+  constructor(
+    private readonly theme: PromptTheme,
+    private readonly title: string,
+    private readonly summary: RuleSaveSummary,
+    private readonly done: (confirmed: boolean) => void,
+    private readonly requestRender: () => void,
+  ) {}
+
+  invalidate(): void {
+    // No cached rendering state to clear.
+  }
+
+  render(width: number): string[] {
+    return fitLinesToWidth(
+      [
+        this.theme.fg("accent", this.title),
+        ...this.summary.lines,
+        "",
+        this.theme.fg("muted", "enter save · esc back"),
+      ],
+      width,
+    );
+  }
+
+  handleInput(data: string): void {
+    if (matchesKey(data, "enter")) {
+      this.done(true);
+    } else if (matchesKey(data, "escape")) {
+      this.done(false);
+    } else {
+      this.requestRender();
+    }
+  }
 }
 
 /**
@@ -288,8 +386,11 @@ function handleToolsExpandAction(
 
 class PermissionPromptComponent implements Component {
   private state: PromptViewState;
-  /** The denial-reason line editor, rebuilt each time the step is entered. */
-  private reason: Input;
+  /**
+   * The current step's line editor, rebuilt whenever the step's editor key
+   * changes (see {@link lineEditorFor}); absent on a step with no text field.
+   */
+  private editor: Input | undefined;
   /** Whether the operator asked to see the complete request (ADR 0011 §4). */
   private expanded = false;
 
@@ -301,31 +402,66 @@ class PermissionPromptComponent implements Component {
     private readonly budget: RenderBudget,
     private readonly handleAppAction: (data: string) => boolean,
     private readonly requestRender: () => void,
-    private readonly done: (decision: UnattributedDecision) => void,
+    private readonly done: (choice: UnattributedChoice) => void,
     private readonly clock: DialogClock | undefined,
   ) {
     this.state = initialPromptState(config);
-    this.reason = this.createReasonEditor();
+    this.editor = this.createLineEditor(this.lineEditorFor(this.state));
   }
 
   /**
-   * A fresh editor per visit to the reason step.
+   * The text field `state`'s step shows, or `undefined` for a step without one.
+   *
+   * The key names one visit to one field: a new key builds a fresh editor.
+   */
+  private lineEditorFor(state: PromptViewState): LineEditorSpec | undefined {
+    switch (state.step) {
+      case "reason":
+        return {
+          key: "reason",
+          toEvent: (draft) => ({ type: "submitReason", draft }),
+        };
+      case "edit": {
+        const index = state.edit?.index ?? 0;
+        return {
+          key: `edit:${index}`,
+          initial: state.edit?.pending[index]?.pattern,
+          toEvent: (draft) => ({ type: "submitPattern", draft }),
+        };
+      }
+      case "decision":
+      case "scope":
+      case "save":
+        return undefined;
+    }
+  }
+
+  /**
+   * A fresh editor per visit to a text field.
    *
    * The framework editor carries an undo stack and a kill ring, so reusing one
-   * instance would let a reason the operator backed out of be restored into a
-   * later ask.
+   * instance would let text the operator backed out of be restored into a
+   * later field.
    */
-  private createReasonEditor(): Input {
+  private createLineEditor(
+    spec: LineEditorSpec | undefined,
+  ): Input | undefined {
+    if (spec === undefined) return undefined;
     const editor = new Input();
     // Emits pi-tui's zero-width cursor marker, which positions the hardware
     // cursor for IME composition.
     editor.focused = true;
     editor.onSubmit = (draft) => {
-      this.apply({ type: "submitReason", draft });
+      this.apply(spec.toEvent(draft));
     };
     editor.onEscape = () => {
       this.apply({ type: "cancel" });
     };
+    if (spec.initial !== undefined) {
+      // Delivered as a paste, which leaves the cursor after the text whatever
+      // the user's keybindings; `setValue` would leave it at the start.
+      editor.handleInput(`\u001b[200~${spec.initial}\u001b[201~`);
+    }
     return editor;
   }
 
@@ -345,6 +481,10 @@ class PermissionPromptComponent implements Component {
         return this.renderReason(width);
       case "scope":
         return this.renderScope();
+      case "save":
+        return this.renderSave();
+      case "edit":
+        return this.renderEdit(width);
     }
   }
 
@@ -390,8 +530,8 @@ class PermissionPromptComponent implements Component {
 
   handleInput(data: string): void {
     this.engageClock();
-    if (this.state.step === "reason") {
-      this.handleReasonInput(data);
+    if (this.editor !== undefined) {
+      this.handleEditorInput(this.editor, data);
       return;
     }
     if (this.handleAppAction(data)) {
@@ -430,8 +570,8 @@ class PermissionPromptComponent implements Component {
    * understands and a per-character reader cannot. Submit and cancel come back
    * through the editor's callbacks, so the decision model still owns them.
    */
-  private handleReasonInput(data: string): void {
-    this.reason.handleInput(collapsePastedNewlines(data));
+  private handleEditorInput(editor: Input, data: string): void {
+    editor.handleInput(collapsePastedNewlines(data));
     // The editor mutates its own buffer silently; only the dialog can repaint.
     this.requestRender();
   }
@@ -450,9 +590,10 @@ class PermissionPromptComponent implements Component {
       return { type: "cancel" };
     }
     if (this.state.step === "decision") {
-      const action = visibleActions(this.config).find((option) =>
-        matchesKey(data, this.boundKey(option)),
-      );
+      const action = visibleActions(this.config).find((option) => {
+        const key = this.boundKey(option);
+        return key !== undefined && matchesKey(data, key);
+      });
       if (action) {
         return { type: "hotkey", action };
       }
@@ -466,8 +607,13 @@ class PermissionPromptComponent implements Component {
       this.done(outcome.decision);
       return;
     }
-    if (outcome.state.step === "reason" && this.state.step !== "reason") {
-      this.reason = this.createReasonEditor();
+    if (outcome.kind === "save") {
+      this.done({ save: outcome.save });
+      return;
+    }
+    const next = this.lineEditorFor(outcome.state);
+    if (next?.key !== this.lineEditorFor(this.state)?.key) {
+      this.editor = this.createLineEditor(next);
     }
     this.state = outcome.state;
     this.requestRender();
@@ -475,14 +621,20 @@ class PermissionPromptComponent implements Component {
 
   private renderDecision(width: number): string[] {
     const ask = this.renderAsk(width);
-    const lines = [this.theme.fg("accent", this.title), ...ask.lines, ""];
-    for (const action of visibleActions(this.config)) {
-      const label = this.labelFor(action);
-      const selected = this.state.highlightedAction === action;
-      const marker = selected ? "▶" : " ";
-      const row = `${marker} (${this.boundKey(action)}) ${label}`;
-      lines.push(selected ? this.theme.fg("accent", row) : row);
-    }
+    const lines = [
+      ...(this.config.banner === undefined
+        ? []
+        : [this.theme.fg("error", this.config.banner)]),
+      this.theme.fg("accent", this.title),
+      ...ask.lines,
+      "",
+      ...this.renderOptionRows(
+        visibleActions(this.config).map((action) => ({
+          text: this.rowText(action),
+          selected: this.state.highlightedAction === action,
+        })),
+      ),
+    ];
     lines.push("");
     lines.push(this.state.hint || this.hint(ask));
     return lines;
@@ -492,10 +644,18 @@ class PermissionPromptComponent implements Component {
    * The character that selects an option, as a key identifier.
    *
    * The cast is total by construction: a binding is one printable character,
-   * which is exactly what pi-tui's matcher accepts as a `KeyId`.
+   * which is exactly what pi-tui's matcher accepts as a `KeyId`. An edit or
+   * save action whose default a remapped decision took has none.
    */
-  private boundKey(action: PromptAction): KeyId {
-    return this.config.keys[action] as KeyId;
+  private boundKey(action: PromptAction): KeyId | undefined {
+    return this.config.keys[action] as KeyId | undefined;
+  }
+
+  /** An option row: its hotkey, when it has one, and its label. */
+  private rowText(action: PromptAction): string {
+    const key = this.boundKey(action);
+    const label = this.labelFor(action);
+    return key === undefined ? label : `(${key}) ${label}`;
   }
 
   /**
@@ -503,11 +663,47 @@ class PermissionPromptComponent implements Component {
    * naming what they grant, and the rest are fixed.
    */
   private labelFor(action: PromptAction): string {
-    if (action === "approveSession") return this.config.sessionLabel;
+    const edited =
+      this.state.editedProposal === undefined
+        ? undefined
+        : buildEditedSessionLabels(this.state.editedProposal);
+    if (action === "approveSession") {
+      return edited?.sessionLabel ?? this.config.sessionLabel;
+    }
     if (action === "approveSessionBoth") {
-      return this.config.widthLabel ?? OPTION_LABELS.approveSessionBoth;
+      return (
+        edited?.widenedLabel ??
+        this.config.widthLabel ??
+        OPTION_LABELS.approveSessionBoth
+      );
     }
     return OPTION_LABELS[action];
+  }
+
+  /** The edit step: which grant of how many, its surface, and the editor. */
+  private renderEdit(width: number): string[] {
+    const edit = this.state.edit;
+    const index = edit?.index ?? 0;
+    const total = edit?.pending.length ?? 0;
+    const surface = edit?.pending[index]?.surface ?? "";
+    const lines = [
+      this.theme.fg("accent", this.title),
+      ...this.renderAsk(width).lines,
+      "",
+      `Pattern ${index + 1} of ${total} (${surface}):`,
+      ...(this.editor?.render(width) ?? []),
+    ];
+    if (edit?.error) {
+      lines.push(this.theme.fg("error", edit.error));
+    }
+    lines.push("");
+    lines.push(
+      this.theme.fg(
+        "muted",
+        `enter ${index + 1 < total ? "next" : "done"} · empty drops it · esc back`,
+      ),
+    );
+    return lines;
   }
 
   private renderReason(width: number): string[] {
@@ -517,7 +713,7 @@ class PermissionPromptComponent implements Component {
       "",
       "Reason (required):",
       // Exactly one row, whatever its length: the editor scrolls horizontally.
-      ...this.reason.render(width),
+      ...(this.editor?.render(width) ?? []),
     ];
     if (this.state.reasonError) {
       lines.push(this.theme.fg("error", this.state.reasonError));
@@ -531,23 +727,54 @@ class PermissionPromptComponent implements Component {
     const scope = this.config.sessionScope;
     const subagentLabel = scope?.subagentLabel ?? "This subagent only";
     const servingLabel = scope?.servingSessionLabel ?? "The whole session";
-    const rows: Array<{ label: string; serving: boolean }> = [
-      { label: subagentLabel, serving: false },
-      { label: servingLabel, serving: true },
-    ];
     const lines = [
       this.theme.fg("accent", this.title),
       "Apply this session grant to:",
       "",
+      ...this.renderOptionRows([
+        { text: subagentLabel, selected: !this.state.scopeServing },
+        { text: servingLabel, selected: this.state.scopeServing },
+      ]),
     ];
-    for (const row of rows) {
-      const selected = this.state.scopeServing === row.serving;
-      const marker = selected ? "▶" : " ";
-      const text = `${marker} ${row.label}`;
-      lines.push(selected ? this.theme.fg("accent", text) : text);
-    }
     lines.push("");
     lines.push(this.theme.fg("muted", "↑/↓ move · enter confirm · esc back"));
     return lines;
   }
+
+  /** The save step: what is being saved, and one row per action and scope. */
+  private renderSave(): string[] {
+    const proposal = currentProposal(this.config, this.state);
+    const highlight = this.state.saveHighlight ?? 0;
+    return [
+      this.theme.fg("accent", this.title),
+      saveStepHeader(proposal),
+      "",
+      ...this.renderOptionRows(
+        saveRows(this.config).map((row, index) => ({
+          text: saveRowLabel(row),
+          selected: index === highlight,
+        })),
+      ),
+      "",
+      this.theme.fg("muted", "↑/↓ move · enter confirm · esc back"),
+    ];
+  }
+
+  /** One row per option, the selected one marked and highlighted. */
+  private renderOptionRows(
+    rows: readonly { text: string; selected: boolean }[],
+  ): string[] {
+    return rows.map(({ text, selected }) => {
+      const row = `${selected ? "▶" : " "} ${text}`;
+      return selected ? this.theme.fg("accent", row) : row;
+    });
+  }
+}
+
+/** A step's text field: the key naming one visit, and what a submit means. */
+interface LineEditorSpec {
+  readonly key: string;
+  /** The text the field opens with; absent opens it empty. */
+  readonly initial?: string;
+  readonly toEvent: (draft: string) => PromptEvent;
 }
