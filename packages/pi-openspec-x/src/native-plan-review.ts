@@ -167,10 +167,20 @@ function decodeTerminal(kind: ReviewKind, agent: string, value: unknown) {
   const row = record(value),
     result = record(row?.result),
     payload = record(result?.value);
-  if (kind === "review" && row?.status === "timed_out")
-    throw new Error("Native plan review timed out without a verdict.");
-  if (kind === "review" && row?.status === "cancelled")
-    throw new Error("Native plan review was cancelled without a verdict.");
+  const reason =
+    typeof row?.error === "string"
+      ? row.error
+          .replace(/\p{Cc}/gu, " ")
+          .trim()
+          .slice(0, 1024)
+      : "";
+  const detail = reason ? ` ${reason}` : "";
+  const label =
+    kind === "review" ? "Native plan review" : "Native gap analysis";
+  if (row?.status === "timed_out")
+    throw new Error(`${label} timed out without a verdict.${detail}`);
+  if (row?.status === "cancelled")
+    throw new Error(`${label} was cancelled without a verdict.${detail}`);
   if (
     row?.status !== "completed" ||
     row.exitCode !== 0 ||
@@ -181,7 +191,8 @@ function decodeTerminal(kind: ReviewKind, agent: string, value: unknown) {
     !payload
   )
     throw new Error(
-      "No successful structured result from the requested native plan reviewer.",
+      "No successful structured result from the requested native plan reviewer." +
+        detail,
     );
   const summary = validatedText(payload.summary);
   if (kind === "gap")

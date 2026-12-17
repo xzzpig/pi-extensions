@@ -6,32 +6,20 @@ import type {
   ExtensionCommandContext,
   ExtensionContext,
 } from "@earendil-works/pi-coding-agent";
-import {
-  describeError,
-  loadVersionedSandboxService,
-  readAppliedSandboxPolicy,
-} from "./dependencies.ts";
+import { describeError, loadVersionedSandboxService } from "./dependencies.ts";
 import {
   readGoalFocus,
   readSessionPosition as exploreContext,
 } from "./project-flow-status.ts";
 
-import { EXPLORE_PROFILE, sandboxBashRegistered } from "./sandbox-profiles.ts";
-import { CREATE_PLAN_CHANGE } from "./plan-create.ts";
-import { OPSX_REVIEW_SPEC_TOOL } from "./plan-review-tool.ts";
-
+import {
+  FLOW_TOOLS,
+  assertExplorePolicy,
+  acquireResearch as acquire,
+  restoreResearch,
+  type ResearchPolicy,
+} from "./research-policy.ts";
 const EXPLORE_INPUT = "pi-openspec-x/explore-input";
-const FLOW_TOOLS = new Set([
-  CREATE_PLAN_CHANGE,
-  OPSX_REVIEW_SPEC_TOOL,
-  "create_goal",
-  "update_goal",
-  "set_goal_tasks",
-  "update_goal_task",
-  "propose_goal_draft",
-  "set_goal_mode",
-  "subagent",
-]);
 const INSTRUCTIONS = [
   "OpenSpec exploration: discuss the supplied topic. Clarify requirements, non-goals, and observable acceptance criteria.",
   "Bash queries such as git diff are available under Sandbox. Prefer inspection; Sandbox decides file access and its native session grants survive this exploration. A file permission does not authorize creating or reviewing a change, starting implementation, delegating, or changing a goal.",
@@ -85,33 +73,13 @@ async function confirmUnfocus(
   return true;
 }
 
-type ExploreEntry = {
-  id: string;
+type ExploreEntry = ResearchPolicy & {
   token: string;
-  service?: Awaited<ReturnType<typeof loadVersionedSandboxService>>;
-  previousProfile?: string;
   selecting: boolean;
   waitForIdle: () => Promise<void>;
   started?: boolean;
   release?: Promise<boolean>;
 };
-
-function assertExplorePolicy(
-  pi: ExtensionAPI,
-  entry: ExploreEntry,
-  selecting = false,
-) {
-  const policy = readAppliedSandboxPolicy(entry.id, entry.service);
-  if (
-    !policy.filesystemEnforced ||
-    policy.startupError ||
-    (!selecting && policy.selectedProfile !== EXPLORE_PROFILE) ||
-    !sandboxBashRegistered(pi)
-  )
-    throw new Error(
-      "OpenSpec explore requires effective Sandbox filesystem isolation and Sandbox-managed Bash.",
-    );
-}
 
 // Keep launch identity through Pi's asynchronous input pipeline and across
 // session rebinds without marking the text or matching a later identical prompt.
@@ -126,36 +94,13 @@ const userLaunch = new AsyncLocalStorage<{
 export function registerFlowExplore(pi: ExtensionAPI) {
   const entries = new Map<string, ExploreEntry>();
 
-  async function acquire(
-    entry: ExploreEntry,
-    service: NonNullable<ExploreEntry["service"]>,
-  ) {
-    assertExplorePolicy(pi, { ...entry, service }, true);
-    entry.previousProfile = service.getProfile();
-    entry.service = service;
-    const result = await service.setProfile(EXPLORE_PROFILE);
-    if (!result.ok)
-      throw new Error(
-        result.message ?? "Sandbox refused the exploration profile.",
-      );
-  }
-
   function release(
     entry: ExploreEntry,
     ctx: ExtensionContext,
   ): Promise<boolean> {
     return (entry.release ??= (async () => {
       try {
-        if (entry.service?.getProfile() === EXPLORE_PROFILE) {
-          const result = await entry.service.setProfile(entry.previousProfile);
-          if (
-            !result.ok ||
-            entry.service.getProfile() !== entry.previousProfile
-          )
-            throw new Error(
-              result.message ?? "Previous profile could not be restored.",
-            );
-        }
+        await restoreResearch(entry);
         return true;
       } catch (error) {
         ctx.ui.notify(
@@ -222,7 +167,7 @@ export function registerFlowExplore(pi: ExtensionAPI) {
         );
       if (launch) {
         // Claim the profile only after input hooks and authentication succeed.
-        await acquire(entry, launch.service);
+        await acquire(pi, entry, launch.service);
         if (!isDeepStrictEqual(launch.before, exploreContext(ctx)))
           throw new Error("Session or branch changed; retry OpenSpec explore.");
         if (
@@ -317,7 +262,7 @@ export function registerFlowExplore(pi: ExtensionAPI) {
           assertReadyToStart();
           const service = await loadVersionedSandboxService(entry.id);
           assertReadyToStart();
-          await acquire(entry, service);
+          await acquire(pi, entry, service);
           assertReadyToStart();
           assertExplorePolicy(pi, entry);
         });

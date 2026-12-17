@@ -78,9 +78,8 @@ function expectBlockedWorkflowTool(
   );
 }
 
-async function grantNativeSessionWrite(
+function installSessionGrantUI(
   runner: import("@earendil-works/pi-coding-agent").AgentSession["extensionRunner"],
-  session: import("@earendil-works/pi-coding-agent").AgentSession,
 ) {
   const original = runner.getUIContext();
   const editor = Object.create(sdk.CustomEditor.prototype);
@@ -115,11 +114,20 @@ async function grantNativeSessionWrite(
     },
     "tui",
   );
+  return () => {
+    runner.setUIContext(original, "rpc");
+    return selected;
+  };
+}
+async function grantNativeSessionWrite(
+  runner: import("@earendil-works/pi-coding-agent").AgentSession["extensionRunner"],
+  session: import("@earendil-works/pi-coding-agent").AgentSession,
+) {
+  const restore = installSessionGrantUI(runner);
   try {
     await session.prompt(`/sandbox-allow write ${GRANTED_EXPLORE_FILE}`);
-    expect(selected).toBe(true);
   } finally {
-    runner.setUIContext(original, "print");
+    expect(restore()).toBe(true);
   }
 }
 
@@ -146,6 +154,17 @@ test.each([
   "explore-dismiss",
   "explore-headless",
   "explore-changed-focus",
+  "create-foreign-bash",
+  "research",
+  "parallel-research",
+  "research-retry",
+  "research-abort",
+  "research-bash-lost",
+  "research-bash-grant",
+  "research-takeover",
+  "research-reselected",
+  "stale-handoff",
+  "create-restore-refused",
   "ordinary",
   "success",
   "duplicate",
@@ -196,14 +215,16 @@ test.each([
     ].includes(scenario);
     const explores = scenario.startsWith("explore");
     const grantExplore = scenario === "explore-session-grant";
-    const foreignBash = scenario === "explore-foreign-bash";
+    const foreignBash =
+      scenario === "explore-foreign-bash" || scenario === "create-foreign-bash";
+    const research = scenario === "research";
     const runningSwitch = scenario === "explore-switch-running";
     const goalToolsPath = path.resolve(
       import.meta.dirname,
       "../../pi-goal-x/extensions/goal-tools.ts",
     );
     const registerGoalTools =
-      focusedExplore || grantExplore
+      focusedExplore || grantExplore || research
         ? (await import(/* @vite-ignore */ goalToolsPath)).registerGoalTools
         : undefined;
     const goalDirectory = path.join(cwd, ".pi", "goals");
@@ -330,6 +351,64 @@ test.each([
         name: string;
         arguments: Record<string, string>;
       }> = [request];
+      if (scenario === "research-retry")
+        requests.splice(
+          0,
+          1,
+          { name: "bash", arguments: { command: "echo first" } },
+          { name: "bash", arguments: { command: "touch leaked" } },
+          review,
+        );
+      if (scenario === "research-abort")
+        requests.unshift({ name: "bash", arguments: { command: "sleep 20" } });
+      let finishGrant: (() => boolean) | undefined;
+      const grantTarget = path.join(cwd, "grant.txt");
+      if (scenario === "research-bash-grant") {
+        fs.writeFileSync(grantTarget, "before");
+        requests.unshift(
+          {
+            name: "bash",
+            arguments: { command: `echo granted > ${grantTarget}` },
+          },
+          { name: "bash", arguments: { command: "cat grant.txt" } },
+        );
+      }
+      if (scenario === "research-bash-lost")
+        requests.unshift(
+          { name: "bash", arguments: { command: "echo first" } },
+          { name: "bash", arguments: { command: "echo forbidden" } },
+        );
+      if (scenario === "parallel-research")
+        requests.unshift(
+          { name: "bash", arguments: { command: "sleep 1; echo done" } },
+          { name: "bash", arguments: { command: "post-block" } },
+        );
+      if (
+        scenario === "create-restore-refused" ||
+        scenario === "research-takeover" ||
+        scenario === "research-reselected"
+      )
+        requests.unshift({
+          name: "bash",
+          arguments: { command: "echo ready" },
+        });
+      if (research)
+        requests.unshift(
+          request,
+          {
+            name: "bash",
+            arguments: {
+              command:
+                "sed -n '1p' $(find . -name sandbox.json | head -1) | rg enabled | tail -1",
+            },
+          },
+          review,
+          { name: "update_goal", arguments: { status: "complete" } },
+          {
+            name: "subagent",
+            arguments: { agent: "opsx-worker", task: "implement" },
+          },
+        );
       if (scenario === "named-create")
         requests.unshift({
           ...request,
@@ -409,12 +488,17 @@ test.each([
               ),
             ).toBe(false);
           }
-          if (explores)
+          if (explores || research || scenario === "research-retry")
             providerPolicies.push(
               getSandboxService(manager.getSessionId())?.getPolicySnapshot()
                 .selectedProfile,
             );
-          const tool = requests[calls++];
+          const retry = scenario === "research-retry" && calls === 1;
+          const tool =
+            requests[
+              scenario === "research-retry" && calls >= 2 ? calls - 1 : calls
+            ];
+          calls++;
           const stopReason = tool ? "toolUse" : "stop";
           const message: AssistantMessage = {
             role: "assistant",
@@ -441,8 +525,19 @@ test.each([
               },
             },
           };
+          if (scenario === "parallel-research" && calls === 1)
+            message.content.push({
+              type: "toolCall",
+              id: "concurrent-create",
+              ...request,
+            });
           const stream = createAssistantMessageEventStream();
-          stream.push({ type: "done", reason: stopReason, message });
+          if (retry) {
+            message.content = [];
+            message.stopReason = "error";
+            message.errorMessage = "503 Service Unavailable";
+            stream.push({ type: "error", reason: "error", error: message });
+          } else stream.push({ type: "done", reason: stopReason, message });
           stream.end(message);
           return stream;
         },
@@ -453,6 +548,7 @@ test.each([
       const providerPolicies: (string | undefined)[] = [];
       const results: Array<{ tool: string; error: boolean; output: string }> =
         [];
+      let releasePlanning: (() => Promise<boolean>) | undefined;
       let planning: (() => string | undefined) | undefined;
       let replay:
         | Parameters<
@@ -474,7 +570,7 @@ test.each([
         additionalExtensionPaths:
           scenario === "explore-bash-missing" ? [] : [sandboxEntry],
         extensionFactories: [
-          ...(focusedExplore || grantExplore
+          ...(focusedExplore || grantExplore || research
             ? [
                 (
                   pi: import("@earendil-works/pi-coding-agent").ExtensionAPI,
@@ -505,7 +601,7 @@ test.each([
               bashSource = pi.getAllTools().find(({ name }) => name === "bash")
                 ?.sourceInfo.path;
             });
-            if (grantExplore) {
+            if (grantExplore || research) {
               pi.registerTool({
                 name: "subagent",
                 label: "Fixture Subagent",
@@ -517,6 +613,22 @@ test.each([
                 },
               });
             }
+            if (scenario === "research-bash-grant")
+              pi.on("tool_call", (event) => {
+                if (event.toolCallId === "fixture-call-1")
+                  finishGrant = installSessionGrantUI(
+                    host.session.extensionRunner,
+                  );
+              });
+            if (scenario === "stale-handoff")
+              pi.on("tool_call", async (event, ctx) => {
+                if (event.toolName === "bash" && event.parentToolCallId) {
+                  const service = await loadVersionedSandboxService(
+                    ctx.sessionManager.getSessionId(),
+                  );
+                  await service.setProfile("operator");
+                }
+              });
             if (scenario === "success") {
               pi.on("resources_discover", createResourcesDiscoverHandler(pi));
               pi.on("tool_call", (event) => {
@@ -528,7 +640,7 @@ test.each([
                   creationCommands.push(event.input.command);
               });
             }
-            if (runningSwitch)
+            if (runningSwitch || scenario === "research-abort")
               pi.on("tool_call", (event) => {
                 if (event.toolName === "bash") beginSwitch();
               });
@@ -664,6 +776,31 @@ test.each([
                 throw new Error("Unexpected implementation start");
               },
             });
+            if (scenario === "parallel-research")
+              pi.on("tool_call", (event) => {
+                if (
+                  event.toolName === "bash" &&
+                  event.input.command === "post-block"
+                )
+                  return { block: true, reason: "fixture blocked later" };
+              });
+            if (scenario === "parallel-research")
+              pi.on("tool_call", async (event) => {
+                if (event.toolName !== "bash" || !event.parentToolCallId)
+                  return;
+                const runner = host.session.extensionRunner;
+                const wrongParent = await runner.emitToolCall({
+                  ...event,
+                  parentToolCallId: "other",
+                });
+                const wrongCommand = await runner.emitToolCall({
+                  ...event,
+                  input: { command: "echo wrong" },
+                });
+                if (!wrongParent?.block || !wrongCommand?.block)
+                  throw new Error("Unbound creation command allowed");
+                creationCommands.push(String(event.input.command));
+              });
             pi.on("before_agent_start", (event) => {
               if (scenario === "explore" && "prompt" in event)
                 return {
@@ -681,6 +818,7 @@ test.each([
                   : event.prompt,
               );
               planning = () => planner.planning(ctx)?.changeId;
+              releasePlanning = () => planner.release(ctx);
               if (scenario === "explore-interrupted") ctx.abort();
               if (cancel) {
                 cancel = false;
@@ -688,6 +826,14 @@ test.each([
               }
             });
             pi.on("tool_result", async (event, ctx) => {
+              if (event.toolCallId === "fixture-call-1") {
+                if (finishGrant) expect(finishGrant()).toBe(true);
+                if (scenario === "research-bash-lost") {
+                  const tools = pi.getAllTools();
+                  pi.getAllTools = () =>
+                    tools.filter((tool) => tool.name !== "bash");
+                }
+              }
               if (
                 grantExplore &&
                 event.toolCallId === "fixture-call-1" &&
@@ -699,7 +845,29 @@ test.each([
                 );
               }
               if (
-                scenario === "explore-restore-refused" &&
+                (scenario === "research-takeover" ||
+                  scenario === "research-reselected") &&
+                event.toolCallId === "fixture-call-1"
+              ) {
+                const service = await loadVersionedSandboxService(
+                  ctx.sessionManager.getSessionId(),
+                );
+                await service.setProfile("operator");
+                if (scenario === "research-reselected") {
+                  const file = path.join(agentDir, "sandbox.json");
+                  const cfg = JSON.parse(fs.readFileSync(file, "utf8"));
+                  cfg.profiles["opsx-explore"] = {
+                    filesystem: { allowWrite: [cwd] },
+                  };
+                  fs.writeFileSync(file, JSON.stringify(cfg));
+                  expect((await service.setProfile("opsx-explore")).ok).toBe(
+                    true,
+                  );
+                }
+              }
+              if (
+                (scenario === "explore-restore-refused" ||
+                  scenario === "create-restore-refused") &&
                 event.toolCallId === "fixture-call-1"
               ) {
                 const config = path.join(agentDir, "sandbox.json");
@@ -749,7 +917,11 @@ test.each([
             modelRuntime: runtime,
             resourceLoaderOptions: loaderOptions,
             settingsManager: sdk.SettingsManager.inMemory({
-              retry: { enabled: false },
+              retry: {
+                enabled: scenario === "research-retry",
+                baseDelayMs: 1,
+                maxRetries: 1,
+              },
               compaction: { enabled: false },
             }),
           });
@@ -782,10 +954,11 @@ test.each([
               CREATE_PLAN_CHANGE,
               OPSX_REVIEW_SPEC_TOOL,
               ...((focusedExplore && scenario !== "explore-active") ||
-              grantExplore
+              grantExplore ||
+              research
                 ? ["update_goal"]
                 : []),
-              ...(grantExplore ? ["subagent"] : []),
+              ...(grantExplore || research ? ["subagent"] : []),
             ],
           });
           return { ...result, services, diagnostics: services.diagnostics };
@@ -824,13 +997,18 @@ test.each([
               notify: (text) => {
                 pickerNotifications.push(text);
               },
+              async input() {
+                return "clarify";
+              },
               async confirm(title) {
                 expect(title).toBe("无法准备 OPSX Schema");
                 return scenario === "fallback";
               },
               async select(title, options) {
-                if (title.includes("requirements.md"))
+                if (title.includes("requirements.md")) {
+                  if (research && calls === 1) return "提供反馈";
                   return scenario === "refuse-body" ? "取消" : "确认写入";
+                }
                 expect(title).toBe("Select an OpenSpec change");
                 expect(options.slice(0, 2)).toEqual([
                   "Cancel",
@@ -864,15 +1042,39 @@ test.each([
           );
         }
         const sandbox =
-          explores && scenario !== "explore-bash-missing"
-            ? await loadVersionedSandboxService(manager.getSessionId())
-            : undefined;
+          scenario === "explore-bash-missing"
+            ? undefined
+            : await loadVersionedSandboxService(manager.getSessionId());
         if (sandbox) {
           const peer = (await import(
             /* @vite-ignore */ sandboxEntry
           )) as typeof import("@xzzpig/pi-sandbox");
           peer.registerSandboxProfiles(buildSandboxProfiles());
-          expect((await sandbox.setProfile("operator")).ok).toBe(true);
+          if (
+            explores ||
+            scenario === "research-retry" ||
+            scenario === "research-abort" ||
+            scenario === "parallel-research" ||
+            scenario === "create-restore-refused"
+          )
+            expect((await sandbox.setProfile("operator")).ok).toBe(true);
+        }
+        if (scenario === "research-abort") {
+          await host.session.prompt("/opsx:flow plan");
+          await switchReady;
+          expect(host.session.isIdle).toBe(false);
+          expect(sandbox?.getProfile()).toBe("opsx-explore");
+          await host.session.abort();
+          await host.session.waitForIdle();
+          expect(sandbox?.getProfile()).toBe("operator");
+          expect(fs.existsSync(directory)).toBe(false);
+          expect(calls).toBe(1);
+          await host.session.prompt("/opsx:flow plan");
+          await host.session.waitForIdle();
+          expect(planning?.()).toBe("new-change");
+          expect(await releasePlanning?.()).toBe(true);
+          expect(sandbox?.getProfile()).toBe("operator");
+          return;
         }
         if (runningSwitch) {
           await host.session.prompt("/opsx:flow explore Path  with  spacing?");
@@ -1125,6 +1327,88 @@ test.each([
         await host.session.prompt(prompt);
         await userDelivery;
         await host.session.waitForIdle();
+        if (scenario === "no-isolation" || scenario === "create-foreign-bash") {
+          expect(calls).toBe(0);
+          expect(starts).toEqual([]);
+          expect(fs.existsSync(directory)).toBe(false);
+          return;
+        }
+        if (scenario === "research-retry") {
+          expect(results[0]?.output).toContain("first");
+          expect(results[1]?.error).toBe(true);
+          expect(providerPolicies).toEqual(Array(5).fill("opsx-explore"));
+          expectBlockedWorkflowTool(manager.getBranch(), OPSX_REVIEW_SPEC_TOOL);
+          expect(fs.existsSync(path.join(cwd, "leaked"))).toBe(false);
+          expect(sandbox?.getProfile()).toBe("operator");
+          return;
+        }
+        if (scenario === "research-bash-lost") {
+          expect(JSON.stringify(manager.getBranch())).toContain(
+            "Sandbox-managed Bash",
+          );
+          expect(results).toHaveLength(1);
+          expect(fs.existsSync(directory)).toBe(false);
+          expect(sandbox?.getProfile()).toBeUndefined();
+          return;
+        }
+        if (scenario === "research-bash-grant") {
+          expect(results[1]?.output, JSON.stringify(results)).toContain(
+            "granted",
+          );
+          expect(planning?.()).toBe("new-change");
+          expect(await releasePlanning?.()).toBe(true);
+          expect(sandbox?.getProfile()).toBeUndefined();
+          expect(
+            sandbox?.getPolicySnapshot().writeBoundary.allowWrite,
+          ).toContain(grantTarget);
+          return;
+        }
+        if (scenario === "research-reselected") {
+          expect(planning?.()).toBe("new-change");
+          expect(await releasePlanning?.()).toBe(true);
+          expect(sandbox?.getProfile()).toBeUndefined();
+          return;
+        }
+        if (scenario === "research-takeover" || scenario === "stale-handoff") {
+          expect(JSON.stringify(manager.getBranch())).toContain(
+            scenario === "research-takeover"
+              ? "requires effective Sandbox"
+              : "creation policy or request changed",
+          );
+          expect(fs.existsSync(directory)).toBe(false);
+          expect(sandbox?.getProfile()).toBe("operator");
+          return;
+        }
+        if (scenario === "create-restore-refused") {
+          expect(results.at(-1)?.error).toBe(true);
+          expect(fs.existsSync(directory)).toBe(false);
+          expect(planning?.()).toBeUndefined();
+          return;
+        }
+        if (scenario === "parallel-research") {
+          expect(JSON.stringify(manager.getBranch())).toContain(
+            "parallel research",
+          );
+          expect(JSON.stringify(manager.getBranch())).toContain(
+            "fixture blocked later",
+          );
+          expect(planning?.()).toBe("new-change");
+          expect(creationCommands).toHaveLength(1);
+          expect(await releasePlanning?.()).toBe(true);
+          expect(sandbox?.getProfile()).toBe("operator");
+          return;
+        }
+        if (research) {
+          expect(results[0].output).toContain("未批准");
+          expect(results[1].output).toContain("enabled");
+          for (const name of [OPSX_REVIEW_SPEC_TOOL, "update_goal", "subagent"])
+            expectBlockedWorkflowTool(manager.getBranch(), name);
+          expect(providerPolicies.slice(0, 6)).toEqual(
+            Array(6).fill("opsx-explore"),
+          );
+          expect(planning?.()).toBe("new-change");
+          return;
+        }
         if (scenario === "no-root") {
           expect(calls).toBe(0);
           expect(starts).toEqual([]);
@@ -1157,6 +1441,9 @@ test.each([
             JSON.stringify(results),
           ).toBe(true);
           expect(fs.existsSync(directory)).toBe(false);
+          expect(pickerNotifications).toContainEqual(
+            expect.stringContaining("creation request expired. Retry"),
+          );
           requests[calls] = request;
           await host.session.prompt("/opsx:flow plan");
           await host.session.waitForIdle();
@@ -1275,7 +1562,7 @@ test.each([
           expect(creations[0].output).toContain(
             "Use the requested change ID: new-change",
           );
-          expect(creations[1].error).toBe(false);
+          expect(creations[1].error, JSON.stringify(results)).toBe(false);
           expect(planning?.()).toBe("new-change");
           expect(fs.existsSync(path.join(changes, "wrong-id"))).toBe(false);
           expect(

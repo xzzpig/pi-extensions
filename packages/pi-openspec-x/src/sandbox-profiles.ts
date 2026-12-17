@@ -18,11 +18,7 @@
 import { readFileSync, realpathSync } from "node:fs";
 import path from "node:path";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import {
-  probeSandboxDependency,
-  readAppliedSandboxPolicy,
-  SANDBOX_DEPENDENCY,
-} from "./dependencies.ts";
+import { probeSandboxDependency, SANDBOX_DEPENDENCY } from "./dependencies.ts";
 import type { SandboxProfileDefinition } from "@xzzpig/pi-sandbox";
 
 import {
@@ -109,36 +105,25 @@ export function buildSandboxProfiles(
 export default async function registerChildProfiles(pi: ExtensionAPI) {
   const { module, reason } = await probeSandboxDependency();
   if (!module) throw new Error(reason);
-  const profiles = buildSandboxProfiles(loadOpsxConfig());
-  module.registerSandboxProfiles({
-    "opsx-worker": profiles["opsx-worker"]!,
-    "opsx-reviewer": profiles["opsx-reviewer"]!,
-  });
-  // A same-name user profile wins. Do not treat its name as proof of isolation.
-  pi.on("tool_call", (event, ctx) => {
-    if (!["bash", "edit", "write"].includes(event.toolName)) return;
-    const session = ctx.sessionManager.getSessionId();
-    try {
-      const policy = readAppliedSandboxPolicy(
-        session,
-        module.getSandboxService(session),
-      );
-      if (
-        policy.filesystemEnforced &&
-        policy.selectedProfile === "opsx-worker" &&
-        policy.writeBoundary.denyWrite.includes(
-          path.resolve(ctx.cwd, "openspec"),
-        )
-      )
-        return;
-    } catch {
-      /* Missing or stale public snapshot: refuse the write below. */
+  const register = (config: OpsxConfig) => {
+    const profiles = buildSandboxProfiles(config);
+    module.registerSandboxProfiles({
+      "opsx-worker": profiles["opsx-worker"]!,
+      "opsx-reviewer": profiles["opsx-reviewer"]!,
+    });
+  };
+  // The frontend may host a child whose project differs from process.cwd().
+  register({});
+  pi.on("session_start", async (_event, ctx) => {
+    register(loadOpsxConfig({ cwd: ctx.cwd }));
+    const service = module.getSandboxService(ctx.sessionManager.getSessionId());
+    const profile = service?.getProfile?.();
+    // Sandbox may already have selected the bootstrap definition.
+    if (service && (profile === "opsx-worker" || profile === "opsx-reviewer")) {
+      const result = await service.setProfile(profile);
+      if (!result.ok)
+        throw new Error(result.message ?? `Sandbox refused ${profile}`);
     }
-    return {
-      block: true,
-      reason:
-        "OPSX worker requires an active opsx-worker sandbox denying writes to openspec/.",
-    };
   });
 }
 
@@ -158,7 +143,7 @@ export async function protectRequirements(
     return p?.filesystemEnforced && p.writeBoundary.denyWrite.includes(file);
   };
   if (active()) return;
-  let release;
+  let release: (() => Promise<void>) | undefined;
   if (
     sandbox?.getPolicySnapshot().filesystemEnforced &&
     !/[*?\[\]]/.test(file)

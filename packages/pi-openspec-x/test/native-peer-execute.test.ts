@@ -13,6 +13,8 @@ import {
   type Context,
 } from "@earendil-works/pi-ai";
 import * as peerSdk from "@earendil-works/pi-coding-agent";
+import { getSandboxService } from "../../pi-sandbox/src/service.ts";
+import { buildRunnerChildLaunch } from "../../pi-subagents/src/runs/background/runner-child-launch.ts";
 import { buildOpsxAuditorOverride } from "../src/final-gate.ts";
 import {
   registerNativePlanReviewTool,
@@ -85,6 +87,92 @@ async function observeVerdictPublications(
     syncBuiltinESMExports();
   }
 }
+
+// This file runs in a fresh Vitest fork. Start the native runner before any
+// foreground session has a chance to populate the process-wide profile registry.
+test("independent runner applies child project and operator profiles", async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "opsx-runner-"));
+  const previous = process.cwd();
+  const home = path.join(root, "agent");
+  const cwd = path.join(root, "child");
+  const factory = createDefaultChildSessionFactory({
+    loadPiCodingAgent: async () => peerSdk,
+  });
+  try {
+    fs.mkdirSync(path.join(home, "extensions"), { recursive: true });
+    fs.symlinkSync(
+      path.resolve(import.meta.dirname, "../../pi-sandbox"),
+      path.join(home, "extensions/pi-sandbox"),
+      "dir",
+    );
+    vi.stubEnv("PI_CODING_AGENT_DIR", home);
+    for (const dir of [root, cwd])
+      fs.mkdirSync(path.join(dir, ".pi"), { recursive: true });
+    process.chdir(root);
+    for (const role of ["host-only", "project-only", "override", "worker"]) {
+      const agent = role === "worker" ? "opsx-worker" : "opsx-gap-analysis";
+      const definition = OPSX_AGENT_DEFINITIONS[agent];
+      const allowed = path.join(cwd, "reports");
+      fs.mkdirSync(allowed, { recursive: true });
+      for (const dir of [root, cwd])
+        fs.writeFileSync(
+          path.join(dir, ".pi/pi-openspec-x.json"),
+          JSON.stringify({
+            reviewerAllowWrite:
+              (dir === root) === (role === "host-only") ? [allowed] : [],
+          }),
+        );
+      fs.writeFileSync(
+        path.join(home, "sandbox.json"),
+        JSON.stringify({
+          enabled: true,
+          network: { disabled: true },
+          profiles:
+            role === "worker"
+              ? { "opsx-worker": { filesystem: { allowWrite: [cwd] } } }
+              : role === "override"
+                ? { "opsx-reviewer": { filesystem: { allowWrite: [cwd] } } }
+                : {},
+        }),
+      );
+      const launch = buildRunnerChildLaunch(
+        {
+          agent,
+          task: "Inspect",
+          inheritProjectContext: false,
+          inheritGlobalContext: false,
+          inheritSkills: false,
+          tools: [...definition.tools!],
+          sandbox: definition.sandbox,
+          subagentOnlyExtensions: [...definition.subagentOnlyExtensions!],
+        },
+        { cwd, id: randomUUID(), flatIndex: 0 },
+        { sessionEnabled: false, watchdogStatus: () => {} },
+      );
+      const child = await factory.create(launch.session);
+      try {
+        const policy = getSandboxService(child.sessionId)?.getPolicySnapshot();
+        expect(policy?.filesystemEnforced).toBe(true);
+        expect(policy?.selectedProfile).toBe(definition.sandbox);
+        const writes = policy!.writeBoundary;
+        expect(writes.allowWrite.includes(allowed)).toBe(
+          role === "project-only",
+        );
+        expect(writes.allowWrite.includes(cwd)).toBe(
+          role === "override" || role === "worker",
+        );
+        expect(writes.denyWrite).not.toContain(path.join(cwd, "openspec"));
+      } finally {
+        await child.dispose();
+      }
+    }
+  } finally {
+    process.chdir(previous);
+    await factory.dispose();
+    vi.unstubAllEnvs();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+}, 30000);
 
 type Scenario =
   | { kind: "gap" | "review" }
@@ -199,6 +287,14 @@ for (const scenario of scenarios) {
         fs.writeFileSync(
           path.join(root, ".pi", "pi-openspec-x.json"),
           JSON.stringify({ planReviewTimeoutSeconds: 90 }),
+        );
+      }
+      if (kind === "gap") {
+        fs.mkdirSync(path.join(root, ".pi"), { recursive: true });
+        fs.mkdirSync(path.join(root, "reports"));
+        fs.writeFileSync(
+          path.join(root, ".pi/pi-openspec-x.json"),
+          JSON.stringify({ reviewerAllowWrite: [path.join(root, "reports")] }),
         );
       }
       const prior = childSessionFactory();
@@ -577,7 +673,30 @@ for (const scenario of scenarios) {
                       : "What release retention period did the operator choose?",
                 },
               };
+            } else if (
+              !supervised &&
+              (leanPlan || leanAudit) &&
+              !toolResults.length
+            ) {
+              const policy = getSandboxService(
+                [...liveSessions][0].sessionId,
+              )?.getPolicySnapshot();
+              expect(policy?.selectedProfile).toBe("opsx-reviewer");
+              expect(policy?.filesystemEnforced).toBe(true);
+              expect(
+                policy?.writeBoundary.allowWrite.includes(
+                  path.join(root, "reports"),
+                ),
+              ).toBe(kind === "gap");
+              toolCall = {
+                type: "toolCall",
+                id: "inspect",
+                name: "bash",
+                arguments: { command: "printf 'read-only\\n' | tail -1" },
+              };
             } else if (leanPlan || leanAudit) {
+              if (!supervised)
+                expect(JSON.stringify(toolResults)).toContain("read-only");
               toolCall = {
                 type: "toolCall",
                 id: "native-structured-audit",

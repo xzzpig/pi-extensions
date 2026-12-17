@@ -189,6 +189,52 @@ test("mid-plan gap findings use their own role and never become a version decisi
 });
 
 test.each([
+  ["failed", "Sandbox refused reviewer", /Sandbox refused reviewer/],
+  ["cancelled", undefined, /cancelled without a verdict\.$/],
+  ["timed_out", undefined, /timed out without a verdict\.$/],
+] as const)(
+  "preserves the native %s diagnostic without accepting a verdict",
+  async (status, error, expected) => {
+    files();
+    const { revisionHash } = readPlanRevision(project, changeId);
+    const { events } = transport((_req, reply) => reply({ status, error }));
+    await expect(
+      runNativePlanReview(events, {
+        kind: "review",
+        supervisor: { sessionId: "fixture" },
+        project,
+        changeId,
+        assertCurrent: current,
+      }),
+    ).rejects.toThrow(expected);
+    expect(
+      projectRecords(project).readReview(changeId, revisionHash),
+    ).toBeUndefined();
+  },
+);
+
+test.each([
+  ["cancelled", undefined, /gap analysis was cancelled without a verdict\.$/],
+  [
+    "timed_out",
+    "runner deadline",
+    /gap analysis timed out without a verdict\. runner deadline$/,
+  ],
+] as const)("preserves gap %s", async (status, error, expected) => {
+  files();
+  const { events } = transport((_req, reply) => reply({ status, error }));
+  await expect(
+    runNativePlanReview(events, {
+      kind: "gap",
+      project,
+      changeId,
+      assertCurrent: current,
+    }),
+  ).rejects.toThrow(expected);
+  expect(projectRecords(project).readAdvisory(changeId)).toBeUndefined();
+});
+
+test.each([
   { status: "failed" },
   { exitCode: 1 },
   { agent: "ordinary" },

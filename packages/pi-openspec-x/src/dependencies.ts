@@ -52,6 +52,7 @@ export interface SandboxModuleFacet {
 
 /** Minimal structural view of pi-sandbox's per-session SandboxService. */
 export interface SandboxServiceLike {
+  getProfile?(): string | undefined;
   setProfile(
     profileName: string | undefined,
   ): Promise<{ ok: boolean; message?: string }>;

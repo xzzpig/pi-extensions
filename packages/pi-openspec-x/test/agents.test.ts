@@ -14,6 +14,7 @@
  * allowlist (edit/write in a read-only agent, a dropped protocol tool) or a
  * dropped discipline fails loudly.
  */
+import { fileURLToPath } from "node:url";
 import type {
   ExtensionAPI,
   ExtensionContext,
@@ -162,11 +163,14 @@ describe("agent definitions", () => {
     expect(worker.acceptanceRole).toBe("writer");
   });
 
+  const profileEntry = fileURLToPath(
+    new URL("../src/sandbox-profiles.ts", import.meta.url),
+  );
   test.each(["opsx-gap-analysis", "opsx-plan-review"] as const)(
     "%s has only read tools and no custom report carrier",
     (name) => {
       const agent = OPSX_AGENT_DEFINITIONS[name];
-      expect(agent.tools).toEqual(["read", "grep", "find", "ls"]);
+      expect(agent.tools).toEqual(["read", "grep", "find", "ls", "bash"]);
       expect(agent.thinking).toBe("high");
       expect(agent.systemPrompt).toBe(
         name === "opsx-gap-analysis"
@@ -174,9 +178,7 @@ describe("agent definitions", () => {
           : PLAN_REVIEW_SYSTEM_PROMPT,
       );
       expect(agent.sandbox).toBe("opsx-reviewer");
-      expect(agent.subagentOnlyExtensions?.[0]).toMatch(
-        /sandbox-profiles\.ts$/,
-      );
+      expect(agent.subagentOnlyExtensions).toEqual([profileEntry]);
     },
   );
 
@@ -207,16 +209,17 @@ describe("agent definitions", () => {
       "grep",
       "find",
       "ls",
+      "bash",
       REVIEWER_PROGRESS_TOOL_NAME,
     ]);
     expect(REVIEWER_PROGRESS_TOOL_NAME).toBe("report_auditor_progress");
     expect(reviewer.thinking).toBe("high");
     expect(reviewer.systemPrompt).toBe(OPSX_REVIEWER_SYSTEM_PROMPT);
     expect(reviewer.sandbox).toBe("opsx-reviewer");
-    expect(reviewer.subagentOnlyExtensions).toHaveLength(2);
-    expect(reviewer.subagentOnlyExtensions?.[1]).toMatch(
-      /goal-auditor-progress\.ts$/,
-    );
+    expect(reviewer.subagentOnlyExtensions).toEqual([
+      profileEntry,
+      expect.stringMatching(/goal-auditor-progress\.ts$/),
+    ]);
   });
 
   test("all four share the goal-auditor isolation defaults", () => {
@@ -286,7 +289,13 @@ describe("registerOpsxAgents", () => {
 
     expect(result).toEqual({ registered: true, agents: [...OPSX_AGENT_NAMES] });
     expect(owner.names).toEqual([...OPSX_AGENT_NAMES]);
-    expect(owner.definitions[0].tools).toEqual(["read", "grep", "find", "ls"]);
+    expect(owner.definitions[0].tools).toEqual([
+      "read",
+      "grep",
+      "find",
+      "ls",
+      "bash",
+    ]);
     expect(lastOpsxAgentsRegistration()?.registered).toBe(true);
   });
 

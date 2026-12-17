@@ -88,7 +88,7 @@ export const OPSX_AGENT_DEFINITIONS: Record<
     description:
       "Read-only pre-planning gap analyst for the opsx planning flow",
     systemPrompt: GAP_ANALYSIS_SYSTEM_PROMPT,
-    tools: ["read", "grep", "find", "ls"],
+    tools: ["read", "grep", "find", "ls", "bash"],
     ...reviewIsolation,
     acceptanceRole: "read-only",
     thinking: "high",
@@ -96,7 +96,7 @@ export const OPSX_AGENT_DEFINITIONS: Record<
   "opsx-plan-review": {
     description: "Read-only work-plan reviewer for the opsx planning flow",
     systemPrompt: PLAN_REVIEW_SYSTEM_PROMPT,
-    tools: ["read", "grep", "find", "ls"],
+    tools: ["read", "grep", "find", "ls", "bash"],
     ...reviewIsolation,
     acceptanceRole: "read-only",
     thinking: "high",
@@ -115,7 +115,7 @@ export const OPSX_AGENT_DEFINITIONS: Record<
     description:
       "Read-only final holistic reviewer for the opsx implementation flow",
     systemPrompt: OPSX_REVIEWER_SYSTEM_PROMPT,
-    tools: ["read", "grep", "find", "ls", REVIEWER_PROGRESS_TOOL_NAME],
+    tools: ["read", "grep", "find", "ls", "bash", REVIEWER_PROGRESS_TOOL_NAME],
     ...reviewIsolation,
     subagentOnlyExtensions: [
       childProfiles,

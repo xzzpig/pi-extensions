@@ -2,6 +2,7 @@ import { prepareSchema } from "./requirements-schema.ts";
 import { randomUUID } from "node:crypto";
 import type {
   ExtensionAPI,
+  ExtensionCommandContext,
   ExtensionContext,
   ExtensionToolContext,
   ToolCallEvent,
@@ -17,16 +18,29 @@ import {
 import { sandboxBashRegistered } from "./sandbox-profiles.ts";
 import type { registerPlanEntry } from "./plan-entry.ts";
 
-export const CREATE_PLAN_CHANGE = "opsx_create_plan_change";
-const CREATION_READ_TOOLS = new Set(["read", "grep", "find", "ls", "ask_user"]);
+import { describeError, loadVersionedSandboxService } from "./dependencies.ts";
+import {
+  CREATE_PLAN_CHANGE,
+  FLOW_TOOLS,
+  acquireResearch,
+  restoreResearch,
+  assertExplorePolicy,
+  type ResearchPolicy,
+} from "./research-policy.ts";
+export { CREATE_PLAN_CHANGE };
 const START = "pi-openspec-x/plan-create-start";
-const INSTRUCTIONS = `Start formal OpenSpec planning from this conversation. Use ask_user to clarify unresolved behavior, scope, real long-term costs or existing contract conflicts. Ask what vague preferences exclude in this actual design. Continue here after clarification. Call ${CREATE_PLAN_CHANGE} with a lowercase kebab-case changeId and requirements (full Markdown for user approval, only confirmed intent, constraints, non-goals, technical choices and observable results; no empty sections, open questions or inferred tests). Do not create a directory yourself or reuse an existing change. Continue planning and request independent review in this same run only after the tool confirms the bound planner. Do not start implementation or a Goal-X goal.`;
+const INSTRUCTIONS = `Start formal OpenSpec planning from this conversation. Use Sandbox-managed Bash for investigation only. File permissions do not authorize creating a change. Use ask_user to clarify unresolved behavior, scope, real long-term costs or existing contract conflicts. Ask what vague preferences exclude in this actual design. Continue here after clarification. Call ${CREATE_PLAN_CHANGE} with a lowercase kebab-case changeId and requirements (full Markdown for user approval, only confirmed intent, constraints, non-goals, technical choices and observable results; no empty sections, open questions or inferred tests). Do not create a directory yourself or reuse an existing change. Continue planning and request independent review in this same run only after the tool confirms the bound planner. Do not start implementation or a Goal-X goal.`;
 
 type Planner = Pick<
   ReturnType<typeof registerPlanEntry>,
   "assertCanCreate" | "createInRun"
 >;
-interface Permit {
+interface Permit extends ResearchPolicy {
+  running: Set<string>;
+  handoff: boolean;
+  restore?: Promise<void>;
+  waitForIdle: () => Promise<void>;
+  selecting: boolean;
   requestedId?: string;
   token: string;
   root: string;
@@ -56,13 +70,31 @@ function quote(arg: string) {
   return `'${arg.replaceAll("'", `'\\''`)}'`;
 }
 
-function guardCreationTool(permit: Permit | undefined, event: ToolCallEvent) {
-  if (
-    !permit?.live ||
-    CREATION_READ_TOOLS.has(event.toolName) ||
-    event.toolName === CREATE_PLAN_CHANGE
-  )
+function guardCreationTool(
+  pi: ExtensionAPI,
+  permit: Permit | undefined,
+  event: ToolCallEvent,
+) {
+  if (!permit) return;
+  if (!permit.live)
+    return { block: true, reason: "OpenSpec creation is not active." };
+  if (!permit.handoff) {
+    try {
+      assertExplorePolicy(pi, permit);
+    } catch (error) {
+      return { block: true, reason: describeError(error) };
+    }
+    if (
+      event.toolName !== CREATE_PLAN_CHANGE &&
+      (FLOW_TOOLS.has(event.toolName) ||
+        event.toolName === "opsx_update_requirements")
+    )
+      return {
+        block: true,
+        reason: "OpenSpec research does not authorize workflow operations.",
+      };
     return;
+  }
   if (permit.activated) {
     if (
       [
@@ -100,8 +132,7 @@ function guardCreationTool(permit: Permit | undefined, event: ToolCallEvent) {
   }
   return {
     block: true,
-    reason:
-      "Before OpenSpec creation is confirmed, only read tools and the single creation request are allowed.",
+    reason: "OpenSpec is switching to the authorized creation policy.",
   };
 }
 
@@ -190,17 +221,50 @@ async function invokeCreation({
 export function registerPlanCreate(pi: ExtensionAPI, planner: Planner) {
   const permits = new Map<string, Permit>();
   const sid = (ctx: ExtensionContext) => ctx.sessionManager.getSessionId();
-  const clear = (_event: unknown, ctx: ExtensionContext) => {
-    permits.delete(sid(ctx));
+  function restore(permit: Permit) {
+    permit.restore ??= restoreResearch(permit);
+    return permit.restore;
+  }
+  async function release(permit: Permit, ctx: ExtensionContext) {
+    if (permits.get(permit.id) !== permit) return;
+    permit.live = false;
+    try {
+      await restore(permit);
+    } catch (error) {
+      ctx.ui.notify(
+        `OpenSpec research cleanup failed: ${describeError(error)}`,
+        "warning",
+      );
+    } finally {
+      if (permits.get(permit.id) === permit) permits.delete(permit.id);
+    }
+  }
+  const clear = async (_event: unknown, ctx: ExtensionContext) => {
+    const permit = permits.get(sid(ctx));
+    if (permit) await release(permit, ctx);
   };
-  pi.on("agent_end", clear);
+  // Provider retries continue after agent_end without a new start hook.
+  pi.on("agent_settled", clear);
   pi.on("session_shutdown", clear);
-  pi.on("session_tree", clear);
-  pi.on("before_agent_start", (event, ctx) => {
+  async function beforeLeaving(_event: unknown, ctx: ExtensionContext) {
+    const permit = permits.get(sid(ctx));
+    if (!permit) return;
+    if (permit.selecting) return { cancel: true };
+    if (!ctx.isIdle()) {
+      ctx.abort();
+      await permit.waitForIdle();
+    }
+    await release(permit, ctx);
+  }
+  pi.on("session_before_switch", beforeLeaving);
+  pi.on("session_before_tree", beforeLeaving);
+  pi.on("session_before_fork", beforeLeaving);
+  pi.on("before_agent_start", async (event, ctx) => {
     const id = sid(ctx);
     const permit = permits.get(id);
     if (!("message" in event) || event.message.customType !== START) {
-      permits.delete(id);
+      if (permit?.selecting) ctx.abort();
+      else if (permit) await release(permit, ctx);
       return;
     }
     if (
@@ -210,9 +274,20 @@ export function registerPlanCreate(pi: ExtensionAPI, planner: Planner) {
       !isCurrent(ctx, permit)
     ) {
       ctx.abort();
+      ctx.ui.notify(
+        "OpenSpec creation request expired. Retry the original /opsx:flow plan command.",
+        "warning",
+      );
       return;
     }
-    permit.live = true;
+    try {
+      assertExplorePolicy(pi, permit);
+      permit.live = true;
+    } catch (error) {
+      ctx.abort();
+      ctx.ui.notify(describeError(error), "warning");
+      await release(permit, ctx);
+    }
   });
   pi.on("context", (event, ctx) => {
     const id = sid(ctx);
@@ -226,18 +301,24 @@ export function registerPlanCreate(pi: ExtensionAPI, planner: Planner) {
       permit?.live &&
       (latestInput?.role !== "custom" || latestInput.details !== permit.token)
     )
-      permits.delete(id);
+      permit.live = false;
     return {
       messages: event.messages.filter(
         (message) =>
           message.role !== "custom" ||
           message.customType !== START ||
-          permits.get(id)?.token === message.details,
+          (permit?.live && permit.token === message.details),
       ),
     };
   });
+  pi.on("tool_execution_start", (event, ctx) => {
+    permits.get(sid(ctx))?.running.add(event.toolCallId);
+  });
+  pi.on("tool_execution_end", (event, ctx) => {
+    permits.get(sid(ctx))?.running.delete(event.toolCallId);
+  });
   pi.on("tool_call", (event, ctx) =>
-    guardCreationTool(permits.get(sid(ctx)), event),
+    guardCreationTool(pi, permits.get(sid(ctx)), event),
   );
   pi.registerTool({
     name: CREATE_PLAN_CHANGE,
@@ -265,6 +346,7 @@ export function registerPlanCreate(pi: ExtensionAPI, planner: Planner) {
       const assertRequest = () => {
         if (
           signal?.aborted ||
+          !permit.live ||
           sid(ctx) !== id ||
           permits.get(id) !== permit ||
           !isCurrent(ctx, permit)
@@ -283,6 +365,16 @@ export function registerPlanCreate(pi: ExtensionAPI, planner: Planner) {
           details: { changeId: change },
         };
       }
+      assertExplorePolicy(pi, permit);
+      if ([...permit.running].some((call) => call !== toolCallId)) {
+        permit.used = false;
+        throw new Error(
+          "Wait for parallel research to finish, then resubmit for approval.",
+        );
+      }
+      permit.handoff = true;
+      await restore(permit);
+      assertRequest();
       const instructions = await planner.createInRun(
         ctx,
         change,
@@ -314,14 +406,20 @@ export function registerPlanCreate(pi: ExtensionAPI, planner: Planner) {
       };
     },
   });
-  return (ctx: ExtensionContext, requestedId?: string) => {
+  return async (ctx: ExtensionCommandContext, requestedId?: string) => {
     if (!ctx.isIdle())
       throw new Error(
         "Pi is busy. Wait, then retry the original /opsx:flow plan command.",
       );
     planner.assertCanCreate(ctx);
     const id = sid(ctx);
+    if (permits.has(id)) throw new Error("OpenSpec creation already pending.");
     const permit: Permit = {
+      id,
+      running: new Set(),
+      handoff: false,
+      selecting: true,
+      waitForIdle: () => ctx.waitForIdle(),
       requestedId,
       token: randomUUID(),
       root: resolveProjectRoot(ctx.cwd),
@@ -333,6 +431,18 @@ export function registerPlanCreate(pi: ExtensionAPI, planner: Planner) {
     };
     permits.set(id, permit);
     try {
+      const service = await loadVersionedSandboxService(id);
+      await acquireResearch(pi, permit, service);
+      if (
+        !ctx.isIdle() ||
+        sid(ctx) !== id ||
+        !isCurrent(ctx, permit) ||
+        permits.get(id) !== permit
+      )
+        throw new Error("OpenSpec creation context changed.");
+      planner.assertCanCreate(ctx);
+      assertExplorePolicy(pi, permit);
+      permit.selecting = false;
       pi.sendMessage(
         {
           customType: START,
@@ -344,8 +454,9 @@ export function registerPlanCreate(pi: ExtensionAPI, planner: Planner) {
         },
         { triggerTurn: true },
       );
+      void permit.waitForIdle().then(() => release(permit, ctx));
     } catch (error) {
-      permits.delete(id);
+      await release(permit, ctx);
       throw error;
     }
   };

@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.4.4 — 2026-12-17
+
+- **Breaking:** OPSX no longer adds a second write check to Worker tool calls. The default `opsx-worker` profile still protects `openspec/`. If you override that profile, include `denyWrite: ["openspec"]` in its filesystem rules to keep this protection.
+- Research new plans with sandboxed Bash under `opsx-explore` before approving the full requirements. Both the picker and named creation keep research isolated through feedback and automatic retries.
+- Gap analysis, plan review and final audit can use Bash for read-only inspection under `opsx-reviewer`. They still cannot use edit, write or delegation tools. Native review failures now include the reported reason when available.
+
 ## 0.4.3 — 2026-12-16
 
 - Review `requirements.md` in a scrollable dialog with fixed actions. Initial approval shows Markdown; edits appear side by side at 120 content columns or wider and as a unified diff on narrower screens.

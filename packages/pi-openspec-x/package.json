@@ -1,6 +1,6 @@
 {
   "name": "@xzzpig/pi-openspec-x",
-  "version": "0.4.3",
+  "version": "0.4.4",
   "description": "OpenSpec workflow skeletons and a unified /opsx:flow command for independent specification review and Goal-X implementation in Pi.",
   "keywords": [
     "pi-package",
@@ -68,6 +68,7 @@
     "src/project-flow-status.ts",
     "src/project-records.ts",
     "src/sandbox-profiles.ts",
+    "src/research-policy.ts",
     "src/requirements-schema.ts",
     "src/requirements-dialog.ts",
     "src/requirements.ts",

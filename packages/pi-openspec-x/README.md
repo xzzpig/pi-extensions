@@ -38,7 +38,11 @@ Tab 只补全第一个参数，例如 `/opsx:flow imp`。不执行命令、不�
 
 `opsx-planner` 和 `opsx-agent` 默认把项目内写入限定为 `openspec/**`，`opsx-reviewer` 默认无写路径。扩展以内存注册，并不写用户的 `sandbox.json`；同名用户定义优先。`plannerAllowWrite`、`agentAllowWrite`、`reviewerAllowWrite` 可在 `<agentDir>/pi-openspec-x.json` 或项目 `.pi/pi-openspec-x.json` 配置。模式以实际生效策略为准；插件不擅自开启沙箱。direct 保留用户原有的隔离，仅叠加当前需求文件的临时拒写。
 
-`opsx-worker` 子代理显式选择同名 Sandbox profile，继承操作者的源码写入边界，额外拒写整个 `openspec/`。缺口分析、计划审查和最终审计子代理显式选择 `opsx-reviewer`，保留只读工具集。子进程自行注册这两个默认 profile，不修改用户配置。与其他 profile 一样，同名用户配置优先；worker 在无法核实文件系统隔离和 `openspec/` 拒写时拒绝执行写入工具和 Bash。子代理运行环境须能加载 pi-sandbox。
+普通规划从选择器新建或指定新 ID 时，确认需求前使用 `opsx-explore` 调研。可用受管 Bash 执行 `git diff` 或组合查询，文件访问由 Sandbox 决定，默认不授予项目写权限。若主会话缺少有效隔离或受管 Bash，请检查 pi-sandbox 配置后重试。恢复规则与 Explore 相同：仍选中 `opsx-explore`（包括重新选择同名策略）时恢复先前策略，保留会话授权；若已切换到其他策略，则不覆盖也不继续创建。调研不授权委派、启动实施、更新 Goal 或自行创建目录；全文批准后才切换规划策略并执行受控创建。
+
+缺口分析、计划审查和最终审计使用 `opsx-reviewer`，可用 Bash 调研，不提供 edit、write 或委派能力。即使用户放宽写入边界，审查角色仍不得修改文件。`opsx-worker` 默认继承操作者的源码写入边界并拒写 `openspec/`。**同名用户配置可以放宽该限制**；需要保持拒写时，请沿用默认定义或显式配置 `denyWrite: ["openspec"]`。
+
+子会话按项目注册策略，由 Subagents 和 Sandbox 负责加载与执行。OPSX 不再对 Worker 或审查角色逐次检查工具调用。子代理运行环境须能加载 pi-sandbox；遇到失败请查看原生错误并检查对应 Profile。仅收到取消信号时不推断具体原因；失败和取消均不算审查通过。
 
 中途缺口分析仅供参考。完整审查采用原生结构化裁决，绑定送审版本。`REJECT` 或 `ITERATE` 时修订再审；实质性计划修改后必须重新审查，纯任务进度勾选不改变送审版本。规格裁决与原生目标绑定保存在项目 `.pi/opsx/`，不读取旧审批账本放行，也不自动生成 `reviews.md`。内容摘要用于比较版本，并非签名，不能抵御拥有同等文件权限的工具修改记录。 若绑定存储因权限或其他文件系统错误无法读取，插件会报告路径和原因，延迟自动续跑并拒绝本次恢复、完成或清除；请修复存储后重试。正常缺少绑定记录不受此限制。
 

@@ -28,7 +28,9 @@ import {
   DEFAULT_REVIEWER_ALLOW_WRITE,
 } from "../src/config.ts";
 import piOpenspecX from "../src/index.ts";
-import { buildSandboxProfiles } from "../src/sandbox-profiles.ts";
+import registerChildProfiles, {
+  buildSandboxProfiles,
+} from "../src/sandbox-profiles.ts";
 import { ModeTransaction } from "../src/mode-transaction.ts";
 
 const OPSX_PROFILE_NAMES = [
@@ -175,6 +177,13 @@ async function startOpsxSession(
 }
 
 describe("opsx sandbox profiles (D4)", () => {
+  it("registers child profiles without intercepting tool calls", async () => {
+    const child = createMockPi();
+    await registerChildProfiles(child.pi);
+    expect(child.handlers.has("tool_call")).toBe(false);
+    expect(child.handlers.get("session_start")).toHaveLength(1);
+  });
+
   it("registers the five opsx profiles and a live session can select them", async () => {
     const workspace = createWorkspace();
     const service = await startOpsxSession(workspace, "opsx-session-1");
