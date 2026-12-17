@@ -106,7 +106,7 @@ test("D-10/I-09: Escape parks the audit and continue reuses the SAME subagent to
 		const updateGoal = harness.tools.get("update_goal")!;
 		const pending = (updateGoal.execute as any)("complete-cancel-continue", { status: "complete" }, new AbortController().signal, undefined, harness.ctx);
 		await startedPromise;
-		harness.core.abortAudit(harness.ctx);
+		harness.core.view.abortAudit();
 		// The user chose to continue: the SAME attempt's terminal verdict arrives.
 		harness.events.emit(SUBAGENT_DELEGATION_RESPONSE_EVENT, {
 			...requestIdentity,
@@ -148,7 +148,7 @@ test("D-10/I-09: delegated Escape cancel can bypass only after explicit user cho
 		const updateGoal = harness.tools.get("update_goal")!;
 		const pending = (updateGoal.execute as any)("complete-cancel-bypass", { status: "complete" }, new AbortController().signal, undefined, harness.ctx);
 		await startedPromise;
-		harness.core.abortAudit(harness.ctx);
+		harness.core.view.abortAudit();
 		const result = await pending;
 
 		assert.equal(harness.core.state.goal?.status, "complete");
@@ -339,7 +339,7 @@ test("usage: the aborted-audit branches (continue audit / Escape bypass) keep th
 			const updateGoal = harness.tools.get("update_goal")!;
 			const pending = (updateGoal.execute as any)(`complete-${choice}`, { status: "complete" }, new AbortController().signal, undefined, harness.ctx);
 			await started;
-			harness.core.abortAudit(harness.ctx);
+			harness.core.view.abortAudit();
 			if (choice === "continue_audit") {
 				// Continue audit: the SAME attempt reports its terminal spend + verdict.
 				harness.events.emit(SUBAGENT_DELEGATION_RESPONSE_EVENT, {
@@ -358,7 +358,7 @@ test("usage: the aborted-audit branches (continue audit / Escape bypass) keep th
 	}
 });
 
-test("usage: audit spend is a separate ledger account and never enters goal token usage", async () => {
+test("usage: audit spend enters the budget once and retains its separate ledger entry", async () => {
 	const cwd = mkdtempSync(path.join(tmpdir(), "goal-delegated-usage-ledger-"));
 	mkdirSync(path.join(cwd, ".pi", "goals", "archived"), { recursive: true });
 	try {
@@ -381,7 +381,7 @@ test("usage: audit spend is a separate ledger account and never enters goal toke
 		const after = harness.core.state.goal?.usage.tokensUsed;
 
 		assert.equal(before, 0);
-		assert.equal(after, before, "child-session spend must not change goal.usage.tokensUsed (token budget stays parent-turn-only)");
+		assert.equal(after, before + 4498, "child-session spend is billed once");
 
 		const events = ledgerEvents(cwd);
 		const usageEvent = events.find((entry) => entry.type === "audit_usage") as Record<string, unknown> | undefined;
@@ -432,7 +432,7 @@ test("usage: rejected and bypassed audits still charge the ledger account", asyn
 				const updateGoal = harness.tools.get("update_goal")!;
 				const pending = (updateGoal.execute as any)(`complete-usage-${verdict}`, { status: "complete" }, new AbortController().signal, undefined, harness.ctx);
 				await started;
-				harness.core.abortAudit(harness.ctx);
+				harness.core.view.abortAudit();
 				await pending;
 			} else {
 				harness.events.on(SUBAGENT_DELEGATION_REQUEST_EVENT, (value) => {
@@ -458,7 +458,7 @@ test("usage: rejected and bypassed audits still charge the ledger account", asyn
 			const usageEvent = ledgerEvents(cwd).find((entry) => entry.type === "audit_usage") as Record<string, unknown> | undefined;
 			assert.ok(usageEvent, `${verdict} must record the child spend`);
 			assert.equal(usageEvent.costUsd, 0.00774024, `${verdict} must record the child spend`);
-			assert.equal(harness.core.state.goal?.usage.tokensUsed, 0, `${verdict} must not touch goal.usage.tokensUsed`);
+			assert.equal(harness.core.state.goal?.usage.tokensUsed, 4498, `${verdict} bills the original goal once`);
 		} finally {
 			rmSync(cwd, { recursive: true, force: true });
 		}
@@ -482,7 +482,7 @@ test("usage: both focused-cancel returns keep the auditor usage", async () => {
 					result: { kind: "structured", value: { verdict: "disapproved", report: "Incomplete.", findings: [] } },
 				});
 				// The user focused another goal (or cleared focus) while the audit ran.
-				harness.core.assignFocusedGoalId(null);
+				harness.core.state.assignFocusedGoalId(null);
 			});
 			await start(harness);
 			const updateGoal = harness.tools.get("update_goal")!;
@@ -505,7 +505,7 @@ test("usage: both focused-cancel returns keep the auditor usage", async () => {
 			auditorAgentFile(cwd);
 			(harness.ctx as any).hasUI = true;
 			(harness.ctx.ui as any).custom = async () => {
-				harness.core.assignFocusedGoalId(null);
+				harness.core.state.assignFocusedGoalId(null);
 				return "continue_audit";
 			};
 			let release: (() => void) | undefined;
@@ -521,7 +521,7 @@ test("usage: both focused-cancel returns keep the auditor usage", async () => {
 			const updateGoal = harness.tools.get("update_goal")!;
 			const pending = (updateGoal.execute as any)("complete-usage-focus-escape", { status: "complete" }, new AbortController().signal, undefined, harness.ctx);
 			await started;
-			harness.core.abortAudit(harness.ctx);
+			harness.core.view.abortAudit();
 			const result = await pending;
 
 			assert.match(result.content[0]?.text ?? "", /no longer focused in this session/);
@@ -556,7 +556,7 @@ test("Escape bypass after the parked child already finished records no verdict",
 		const updateGoal = harness.tools.get("update_goal")!;
 		const pending = (updateGoal.execute as any)("complete-parked-finished-bypass", { status: "complete" }, new AbortController().signal, undefined, harness.ctx);
 		await startedPromise;
-		harness.core.abortAudit(harness.ctx);
+		harness.core.view.abortAudit();
 		// The child actually finished while the dialog was open.
 		harness.events.emit(SUBAGENT_DELEGATION_RESPONSE_EVENT, {
 			...requestIdentity,
@@ -597,7 +597,7 @@ test("Escape park that outlives the terminal timeout fails closed", async () => 
 		const updateGoal = harness.tools.get("update_goal")!;
 		const pending = (updateGoal.execute as any)("complete-park-timeout", { status: "complete" }, new AbortController().signal, undefined, harness.ctx);
 		await startedPromise;
-		harness.core.abortAudit(harness.ctx);
+		harness.core.view.abortAudit();
 		const result = await pending;
 
 		assert.equal(harness.core.state.goal?.status, "active", "a timed-out parked audit must not complete the goal");
@@ -629,8 +629,8 @@ test("Escape during the resumed audit is inert (no second cancel)", async () => 
 		const updateGoal = harness.tools.get("update_goal")!;
 		const pending = (updateGoal.execute as any)("complete-resume-reesc", { status: "complete" }, new AbortController().signal, undefined, harness.ctx);
 		await startedPromise;
-		harness.core.abortAudit(harness.ctx); // park
-		harness.core.abortAudit(harness.ctx); // during the resumed audit — inert
+		harness.core.view.abortAudit(); // park
+		harness.core.view.abortAudit(); // during the resumed audit — inert
 		harness.events.emit(SUBAGENT_DELEGATION_RESPONSE_EVENT, {
 			...requestIdentity,
 			status: "completed",

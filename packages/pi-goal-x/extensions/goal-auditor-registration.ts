@@ -16,7 +16,7 @@ import {
 	type GoalAuditorSettings,
 } from "./goal-settings.ts";
 
-const GOAL_X_EXTENSIONS_DIR = fileURLToPath(new URL("./", import.meta.url));
+const GOAL_X_EXTENSIONS_DIR = fileURLToPath(new URL("../extensions/", import.meta.url));
 const DEFAULT_AUDITOR_PROGRESS_EXTENSION_PATH = `${GOAL_X_EXTENSIONS_DIR}goal-auditor-progress.ts`;
 /** Protocol tool required by delegation preflight and the dynamic checklist dashboard. */
 const REQUIRED_AUDITOR_PROGRESS_TOOL = "report_auditor_progress";

@@ -5,7 +5,8 @@ import { buildGoalAuditorPrompt, parseGoalAuditorStructuredResult } from "../ext
 import { DEFAULT_AUDITOR_DEFINITION } from "../extensions/goal-auditor-registration.ts";
 import { appendGoalEvents } from "../extensions/goal-ledger.ts";
 import { projectGoalModelLedgerEvents } from "../extensions/goal-model-view.ts";
-import { goalPrompt, goalStateSnapshotPrompt, MAX_STATE_SNAPSHOT_CHARS } from "../extensions/prompts/goal-prompts.ts";
+import { goalPrompt } from "../extensions/prompts/goal-prompts.ts";
+import { goalStateSnapshotPrompt, MAX_STATE_SNAPSHOT_CHARS } from "../extensions/prompts/fork-model-view-prompts.ts";
 import { projectTweakCandidate } from "../extensions/goal-tweak-projection.ts";
 import { stabilizationHarness } from "./stabilization-utils.ts";
 import type { GoalRecord } from "../extensions/goal-record.ts";
@@ -118,7 +119,7 @@ for (const status of ["active", "paused", "budget_limited", "blocked", "complete
           h.core.state.goal!.tokenBudget = 20;
           h.core.state.goal!.usage.tokensUsed = 20;
         }
-        h.core.persist(h.ctx);
+        h.core.goalService.persist(h.ctx);
         await h.call("update_goal", { status: "complete" });
         assert.equal(calls, admitsCompletion ? 1 : 0);
         assert.equal(h.core.state.goal?.status, status);

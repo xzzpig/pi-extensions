@@ -1,3 +1,4 @@
+import { rmSync } from "node:fs";
 /**
  * End-to-end goal lifecycle test (plan §19.9): guided creation → clarification
  * → confirmation → auto-start → task focus → dashboard states → completion →
@@ -9,27 +10,26 @@
  * reflect real persisted state (§2.2).
  */
 
-import { mkdirSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { skipWhenRoot } from "../support/permissions.ts";
+import { mkdirSync, readdirSync } from "node:fs";
 import path from "node:path";
 import test from "node:test";
 import assert from "node:assert/strict";
 
-import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
-import goalExtension from "../../extensions/goal.ts";
+import { createExtensionHarness } from "../support/extension-harness.ts";
 import { readGoalLedger } from "../../extensions/goal-ledger.ts";
 import type { GoalRecord } from "../../extensions/goal-record.ts";
-import { parseGoalFile, readActiveGoalFiles } from "../../extensions/storage/goal-files.ts";
+import { parseGoalFile, readActiveGoalPool } from "../../extensions/storage/goal-files.ts";
 import { deriveGoalDashboardModel } from "../../extensions/widgets/goal-dashboard-model.ts";
 import { renderCompactDashboard, renderExpandedDashboard } from "../../extensions/widgets/goal-dashboard-renderer.ts";
 import { deriveAuditorDashboardModel } from "../../extensions/widgets/auditor-dashboard-model.ts";
+import { activeGoalFiles,  tempDir } from "../support/fs.ts";
 
 const theme = {
 	fg: (_color: string, value: string) => value,
 	bold: (value: string) => value,
 } as never;
 
-const CONFIRM_ANSWER = "Confirm — create this goal now";
 
 interface StageRecord {
 	label: string;
@@ -37,72 +37,22 @@ interface StageRecord {
 }
 
 function createHarness(cwd: string, opts: { runCompletionAuditor?: (...args: any[]) => Promise<any> } = {}) {
-	const handlers = new Map<string, Function>();
-	const commands = new Map<string, any>();
-	const tools = new Map<string, any>();
-	const notifications: string[] = [];
-	const entries: unknown[] = [];
-	let dialogResolve: ((result: any) => void) | null = null;
-	let hasDialogPending = false;
-	const pi = {
-		registerTool: (def: any) => { tools.set(def.name, def); },
-		registerCommand: (name: string, def: any) => { commands.set(name, def); },
-		on: (event: string, handler: Function) => { handlers.set(event, handler); },
-		appendEntry: (customType: string, data: unknown) => { entries.push({ type: "custom", customType, data }); },
-		registerMessageRenderer: () => {},
-		sendUserMessage: () => {},
-		sendMessage: () => {},
-		getActiveTools: () => ["read", "bash", "edit", "write"],
-		setActiveTools: () => {},
-		hasUI: true,
-	};
-	const ctx = {
+	const h = createExtensionHarness({
 		cwd,
 		hasUI: true,
-		sessionManager: {
-			getBranch: () => [...entries],
-			getCwd: () => cwd,
-			getSessionId: () => "lifecycle-e2e-session",
-			getRoot: () => cwd,
-		},
-		ui: {
-			notify: (message: string) => { notifications.push(message); },
-			setStatus: () => {},
-			setWidget: () => {},
-			onTerminalInput: () => () => {},
-			select: async () => undefined,
-			confirm: async () => true,
-			custom: async () => new Promise((resolve) => { dialogResolve = resolve; hasDialogPending = true; }),
-		},
-		getSystemPrompt: () => "base",
-		isIdle: () => true,
-		hasPendingMessages: () => false,
-		abort: () => {},
-	} as unknown as ExtensionContext;
-	goalExtension(pi as any, { runCompletionAuditor: opts.runCompletionAuditor });
-	return {
-		ctx,
-		commands,
-		tools,
-		handlers,
-		notifications,
-		get core() { return (pi as unknown as { _goalCore: any })._goalCore; },
-		dialogResult: (result: unknown) => { hasDialogPending = false; dialogResolve?.(result); },
-		hasDialog: () => hasDialogPending,
-		sessionStart: async () => { await handlers.get("session_start")?.({ reason: "start" }, ctx); },
-		beforeAgentStart: async () => { await handlers.get("before_agent_start")?.({ systemPrompt: "base", prompt: "go", systemPromptOptions: {} }, ctx); },
+		sessionId: "lifecycle-e2e-session",
+		systemPrompt: "base",
+		runCompletionAuditor: opts.runCompletionAuditor,
+		custom: "dialog",
+		ui: { confirm: async () => true },
+	});
+	return Object.assign(h, {
+		dialogResult: h.resolveDialog,
+		beforeAgentStart: async () => { await h.emit("before_agent_start", { systemPrompt: "base", prompt: "go", systemPromptOptions: {} }); },
 		turnEnd: async (message: unknown = { role: "assistant", stopReason: "stop", usage: { input: 0, output: 0 } }) => {
-			await handlers.get("turn_end")?.(message, ctx);
+			await h.emit("turn_end", message);
 		},
-	};
-}
-
-function activeGoalFiles(cwd: string): string[] {
-	try {
-		return readdirSync(path.join(cwd, ".pi", "goals")).filter((n) => n.startsWith("active_goal_"));
-	} catch {
-		return [];
-	}
+	});
 }
 
 function archivedGoalFiles(cwd: string): string[] {
@@ -138,7 +88,7 @@ function dashboardText(goal: GoalRecord, expanded: boolean, cwd: string): string
 }
 
 test("full guided lifecycle: create → focus → tasks → audit → archive (§19.9)", async () => {
-	const cwd = mkdtempSync(path.join(tmpdir(), "goal-lifecycle-e2e-"));
+	const cwd = tempDir("goal-lifecycle-e2e-");
 	mkdirSync(path.join(cwd, ".pi", "goals", "archived"), { recursive: true });
 	const staged: StageRecord[] = [];
 	const h = createHarness(cwd, {
@@ -193,9 +143,9 @@ test("full guided lifecycle: create → focus → tasks → audit → archive (�
 			{ id: "t4", title: "Add documentation" },
 			{ id: "t5", title: "Add and run tests" },
 		];
-		const pending = callTool(h, "propose_goal_draft", "prop-1", { objective, sisyphus: false, tasks: flatTasks });
-		assert.ok(h.hasDialog(), "confirmation dialog opens");
-		h.dialogResult({ questions: [], answers: [{ id: "confirm", question: "Confirm Goal Draft", answer: CONFIRM_ANSWER, wasCustom: false }], cancelled: false });
+		const pending = callTool(h, "propose_goal_draft", "prop-1", { objective, tasks: flatTasks });
+		assert.ok(await h.dialogOpened(), "confirmation dialog opens");
+        h.dialogResult({ decision: "confirm", auditorEnabled: true, unavailable: false });
 		await pending;
 		void tasks;
 
@@ -208,7 +158,7 @@ test("full guided lifecycle: create → focus → tasks → audit → archive (�
 		assert.equal(goal.taskList?.tasks.length, 5, "five top-level tasks");
 		const t3 = goal.taskList?.tasks.find((t) => t.id === "t3");
 		assert.deepEqual(t3?.subtasks?.map((s) => s.id), ["t3.1", "t3.2", "t3.3"], "nested tasks persisted");
-		assert.ok(h.core.focusedGoalId === goal.id, "goal is focused");
+		assert.ok(h.core.state.focusedGoalId === goal.id, "goal is focused");
 		assert.ok(ledgerEvents(cwd).some((e) => e.type === "goal_created"), "goal_created ledger event");
 
 		// ── Step 5: start the first task ────────────────────────────────────
@@ -256,7 +206,7 @@ test("full guided lifecycle: create → focus → tasks → audit → archive (�
 		assert.match(dashboardText(goal, false, cwd), /✓5 done · 0 open/, "all tasks done");
 
 		// ── Step 11: request completion ─────────────────────────────────────
-		const completion = await callTool(h, "update_goal", "complete-1", { status: "complete" });
+		await callTool(h, "update_goal", "complete-1", { status: "complete" });
 		assert.ok(ledgerEvents(cwd).some((e) => e.type === "completion_requested"), "completion_requested ledger event");
 		assert.ok(ledgerEvents(cwd).some((e) => e.type === "audit_started"), "audit_started ledger event");
 
@@ -271,7 +221,7 @@ test("full guided lifecycle: create → focus → tasks → audit → archive (�
 		);
 		assert.deepEqual(auditModel.checks, [], "legacy estimates do not invent checklist states");
 		assert.equal(auditModel.percentage, 72);
-		assert.equal(h.core.auditResult?.verdict, "approved", "approval sets the result card");
+		assert.equal(h.core.view.auditResult?.verdict, "approved", "approval sets the result card");
 
 		// ── Step 14: deferred completion ────────────────────────────────────
 		goal = currentGoal(cwd)!;
@@ -290,7 +240,7 @@ test("full guided lifecycle: create → focus → tasks → audit → archive (�
 		assert.equal(activeGoalFiles(cwd).length, 0, "active record retired");
 
 		// ── Step 17: reload — the goal is no longer active ──────────────────
-		const reloaded = readActiveGoalFiles({ cwd });
+		const reloaded = [...readActiveGoalPool({ cwd }).values()];
 		assert.equal(reloaded.length, 0, "no active goals after reload");
 		const archivedRecord = parseGoalFile(path.join(cwd, ".pi", "goals", "archived", archived[0]!));
 		assert.equal(archivedRecord?.status, "complete", "archived record is complete and durable");
@@ -299,8 +249,8 @@ test("full guided lifecycle: create → focus → tasks → audit → archive (�
 	}
 });
 
-test("archive failure never reports success; the complete record stays recoverable (§16.6)", async () => {
-	const cwd = mkdtempSync(path.join(tmpdir(), "goal-archive-fail-"));
+test("archive failure never reports success; the complete record stays recoverable (§16.6)", skipWhenRoot, async () => {
+	const cwd = tempDir("goal-archive-fail-");
 	mkdirSync(path.join(cwd, ".pi", "goals", "archived"), { recursive: true });
 	const h = createHarness(cwd, {
 		runCompletionAuditor: async () => ({ approved: true, disapproved: false, output: "ok\n<approved/>", model: "mock/auditor" }),

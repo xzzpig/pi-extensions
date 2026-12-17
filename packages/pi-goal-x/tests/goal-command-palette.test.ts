@@ -1,3 +1,6 @@
+import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { createExtensionHarness } from "./support/extension-harness.ts";
+import goalExtension from "./support/eager-goal-extension.ts";
 /**
  * Guided drafting is the normal entry path; the two -direct commands are the
  * explicit immediate-creation escape hatch.
@@ -9,9 +12,8 @@ import path from "node:path";
 import test from "node:test";
 import assert from "node:assert/strict";
 
-import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
-import goalExtension from "../extensions/goal.ts";
 import { parseGoalFile } from "../extensions/storage/goal-files.ts";
+import {  tempDir } from "./support/fs.ts";
 
 const CURATED_COMMANDS = [
 	"goal", "sisyphus", "goal-direct", "sisyphus-direct", "goal-tweak", "goal-pause", "goal-resume",
@@ -90,7 +92,7 @@ function activeGoalFiles(cwd: string): string[] {
 }
 
 test("/goal <objective> starts guided drafting without creating a goal", async () => {
-	const cwd = mkdtempSync(path.join(tmpdir(), "goal-palette-create-"));
+	const cwd = tempDir("goal-palette-create-");
 	mkdirSync(path.join(cwd, ".pi", "goals", "archived"), { recursive: true });
 	try {
 		const h = createHarness(cwd);
@@ -99,14 +101,14 @@ test("/goal <objective> starts guided drafting without creating a goal", async (
 		const files = activeGoalFiles(cwd);
 		assert.equal(files.length, 0, "drafting does not create before confirmation");
 		assert.ok(h.messages.some((message) => message.includes("GOAL CONFIRMATION")), "drafting prompt sent to agent");
-		assert.equal(h.core.goalDraftActive, true, "draft flag active during drafting");
+		assert.equal(h.core.state.goalDraftActive, true, "draft flag active during drafting");
 	} finally {
 		rmSync(cwd, { recursive: true, force: true });
 	}
 });
 
 test("bare /goal begins a guided draft and asks for an objective", async () => {
-	const cwd = mkdtempSync(path.join(tmpdir(), "goal-palette-status-"));
+	const cwd = tempDir("goal-palette-status-");
 	try {
 		const h = createHarness(cwd);
 		await h.handlers.get("session_start")?.({ reason: "start" }, h.ctx);
@@ -119,7 +121,7 @@ test("bare /goal begins a guided draft and asks for an objective", async () => {
 });
 
 test("confirmed draft creates the proposed goal and agent-selected task plan together", async () => {
-	const cwd = mkdtempSync(path.join(tmpdir(), "goal-palette-confirm-"));
+	const cwd = tempDir("goal-palette-confirm-");
 	mkdirSync(path.join(cwd, ".pi", "goals", "archived"), { recursive: true });
 	try {
 		const h = createHarness(cwd);
@@ -138,14 +140,14 @@ test("confirmed draft creates the proposed goal and agent-selected task plan tog
 		const goal = parseGoalFile(path.join(cwd, ".pi", "goals", files[0]!));
 		assert.deepEqual(goal?.taskList?.tasks.map((task) => task.id), ["implement", "verify"]);
 		assert.equal(goal?.taskList?.blockCompletion, true);
-		assert.equal(h.core.goalDraftActive, false, "draft cleared after confirmation");
+		assert.equal(h.core.state.goalDraftActive, false, "draft cleared after confirmation");
 	} finally {
 		rmSync(cwd, { recursive: true, force: true });
 	}
 });
 
 test("/goal-direct and /sisyphus-direct create goals immediately", async () => {
-	const cwd = mkdtempSync(path.join(tmpdir(), "goal-palette-sisy-"));
+	const cwd = tempDir("goal-palette-sisy-");
 	mkdirSync(path.join(cwd, ".pi", "goals", "archived"), { recursive: true });
 	try {
 		const h = createHarness(cwd);
@@ -163,7 +165,7 @@ test("/goal-direct and /sisyphus-direct create goals immediately", async () => {
 });
 
 test("goal-settings renders sectioned rows with clearer auditor wording", async () => {
-	const cwd = mkdtempSync(path.join(tmpdir(), "goal-settings-"));
+	const cwd = tempDir("goal-settings-");
 	mkdirSync(path.join(cwd, ".pi"), { recursive: true });
 	writeFileSync(path.join(cwd, ".pi", "pi-goal-x-settings.json"), JSON.stringify({
 		auditorAgent: "project-auditor",
@@ -209,7 +211,7 @@ test("goal-settings renders sectioned rows with clearer auditor wording", async 
 // subtaskDepth is a nesting depth and must keep rejecting 0 and non-integers.
 
 test("goal-settings: stall timeout row accepts 0 (row-driven lower bound)", async () => {
-	const cwd = mkdtempSync(path.join(tmpdir(), "goal-settings-bound-"));
+	const cwd = tempDir("goal-settings-bound-");
 	mkdirSync(path.join(cwd, ".pi"), { recursive: true });
 	const h = createHarness(cwd);
 	try {
@@ -240,7 +242,7 @@ test("goal-settings: stall timeout row accepts 0 (row-driven lower bound)", asyn
 });
 
 test("goal-settings: autonomous allowance accepts an explicit zero override", async () => {
-	const cwd = mkdtempSync(path.join(tmpdir(), "goal-settings-zero-"));
+	const cwd = tempDir("goal-settings-zero-");
 	const h = createHarness(cwd);
 	try {
 		(h.ctx as { hasUI: boolean }).hasUI = true;
@@ -266,7 +268,7 @@ test("goal-settings: autonomous allowance accepts an explicit zero override", as
 });
 
 test("goal-settings: subtaskDepth rejects 0 (min 1) and never saves it", async () => {
-	const cwd = mkdtempSync(path.join(tmpdir(), "goal-settings-bound-"));
+	const cwd = tempDir("goal-settings-bound-");
 	mkdirSync(path.join(cwd, ".pi"), { recursive: true });
 	const h = createHarness(cwd);
 	try {
@@ -302,7 +304,7 @@ test("goal-settings: subtaskDepth rejects 0 (min 1) and never saves it", async (
 });
 
 test("goal-settings: max objective length row defaults to 0 and accepts a configured limit", async () => {
-	const cwd = mkdtempSync(path.join(tmpdir(), "goal-settings-objective-max-"));
+	const cwd = tempDir("goal-settings-objective-max-");
 	mkdirSync(path.join(cwd, ".pi"), { recursive: true });
 	const h = createHarness(cwd);
 	try {
@@ -349,23 +351,44 @@ function readFileSyncSafe(p: string): string | null {
 }
 
 for (const [key, label] of [["strictExecutionContract", "explicit execution contracts (opt-in)"], ["idleContinuationBackoff", "slow repeated idle replies (opt-in)"]] as const) test(`goal-settings: ${key} can be set and removed through the menu`, async () => {
- const cwd = mkdtempSync(path.join(tmpdir(), "goal-settings-contract-"));
- mkdirSync(path.join(cwd, ".pi"), {recursive: true});
- const h = createHarness(cwd);
- try {
-  (h.ctx as {hasUI: boolean}).hasUI = true;
-  const ui = h.ctx.ui as unknown as {select: (title: string, options: string[]) => Promise<string | undefined>};
-  for (const action of ["Set project override to true", "Set project override to false", "Use inherited value"]) {
-   let step = 0;
-   ui.select = async (_title, options) => {
-    step++;
-    if (step === 1) return options.find(option => option.includes(`${label}:`));
-    if (step === 2) { assert.ok(options.includes(action)); return action; }
-    return "Done";
-   };
-   await h.commands.get("goal-settings")!.handler("", h.ctx);
-   const saved = JSON.parse(readFileSync(path.join(cwd, ".pi", "pi-goal-x-settings.json"), "utf8"));
-   assert.equal(saved[key], action === "Use inherited value" ? undefined : action.endsWith("true"));
-  }
- } finally { rmSync(cwd, {recursive: true, force: true}); }
+	const cwd = tempDir("goal-settings-contract-");
+	mkdirSync(path.join(cwd, ".pi"), {recursive: true});
+	const h = createHarness(cwd);
+	try {
+		(h.ctx as {hasUI: boolean}).hasUI = true;
+		const ui = h.ctx.ui as unknown as {select: (title: string, options: string[]) => Promise<string | undefined>};
+		for (const action of ["Set project override to true", "Set project override to false", "Use inherited value"]) {
+			let step = 0;
+			ui.select = async (_title, options) => {
+				step++;
+				if (step === 1) return options.find(option => option.includes(`${label}:`));
+				if (step === 2) { assert.ok(options.includes(action)); return action; }
+				return "Done";
+			};
+			await h.commands.get("goal-settings")!.handler("", h.ctx);
+			const saved = JSON.parse(readFileSync(path.join(cwd, ".pi", "pi-goal-x-settings.json"), "utf8"));
+			assert.equal(saved[key], action === "Use inherited value" ? undefined : action.endsWith("true"));
+		}
+	} finally { rmSync(cwd, {recursive: true, force: true}); }
+});
+
+test("/goal-resume sends any text after the command to the agent", async () => {
+	const cwd = tempDir("goal-resume-text-");
+	try {
+		let idle = true;
+		const h = createExtensionHarness({ cwd, isIdle: () => idle });
+		await h.sessionStart();
+		await h.runCommand("goal-resume", "  focus on the failing test first  ");
+		assert.deepEqual(h.userMessages, ["focus on the failing test first"], "text is trimmed and sent even with no goal focused");
+		assert.deepEqual(h.userMessageModes, ["followUp"], "an idle agent gets it as a follow-up");
+
+		idle = false;
+		await h.runCommand("goal-resume", "check the logs");
+		assert.equal(h.userMessageModes.at(-1), "steer", "a busy agent gets it as a steer");
+
+		await h.runCommand("goal-resume", "   ");
+		assert.equal(h.userMessages.length, 2, "blank text sends nothing");
+	} finally {
+		rmSync(cwd, { recursive: true, force: true });
+	}
 });

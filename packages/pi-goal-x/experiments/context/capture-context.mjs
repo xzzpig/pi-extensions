@@ -17,7 +17,8 @@ import { tmpdir } from "node:os";
 import { buildSystemPrompt, codingAgentRoot, createCodingTools, createReadOnlyTools } from "./fork-sdk-paths.mjs";
 import { runGoalCompletionAuditor } from "../../extensions/goal-auditor.ts";
 import { runBlockerOracle } from "../../extensions/goal-oracle.ts";
-import piGoalExtension from "../../extensions/goal.ts";
+// A tree from before goal-shell.ts has the whole extension in goal.ts.
+const { default: piGoalExtension } = await import((await import("node:fs")).existsSync(new URL("../../extensions/goal-shell.ts", import.meta.url)) ? "../../extensions/goal-shell.ts" : "../../extensions/goal.ts");
 import { FIXTURES, userMessage, v2CheckpointMessage, assistantMessage } from "./fixtures.mjs";
 import { serializeGoalFile } from "../../extensions/storage/goal-files.ts";
 import { GOAL_LEDGER_FILE } from "../../extensions/goal-ledger.ts";
@@ -37,7 +38,8 @@ function createCapture(cwd) {
  let activeTools = hostTools.map(t => t.name);
 
 	const mockPi = {
-		registerTool: (def) => tools.push(def),
+		// Pi activates every registered tool by default, in registration order.
+		registerTool: (def) => { tools.push(def); activeTools.push(def.name); },
 		registerCommand: () => {},
 		on: (event, handler) => {
 			const previous = handlers.get(event);

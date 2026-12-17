@@ -16,7 +16,6 @@ test("veto ends this send attempt without claiming allowance, messages, or a ret
 	let veto = true;
 	let gateCalls = 0;
 	let authorizationCalls = 0;
-	const snapshots: number[] = [];
 	const followUps: Record<string, unknown>[] = [];
 	const runtime = new GoalRuntime({
 		authorize: () => {
@@ -28,7 +27,6 @@ test("veto ends this send attempt without claiming allowance, messages, or a ret
 			return veto;
 		},
 		sendFollowUp: (_content, details) => followUps.push(details),
-		sendStateSnapshot: (_ctx, _goal, checkpointSeq) => snapshots.push(checkpointSeq),
 		getGoal: () => goal,
 		isActionable: goalId => goalId === goal.id,
 	});
@@ -38,7 +36,6 @@ test("veto ends this send attempt without claiming allowance, messages, or a ret
 
 	assert.equal(gateCalls, 1, "a veto does not start a retry timer");
 	assert.equal(authorizationCalls, 0, "veto happens before allowance claim");
-	assert.deepEqual(snapshots, [], "veto does not append a state snapshot");
 	assert.deepEqual(followUps, [], "veto does not send a checkpoint");
 	assert.equal(runtime.continuationPendingFor(goal.id), false);
 
@@ -49,7 +46,6 @@ test("veto ends this send attempt without claiming allowance, messages, or a ret
 	await wait(30);
 	assert.equal(gateCalls, 2);
 	assert.equal(authorizationCalls, 1);
-	assert.deepEqual(snapshots, [1]);
 	assert.equal(Number(followUps.length), 1);
 	const sentCheckpoint = (followUps as unknown as ReadonlyArray<Record<string, unknown>>).at(0);
 	assert.equal(sentCheckpoint?.["checkpointSeq"], 1);
@@ -61,7 +57,6 @@ test("a synchronous gate focus switch is revalidated before stale-goal authoriza
 	let currentGoal = goal;
 	let gateCalls = 0;
 	let authorizationCalls = 0;
-	let snapshotCalls = 0;
 	let followUpCalls = 0;
 	const runtime = new GoalRuntime({
 		authorize: () => {
@@ -74,7 +69,6 @@ test("a synchronous gate focus switch is revalidated before stale-goal authoriza
 			return false;
 		},
 		sendFollowUp: () => { followUpCalls++; },
-		sendStateSnapshot: () => { snapshotCalls++; },
 		getGoal: () => currentGoal,
 		isActionable: goalId => goalId === currentGoal.id,
 	});
@@ -85,7 +79,6 @@ test("a synchronous gate focus switch is revalidated before stale-goal authoriza
 	assert.equal(gateCalls, 1, "the original goal reaches the synchronous gate before focus changes");
 	assert.equal(currentGoal.id, replacement.id);
 	assert.equal(authorizationCalls, 0);
-	assert.equal(snapshotCalls, 0);
 	assert.equal(followUpCalls, 0);
 	runtime.clearContinuationState();
 });
@@ -110,7 +103,6 @@ test("a gate that queues a pending host message cannot preempt it", async () => 
 			return false;
 		},
 		sendFollowUp: () => { followUpCalls++; },
-		sendStateSnapshot: () => {},
 		getGoal: () => goal,
 		isActionable: goalId => goalId === goal.id,
 	});
@@ -133,7 +125,6 @@ test("a gate that changes a goal to paused or complete cannot authorize it", asy
 	for (const status of ["paused", "complete"] as const) {
 		let currentGoal = goal;
 		let authorizationCalls = 0;
-		let snapshotCalls = 0;
 		let followUpCalls = 0;
 		const runtime = new GoalRuntime({
 			authorize: () => {
@@ -145,7 +136,6 @@ test("a gate that changes a goal to paused or complete cannot authorize it", asy
 				return false;
 			},
 			sendFollowUp: () => { followUpCalls++; },
-			sendStateSnapshot: () => { snapshotCalls++; },
 			getGoal: () => currentGoal,
 			isActionable: goalId => goalId === currentGoal.id && currentGoal.status === "active" && currentGoal.autoContinue,
 		});
@@ -153,7 +143,6 @@ test("a gate that changes a goal to paused or complete cannot authorize it", asy
 		runtime.queueContinuation(ctx, goal, true);
 		await wait(25);
 		assert.equal(authorizationCalls, 0, `${status} goal is not authorized`);
-		assert.equal(snapshotCalls, 0, `${status} goal gets no snapshot`);
 		assert.equal(followUpCalls, 0, `${status} goal gets no checkpoint`);
 		runtime.clearContinuationState();
 	}
@@ -163,7 +152,6 @@ test("a gate that makes the host busy reuses the existing readiness retry", asyn
 	let idle = true;
 	let gateCalls = 0;
 	let authorizationCalls = 0;
-	let snapshotCalls = 0;
 	let followUpCalls = 0;
 	const changingCtx = {
 		...ctx,
@@ -181,7 +169,6 @@ test("a gate that makes the host busy reuses the existing readiness retry", asyn
 			return false;
 		},
 		sendFollowUp: () => { followUpCalls++; },
-		sendStateSnapshot: () => { snapshotCalls++; },
 		getGoal: () => goal,
 		isActionable: goalId => goalId === goal.id,
 	});
@@ -190,7 +177,6 @@ test("a gate that makes the host busy reuses the existing readiness retry", asyn
 	await wait(25);
 	assert.equal(gateCalls, 1);
 	assert.equal(authorizationCalls, 0);
-	assert.equal(snapshotCalls, 0);
 	assert.equal(followUpCalls, 0);
 
 	// Host work settles and the unchanged readiness loop retries after 50ms.
@@ -198,7 +184,6 @@ test("a gate that makes the host busy reuses the existing readiness retry", asyn
 	await wait(80);
 	assert.equal(gateCalls, 2);
 	assert.equal(authorizationCalls, 1);
-	assert.equal(snapshotCalls, 1);
 	assert.equal(followUpCalls, 1);
 	runtime.clearContinuationState();
 });

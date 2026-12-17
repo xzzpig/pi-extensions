@@ -1,22 +1,25 @@
+import { GOAL_PROGRESS_TOOL_NAMES } from "./goal-tool-names.ts";
+import { oneLineSummary } from "./goal-render.ts";
 import { AUDIT_FEEDBACK_REFERENCE, auditReportExcerpt, AUDIT_REPORT_POINTER } from "./fork-audit-scope.ts";
-import { type Theme } from "@earendil-works/pi-coding-agent";
-import { Text } from "@earendil-works/pi-tui";
-import { restoreDisplayUsage } from "./goal-model-display.ts";
+import { restoreDisplayUsage, usageAnchor } from "./goal-model-display.ts";
 import { goalCardCoordination } from "./goal-audit-supervisor-handoff.ts";
+import { t } from "./i18n/index.ts";
+import { getMarkdownTheme, type Theme } from "@earendil-works/pi-coding-agent";
+import { Container, Markdown, Text, type Component } from "@earendil-works/pi-tui";
 import { commandInstructions, type GoalCommands } from "./goal-controls.ts";
 import {
 	formatDuration,
 	formatTokenValue,
 	statusLabel,
 	truncateText,
-} from "./goal-core.ts";
+} from "./goal-display.ts";
 import { buildTaskSummary } from "./goal-policy.ts";
 import { countTaskSubtree } from "./goal-task-count.ts";
 import { latestAuditorResultForGoal, latestAuditForGoal, latestEventsForGoal, type GoalLedgerEvent } from "./goal-ledger.ts";
-import { GOAL_PROGRESS_TOOL_NAMES } from "./goal-tool-names.ts";
+import { extractGoalIdFromInjectedMessage } from "./goal-messages.ts";
 import {
 	asRecord,
-	cloneGoal,
+	summarizeGoal,
 	type GoalDraftOutcome,
 	type GoalEventDetails,
 	type GoalEventKind,
@@ -46,7 +49,7 @@ export const GOAL_PROGRESS_TOOL_SET = new Set<string>(GOAL_PROGRESS_TOOL_NAMES);
 
 // ---------- summaries ----------
 
-export function usageLines(goal: GoalRecord): string[] {
+function usageLines(goal: Pick<GoalRecord, "usage">): string[] {
 	return [
 		`Time spent: ${formatDuration(goal.usage.activeSeconds)}`,
 		`Tokens used: ${formatTokenValue(goal.usage.tokensUsed)}`,
@@ -102,21 +105,21 @@ export function detailedSummary(goal: GoalRecord | null, commands?: GoalCommands
 	return lines.join("\n");
 }
 
-export function oneLineSummary(goal: GoalRecord | null): string {
-	if (!goal) return "No goal is set.";
-	const tail = goal.usage.tokensUsed > 0 ? ` [${formatTokenValue(goal.usage.tokensUsed).split(" ")[0]}]` : "";
-	return `${statusLabel(goal)}${tail} - ${truncateText(goal.objective)}`;
-}
-
 // ---------- entry / render helpers ----------
 
 export function goalDetails(goal: GoalRecord | null, resultDetail?: string, draftOutcome?: GoalDraftOutcome): GoalStateEntry {
 	return {
 		version: 3,
-		goal: goal ? cloneGoal(goal) : null,
+		goal: goal ? summarizeGoal(goal) : null,
 		...(resultDetail ? { resultDetail } : {}),
 		...(draftOutcome ? { draftOutcome } : {}),
 	};
+}
+
+export function reportDetails(goal: GoalRecord | null, text: string): GoalStateEntry {
+	const details = goalDetails(goal);
+	if (goal) details.usageAnchor = usageAnchor(text, goal);
+	return details;
 }
 
 export function renderGoalResult(result: { details?: unknown; content: Array<{ type: string; text?: string }> }, options: { expanded?: boolean } | undefined, theme: Theme): Text {
@@ -128,8 +131,8 @@ export function renderGoalResult(result: { details?: unknown; content: Array<{ t
 	const firstText = card.text;
 	const out = (text: string, ..._legacy: unknown[]) => new Text(text + card.suffix, 0, 0);
 	const details = result.details as GoalStateEntry | undefined;
-	const displayText = details && typeof details === "object" && details.goal
-		? restoreDisplayUsage(firstText, details.goal, usageLines(details.goal).join("\n"))
+	const displayText = details && typeof details === "object" && details.goal?.usage
+		? restoreDisplayUsage(firstText, details, usageLines(details.goal).join("\n"))
 		: firstText;
 	if (details && typeof details === "object" && "resultDetail" in details && details.resultDetail && options?.expanded) {
 		// E7: the collapsed heading stays byte-identical; the full reason is one
@@ -172,17 +175,25 @@ export function renderGoalResult(result: { details?: unknown; content: Array<{ t
 	return out(theme.fg("accent", "Goal ") + theme.fg("muted", oneLineSummary(details.goal)), 0, 0);
 }
 
-export function normalizeGoalEventDetails(value: unknown): GoalEventDetails {
+/** A plain text tool result carrying the goal state; `terminate` is included only when given. */
+export function goalTextResult(text: string, goal: GoalRecord | null, terminate?: boolean) {
+	return { content: [{ type: "text" as const, text }], details: goalDetails(goal), ...(terminate === undefined ? {} : { terminate }) };
+}
+
+const GOAL_STATUSES = ["active", "paused", "blocked", "budget_limited", "complete"] as const;
+
+function normalizeGoalEventDetails(value: unknown): GoalEventDetails {
 	const raw = asRecord(value);
 	// "checkpoint" is the only kind writers emit today; "stale" remains a
 	// legacy read for historical checkpoint entries.
 	const kind: GoalEventKind = raw?.kind === "stale" ? "stale" : "checkpoint";
 	const goalId = typeof raw?.goalId === "string" ? raw.goalId : "unknown";
 	const focus: GoalMode | undefined = raw?.focus === "sisyphus" ? "sisyphus" : raw?.focus === "goal" ? "goal" : undefined;
-	const status = raw?.status === "active" || raw?.status === "paused" || raw?.status === "complete" ? (raw.status as GoalStatus) : undefined;
+	const known = (value: unknown): value is GoalStatus => typeof value === "string" && (GOAL_STATUSES as readonly string[]).includes(value);
+	const status = known(raw?.status) ? raw.status : undefined;
 	const currentStatus =
-		raw?.currentStatus === "active" || raw?.currentStatus === "paused" || raw?.currentStatus === "complete"
-			? (raw.currentStatus as GoalStatus)
+		known(raw?.currentStatus)
+			? raw.currentStatus
 			: raw?.currentStatus === null
 				? null
 				: undefined;
@@ -204,66 +215,43 @@ export interface GoalAuditEventDetails {
 	auditor?: string;
 }
 
+function eventStatusLabel(status: GoalStatus): string {
+	return status === "active" ? t("active") : status === "paused" ? t("paused") : status === "blocked" ? t("blocked") : status === "budget_limited" ? t("budget limited") : t("complete");
+}
+
 export function renderGoalEvent(message: { details?: GoalEventDetails }, options: { expanded: boolean }, theme: Theme): Text {
 	const details = normalizeGoalEventDetails(message.details);
-	const label = details.kind === "stale" ? "stale checkpoint" : "checkpoint";
+	const label = details.kind === "stale" ? t("stale checkpoint") : t("checkpoint");
 	if (!options.expanded) {
-		return new Text(theme.fg("customMessageLabel", "Goal ") + theme.fg("customMessageText", label), 0, 0);
+		return new Text(theme.fg("customMessageLabel", `${t("Goal")} `) + theme.fg("customMessageText", label), 0, 0);
 	}
-	const lines = [`Status: ${details.status === "active" ? "running" : details.status ?? "unknown"}`];
-	if (details.objective) lines.push(`Objective: ${details.objective}`);
-	lines.push(`Goal id: ${details.goalId}`);
+	const lines = [t("Status: {status}", { status: details.status === "active" ? t("running") : details.status ? eventStatusLabel(details.status) : t("unknown") })];
+	if (details.objective) lines.push(t("Objective: {objective}", { objective: details.objective }));
+	lines.push(t("Goal id: {id}", { id: details.goalId }));
 	if (details.currentGoalId || details.currentStatus) {
-		lines.push(`Current: ${details.currentGoalId ?? "none"}${details.currentStatus ? ` (${details.currentStatus})` : ""}`);
+		const current = details.currentGoalId ?? t("none");
+		lines.push(details.currentStatus
+			? t("Current: {goal} ({status})", { goal: current, status: eventStatusLabel(details.currentStatus) })
+			: t("Current: {goal}", { goal: current }));
 	}
 	return new Text(
-		theme.fg("customMessageLabel", `Goal ${label}`) + "\n" + theme.fg("customMessageText", lines.join("\n")),
+		theme.fg("customMessageLabel", `${t("Goal")} ${label}`) + "\n" + theme.fg("customMessageText", lines.join("\n")),
 		0,
 		0,
 	);
 }
 
-export function renderGoalAuditEvent(message: { content?: unknown; details?: GoalAuditEventDetails }, _options: { expanded: boolean }, theme: Theme): Text {
+/** An audit result is the auditor's own Markdown report, so it is drawn as Markdown. */
+export function renderGoalAuditEvent(message: { content?: unknown; details?: GoalAuditEventDetails }, _options: { expanded: boolean }, theme: Theme): Component {
 	const phase = message.details?.phase ?? "started";
-	const label = phase === "approved" ? "approved" : phase === "rejected" ? "rejected" : phase === "skipped" ? "skipped" : "started";
-	const content = typeof message.content === "string" ? message.content : `Goal audit ${label}.`;
-	return new Text(
-		theme.fg("customMessageLabel", `Goal audit ${label}`) + "\n" + theme.fg("customMessageText", content),
-		0,
-		0,
-	);
-}
-
-/**
- * Issue #30 v2 markers are self-closing and carry an explicit version:
- * `<pi_goal_continuation goal_id="..." kind="checkpoint" v="2"/>`.
- */
-function matchV2SelfClosingContinuation(text: string): string | null {
-	const match = text.match(/^<pi_goal_continuation\s+goal_id="([^"]+)"[^>]*v="2"\s*\/?>/);
-	return match?.[1] ?? null;
-}
-
-function matchLegacyContinuation(text: string): string | null {
-	// Phase 5 C1: structured outer marker `<pi_goal_continuation goal_id="..." kind="...">`.
-	// Borrowed from pi-codex-goal. More robust than bare bracket text because
-	// the angle brackets + attributes are nearly impossible for users to type
-	// by accident, and the structure is grep-able / parse-able by external tooling.
-	const xmlMatch = text.match(/^<pi_goal_continuation\s+goal_id="([^"]+)"/);
-	if (xmlMatch) return xmlMatch[1] ?? null;
-	return null;
-}
-
-function matchLegacyBracketCheckpoint(text: string): string | null {
-	const match = text.match(/^\[(?:GOAL CHECKPOINT|GOAL CONTINUATION|GOAL STALE) goalId=([^\]\s]+)\]/);
-	return match?.[1] ?? null;
-}
-
-export function extractGoalIdFromInjectedMessage(text: string): string | null {
-	return (
-		matchV2SelfClosingContinuation(text)
-		?? matchLegacyContinuation(text)
-		?? matchLegacyBracketCheckpoint(text)
-	);
+	const label = phase === "approved" ? t("Goal audit approved") : phase === "rejected" ? t("Goal audit rejected") : phase === "skipped" ? t("Goal audit skipped") : t("Goal audit started");
+	const content = typeof message.content === "string" ? message.content : t("{heading}.", { heading: label });
+	const heading = theme.fg("customMessageLabel", label);
+	if (phase !== "approved" && phase !== "rejected") return new Text(heading + "\n" + theme.fg("customMessageText", content), 0, 0);
+	const body = new Container();
+	body.addChild(new Text(heading, 0, 0));
+	body.addChild(new Markdown(content, 0, 0, getMarkdownTheme(), { color: text => theme.fg("customMessageText", text) }));
+	return body;
 }
 
 export function goalEventMessageId(message: { customType?: string; details?: unknown; content?: unknown }): string | null {
@@ -298,7 +286,7 @@ const TRANSIENT_PROVIDER_ERROR_RE = new RegExp(
 		"\\bprotocol[_\\s-]?error\\b",
 		"\\bserver[_\\s]?error\\b",
 		"\\bfinish[_\\s-]?reason:\\s*error\\b",
-		"\\b(?:429|502|503|504|529)\\b",
+		"\\b(?:429|499|502|503|504|529)\\b",
 		"\\brate[_\\s-]?limited\\b",
 		"\\brate[_\\s-]?limit\\b",
 		"\\btoo many requests\\b",
@@ -398,7 +386,7 @@ export function buildGoalHistoryBlock(goal: GoalRecord | null, ledgerEvents: Goa
 	if (!goal) return "";
 	const lines: string[] = [];
 	const audit = latestAuditorResultForGoal(ledgerEvents, goal.id);
- if (latestAuditForGoal(ledgerEvents, goal.id)?.type === "audit_started") lines.push("Latest audit: no recorded result.");
+	if (latestAuditForGoal(ledgerEvents, goal.id)?.type === "audit_started") lines.push("Latest audit: no recorded result.");
 	if (audit) {
 		lines.push(`Last audit: ${audit.verdict} (${audit.at.slice(0, 10)}) — ${auditReportExcerpt(audit.report, 90) || "See full report."}`);
 		lines.push(`${AUDIT_FEEDBACK_REFERENCE} ${AUDIT_REPORT_POINTER}`);
@@ -441,4 +429,8 @@ export function buildGoalTaskDetailBlock(goal: GoalRecord): string {
 		lines.push(`[x] ${t.id}: ${t.title}${t.evidence ? ` — ${t.evidence}` : ""}`);
 	}
 	return lines.join("\n");
+}
+
+export function canContinueAfterTurn(ctx: { mode?: string }): boolean {
+	return ctx.mode !== "print" && ctx.mode !== "json";
 }

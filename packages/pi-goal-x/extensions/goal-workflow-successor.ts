@@ -1,3 +1,4 @@
+import { GoalService } from "./goal-service.ts";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { createHash } from "node:crypto";
@@ -26,14 +27,12 @@ import type { GoalWorkflowIdentity } from "./goal-workflow-control.ts";
 import {
   ARCHIVED_GOALS_DIR,
   GOALS_DIR,
-  atomicWriteGoalFile,
   invalidateGoalPoolCache,
-  makeActiveGoalPath,
   parseGoalFile,
-  readActiveGoalFiles,
+  readActiveGoalPoolView,
   resolveGoalPath,
-  serializeGoalFile,
 } from "./storage/goal-files.ts";
+import { activePathForGoal } from "./storage/goal-paths.ts";
 import { acquireGoalLock } from "./storage/goal-lock.ts";
 
 type SuccessorSource =
@@ -141,7 +140,7 @@ async function confirmDraft(
   ctx: ExtensionContext,
   draft: ReturnType<typeof buildDraft>,
 ) {
-  core.enterGoalModal();
+  core.state.enterModal();
   try {
     const confirmation = await showTaskConfirmation(
       ctx,
@@ -155,7 +154,7 @@ async function confirmDraft(
     if (confirmation.decision !== "confirm")
       throw new Error("The successor was not confirmed.");
   } finally {
-    core.exitGoalModal();
+    core.state.exitModal();
   }
 }
 
@@ -201,7 +200,7 @@ function retireSource(
   );
   const outcome = core.goalService.apply(ctx, {
     expectedGoalId: source.id,
-    focusToken: core.focusedOperationToken(source.id),
+    focusToken: core.state.focusToken(source.id),
     reconcile: false,
     archive: true,
     commitFocused: false,
@@ -237,7 +236,7 @@ function retireSource(
   } finally {
     // Native archival already removed the active file. Do not keep stale focus
     // on a source that can now only be recovered as archived history.
-    core.removeFocusedGoal(ctx, "cleared");
+    core.focus.removeFocused(ctx, "cleared");
   }
 }
 
@@ -252,8 +251,8 @@ function publishGoal(
 ) {
   if (existing) {
     if (current()?.goalId !== goal.id) {
-      core.goalsById.set(goal.id, goal);
-      core.setFocusedGoalId(goal.id, ctx, "selected");
+      core.state.goalsById.set(goal.id, goal);
+      core.focus.setFocus(goal.id, ctx, "selected");
     }
   } else {
     core.goalService.create(ctx, {
@@ -279,7 +278,7 @@ function publishGoal(
     if (!goal.activePath)
       throw new Error("The successor has no native active file.");
     confirmDurable(resolveGoalPath(ctx, GOALS_DIR, goal.activePath));
-    core.appendFocusEntry(goal.id, "created");
+    core.focus.appendEntry(goal.id, "created");
   }
   const focused = current();
   if (
@@ -288,7 +287,7 @@ function publishGoal(
     core.goalService.isTurnBuffered()
   )
     throw new Error("The paused successor could not be confirmed.");
-  core.sendGoalContextMessage(ctx, "created");
+
   core.updateUI(ctx);
   return focused;
 }
@@ -305,13 +304,13 @@ function requireArchivedSource(
     archived?.id !== sourceId ||
     archived.status !== "paused" ||
     archived.autoContinue ||
-    readActiveGoalFiles(ctx).some(({ id }) => id === sourceId)
+    readActiveGoalPoolView(ctx).has(sourceId)
   )
     throw new Error("The original goal's archival was not confirmed.");
   // Read the exact native names as well: unreadable active files must not
   // become evidence that the source was removed from the native pool.
   const activePaths = [
-    makeActiveGoalPath(archived),
+    activePathForGoal(ctx, { ...archived, activePath: undefined }),
     `${GOALS_DIR}/active_goal_${sourceId}.md`,
   ];
   if (
@@ -347,7 +346,7 @@ async function recoverAfterArchive(
     // The archive may be readable after its previous directory sync failed.
     confirmSourceRetirement(
       archiveFile,
-      resolveGoalPath(ctx, GOALS_DIR, makeActiveGoalPath(source)),
+      resolveGoalPath(ctx, GOALS_DIR, activePathForGoal(ctx, { ...source, activePath: undefined })),
     );
     baseline.assertSource();
     deleteChangeBaseline(ctx, sourceId);
@@ -389,7 +388,7 @@ async function prepareFromSource(
   checkSource();
   const lock = acquireGoalLock(ctx, draft.id);
   try {
-    const { hidden, hiddenFile, publishedFile } = progressPaths(
+    const { hiddenFile, publishedFile } = progressPaths(
       ctx,
       source.id,
       draft.id,
@@ -400,7 +399,7 @@ async function prepareFromSource(
       );
     const prior = parseGoalFile(hiddenFile);
     if (prior) assertSameDraft(draft, prior);
-    else atomicWriteGoalFile(ctx, GOALS_DIR, hidden, serializeGoalFile(draft));
+    else GoalService.stageWorkflowSuccessor(ctx, draft);
     confirmDurable(hiddenFile);
     baseline.install(draft.id);
     input.bindPrepared(draft.id);

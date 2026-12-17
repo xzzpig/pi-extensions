@@ -19,7 +19,7 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 
-import { runGit, resolveRepoScope, type RepoKind, type RepoScope } from "./goal-change-manifest.ts";
+import { runGit,  type RepoKind, type RepoScope } from "./goal-change-manifest.ts";
 import {
 	attachUntrackedStat,
 	parseStatusEntries,

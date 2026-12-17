@@ -67,6 +67,23 @@ export function getGoalWorkflowControl(
 ): GoalWorkflowControl | undefined {
   return registry().get(sessionId);
 }
+/** A light session has no focused goal. Never authorize mutations without an engine. */
+export function registerIdleWorkflowControl(sessionId: string): () => void {
+  const unavailable = async () => failure("no-focus", "No focused Goal-X goal.");
+  const service: GoalWorkflowControl = Object.freeze({
+    version: GOAL_WORKFLOW_CONTROL_VERSION,
+    getIdentity: () => undefined,
+    getFocus: () => registry().get(sessionId) === service ? null : undefined,
+    getSnapshot: () => undefined,
+    unfocus: () => false,
+    request: unavailable,
+    handoffPaused: unavailable,
+  });
+  registry().set(sessionId, service);
+  return () => {
+    if (registry().get(sessionId) === service) registry().delete(sessionId);
+  };
+}
 function failure(code: string, reason: string): GoalWorkflowResult {
   return Object.freeze({ ok: false, code, reason });
 }
@@ -215,8 +232,8 @@ function unfocusConfirmedGoal(
       throw new Error("The focused goal or session changed before unfocus.");
     if (
       core.goalService.isTurnBuffered() ||
-      core.activeAudit ||
-      core.auditAbortController
+      core.state.activeAudit ||
+      core.state.auditAbortController
     )
       throw new Error(
         "Native goal work has not settled; retry unfocus after it settles.",
@@ -255,12 +272,12 @@ export function installGoalWorkflowControl(
         )
           return;
         const goal = core.state.goal;
-        if (!goal || core.focusedGoalId !== goal.id) return;
+        if (!goal || core.state.focusedGoalId !== goal.id) return;
         return Object.freeze({
           sessionId,
           goalId: goal.id,
           status: goal.status,
-          focusRevision: core.focusRevision,
+          focusRevision: core.state.focusRevision,
           goalRevision: revision(goal),
         });
       } catch {
@@ -274,7 +291,7 @@ export function installGoalWorkflowControl(
         ctx.sessionManager.getSessionId() !== sessionId
       )
         return;
-      if (core.focusedGoalId === null && !core.state.goal) return null;
+      if (core.state.focusedGoalId === null && !core.state.goal) return null;
       return current();
     };
     const service: GoalWorkflowControl = Object.freeze({

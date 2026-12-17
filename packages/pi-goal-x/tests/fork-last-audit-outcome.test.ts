@@ -22,7 +22,7 @@ import {
 import { buildLedgerIndex } from "../extensions/goal-ledger-index.ts";
 import { createGoal } from "../extensions/goal-record.ts";
 import { GoalWidgetComponent } from "../extensions/widgets/goal-widget.ts";
-import { createMockTheme, createMockTUI } from "./tui-test-utils.ts";
+import { createMockTheme, createMockTUI } from "./support/tui-test-utils.ts";
 
 const at = "2026-11-20T12:00:00Z";
 const start = (auditId: string, goalId = "g"): GoalAuditEvent => ({

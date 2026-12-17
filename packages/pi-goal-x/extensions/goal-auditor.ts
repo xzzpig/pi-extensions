@@ -1,11 +1,10 @@
 import { buildAuditChecklist, auditChecklistPromptLines, auditChecklistExtraPromptLines, type AuditChecklist, type AuditItemProgress } from "./fork-audit-checklist.ts";
 import { AUDITOR_SCOPE_GUIDANCE } from "./fork-audit-scope.ts";
-import { auditorSessionRuntimeOptions } from "./fork-auditor-runtime-options.ts";
-import { createExtensionRuntime, type ExtensionContext, type ModelRuntime, type ResourceLoader } from "@earendil-works/pi-coding-agent";
+export { makeAuditorResourceLoader, resolveAuditorSessionModelOptions } from "./fork-auditor-resources.ts";
 import type { GoalRecord, GoalTask, GoalTaskList } from "./goal-record.ts";
 import { countTaskSubtree } from "./goal-task-count.ts";
 import type { GoalAuditorSettings, GoalSettings } from "./goal-settings.ts";
-import { statusLabel } from "./goal-core.ts";
+import { statusLabel } from "./goal-display.ts";
 
 /**
  * Fork-only re-exports. Upstream runs the completion auditor in an in-process
@@ -258,37 +257,4 @@ export function buildGoalAuditorPrompt(args: {
 		"Use report_auditor_progress for each supplied checkId: report state='running' before inspecting it, then 'passed' or 'failed' with a brief detail describing evidence or the gap. Rechecking may revise a state. Do not add or rename checklist items. These states are display-only and do not replace the final verdict.",
 		"Finish by calling structured_output exactly once with { verdict: 'approved' | 'disapproved', report: string, findings: string[] }.",
 	].join("\n");
-}
-
-export function makeAuditorResourceLoader(systemPrompt = [
-	"You are a read-only completion auditor running in an isolated pi agent session.",
-	"Inspect the repository and decide whether the claimed goal completion is genuinely satisfied.",
-	"Never modify files. Never approve unless the actual user objective is complete.",
-].join("\n")): ResourceLoader {
-	return {
-		getExtensions: () => ({ extensions: [], errors: [], runtime: createExtensionRuntime() }),
-		getSkills: () => ({ skills: [], diagnostics: [] }),
-		getPrompts: () => ({ prompts: [], diagnostics: [] }),
-		getThemes: () => ({ themes: [], diagnostics: [] }),
-		getAgentsFiles: () => ({ agentsFiles: [] }),
-		getSystemPrompt: () => systemPrompt,
-		getSystemPromptSource: () => undefined,
-		getAppendSystemPrompt: () => [],
-		getAppendSystemPromptSources: () => [],
-	extendResources: () => {},
-		reload: async () => {},
-	};
-}
-
-/**
- * Options that reuse the parent session's auth + registered providers for the nested auditor.
- *
- * Pi 1.4's extension ModelRegistry wraps the live ModelRuntime.
- * Sharing that runtime keeps extension providers such as `pi-cursor-sdk`'s `cursor`
- * provider (and its auth) available. Without this, the auditor builds a fresh runtime
- * with an empty resource loader, so Cursor models fail with "No API key found for cursor"
- * even when `~/.pi/agent/auth.json` has a Cursor key.
- */
-export function resolveAuditorSessionModelOptions(ctx: ExtensionContext): { modelRuntime?: ModelRuntime } {
-	return auditorSessionRuntimeOptions(ctx);
 }

@@ -1,14 +1,15 @@
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
-import type { GoalCore } from "./goal-state.ts";
+import type { InterruptionHost } from "./goal-scheduler-host.ts";
 import { loadGoalSettings } from "./goal-settings.ts";
+import { t } from "./i18n/index.ts";
 
 /** A user-stopped turn must not become a retry, nor affect a replacement goal. */
 export class GoalInterruption {
 	private heldGoalId: string | undefined;
 	private abortedGoalId: string | undefined;
 	private finishGoalId: string | undefined;
-	private core: GoalCore;
-	constructor(core: GoalCore) { this.core = core; }
+	private core: InterruptionHost;
+	constructor(core: InterruptionHost) { this.core = core; }
 	isHeld(goalId = this.core.state.goal?.id): boolean { return !!goalId && this.heldGoalId === goalId && this.core.state.goal?.id === goalId && this.core.state.goal.status === "active"; }
 	ignoreAbort(goalId = this.core.runningGoalId ?? this.core.state.goal?.id): boolean { return !!goalId && this.abortedGoalId === goalId; }
 	settled(): void { if (this.isHeld()) this.core.clearActiveAccounting(); this.abortedGoalId = undefined; this.finishGoalId = undefined; }
@@ -26,8 +27,8 @@ export class GoalInterruption {
 		this.abortedGoalId = goal.id;
 		this.core.clearContinuationState();
 		this.core.scheduler.interrupt(ctx);
-		ctx.ui.setStatus("goal-interrupt", "Turn stopped · press pause again to pause the goal · Resume or send a message to continue");
-		ctx.ui.notify("Turn stopped. The goal is waiting for you; Resume or send a message to continue.", "info");
+		ctx.ui.setStatus("goal-interrupt", t("Turn stopped · press pause again to pause the goal · Resume or send a message to continue"));
+		ctx.ui.notify(t("Turn stopped. The goal is waiting for you; Resume or send a message to continue."), "info");
 		ctx.abort?.();
 		this.core.updateUI(ctx);
 	}

@@ -44,7 +44,7 @@ export type ThinkingLevel = typeof GOAL_THINKING_LEVELS[number];
 
 // Completion-auditor settings live in a fork-only module (single leaf table).
 import {
-  ALLOWED_AUDITOR_KEYS,
+
   AUDITOR_FIELD_BY_KEY,
   AUDITOR_FIELD_BY_SPELLING,
   AUDITOR_FIELDS,
@@ -182,6 +182,8 @@ export interface GoalSettingsResolvedShape {
 	auditorProjectResources?: boolean;
 	/** F5: stall detector timeout in minutes (0 = off). */
 	stallTimeoutMinutes?: number;
+	maxIdleTurns?: number;
+	maxGoalMinutes?: number;
 	/** Optional extension-run limit per creation/resume; zero disables, absent inherits (default unlimited). */
 	maxAutonomousRuns?: number;
 	/**
@@ -496,33 +498,7 @@ function asBoundedStringList(value: unknown, itemMaxLength: number): { items?: s
 	return { items };
 }
 
-const ALLOWED_SETTINGS_KEYS = new Set([
-	"disableTasks",
-	"disableContracts",
-	"subtaskDepth",
-	"provider",
-	"model",
-	"thinkingLevel",
-	"thinking_level",
-	"disabled",
-	"autoSelectSingleGoal",
-	"auditorProjectResources",
-	"stallTimeoutMinutes",
-	"maxAutonomousRuns",
-	"strictExecutionContract",
-	"idleContinuationBackoff",
-	"objectiveMaxChars",
-	"keybindings",
-	"commands",
-	"pauseOrder",
-	"hideUnfocusedBanner",
-	"showAutonomousRuns",
-	"showContextUsage",
-	"hideUnfocusedPrompt",
-	"goalsRoot",
-	"oracle",
-	"networkRecovery",
-]);
+
 
 const ALLOWED_NETWORK_RECOVERY_KEYS = new Set(["maxAttempts", "maxDelayMs", "recoverableErrors"]);
 /** `networkRecovery.recoverableErrors` caps; an invalid list is dropped as a whole. */
@@ -606,6 +582,8 @@ export function parseSettingsLayer(
 				else layer.maxAutonomousRuns = n;
 				break;
 			}
+			case "maxIdleTurns":
+			case "maxGoalMinutes":
 			case "stallTimeoutMinutes":
 			case "objectiveMaxChars": {
 				const parsed = asNonNegativeInt(value);
@@ -629,6 +607,18 @@ export function parseSettingsLayer(
 				} else {
 					legacyAuditor.changeManifestDepth = parsed;
 				}
+				break;
+			}
+			case "auditorMaxToolCalls": {
+				const count = asNonNegativeInt(value);
+				if (count === undefined || !Number.isSafeInteger(count)) diagnostics.push(diagnostic("invalid_value", `${key} must be a nonnegative integer`, key));
+				else legacyAuditor.maxToolCalls = count;
+				break;
+			}
+			case "auditorTimeoutMinutes": {
+				const minutes = asNonNegativeInt(value);
+				if (minutes === undefined || minutes * 60_000 > MAX_AUDITOR_TIMEOUT_MS) diagnostics.push(diagnostic("invalid_value", `${key} is outside the supported timer range`, key));
+				else if (minutes > 0) legacyAuditor.timeoutMs ??= minutes * 60_000;
 				break;
 			}
 			case "auditorTimeoutMs": {
@@ -1041,9 +1031,7 @@ function resolveLeaf<T>(args: {
 	return { value: args.defaultValue, source: "default" };
 }
 
-function pathKey(...parts: Array<string | undefined>): string {
-	return parts.filter((p) => p !== undefined).join(".");
-}
+
 
 /**
  * Resolve both layers + env into one snapshot with per-leaf provenance.
@@ -1099,23 +1087,11 @@ function resolvedSettingsSnapshot(cwd: string, env: NodeJS.ProcessEnv): Settings
 	// (Legacy flat auditor keys were folded into layer.auditor at parse time,
 	// so every leaf below reads the merged per-layer value directly.)
 	// SAFETY: phantom default — resolveLeaf only checks === undefined (see its doc).
-	const auditorProvider = track("auditor.provider", resolveLeaf<string>({
-		projectValue: project.layer.auditor?.provider,
-		globalValue: global.layer.auditor?.provider,
-		defaultValue: undefined as unknown as string,
-	}));
+
 	// SAFETY: phantom default — resolveLeaf only checks === undefined (see its doc).
-	const auditorModel = track("auditor.model", resolveLeaf<string>({
-		projectValue: project.layer.auditor?.model,
-		globalValue: global.layer.auditor?.model,
-		defaultValue: undefined as unknown as string,
-	}));
+
 	// SAFETY: phantom default — resolveLeaf only checks === undefined (see its doc).
-	const auditorThinkingLevel = track("auditor.thinkingLevel", resolveLeaf<ThinkingLevel>({
-		projectValue: project.layer.auditor?.thinkingLevel,
-		globalValue: global.layer.auditor?.thinkingLevel,
-		defaultValue: undefined as unknown as ThinkingLevel,
-	}));
+
 	// One leaf table (fork-only goal-auditor-settings.ts) drives resolution,
 	// persistence and the status report; add a leaf there, not here.
 	const auditorLeaves: Partial<Record<keyof GoalAuditorSettings, unknown>> = {};
@@ -1280,6 +1256,8 @@ function resolvedSettingsSnapshot(cwd: string, env: NodeJS.ProcessEnv): Settings
 		showContextUsage,
 		hideUnfocusedPrompt,
 		goalsRoot,
+		maxIdleTurns: track("maxIdleTurns", resolveLeaf({ projectValue: project.layer.maxIdleTurns, globalValue: global.layer.maxIdleTurns, defaultValue: 4 })),
+		maxGoalMinutes: track("maxGoalMinutes", resolveLeaf({ projectValue: project.layer.maxGoalMinutes, globalValue: global.layer.maxGoalMinutes, defaultValue: 0 })),
 		stallTimeoutMinutes,
 		maxAutonomousRuns,
 		idleContinuationBackoff,
@@ -1701,6 +1679,8 @@ function buildPersistedLayer(settings: GoalSettings): Record<string, unknown> {
 	if (settings.idleContinuationBackoff !== undefined) persisted.idleContinuationBackoff = settings.idleContinuationBackoff;
 	if (settings.strictExecutionContract !== undefined) persisted.strictExecutionContract = settings.strictExecutionContract;
 	if (settings.maxAutonomousRuns !== undefined) persisted.maxAutonomousRuns = settings.maxAutonomousRuns;
+	if (settings.maxIdleTurns !== undefined) persisted.maxIdleTurns = settings.maxIdleTurns;
+	if (settings.maxGoalMinutes !== undefined) persisted.maxGoalMinutes = settings.maxGoalMinutes;
 	if (settings.stallTimeoutMinutes !== undefined) persisted.stallTimeoutMinutes = settings.stallTimeoutMinutes;
 	if (settings.objectiveMaxChars !== undefined) persisted.objectiveMaxChars = settings.objectiveMaxChars;
 	if (settings.keybindings) persisted.keybindings = structuredClone(settings.keybindings);
@@ -1800,7 +1780,7 @@ export function effectiveSettingsReport(cwd: string, env: NodeJS.ProcessEnv = pr
 	}
 	for (const [id] of GOAL_COMMANDS) {
 		const source = snapshot.provenance.get(`commands.${id}`)?.source ?? "default";
-		lines.push(`  ${id}: ${(snapshot.provenance.get(`commands.${id}`)?.value as string[]).map(route => `/${route}`).join(", ") || "disabled"} (${source})`);
+		lines.push(`  ${id}: ${(snapshot.value.commands?.[id] ?? [id]).map(route => `/${route}`).join(", ") || "disabled"} (${source})`);
 	}
 	for (const action of GOAL_KEY_ACTIONS) {
 		const source = snapshot.provenance.get(action.path.join("."));

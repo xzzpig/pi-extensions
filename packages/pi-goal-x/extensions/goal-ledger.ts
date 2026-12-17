@@ -5,12 +5,13 @@ import { goalAuditFailure, validAcceptedAuditTerminal } from "./fork-goal-audit-
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { renameAtomicSync } from "./storage/atomic-rename.ts";
-import { nowIso, safeIdPart, type GoalRecord } from "./goal-record.ts";
+import { nowIso, safeIdPart,  } from "./goal-record.ts";
 import type { OracleConsultState } from "./goal-oracle.ts";
 
 export const GOAL_LEDGER_FILE = ".pi/goals/goal_events.jsonl";
 
 export type GoalLedgerEvent =
+	| { type: "goal_cache_warning"; goalId: string; pct: number; prompt: number; read: number; at: string }
   | { type: "goal_created"; goalId: string; objective: string; sisyphus: boolean; autoContinue: boolean; at: string }
   | { type: "goal_focused"; goalId: string; reason: string; at: string }
   | { type: "goal_unfocused"; reason: string; at: string }
@@ -46,10 +47,10 @@ export type GoalLedgerEvent =
 export type GoalLedgerContext = GoalStorageContext;
 
 export interface GoalLedgerReadResult {
-  events: GoalLedgerEvent[];
-  malformed: number;
-  /** Opaque generation for borrowed, read-only history views; replaced on append/refresh. */
-  revision?: object;
+	events: GoalLedgerEvent[];
+	malformed: number;
+	/** Opaque generation for borrowed, read-only history views; replaced on append/refresh. */
+	revision?: object;
 }
 
 export interface ReconstructedGoalState {
@@ -80,7 +81,7 @@ function safeGoalId(value: string): string {
 }
 
 export function goalLedgerPath(ctx: GoalLedgerContext): string {
-  return goalStoragePath(ctx, GOAL_LEDGER_FILE);
+	return goalStoragePath(ctx, GOAL_LEDGER_FILE);
 }
 
 export type GoalLedgerAppendResult = { ok: true } | { ok: false; error: unknown };
@@ -107,43 +108,43 @@ export function appendGoalEvent(ctx: GoalLedgerContext, event: GoalLedgerEvent):
  * in-memory ledger cache in one step too.
  */
 export function appendGoalEvents(ctx: GoalLedgerContext, events: GoalLedgerEvent[]): GoalLedgerAppendResult {
-  if (events.length === 0) return { ok: true };
-  return appendLedgerLines(ctx, events);
+	if (events.length === 0) return { ok: true };
+	return appendLedgerLines(ctx, events);
 }
 
 function appendLedgerLines(ctx: GoalLedgerContext, events: GoalLedgerEvent[]): GoalLedgerAppendResult {
-  const filePath = goalLedgerPath(ctx);
-  const dir = path.dirname(filePath);
-  // NAF: per-dir memo — mkdir once per directory per process; steady-state
-  // appends skip it entirely (0 ops for the dir).
-  if (!ledgerDirsKnown.has(dir)) {
-    try {
-      ensureGoalStorageDirectory(ctx, ".pi/goals", false);
-      ledgerDirsKnown.add(dir);
-    } catch (err) {
-      return { ok: false, error: err };
-    }
-  }
+	const filePath = goalLedgerPath(ctx);
+	const dir = path.dirname(filePath);
+	// NAF: per-dir memo — mkdir once per directory per process; steady-state
+	// appends skip it entirely (0 ops for the dir).
+	if (!ledgerDirsKnown.has(dir)) {
+		try {
+			ensureGoalStorageDirectory(ctx, ".pi/goals", false);
+			ledgerDirsKnown.add(dir);
+		} catch (err) {
+			return { ok: false, error: err };
+		}
+	}
 
-  const lines = events.map((event) => JSON.stringify(event) + "\n").join("");
-  // NAF: direct O_APPEND write (one op) instead of the temp-write→read→append
-  // dance — a single JSONL line (or one batched block) is appended atomically
-  // by the OS; torn-line handling lives in the reader, not here.
-  try {
-    if (isExternalGoalStorage(ctx)) {
-      ensureGoalStorageDirectory(ctx, ".pi/goals");
-      try { if (fs.lstatSync(filePath).isSymbolicLink()) throw new Error(`Goal ledger is a symlink: ${filePath}`); }
-      catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
-    }
-    fs.appendFileSync(filePath, lines, "utf8");
-  } catch (err) {
-    return { ok: false, error: err };
-  }
-  extendLedgerCache(filePath, lines, events);
-  // Best-effort checkpoint maintenance: bounded cold starts depend on it, but
-  // the ledger append above is authoritative and never rolled back.
+	const lines = events.map((event) => JSON.stringify(event) + "\n").join("");
+	// NAF: direct O_APPEND write (one op) instead of the temp-write→read→append
+	// dance — a single JSONL line (or one batched block) is appended atomically
+	// by the OS; torn-line handling lives in the reader, not here.
+	try {
+		if (isExternalGoalStorage(ctx)) {
+			ensureGoalStorageDirectory(ctx, ".pi/goals");
+			try { if (fs.lstatSync(filePath).isSymbolicLink()) throw new Error(`Goal ledger is a symlink: ${filePath}`); }
+			catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
+		}
+		fs.appendFileSync(filePath, lines, "utf8");
+	} catch (err) {
+		return { ok: false, error: err };
+	}
+	extendLedgerCache(filePath, lines, events);
+	// Best-effort checkpoint maintenance: bounded cold starts depend on it, but
+	// the ledger append above is authoritative and never rolled back.
   updateLedgerCheckpointAfterAppend(filePath, lines, events);
-  return { ok: true };
+	return { ok: true };
 }
 
 /** Directories whose ledger file exists (per-dir mkdir memo). */
@@ -156,12 +157,12 @@ const ledgerDirsKnown = new Set<string>();
  * edits to the ledger go stale mid-session (documented in the naf spec).
  */
 interface LedgerCacheEntry {
-  size: number;
-  mtimeMs: number;
-  chars: number;
-  events: GoalLedgerEvent[];
-  malformed: number;
-  revision: object;
+	size: number;
+	mtimeMs: number;
+	chars: number;
+	events: GoalLedgerEvent[];
+	malformed: number;
+	revision: object;
 }
 
 const ledgerCache = new Map<string, LedgerCacheEntry>();
@@ -172,81 +173,81 @@ const ledgerCache = new Map<string, LedgerCacheEntry>();
  */
 export function invalidateGoalLedgerCache(): void {
 	ledgerCache.clear();
- runtimeReady.clear();
+	runtimeReady.clear();
 	checkpointCache.clear();
 	lastCheckpointDiskWrite.clear();
 }
 
 /** Keep the zero-op ledger cache in sync with an in-process append (no fs ops). */
 function extendLedgerCache(filePath: string, lines: string, events: GoalLedgerEvent[]): void {
-  const cached = ledgerCache.get(filePath);
-  if (!cached) return;
-  for (const event of events) cached.events.push(sanitizeEvent(event));
-  ledgerCache.set(filePath, {
-    size: cached.size + Buffer.byteLength(lines, "utf8"),
-    mtimeMs: cached.mtimeMs,
-    chars: cached.chars + lines.length,
-    events: cached.events,
-    malformed: cached.malformed,
-    revision: {},
-  });
+	const cached = ledgerCache.get(filePath);
+	if (!cached) return;
+	for (const event of events) cached.events.push(sanitizeEvent(event));
+	ledgerCache.set(filePath, {
+		size: cached.size + Buffer.byteLength(lines, "utf8"),
+		mtimeMs: cached.mtimeMs,
+		chars: cached.chars + lines.length,
+		events: cached.events,
+		malformed: cached.malformed,
+		revision: {},
+	});
 }
 
 export function readGoalLedger(ctx: GoalLedgerContext): GoalLedgerReadResult {
-  const filePath = goalLedgerPath(ctx);
-  const cached = ledgerCache.get(filePath);
-  if (cached) {
-    // NAF zero-op steady state: no stat, no read, no parse. The cache is kept
-    // current by extendLedgerCache on every in-process append; external
-    // (non-extension) edits to the ledger go stale mid-session (documented).
-    return { events: cached.events, malformed: cached.malformed, revision: cached.revision };
-  }
+	const filePath = goalLedgerPath(ctx);
+	const cached = ledgerCache.get(filePath);
+	if (cached) {
+		// NAF zero-op steady state: no stat, no read, no parse. The cache is kept
+		// current by extendLedgerCache on every in-process append; external
+		// (non-extension) edits to the ledger go stale mid-session (documented).
+		return { events: cached.events, malformed: cached.malformed, revision: cached.revision };
+	}
   return readGoalLedgerCold(ctx, filePath);
 }
 
 /** Cold read: full file read + parse, populating the zero-op cache. */
 function readGoalLedgerCold(ctx: GoalLedgerContext, filePath: string): GoalLedgerReadResult {
-  let content: string;
-  try {
-    content = fs.readFileSync(filePath, "utf8");
-  } catch {
-    // Missing or unreadable: cache the empty result so repeated reads are zero-op.
-    const empty = {events: [], malformed: 0, revision: {}};
-    ledgerCache.set(filePath, {size: 0, mtimeMs: 0, chars: 0, ...empty});
-    return empty;
-  }
-  const parsed = parseLedgerLines(content);
-  const result = {...parsed, revision: {}};
-  ledgerCache.set(filePath, { size: Buffer.byteLength(content, "utf8"), mtimeMs: 0, chars: content.length, ...result });
-  return result;
+	let content: string;
+	try {
+		content = fs.readFileSync(filePath, "utf8");
+	} catch {
+		// Missing or unreadable: cache the empty result so repeated reads are zero-op.
+		const empty = {events: [], malformed: 0, revision: {}};
+		ledgerCache.set(filePath, {size: 0, mtimeMs: 0, chars: 0, ...empty});
+		return empty;
+	}
+	const parsed = parseLedgerLines(content);
+	const result = {...parsed, revision: {}};
+	ledgerCache.set(filePath, { size: Buffer.byteLength(content, "utf8"), mtimeMs: 0, chars: content.length, ...result });
+	return result;
 }
 
 /** Parse a JSONL ledger body into sanitized events + a malformed-line count. */
 function parseLedgerLines(content: string): GoalLedgerReadResult {
-  const events: GoalLedgerEvent[] = [];
-  // Goal IDs repeat across most rows. A bounded per-read map avoids repeated sanitation.
-  const goalIds = new Map<string, string>();
-  let malformed = 0;
-  for (const line of content.split("\n")) {
-    const trimmed = line.trim();
-    if (!trimmed) continue;
-    try {
-      const parsed = JSON.parse(trimmed) as unknown;
-      if (isValidLedgerEvent(parsed)) {
-        if ("goalId" in parsed) {
-          let id = goalIds.get(parsed.goalId);
+	const events: GoalLedgerEvent[] = [];
+	// Goal IDs repeat across most rows. A bounded per-read map avoids repeated sanitation.
+	const goalIds = new Map<string, string>();
+	let malformed = 0;
+	for (const line of content.split("\n")) {
+		const trimmed = line.trim();
+		if (!trimmed) continue;
+		try {
+			const parsed = JSON.parse(trimmed) as unknown;
+			if (isValidLedgerEvent(parsed)) {
+				if ("goalId" in parsed) {
+					let id = goalIds.get(parsed.goalId);
           if (id === undefined) { id = safeGoalId(parsed.goalId); if (goalIds.size < 1024) goalIds.set(parsed.goalId, id); }
-          parsed.goalId = id;
-        }
-        events.push(parsed);
-      } else {
-        malformed++;
-      }
-    } catch {
-      malformed++;
-    }
-  }
-  return { events, malformed };
+					parsed.goalId = id;
+				}
+				events.push(parsed);
+			} else {
+				malformed++;
+			}
+		} catch {
+			malformed++;
+		}
+	}
+	return { events, malformed };
 }
 
 // ---------------------------------------------------------------------------
@@ -285,12 +286,12 @@ export interface LedgerCheckpoint {
 }
 
 export interface LedgerStateReadResult {
-  state: ReconstructedLedgerState;
-  recentEventsByGoal: Map<string, GoalLedgerEvent[]>;
-  malformed: number;
-  coveredBytes: number;
-  coveredEvents: number;
-  source: "cache" | "checkpoint" | "tail" | "full";
+	state: ReconstructedLedgerState;
+	recentEventsByGoal: Map<string, GoalLedgerEvent[]>;
+	malformed: number;
+	coveredBytes: number;
+	coveredEvents: number;
+	source: "cache" | "checkpoint" | "tail" | "full";
 }
 
 /** In-process checkpoint mirror (null = known absent). */
@@ -540,20 +541,20 @@ function buildCheckpointFromEvents(events: GoalLedgerEvent[], coveredBytes: numb
 
 /** Positioned read of the ledger bytes past `offset`, parsed as JSONL. */
 function readLedgerTailFrom(filePath: string, offset: number): GoalLedgerReadResult {
-  try {
-    const fd = fs.openSync(filePath, "r");
-    try {
-      const size = fs.fstatSync(fd).size;
-      const len = Math.max(0, size - offset);
-      const buf = Buffer.alloc(len);
-      if (len > 0) fs.readSync(fd, buf, 0, len, offset);
-      return parseLedgerLines(buf.toString("utf8"));
-    } finally {
-      fs.closeSync(fd);
-    }
-  } catch {
-    return { events: [], malformed: 0 };
-  }
+	try {
+		const fd = fs.openSync(filePath, "r");
+		try {
+			const size = fs.fstatSync(fd).size;
+			const len = Math.max(0, size - offset);
+			const buf = Buffer.alloc(len);
+			if (len > 0) fs.readSync(fd, buf, 0, len, offset);
+			return parseLedgerLines(buf.toString("utf8"));
+		} finally {
+			fs.closeSync(fd);
+		}
+	} catch {
+		return { events: [], malformed: 0 };
+	}
 }
 
 /**
@@ -609,117 +610,117 @@ function updateLedgerCheckpointAfterAppend(filePath: string, lines: string, even
  */
 /** Current bounded runtime projections, initialized once from checkpoint + tail. */
 function runtimeIndex(ctx: GoalLedgerContext): Map<string, GoalLedgerIndex> {
- const filePath = goalLedgerPath(ctx);
- if (!runtimeReady.has(filePath)) {
-  loadLedgerState(ctx);
-  const cp = checkpointCache.get(filePath);
-  if (!cp) {
-   const full = readGoalLedger(ctx);
-   checkpointCache.set(filePath, buildCheckpointFromEvents(full.events, ledgerCache.get(filePath)?.size ?? 0));
-  }
-  // Hot consumers do not retain a second full-history representation.
-  ledgerCache.delete(filePath);
-  runtimeReady.add(filePath);
- }
- return checkpointCache.get(filePath)!.runtimeIndex;
+	const filePath = goalLedgerPath(ctx);
+	if (!runtimeReady.has(filePath)) {
+		loadLedgerState(ctx);
+		const cp = checkpointCache.get(filePath);
+		if (!cp) {
+			const full = readGoalLedger(ctx);
+			checkpointCache.set(filePath, buildCheckpointFromEvents(full.events, ledgerCache.get(filePath)?.size ?? 0));
+		}
+		// Hot consumers do not retain a second full-history representation.
+		ledgerCache.delete(filePath);
+		runtimeReady.add(filePath);
+	}
+	return checkpointCache.get(filePath)!.runtimeIndex;
 }
 const runtimeReady = new Set<string>();
 export function goalActivityEvents(ctx: GoalLedgerContext, goalId: string): GoalLedgerEvent[] {
- return indexedActivityEvents(runtimeIndex(ctx).get(goalId)?.activity ?? []);
+	return indexedActivityEvents(runtimeIndex(ctx).get(goalId)?.activity ?? []);
 }
 export function goalRuntimeAuditFailure(ctx: GoalLedgerContext, goalId: string) {
  return goalAuditFailure(runtimeIndex(ctx).get(goalId));
 }
 export function goalRuntimeEvents(ctx: GoalLedgerContext, goalId: string): GoalLedgerEvent[] {
- const entry = runtimeIndex(ctx).get(goalId);
- if (!entry) return [];
- const recent = entry.recent;
- const same = (a: GoalLedgerEvent | undefined, b: GoalLedgerEvent | undefined) => a === b || !!a && !!b && a.type === b.type && a.at === b.at && JSON.stringify(a) === JSON.stringify(b);
- const prior = same(entry.settledAudit, entry.audit) ? undefined : entry.settledAudit;
- const pinned = [prior, entry.completion, entry.auditStarted, entry.audit];
- return [...pinned.filter((event, index): event is GoalLedgerEvent => !!event
-  && !recent.some(other => same(event, other))
-  && !pinned.slice(0, index).some(other => same(event, other))), ...recent];
+	const entry = runtimeIndex(ctx).get(goalId);
+	if (!entry) return [];
+	const recent = entry.recent;
+	const same = (a: GoalLedgerEvent | undefined, b: GoalLedgerEvent | undefined) => a === b || !!a && !!b && a.type === b.type && a.at === b.at && JSON.stringify(a) === JSON.stringify(b);
+	const prior = same(entry.settledAudit, entry.audit) ? undefined : entry.settledAudit;
+	const pinned = [prior, entry.completion, entry.auditStarted, entry.audit];
+	return [...pinned.filter((event, index): event is GoalLedgerEvent => !!event
+		&& !recent.some(other => same(event, other))
+		&& !pinned.slice(0, index).some(other => same(event, other))), ...recent];
 }
 export function goalOracleState(ctx: GoalLedgerContext, goalId: string, fingerprint: string) {
- const state = runtimeIndex(ctx).get(goalId)?.oracle.get(fingerprint);
- return state ? { ...state } : { failedAttempts: 0, followupAttempted: false };
+	const state = runtimeIndex(ctx).get(goalId)?.oracle.get(fingerprint);
+	return state ? { ...state } : { failedAttempts: 0, followupAttempted: false };
 }
 
 export function loadLedgerState(ctx: GoalLedgerContext): LedgerStateReadResult {
-  const filePath = goalLedgerPath(ctx);
-  const cached = ledgerCache.get(filePath);
-  if (cached) {
-    let cp = checkpointCache.get(filePath);
-    if (!cp || cp.coveredBytes !== cached.size || cp.coveredEvents !== cached.events.length) {
-      cp = buildCheckpointFromEvents(cached.events, cached.size);
-      checkpointCache.set(filePath, cp);
-    }
-    return {
-      state: finalizeLedgerState(cloneAccumulator(cp.acc)),
-      recentEventsByGoal: new Map(cp.recentEventsByGoal),
-      malformed: cached.malformed,
-      coveredBytes: cached.size,
-      coveredEvents: cached.events.length,
-      source: "cache",
-    };
-  }
-  const cp = readLedgerCheckpointFile(filePath);
+	const filePath = goalLedgerPath(ctx);
+	const cached = ledgerCache.get(filePath);
+	if (cached) {
+		let cp = checkpointCache.get(filePath);
+		if (!cp || cp.coveredBytes !== cached.size || cp.coveredEvents !== cached.events.length) {
+			cp = buildCheckpointFromEvents(cached.events, cached.size);
+			checkpointCache.set(filePath, cp);
+		}
+		return {
+			state: finalizeLedgerState(cloneAccumulator(cp.acc)),
+			recentEventsByGoal: new Map(cp.recentEventsByGoal),
+			malformed: cached.malformed,
+			coveredBytes: cached.size,
+			coveredEvents: cached.events.length,
+			source: "cache",
+		};
+	}
+	const cp = readLedgerCheckpointFile(filePath);
   let size = 0;
-  try {
-    size = fs.statSync(filePath).size;
-  } catch {
-    size = 0;
-  }
-  if (cp && cp.coveredBytes === size) {
-    return {
-      state: finalizeLedgerState(cloneAccumulator(cp.acc)),
-      recentEventsByGoal: new Map(cp.recentEventsByGoal),
-      malformed: 0,
-      coveredBytes: cp.coveredBytes,
-      coveredEvents: cp.coveredEvents,
-      source: "checkpoint",
-    };
-  }
-  if (cp && cp.coveredBytes < size) {
-    const tail = readLedgerTailFrom(filePath, cp.coveredBytes);
-    const acc = cloneAccumulator(cp.acc);
-    const recent = new Map(cp.recentEventsByGoal);
-    for (const event of tail.events) {
+	try {
+		size = fs.statSync(filePath).size;
+	} catch {
+		size = 0;
+	}
+	if (cp && cp.coveredBytes === size) {
+		return {
+			state: finalizeLedgerState(cloneAccumulator(cp.acc)),
+			recentEventsByGoal: new Map(cp.recentEventsByGoal),
+			malformed: 0,
+			coveredBytes: cp.coveredBytes,
+			coveredEvents: cp.coveredEvents,
+			source: "checkpoint",
+		};
+	}
+	if (cp && cp.coveredBytes < size) {
+		const tail = readLedgerTailFrom(filePath, cp.coveredBytes);
+		const acc = cloneAccumulator(cp.acc);
+		const recent = new Map(cp.recentEventsByGoal);
+		for (const event of tail.events) {
       applyLedgerEvent(acc, event);
-      indexLedgerEvent(cp.runtimeIndex, event);
-      const goalId = goalIdOf(event);
-      if (goalId) appendRecent(recent, goalId, event);
-    }
-    const state = finalizeLedgerState(acc);
-    const updated: LedgerCheckpoint = {
-      ...cp,
-      acc,
-      recentEventsByGoal: recent,
-      coveredBytes: size,
-      coveredEvents: cp.coveredEvents + tail.events.length,
-      createdAt: nowIso(),
-    };
-    checkpointCache.set(filePath, updated);
-    writeLedgerCheckpointAtomic(filePath, updated);
+			indexLedgerEvent(cp.runtimeIndex, event);
+			const goalId = goalIdOf(event);
+			if (goalId) appendRecent(recent, goalId, event);
+		}
+		const state = finalizeLedgerState(acc);
+		const updated: LedgerCheckpoint = {
+			...cp,
+			acc,
+			recentEventsByGoal: recent,
+			coveredBytes: size,
+			coveredEvents: cp.coveredEvents + tail.events.length,
+			createdAt: nowIso(),
+		};
+		checkpointCache.set(filePath, updated);
+		writeLedgerCheckpointAtomic(filePath, updated);
     lastCheckpointDiskWrite.set(filePath, { appendsSinceWrite: updated.coveredEvents, at: Date.now() });
-    return { state, recentEventsByGoal: recent, malformed: tail.malformed, coveredBytes: size, coveredEvents: updated.coveredEvents, source: "tail" };
-  }
-  // Full fallback: missing/corrupt checkpoint, version mismatch, or the ledger
-  // was rewritten to be smaller than the checkpoint's coverage.
+		return { state, recentEventsByGoal: recent, malformed: tail.malformed, coveredBytes: size, coveredEvents: updated.coveredEvents, source: "tail" };
+	}
+	// Full fallback: missing/corrupt checkpoint, version mismatch, or the ledger
+	// was rewritten to be smaller than the checkpoint's coverage.
   const full = readGoalLedgerCold(ctx, filePath);
-  const fresh = buildCheckpointFromEvents(full.events, size);
-  checkpointCache.set(filePath, fresh);
-  writeLedgerCheckpointAtomic(filePath, fresh);
+	const fresh = buildCheckpointFromEvents(full.events, size);
+	checkpointCache.set(filePath, fresh);
+	writeLedgerCheckpointAtomic(filePath, fresh);
   lastCheckpointDiskWrite.set(filePath, { appendsSinceWrite: fresh.coveredEvents, at: Date.now() });
-  return {
-    state: finalizeLedgerState(cloneAccumulator(fresh.acc)),
-    recentEventsByGoal: new Map(fresh.recentEventsByGoal),
-    malformed: full.malformed,
-    coveredBytes: size,
-    coveredEvents: full.events.length,
-    source: "full",
-  };
+	return {
+		state: finalizeLedgerState(cloneAccumulator(fresh.acc)),
+		recentEventsByGoal: new Map(fresh.recentEventsByGoal),
+		malformed: full.malformed,
+		coveredBytes: size,
+		coveredEvents: full.events.length,
+		source: "full",
+	};
 }
 
 
@@ -739,6 +740,8 @@ function isValidLedgerEvent(value: unknown): value is GoalLedgerEvent {
       return typeof obj.reason === "string";
     case "goal_paused":
       return typeof obj.goalId === "string" && typeof obj.reason === "string" && (obj.suggestedAction === undefined || typeof obj.suggestedAction === "string") && (obj.status === undefined || obj.status === "paused") && (obj.source === undefined || obj.source === "user" || obj.source === "agent");
+    case "goal_cache_warning":
+      return typeof obj.goalId === "string" && [obj.pct, obj.prompt, obj.read].every(value => typeof value === "number" && Number.isFinite(value));
     case "goal_resumed":
       return typeof obj.goalId === "string" && typeof obj.reason === "string";
     case "goal_tweaked":

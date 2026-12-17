@@ -4,7 +4,7 @@ import { appendGoalEvent } from "../extensions/goal-ledger.ts";
 import { buildBlockerFingerprint } from "../extensions/goal-oracle.ts";
 import { saveGoalSettingsFileConfig } from "../extensions/goal-settings.ts";
 import { stabilizationHarness } from "./stabilization-utils.ts";
-import { createMockTheme } from "./tui-test-utils.ts";
+import { createMockTheme } from "./support/tui-test-utils.ts";
 
 const reason = `需要外部确认。\n\n第二段保留空行。\n${"补充阻塞细节。".repeat(35)}\nBLOCKER-ORIGINAL-END`;
 

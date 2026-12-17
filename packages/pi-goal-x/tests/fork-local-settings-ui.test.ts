@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import goalExtension from "../extensions/goal.ts";
+import goalExtension from "./support/eager-goal-extension.ts";
 import { invalidateGoalSettingsCache, loadSettingsSnapshot } from "../extensions/goal-settings.ts";
 
 test("settings menu defaults to project, identifies local masking, and edits only selected layer", async () => {

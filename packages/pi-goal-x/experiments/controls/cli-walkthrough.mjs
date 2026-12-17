@@ -43,7 +43,16 @@ async function boot(label,settings={},scenario='normal'){
   fs.appendFileSync(actions,JSON.stringify({...value,id})+'\n');
   await until(()=>fs.existsSync(path.join(cwd,'actions-ack'))&&Number(fs.readFileSync(path.join(cwd,'actions-ack'),'utf8'))>=id,`PTY delivered action ${id}`);
  };
- const send=async text=>{await action({text});await delay(160);};
+ // After a key, wait for the screen to react and go quiet instead of sleeping a fixed time.
+ // Keys that draw nothing fall back to the old 160ms pause.
+ const size=()=>fs.existsSync(raw)?fs.statSync(raw).size:0;
+ const settle=async before=>{
+  const deadline=Date.now()+160;
+  while(size()===before&&Date.now()<deadline)await delay(10);
+  let last=size(),quietSince=Date.now();
+  while(Date.now()-quietSince<40){await delay(10);const now=size();if(now!==last){last=now;quietSince=Date.now();}}
+ };
+ const send=async text=>{const before=size();await action({text});await settle(before);};
  const keys=async(...list)=>{for(const text of list)await send(text);};
  const resize=async(r,c)=>{rows=r;cols=c;await action({resize:[r,c]});await delay(200);};
  const settingsFile=path.join(cwd,'.pi/pi-goal-x-settings.json');
@@ -77,7 +86,7 @@ async function boot(label,settings={},scenario='normal'){
 async function controlsWalkthrough(){
  const h=await boot('controls-ui');
  try{
-  await h.send('/goal-settings\r');await h.keys(DOWN,DOWN,ENTER);await h.expect('Goal controls');
+  await h.send('/goal-settings\r');await h.expect('Goal settings');await h.keys(DOWN,DOWN,ENTER);await h.expect('Goal controls');
   await h.capture('01-controls-wide');
   await h.keys('Revise',ENTER,DOWN,ENTER,'/goal edit',ENTER);
   await h.saved(c=>c.commands?.['goal-tweak'],['goal-tweak','goal edit']);
@@ -85,7 +94,7 @@ async function controlsWalkthrough(){
   await h.send('\x12');await h.expect('Reloaded keybindings');
   await h.send('/goal edit Change the greeting\r');await h.expect('No goal is set');
   assert.equal(h.requests().length,0,'the alias reached the command handler without a model request');
-  await h.send('/goal-settings controls\r');await h.keys(TAB,'Pause /',ENTER,ENTER,F6,ENTER);
+  await h.send('/goal-settings controls\r');await h.expect('Goal controls');await h.keys(TAB,'Pause /',ENTER,ENTER,F6,ENTER);
   await h.saved(c=>c.keybindings?.pause,['f6']);
   await h.keys(ENTER,ENTER,'\x1b[65;6u',ENTER);await h.expect('also assigned');
   await h.capture('03-conflict');await h.saved(c=>c.keybindings?.pause,['f6']);
@@ -101,6 +110,16 @@ async function controlsWalkthrough(){
   await h.keys(TAB,'Resume',ENTER,ENTER,'\x15','work continue',ENTER);
   await h.saved(c=>c.commands?.['goal-resume'],['work continue']);
   await h.send('\x12');await h.expect('Reloaded keybindings');
+ return {case:'controls-ui',passed:true,sdk:piVersion,directory:path.relative(repository,h.cwd),requests:h.requests().length,checks:['settings-entry','alias','reload','record-key','conflict','scope','inherit','narrow-preview','turn-first','custom-resume-saved']};
+ }finally{await h.stop();}
+}
+
+// The second half starts from the settings the first half ends with (turn-first pausing, F6 to pause
+// and a custom resume command) in the same narrow terminal, so it can run in its own job.
+async function controlsRunWalkthrough(){
+ const h=await boot('controls-run',{pauseOrder:'turn-first',keybindings:{pause:['f6']},commands:{'goal-tweak':['goal-tweak','goal edit'],'goal-resume':['work continue']}});
+ try{
+  await h.resize(20,72);
   await h.send('/goal-direct Create greeting.txt containing exactly Hello from goal followed by a newline. Verify it.\r');
   await until(()=>h.requests().length===1,'first running request');await h.send(F6);
   await until(()=>h.goals()[0]?.scheduler?.phase==='interrupted','turn-only hold persisted');
@@ -112,14 +131,14 @@ async function controlsWalkthrough(){
   await h.send(F6);await until(()=>h.goals()[0]?.status==='paused','second press pauses goal');
   await h.capture('07-goal-paused');
   // Escape leaves settings without pausing/resuming the goal or writing cancelled text.
-  await h.send('/goal-settings controls\r');await h.keys('Revise',ENTER,ENTER,'\x15','/discard-me');
+  await h.send('/goal-settings controls\r');await h.expect('Goal controls');await h.keys('Revise',ENTER,ENTER,'\x15','/discard-me');
   const before=JSON.stringify(h.config());await h.keys(ESC,ESC,ESC,ESC);
   assert.equal(JSON.stringify(h.config()),before);assert.equal(h.goals()[0].status,'paused');
   await h.send('/work continue\r');
   await until(()=>fs.existsSync(path.join(h.cwd,'greeting.txt'))&&h.goals().length===0,'custom resume reaches audited completion',20000);
   await h.capture('08-complete');
   assert.equal(fs.readFileSync(path.join(h.cwd,'greeting.txt'),'utf8'),'Hello from goal\n');
-  return {case:'controls-ui',passed:true,sdk:piVersion,directory:path.relative(repository,h.cwd),requests:h.requests().length,checks:['settings-entry','alias','reload','record-key','conflict','scope','inherit','narrow-preview','turn-first','held-time','cancel-edit','custom-resume','audited-completion']};
+  return {case:'controls-run',passed:true,sdk:piVersion,directory:path.relative(repository,h.cwd),requests:h.requests().length,checks:['held-time','cancel-edit','custom-resume','audited-completion']};
  }finally{await h.stop();}
 }
 
@@ -172,7 +191,16 @@ async function settingsPathsWalkthrough(){
   await h.keys(ENTER,ENTER);await h.saved(c=>c.commands,undefined);
   await h.keys('Goal settings',ENTER,DOWN,DOWN,ENTER);await h.saved(c=>c.commands?.['goal-settings'],[]);
   await h.expect('recovery only');await h.capture('settings-recovery');
-  await h.send('\x12');await h.expect('Reloaded keybindings');
+  return {case:'settings-paths',passed:true,sdk:piVersion,directory:path.relative(repository,h.cwd),requests:0,checks:['invalid-command','correct-input','replace','alias','disable','default','reset-back','reset-cancel','reset-commands','settings-recovery']};
+ }finally{await h.stop();}
+}
+
+// The second half starts where the first ends: the settings command disabled (recovery only) in the
+// same narrow terminal. It runs in its own job.
+async function settingsKeysWalkthrough(){
+ const h=await boot('settings-keys',{commands:{'goal-settings':[]}});
+ try{
+  await h.resize(20,72);
   await h.send('/goal-settings controls\r');await h.expect('Goal controls');
   await h.keys('\x1b[F',ENTER,ENTER);await h.saved(c=>c.commands,undefined);
   await h.keys(TAB,'Pause /',ENTER,ENTER,ESC);await h.saved(c=>c.keybindings,undefined);
@@ -195,7 +223,7 @@ async function settingsPathsWalkthrough(){
   await h.keys(ENTER,DOWN,ENTER);await h.saved(c=>c.pauseOrder,undefined);
   await h.capture('pause-inherited');
   assert.equal(h.requests().length,0,'configuration never asks the model');
-  return {case:'settings-paths',passed:true,sdk:piVersion,directory:path.relative(repository,h.cwd),requests:0,checks:['invalid-command','correct-input','replace','alias','disable','default','reset-back','reset-cancel','reset-commands','settings-recovery','capture-cancel','preview-cancel','additional-key','invalid-key','comma-roundtrip','disable-key','default-key','scope','inherit-key','reset-global','saved-pause-selection','inherit-pause','narrow-provenance']};
+  return {case:'settings-keys',passed:true,sdk:piVersion,directory:path.relative(repository,h.cwd),requests:0,checks:['capture-cancel','preview-cancel','additional-key','invalid-key','comma-roundtrip','disable-key','default-key','scope','inherit-key','reset-global','saved-pause-selection','inherit-pause','narrow-provenance']};
  }finally{await h.stop();}
 }
 
@@ -282,15 +310,15 @@ async function foreignFocusWalkthrough(){
 }
 
 // Each case owns its Pi process, provider, sessions and both settings layers.
-// Two terminals at a time keeps the walkthrough bounded on two-core CI runners.
-const available=[['controls-ui',controlsWalkthrough],['settings-paths',settingsPathsWalkthrough],['editor-controls',editorWalkthrough],['command-shortcuts',commandShortcutWalkthrough],['together',()=>pauseWalkthrough('together')],['goal-first',()=>pauseWalkthrough('goal-first')],['goal-first-finish',()=>pauseWalkthrough('goal-first',true)],['native-interrupt',nativeInterruptWalkthrough],['dialog-keys',dialogKeysWalkthrough],['answer-editing',answerEditingWalkthrough]];
+// The cases mostly wait on the terminal, so they all run at once.
+const available=[['controls-ui',controlsWalkthrough],['controls-run',controlsRunWalkthrough],['settings-paths',settingsPathsWalkthrough],['settings-keys',settingsKeysWalkthrough],['editor-controls',editorWalkthrough],['command-shortcuts',commandShortcutWalkthrough],['together',()=>pauseWalkthrough('together')],['goal-first',()=>pauseWalkthrough('goal-first')],['goal-first-finish',()=>pauseWalkthrough('goal-first',true)],['native-interrupt',nativeInterruptWalkthrough],['dialog-keys',dialogKeysWalkthrough],['answer-editing',answerEditingWalkthrough]];
 available.push(['foreign-focus',foreignFocusWalkthrough]);
 const requested=process.argv.slice(2);
 assert.ok(requested.every(name=>available.some(([id])=>id===name)),'Unknown walkthrough case');
 const cases=available.filter(([name])=>!requested.length||requested.includes(name));
 const results=new Array(cases.length);
 const started=Date.now();let next=0;
-await Promise.all(Array.from({length:2},async()=>{
+await Promise.all(Array.from({length:cases.length},async()=>{
  while(next<cases.length){
   const index=next++;
   try{results[index]=await cases[index][1]();}

@@ -7,7 +7,7 @@ import { join } from "node:path";
 import test from "node:test";
 import { setImmediate } from "node:timers/promises";
 import { createAgentSession, DefaultResourceLoader, ModelRuntime, SessionManager, SettingsManager, type TerminalInputHandler } from "@earendil-works/pi-coding-agent";
-import goalExtension from "../../extensions/goal.ts";
+import goalExtension from "../support/eager-goal-extension.ts";
 import type { GoalCore } from "../../extensions/goal-state.ts";
 import { createGoal } from "../../extensions/goal-record.ts";
 import { writeActiveGoalFile } from "../../extensions/storage/goal-files.ts";
@@ -31,11 +31,10 @@ for (const submitDuring of ["abort", "agent_settled", "selection-overlap", "run-
 		const releaseSettlement = Promise.withResolvers<void>();
 		const startupEntered = Promise.withResolvers<void>();
 		const releaseStartup = Promise.withResolvers<void>();
-		let resumeWaitCalls = 0;
-		const latePromptText = "A run started after the chooser opened";
+
 		const choicesShown = Promise.withResolvers<string[]>();
 		const selection = Promise.withResolvers<string | undefined>();
-		const sent: { content: unknown; oldSettled: boolean }[] = [];
+		const sent: { content: unknown; oldSettled: boolean; delivery?: string }[] = [];
 		const replyReceived = Promise.withResolvers<void>();
 		const requests: unknown[] = [];
 		const errors: string[] = [];
@@ -97,14 +96,14 @@ for (const submitDuring of ["abort", "agent_settled", "selection-overlap", "run-
 					await releaseSettlement.promise;
 				});
 				pi.on("before_agent_start", async event => {
-					if (startupRace && event.messageType === "user" && event.prompt === latePromptText) {
+					if (startupRace && event.messageType === "user" && event.prompt === correction) {
 						startupEntered.resolve();
 						await releaseStartup.promise;
 					}
 				});
 				const send = pi.sendUserMessage.bind(pi);
 				pi.sendUserMessage = (content, options) => {
-					sent.push({ content, oldSettled });
+					sent.push({ content, oldSettled, delivery: options?.deliverAs });
 					send(content, options);
 				};
 				goalExtension(pi);
@@ -143,16 +142,7 @@ for (const submitDuring of ["abort", "agent_settled", "selection-overlap", "run-
 				},
 			},
 			commandContextActions: {
-				waitForIdle: async () => {
-					const idle = session!.waitForIdle();
-					if (startupRace && ++resumeWaitCalls === 2) {
-						assert.equal(session!.isIdle, true);
-						const started = session!.prompt(latePromptText);
-						t.after(() => started);
-						await startupEntered.promise;
-					}
-					await idle;
-				},
+				waitForIdle: () => session!.waitForIdle(),
 				newSession: unsupported, fork: unsupported, navigateTree: unsupported, switchSession: unsupported, reload: unsupported,
 			},
 		});
@@ -179,7 +169,7 @@ for (const submitDuring of ["abort", "agent_settled", "selection-overlap", "run-
 				early = submit();
 				await setImmediate();
 				assert.equal(core.state.goal?.status, "active");
-				assert.deepEqual(sent, []);
+				assert.deepEqual(sent, [{ content: correction, oldSettled: false, delivery: "steer" }]);
 			}
 			assert.deepEqual(pressEsc(), { consume: true }, "Goal-X still handles the first Esc");
 			assert.equal(core.state.goal?.status, "paused");
@@ -189,7 +179,7 @@ for (const submitDuring of ["abort", "agent_settled", "selection-overlap", "run-
 		}
 		if (chooseTarget) {
 			savedGoal("Another open goal");
-			core.setFocusedGoalId(null, ctx, "unfocused");
+			core.focus.setFocus(null, ctx, "unfocused");
 		}
 		if (!early && submitDuring !== "agent_settled") early = submit();
 		const choose = (choices: string[]) => {
@@ -199,45 +189,55 @@ for (const submitDuring of ["abort", "agent_settled", "selection-overlap", "run-
 			selection.resolve(original);
 		};
 		const choices = chooseTarget ? await choicesShown.promise : undefined;
-		if (choices) assert.ok(core.goalModalDepth > 0, "the actual picker still owns terminal input");
-		if (startupRace) {
-			choose(choices!);
-			await startupEntered.promise;
-			await setImmediate();
-			assert.equal(session.isIdle, false);
-			assert.equal(core.state.goal?.status, "paused", "busy before Goal-X has received before_agent_start");
-			assert.deepEqual(sent, []);
-			releaseStartup.resolve();
-		} else if (lateRun) {
-			const started = session.prompt(latePromptText);
-			t.after(() => started);
-		}
+		if (choices) assert.ok(core.state.goalModalDepth > 0, "the actual picker still owns terminal input");
 		if (lateRun) {
+			// Sending first starts the user turn itself; do not inject another prompt.
+			assert.deepEqual(sent, [{ content: correction, oldSettled: false, delivery: "followUp" }]);
+			if (startupRace) {
+				await startupEntered.promise;
+				choose(choices!);
+				await early;
+				assert.equal(session.isIdle, false);
+				releaseStartup.resolve();
+			}
 			await initialRequest.promise;
-			const aborting = session.abort();
-			t.after(() => aborting);
+			assert.equal(JSON.stringify(requests[0]).split(correction).length - 1, 1);
+			if (!startupRace) choose(choices!);
+			await early;
+			assert.equal(core.state.focusedGoalId, goalId);
+			releaseSettlement.resolve();
+			await session.abort();
+			assert.equal(sent.length, 1);
+			assert.deepEqual(errors, []);
+			return;
 		}
 		await settlementStarted.promise;
 		const resuming = early ?? submit();
-		if (choices && !startupRace) choose(choices);
+		if (choices) choose(choices);
 		await setImmediate();
-		assert.equal(core.focusedGoalId, goalId);
-		assert.deepEqual(sent, [], "do not call sendUserMessage while the old run is settling");
+		assert.equal(core.state.focusedGoalId, goalId);
 		assert.equal(aborted, true);
 		assert.equal(oldSettled, false);
-		assert.equal(core.state.goal?.status, "paused");
 		assert.equal(requests.length, 1);
 		assert.equal(starts.length, 1);
+		if (early) assert.deepEqual(sent, [{ content: correction, oldSettled: false, delivery: "steer" }]);
 		releaseSettlement.resolve();
 		await resuming;
 		assert.deepEqual(errors, []);
+		if (early) {
+			// An interrupted Pi turn may discard its steer. Never duplicate it by retrying.
+			await session.waitForIdle();
+			assert.equal(sent.length, 1);
+			assert.ok(requests.filter(request => JSON.stringify(request).includes(correction)).length <= 1);
+			return;
+		}
 		await replyReceived.promise;
 		await session.waitForIdle();
 		assert.deepEqual(errors, []);
 		assert.equal(starts.length, 2, "only the interrupted run and the correction started a run");
 		assert.deepEqual(starts[1], { kind: "user", prompt: correction, oldSettled: true, status: "active", used: 0, decision: undefined });
 		assert.equal(requests.length, 2);
-		assert.deepEqual(sent, [{ content: correction, oldSettled: true }]);
+		assert.deepEqual(sent, [{ content: correction, oldSettled: true, delivery: "followUp" }]);
 		const payload = JSON.stringify(requests[1]);
 		assert.ok(payload.includes(`[PI GOAL ACTIVE goalId=${goalId}]`) || payload.includes(`[PI GOAL STATE goalId=${goalId}]`));
 		assert.ok(!payload.includes(`[PI GOAL PAUSED goalId=${goalId}]`));

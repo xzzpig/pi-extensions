@@ -43,7 +43,7 @@ function isDebugEnabled(): boolean {
  * explicit human corrections).
  */
 export async function toggleTaskViaService(core: GoalCore, ctx: ExtensionContext, goalId: string, taskId: string): Promise<{ ok: boolean; message?: string }> {
-	const goal = core.goalsById.get(goalId);
+	const goal = core.state.goalsById.get(goalId);
 	if (!goal) return { ok: false, message: `Goal ${goalId} not found in this session.` };
 	if (goal.status !== "active") return { ok: false, message: `Task updates apply only to an active goal (current status: ${goal.status}).` };
 	if (!goal.taskList) return { ok: false, message: "The goal has no task list." };
@@ -64,7 +64,7 @@ export async function toggleTaskViaService(core: GoalCore, ctx: ExtensionContext
 		const subtaskGate = checkSubtasksComplete(task);
 		if (subtaskGate) return { ok: false, message: subtaskGate };
 		const result = core.goalService.updateTask(ctx, {
-			focusToken: core.focusedOperationToken(goalId),
+			focusToken: core.state.focusToken(goalId),
 			taskId,
 			validate: (t) => {
 				if (t.status === "complete") return { ok: false, message: `Task "${taskId}" is already complete.` };
@@ -79,7 +79,7 @@ export async function toggleTaskViaService(core: GoalCore, ctx: ExtensionContext
 
 	if (task.status === "complete") {
 		const result = core.goalService.updateTask(ctx, {
-			focusToken: core.focusedOperationToken(goalId),
+			focusToken: core.state.focusToken(goalId),
 			taskId,
 			validate: () => ({ ok: true }),
 			update: (t) => ({ ...t, status: "pending" as const, completedAt: undefined, evidence: undefined }),
@@ -95,14 +95,18 @@ export async function toggleTaskViaService(core: GoalCore, ctx: ExtensionContext
 export function syncTerminalInputPause(core: GoalCore, ctx: ExtensionContext): void {
 		if (!ctx.hasUI) return;
 		core.terminalInputUnsubscribe?.();
+		core.terminalInputUnsubscribe = ctx.ui.onTerminalInput(goalTerminalInput(core, ctx));
+}
+
+export function goalTerminalInput(core: GoalCore, ctx: ExtensionContext): (data: string) => {consume: true} | undefined {
 		const goalCwd = typeof ctx.cwd === "string" ? ctx.cwd : process.cwd();
-		core.terminalInputUnsubscribe = ctx.ui.onTerminalInput((data) => {
+		return (data) => {
 			// Raw terminal input includes kitty releases; only navigation may repeat.
 			if (isKeyRelease(data)) return undefined;
 			const isRepeat = isKeyRepeat(data);
 			// Foreign focused overlays and blocking UI prompts own their input.
-			const mainEditorFocused = core.goalWidgetComponentRef.current?.isMainEditorFocused?.();
-			if (!dashboardKeyboardAvailable(core.goalTui, mainEditorFocused, core.goalModalDepth > 0 || core.uiPromptDepth > 0)) return undefined;
+			const mainEditorFocused = core.view.widgetRef.current?.isMainEditorFocused?.();
+			if (!dashboardKeyboardAvailable(core.view.tui, mainEditorFocused, core.state.goalModalDepth > 0 || core.state.uiPromptDepth > 0)) return undefined;
 			const settings = loadGoalSettings(goalCwd);
 			const matches = (path: string): boolean => {
 				const action = KEY_ACTION_BY_PATH.get(path)!;
@@ -111,28 +115,28 @@ export function syncTerminalInputPause(core: GoalCore, ctx: ExtensionContext): v
 			const isNavigation = isRepeat && [...EXPANDED_NAVIGATION, ...COMPACT_NAVIGATION].some(([name]) => matches(`dashboard.${name}`));
 			if (isRepeat && !isNavigation) {
 				const applicable = GOAL_KEY_ACTIONS.filter(action => action.context === "global" ||
-					(core.auditProgress ? action.context === "audit" : core.isDashboardExpanded() ? action.context === "expanded" : action.context === "compact"));
+					(core.view.auditProgress ? action.context === "audit" : core.view.isDashboardExpanded() ? action.context === "expanded" : action.context === "compact"));
 				return applicable.some(action => bindingKeys(keyActionBinding(settings, action)).some(key => matchesKey(data, key))) ? { consume: true } : undefined;
 			}
 			const dashboardKey = dispatchDashboardKey(data, settings, core, ctx);
 			if (dashboardKey) return dashboardKey === "consume" ? { consume: true } : undefined;
-			if (core.isDashboardExpanded()) {
-				for (const [name, key] of EXPANDED_NAVIGATION) if (matches(`dashboard.${name}`) && core.goalWidgetComponentRef.current?.handleNavigationKey(key)) return { consume: true };
+			if (core.view.isDashboardExpanded()) {
+				for (const [name, key] of EXPANDED_NAVIGATION) if (matches(`dashboard.${name}`) && core.view.widgetRef.current?.handleNavigationKey(key)) return { consume: true };
 			}
-			for (const [name, key] of COMPACT_NAVIGATION) if (matches(`dashboard.${name}`) && core.goalWidgetComponentRef.current?.handleCompactScrollKey(key)) return { consume: true };
+			for (const [name, key] of COMPACT_NAVIGATION) if (matches(`dashboard.${name}`) && core.view.widgetRef.current?.handleCompactScrollKey(key)) return { consume: true };
 			for (const action of COMMAND_KEYS) {
 				if (!bindingKeys(keyActionBinding(settings, action)).some(key => matchesKey(data, key))) continue;
 				const id = action.path[2] as GoalCommandId;
-				const revision = core.focusRevision;
+				const revision = core.state.focusRevision;
 				const owner = core.sessionOwner;
 				void (async () => {
-					core.enterGoalModal();
+					core.state.enterModal();
 					try {
 						const prompt = GOAL_COMMAND_INPUTS[id];
 						const args = prompt ? await ctx.ui.input(prompt) : "";
-						if (core.focusRevision !== revision || args === undefined || (prompt && !args.trim())) return;
+						if (core.state.focusRevision !== revision || args === undefined || (prompt && !args.trim())) return;
 						await core.invokeGoalCommand?.(id, args, ctx);
-					} finally { if (core.sessionOwner === owner) core.exitGoalModal(); }
+					} finally { if (core.sessionOwner === owner) core.state.exitModal(); }
 				})().catch(error => {if (core.sessionOwner === owner) ctx.ui.notify(String(error), "error");});
 				return { consume: true };
 			}
@@ -144,14 +148,14 @@ export function syncTerminalInputPause(core: GoalCore, ctx: ExtensionContext): v
 
 			// Ctrl+Shift+X — toggle debug mode on/off
 			if (matchesKey(data, "ctrl+shift+x") && !isRepeat) {
-				core.debugMode = !core.debugMode;
-				ctx.ui.notify(core.debugMode ? "Debug mode ON" : "Debug mode OFF", "info");
-				core.goalWidgetComponentRef.current?.invalidate();
+				core.state.debugMode = !core.state.debugMode;
+				ctx.ui.notify(core.state.debugMode ? "Debug mode ON" : "Debug mode OFF", "info");
+				core.view.widgetRef.current?.invalidate();
 				return { consume: true };
 			}
 
 			// Only process the following debug keybindings when debug mode is active
-			if (!core.debugMode) return undefined;
+			if (!core.state.debugMode) return undefined;
 
 			// Ctrl+Shift+N — create a test goal
 			if (matchesKey(data, "ctrl+shift+n") && !isRepeat) {
@@ -178,7 +182,7 @@ export function syncTerminalInputPause(core: GoalCore, ctx: ExtensionContext): v
 			}
 
 			return undefined;
-		});
+		};
 
 		/** Toggle a test goal: create (first press) or remove (second press) */
 		function createDebugGoal(ctx: ExtensionContext): void {
@@ -190,11 +194,12 @@ export function syncTerminalInputPause(core: GoalCore, ctx: ExtensionContext): v
 				core.goalService.removeDebugFile(ctx, filePath);
 				const prevId = prev.id;
 				core.state.goal = null;
-				if (core.focusedGoalId === prevId) {
-					core.goalsById.delete(prevId);
-					core.assignFocusedGoalId(null);
+				if (core.state.focusedGoalId === prevId) {
+					core.state.goalsById.delete(prevId);
+					core.state.assignFocusedGoalId(null);
 				}
-				core.clearStoppedRuntimeState();
+				core.clearContinuationState();
+				core.clearActiveAccounting();
 				core.updateUI(ctx);
 				ctx.ui.notify("Debug goal removed", "info");
 				return;
@@ -212,7 +217,7 @@ export function syncTerminalInputPause(core: GoalCore, ctx: ExtensionContext): v
 			goal.updatedAt = nowIso();
 			goal.activePath = `${DEBUG_GOALS_DIR}/debug_goal.md`;
 			core.goalService.writeDebugFile(ctx, goal.activePath, serializeGoalFile(goal));
-			core.setGoal(goal, ctx, false, "created"); // no persist (we already wrote the file)
+			core.focus.setGoal(goal, ctx, false, "created"); // no persist (we already wrote the file)
 			ctx.ui.notify(`Debug goal created: ${goal.id}`, "info");
 		}
 
@@ -249,7 +254,7 @@ export function syncTerminalInputPause(core: GoalCore, ctx: ExtensionContext): v
 			const next = cloneGoal(core.state.goal);
 			next.taskList = { tasks, blockCompletion: false, proposedAt: now };
 			next.updatedAt = now;
-			core.setGoal(next, ctx);
+			core.focus.setGoal(next, ctx);
 			ctx.ui.notify("Sample tasks injected (3 tasks, 1 completed)", "info");
 		}
 
@@ -275,12 +280,12 @@ export function syncTerminalInputPause(core: GoalCore, ctx: ExtensionContext): v
 				{ phase: "producing_report", atMs: 3200, label: "Writing audit report...", percentage: 85 },
 				{ phase: "done", atMs: 4800, label: "Audit complete", percentage: 100 },
 			];
-			core.auditProgress = {
+			core.view.auditProgress = {
 				recentOutput: [],
 				phase: "running",
 				elapsedMs: 0,
 			};
-			core.goalWidgetComponentRef.current?.invalidate();
+			core.view.widgetRef.current?.invalidate();
 
 			debugMockAuditTimer = setInterval(() => {
 				const elapsed = Date.now() - startedAt;
@@ -295,15 +300,15 @@ export function syncTerminalInputPause(core: GoalCore, ctx: ExtensionContext): v
 						break;
 					}
 				}
-				core.auditProgress = {
+				core.view.auditProgress = {
 					phase: currentPhase,
 					label: currentLabel,
 					percentage: currentPct,
 					elapsedMs: elapsed,
-					recentOutput: core.auditProgress?.recentOutput ?? [],
+					recentOutput: core.view.auditProgress?.recentOutput ?? [],
 				};
 				if (currentPhase === "done") {
-					if (core.auditProgress) core.auditProgress.recentOutput = [
+					if (core.view.auditProgress) core.view.auditProgress.recentOutput = [
 						"✓ All requirements verified",
 						"✓ Tests pass: 310/310",
 						"✓ No truncation cap remaining",
@@ -311,11 +316,11 @@ export function syncTerminalInputPause(core: GoalCore, ctx: ExtensionContext): v
 					stopMockAuditTimer();
 					// Auto-clear audit after 3 more seconds
 					setTimeout(() => {
-						core.auditProgress = null;
-						core.goalWidgetComponentRef.current?.invalidate();
+						core.view.auditProgress = null;
+						core.view.widgetRef.current?.invalidate();
 					}, 3000);
 				}
-				core.goalWidgetComponentRef.current?.invalidate();
+				core.view.widgetRef.current?.invalidate();
 			}, 100);
 			debugMockAuditTimer.unref?.();
 		}

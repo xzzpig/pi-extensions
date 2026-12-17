@@ -47,10 +47,10 @@ async function makeRig() {
 		ui: { setStatus() {}, notify() {}, select: async () => undefined, input: async () => undefined },
 		hasUI: false,
 	};
-	core.setAuditSessionId("session-1");
+	core.state.auditSessionId = "session-1";
 	const a = { id: "gA", revision: 0, objective: "A", status: "active" as const, tasks: [], createdAt: new Date().toISOString() };
 	const b = { id: "gB", revision: 0, objective: "B", status: "active" as const, tasks: [], createdAt: new Date().toISOString() };
-	core.setGoal(a as never, ctx as never, false);
+	core.focus.setGoal(a as never, ctx as never, false);
 	const makeChannel = (goalId: string) => {
 		let release: (() => void) | undefined;
 		const gate = new Promise<void>((resolve) => {
@@ -119,8 +119,8 @@ describe("audit side channel in-flight lifecycle", () => {
 		try {
 			rig.registerGoalEvents(rig.core);
 			const inflight = await rig.startInFlight("gA");
-			rig.core.setGoal(rig.b as never, rig.ctx as never, false);
-			rig.core.setGoal(rig.a as never, rig.ctx as never, false);
+			rig.core.focus.setGoal(rig.b as never, rig.ctx as never, false);
+			rig.core.focus.setGoal(rig.a as never, rig.ctx as never, false);
 			await rig.finishAndAssertDropped(inflight, "focus round-trip");
 		} finally {
 			rig.cleanup();
@@ -131,7 +131,7 @@ describe("audit side channel in-flight lifecycle", () => {
 		const rig = await makeRig();
 		try {
 			const inflight = await rig.startInFlight("gA");
-			rig.core.setGoal({ ...rig.a, revision: 1, status: "archived" } as never, rig.ctx as never, false);
+			rig.core.focus.setGoal({ ...rig.a, revision: 1, status: "archived" } as never, rig.ctx as never, false);
 			await rig.finishAndAssertDropped(inflight, "same-id removal");
 		} finally {
 			rig.cleanup();
@@ -208,11 +208,11 @@ describe("audit side channel in-flight lifecycle", () => {
 	it("revoking one goal leaves a PARALLEL in-flight goal answering, and cleanup is idempotent", async () => {
 		const rig = await makeRig();
 		try {
-			rig.core.setGoal(rig.a as never, rig.ctx as never, false);
+			rig.core.focus.setGoal(rig.a as never, rig.ctx as never, false);
 			const victim = await rig.startInFlight("gA");
 			const survivor = await rig.startInFlight("gB"); // both in flight at the same time
 			// Only gA is revoked (focus moves away from it).
-			rig.core.setGoal(rig.b as never, rig.ctx as never, false);
+			rig.core.focus.setGoal(rig.b as never, rig.ctx as never, false);
 			await rig.finishAndAssertDropped(victim, "revoked goal");
 			// The parallel survivor still answers normally.
 			await survivor.ref.execute!("call-ok", { kind: "reply", message: "OK" });

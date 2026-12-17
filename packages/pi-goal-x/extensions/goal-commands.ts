@@ -1,14 +1,17 @@
+import { sharedLiveRetention } from "./goal-live-retention.ts";
+import { sharedRequestTrace } from "./goal-request-trace.ts";
+import { t } from "./i18n/index.ts";
 import { installGoalWorkflowClear, routeNativeGoalClear, type GoalWorkflowClearHooks } from "./goal-workflow-clear.ts";
 import { resumeWithWorkflowPreparation } from "./goal-workflow-resume.ts";
 import { GOAL_COMMANDS, commandHint, commandPaths, commandProblems, commandRoutes, matchCommandRoute, type GoalCommandId } from "./goal-controls.ts";
 import { installGoalWorkflowControl, type GoalWorkflowActionHooks } from "./goal-workflow-control.ts";
 import { showGoalControls } from "./widgets/goal-controls-dialog.ts";
-import { resumeGoalWithMessage, type GoalResumeContext } from "./fork-goal-resume-message.ts";
 import { goalStoragePath, goalStorageRoot } from "./storage/goal-root.ts";
 import { existsSync } from "node:fs";
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { extractVerificationContract, sisyphusObjectiveSufficient } from "./goal-contract.ts";
-import { detailedSummary, oneLineSummary } from "./goal-format.ts";
+import { oneLineSummary } from "./goal-render.ts";
+import { unfocusGoalCommand } from "./fork-unfocus.ts";
 import {
 	goalSettingsPath,
 	goalGlobalSettingsPath,
@@ -60,8 +63,13 @@ import { formatCheckpointHealthReport, readSessionCheckpointHealth } from "./goa
  */
 type SettingsPathValue = string | number | boolean | null | SettingsPathValue[] | { [key: string]: SettingsPathValue };
 
+function poolRevisions(pool: ReadonlyMap<string, GoalRecord>): Map<string, number> {
+	return new Map([...pool].map(([id, goal]) => [id, goal.revision ?? 0]));
+}
+
 export interface GoalRefreshState {
 	poolIds: Iterable<string>;
+	revisions?: ReadonlyMap<string, number>;
 	ledgerEvents: number;
 	ledgerMalformed: number;
 	/** Stable fingerprint of the effective settings (JSON of the parsed file). */
@@ -78,16 +86,20 @@ export function diffGoalRefreshState(before: GoalRefreshState, after: GoalRefres
 	const afterIds = new Set(after.poolIds);
 	const added = [...afterIds].filter((id) => !beforeIds.has(id)).sort();
 	const removed = [...beforeIds].filter((id) => !afterIds.has(id)).sort();
-	if (added.length > 0) changes.push(`pool: ${added.length} goal(s) added — ${added.join(", ")}`);
-	if (removed.length > 0) changes.push(`pool: ${removed.length} goal(s) removed — ${removed.join(", ")}`);
+	if (added.length > 0) changes.push(t("pool: {count} goal(s) added — {ids}", { count: added.length, ids: added.join(", ") }));
+	if (removed.length > 0) changes.push(t("pool: {count} goal(s) removed — {ids}", { count: removed.length, ids: removed.join(", ") }));
+	for (const [id, revision] of after.revisions ?? []) {
+		const old = before.revisions?.get(id);
+		if (old !== undefined && old !== revision) changes.push(t("pool: {id} changed on disk (revision {before} -> {after})", { id, before: old, after: revision }));
+	}
 	if (after.ledgerEvents !== before.ledgerEvents) {
-		changes.push(`ledger: ${before.ledgerEvents} -> ${after.ledgerEvents} events`);
+		changes.push(t("ledger: {before} -> {after} events", { before: before.ledgerEvents, after: after.ledgerEvents }));
 	}
 	if (after.ledgerMalformed !== before.ledgerMalformed) {
-		changes.push(`ledger: malformed entries ${before.ledgerMalformed} -> ${after.ledgerMalformed}`);
+		changes.push(t("ledger: malformed entries {before} -> {after}", { before: before.ledgerMalformed, after: after.ledgerMalformed }));
 	}
 	if (before.settings !== after.settings) {
-		changes.push("settings: effective settings changed (external edit)");
+		changes.push(t("settings: effective settings changed (external edit)"));
 	}
 	return changes;
 }
@@ -107,10 +119,11 @@ import type { GoalCore } from "./goal-state.ts";
  * paths are registered at load time; aliases and subcommands share the same
  * handler and argument completion. /goal-settings remains the recovery entry.
  */
-export function registerGoalCommands(core: GoalCore): void {
+import { extractVerifyCommand, isVerifyCommandTrusted, trustVerifyCommand } from "./goal-verify-command.ts";
+export function registerGoalCommands(core: GoalCore, registerRoots = true) {
 	const { pi } = core;
-	installGoalWorkflowControl(core, { pause: handleGoalPause, resume: resumeWorkflowGoal, unfocus: unfocusGoalCommand });
-	installGoalWorkflowClear(core, handleGoalClear);
+	if (registerRoots) installGoalWorkflowControl(core, { pause: handleGoalPause, resume: resumeWorkflowGoal, unfocus: (ctx, check) => unfocusGoalCommand(core, ctx, check) });
+	if (registerRoots) installGoalWorkflowClear(core, handleGoalClear);
 	type Definition = { description: string; handler: (args: string, ctx: ExtensionContext) => Promise<void> };
 	const actions = new Map<GoalCommandId, Definition>();
 	const define = (id: GoalCommandId, definition: Definition): void => { actions.set(id, definition); };
@@ -123,21 +136,21 @@ export function registerGoalCommands(core: GoalCore): void {
 		};
 		core.reconcileFocusedGoalFromDisk(ctx);
 		if (core.state.goal && core.state.goal.status !== "complete") return selectedGoal();
-		const open = core.openGoals();
+		const open = core.state.openGoals();
 		if (open.length === 0) return null;
 		if (open.length === 1) {
 			const only = open[0];
 			if (!only) return null;
-			core.setFocusedGoalId(only.id, ctx, "selected");
+			core.focus.setFocus(only.id, ctx, "selected");
 			return selectedGoal();
 		}
 		if (!ctx.hasUI) {
 			ctx.ui.notify(buildUnfocusedOpenGoalsSummary(open.length), "warning");
 			return null;
 		}
-		const labels = open.map((item) => goalSelectorLabel(item, core.focusedGoalId));
+		const labels = open.map((item) => goalSelectorLabel(item, core.state.focusedGoalId));
 		const byLabel = new Map(labels.map((label, index) => [label, open[index]?.id]));
-		core.enterGoalModal();
+		core.state.enterModal();
 		try {
 			const selected = await ctx.ui.select(title, labels);
 			const selectedId = selected ? byLabel.get(selected) : undefined;
@@ -145,15 +158,15 @@ export function registerGoalCommands(core: GoalCore): void {
 				ctx.ui.notify("Goal focus unchanged.", "info");
 				return null;
 			}
-			core.setFocusedGoalId(selectedId, ctx, "selected");
+			core.focus.setFocus(selectedId, ctx, "selected");
 			return selectedGoal();
 		} finally {
-			core.exitGoalModal();
+			core.state.exitModal();
 		}
 	}
 
 	async function focusGoalCommand(ctx: ExtensionContext): Promise<void> {
-		const open = core.openGoals();
+		const open = core.state.openGoals();
 		if (open.length === 0) {
 			ctx.ui.notify(`No open goals. Use ${commandHint("goal", core.loadedCommands)} to draft one, or ${commandHint("goal-direct", core.loadedCommands)} <objective> to start immediately.`, "warning");
 			return;
@@ -161,18 +174,18 @@ export function registerGoalCommands(core: GoalCore): void {
 		if (open.length === 1) {
 			const only = open[0];
 			if (!only) return;
-			core.setFocusedGoalId(only.id, ctx, "selected");
+			core.focus.setFocus(only.id, ctx, "selected");
 			core.armFocusedContinuation(ctx);
 			ctx.ui.notify(`Focused goal: ${oneLineSummary(only)}`, "info");
 			return;
 		}
 		if (!ctx.hasUI) {
-			ctx.ui.notify(buildGoalListText(core.goalsById, core.focusedGoalId), "info");
+			ctx.ui.notify(buildGoalListText(core.state.goalsById, core.state.focusedGoalId), "info");
 			return;
 		}
-		const labels = open.map((item) => goalSelectorLabel(item, core.focusedGoalId));
+		const labels = open.map((item) => goalSelectorLabel(item, core.state.focusedGoalId));
 		const byLabel = new Map(labels.map((label, index) => [label, open[index]?.id]));
-		core.enterGoalModal();
+		core.state.enterModal();
 		try {
 			const selected = await ctx.ui.select("Focus open goal", labels);
 			const selectedId = selected ? byLabel.get(selected) : undefined;
@@ -180,51 +193,16 @@ export function registerGoalCommands(core: GoalCore): void {
 				ctx.ui.notify("Goal focus unchanged.", "info");
 				return;
 			}
-			core.setFocusedGoalId(selectedId, ctx, "selected");
+			core.focus.setFocus(selectedId, ctx, "selected");
 			core.armFocusedContinuation(ctx);
 		} finally {
-			core.exitGoalModal();
+			core.state.exitModal();
 		}
 		ctx.ui.notify(`Focused goal: ${oneLineSummary(core.state.goal)}`, "info");
 	}
 
-	function unfocusGoalCommand(ctx: ExtensionContext, assertCurrent?: () => void): void {
-		const runtimeGoalId = core.state.goal?.id ?? core.runningGoalId ?? core.runtime.getCheckpointGoalId();
-		core.reconcileFocusedGoalFromDisk(ctx);
-		assertCurrent?.();
-		const current = core.state.goal;
-		const detachedGoalId = current?.id ?? runtimeGoalId;
-		let wasBusy = false;
-		try {
-			wasBusy = !ctx.isIdle();
-		} catch (error) {
-			// Older/headless hosts may not expose idle state; default to not busy.
-			void error;
-		}
-		if (detachedGoalId && wasBusy) core.runtime.markTurnStopped(detachedGoalId);
-		core.setFocusedGoalId(null, ctx, "unfocused", { recordLedger: false });
-		core.runningGoalId = null;
-		core.runtime.setCheckpoint(null);
-		core.runtime.clearPostCompactReminder();
-		core.activeAudit?.cancel("Goal cleared during completion audit.");
-		if (core.auditAbortController) core.auditAbortController.abort();
-		if (detachedGoalId && wasBusy) {
-			try {
-				ctx.abort?.();
-			} catch (error) {
-				// Detaching focus must succeed even when the host cannot abort.
-				void error;
-			}
-		}
-		if (!current) {
-			const openCount = otherOpenGoalCount(core.goalsById, null);
-			ctx.ui.notify(openCount > 0 ? buildUnfocusedOpenGoalsSummary(openCount) : detailedSummary(null, core.loadedCommands), "info");
-			return;
-		}
-		ctx.ui.notify(`Goal unfocused for this session. It remains open in .pi/goals: ${current.id}`, "info");
-	}
 
-	function handleDirectGoalSet(rawObjective: string, ctx: ExtensionContext, mode: GoalMode): void {
+	async function handleDirectGoalSet(rawObjective: string, ctx: ExtensionContext, mode: GoalMode): Promise<void> {
 		const raw = rawObjective.trim();
 		if (!raw) {
 			const command = `${commandHint(mode === "sisyphus" ? "sisyphus-direct" : "goal-direct", core.loadedCommands)} <objective>`;
@@ -237,10 +215,13 @@ export function registerGoalCommands(core: GoalCore): void {
 		}
 		const settings = loadGoalSettings(ctx.cwd);
 		const { objective, verificationContract } = settings.disableContracts ? { objective: raw, verificationContract: undefined } : extractVerificationContract(raw);
+		const command = extractVerifyCommand(verificationContract);
+		// Slash handlers are also reachable via RPC. Invocation alone cannot attest authorship.
+		if (command && !isVerifyCommandTrusted(ctx.cwd, command) && ctx.hasUI && await ctx.ui.confirm("Trust verification command?", `${ctx.cwd}\n${command}`)) trustVerifyCommand(ctx.cwd, verificationContract);
 		clearGoalDrafting(core, ctx);
 		core.clearContinuationState();
 		core.clearActiveAccounting();
-		core.replaceGoal({ objective, autoContinue: true, sisyphus: mode === "sisyphus" }, ctx, true, verificationContract);
+		core.lifecycle.create({ objective, autoContinue: true, sisyphus: mode === "sisyphus" }, ctx, true, verificationContract);
 	}
 
 	async function runGoalRecovery(rawArgs: string, ctx: ExtensionContext): Promise<void> {
@@ -294,11 +275,13 @@ export function registerGoalCommands(core: GoalCore): void {
 
 		const changes = diffGoalRefreshState({
 			poolIds: beforePool.keys(),
+			revisions: poolRevisions(beforePool),
 			ledgerEvents: beforeLedger.events.length,
 			ledgerMalformed: beforeLedger.malformed,
 			settings: beforeSettings,
 		}, {
 			poolIds: afterPool.keys(),
+			revisions: poolRevisions(afterPool),
 			ledgerEvents: afterLedger.events.length,
 			ledgerMalformed: afterLedger.malformed,
 			settings: afterSettings,
@@ -319,19 +302,20 @@ export function registerGoalCommands(core: GoalCore): void {
 
 	async function showGoalStatus(rawArgs: string, ctx: ExtensionContext): Promise<void> {
 		core.reconcileFocusedGoalFromDisk(ctx);
-		if (core.state.goal) core.syncGoalPromptFromDisk(ctx);
-		const view = core.goalForDisplay() ?? core.state.goal;
-		const otherCount = otherOpenGoalCount(core.goalsById, core.focusedGoalId);
+		if (core.state.goal) core.lifecycle.syncPromptFromDisk(ctx);
+		const view = core.view.goalForDisplay() ?? core.state.goal;
+		const otherCount = otherOpenGoalCount(core.state.goalsById, core.state.focusedGoalId);
 		const verbose = /^\s*verbose\b/i.test(rawArgs);
 		const health = /^\s*health\b/i.test(rawArgs);
 		const ledger = readGoalLedger(ctx);
 		const text = buildGoalStatusText({
+            cacheLine: verbose ? [core.state.cacheStats.line(), sharedLiveRetention().restartNote(), sharedRequestTrace().note()].filter(Boolean).join("\n") || undefined : undefined,
 			commands: core.loadedCommands,
 			keybindings: loadGoalSettings(ctx.cwd).keybindings,
 			maxAutonomousRuns: loadGoalSettings(ctx.cwd).maxAutonomousRuns,
 			idleContinuationBackoff: loadGoalSettings(ctx.cwd).idleContinuationBackoff,
 			goal: view,
-			focused: view !== null && core.focusedGoalId === view.id,
+			focused: view !== null && core.state.focusedGoalId === view.id,
 			otherOpenGoals: otherCount,
 			ledgerEvents: ledger.events,
 			ledgerMalformed: ledger.malformed,
@@ -359,7 +343,7 @@ export function registerGoalCommands(core: GoalCore): void {
 		core.reconcileFocusedGoalFromDisk(ctx);
 		if (workflow && !workflow.isCurrent()) return;
 		if (!core.state.goal) {
-			if (otherOpenGoalCount(core.goalsById, null) > 0) {
+			if (otherOpenGoalCount(core.state.goalsById, null) > 0) {
 				const selected = await chooseOpenGoal(ctx, "Pause which open goal?");
 				if (!selected) return;
 			} else {
@@ -390,9 +374,9 @@ export function registerGoalCommands(core: GoalCore): void {
 		const goal = core.state.goal;
 		if (!goal) { ctx.ui.notify("No goal is focused.", "warning"); return false; }
 		const owner = core.sessionOwner;
-		const focus = core.focusedOperationToken(goal.id);
-		const stillOwned = () => core.sessionOwner === owner && core.isFocusedOperationCurrent(focus)
-			&& workflow?.isCurrent() !== false && (start !== "user-message" || ctx.isIdle());
+		const focus = core.state.focusToken(goal.id);
+		const stillOwned = () => core.sessionOwner === owner && core.state.isTokenCurrent(focus)
+			&& workflow?.isCurrent() !== false;
 		if (!(await resumeWithWorkflowPreparation(core, ctx, stillOwned, undefined, start))) return false;
 		workflow?.applied();
 		ctx.ui.notify("Goal resumed; autonomous allowance renewed.", "info");
@@ -416,17 +400,17 @@ export function registerGoalCommands(core: GoalCore): void {
 		await resumeFocusedGoal(ctx, "kickoff", workflow);
 	}
 
-	async function handleGoalResume(rawArgs: string, ctx: GoalResumeContext): Promise<void> {
-		core.reconcileFocusedGoalFromDisk(ctx);
+	async function handleGoalResume(rawArgs: string, ctx: ExtensionContext): Promise<void> {
 		const message = rawArgs.trim();
-		if (message) return resumeGoalWithMessage(core, ctx, message,
-			onSelected => chooseOpenGoal(ctx, "Resume or focus open goal", onSelected),
-			() => resumeFocusedGoal(ctx, "user-message"));
-		if (!core.state.goal && otherOpenGoalCount(core.goalsById, null) > 0) {
-			const selected = await chooseOpenGoal(ctx, "Resume or focus open goal");
-			if (!selected) return;
+		if (message) core.pi.sendUserMessage(message, { deliverAs: ctx.isIdle() ? "followUp" : "steer" });
+		core.reconcileFocusedGoalFromDisk(ctx);
+		if (!core.state.goal && otherOpenGoalCount(core.state.goalsById, null) > 0) {
+			const owner = core.sessionOwner;
+			let revision: number | undefined;
+			const selected = await chooseOpenGoal(ctx, "Resume or focus open goal", () => { revision = core.state.focusRevision; });
+			if (!selected || core.sessionOwner !== owner || core.state.focusRevision !== revision) return;
 		}
-		await resumeFocusedGoal(ctx);
+		await resumeFocusedGoal(ctx, message ? "user-message" : "kickoff");
 	}
 
 	/**
@@ -518,7 +502,7 @@ export function registerGoalCommands(core: GoalCore): void {
 		 * settings side-effect hook — no ad hoc per-row refresh code.
 		 */
 		const applyEffectiveSettings = (): void => {
-			core.tasksEnabled = !loadGoalSettings(ctx.cwd).disableTasks;
+			core.state.tasksEnabled = !loadGoalSettings(ctx.cwd).disableTasks;
 			// PR #29: settings changes must be visible immediately — the banner
 			// hide/restore happens through this coalesced UI refresh.
 			core.updateUI(ctx);
@@ -539,7 +523,7 @@ export function registerGoalCommands(core: GoalCore): void {
 		const scopePath = (scope: SettingsScope): string =>
 			scope === "global" ? goalGlobalSettingsPath() : scope === "local" ? goalLocalSettingsPath(ctx.cwd) : goalSettingsPath(ctx.cwd);
 
-		core.enterGoalModal();
+		core.state.enterModal();
 		try {
 			let scope: SettingsScope = "project";
 			while (true) {
@@ -776,7 +760,7 @@ export function registerGoalCommands(core: GoalCore): void {
 				}
 			}
 		} finally {
-			core.exitGoalModal();
+			core.state.exitModal();
 		}
 	}
 	/**
@@ -828,7 +812,7 @@ export function registerGoalCommands(core: GoalCore): void {
 	async function handleGoalClear(ctx: ExtensionContext, workflow?: GoalWorkflowClearHooks): Promise<boolean | void> {
 		core.reconcileFocusedGoalFromDisk(ctx);
 		workflow?.assertCurrent();
-		if (!workflow && !core.state.goal && otherOpenGoalCount(core.goalsById, null) > 0) {
+		if (!workflow && !core.state.goal && otherOpenGoalCount(core.state.goalsById, null) > 0) {
 			const selected = await chooseOpenGoal(ctx, "Clear which open goal?");
 			if (!selected) return;
 		}
@@ -838,7 +822,7 @@ export function registerGoalCommands(core: GoalCore): void {
 		}
 		// Snapshot the selected goal id and focus revision before asking.
 		const target = core.state.goal;
-		const focusToken = core.focusedOperationToken(target.id);
+		const focusToken = core.state.focusToken(target.id);
 		// Headless behavior is explicit: guidance without mutation. Clearing
 		// requires an interactive confirmation (follow-up Stage 2).
 		if (!ctx.hasUI) {
@@ -858,7 +842,7 @@ export function registerGoalCommands(core: GoalCore): void {
 		// archive. Cancellation above changes no file, focus entry, ledger
 		// entry, or runtime state.
 		core.reconcileFocusedGoalFromDisk(ctx);
-		if (!core.isFocusedOperationCurrent(focusToken) || !core.state.goal || core.state.goal.id !== target.id) {
+		if (!core.state.isTokenCurrent(focusToken) || !core.state.goal || core.state.goal.id !== target.id) {
 			ctx.ui.notify("Goal changed while confirming; nothing was cleared.", "warning");
 			return;
 		}
@@ -871,10 +855,10 @@ export function registerGoalCommands(core: GoalCore): void {
 			core.reconcileFocusedGoalFromDisk(ctx);
 			workflow.assertCurrent();
 		}
-		const archived = core.archiveCurrentGoal(ctx, "user");
+		const archived = core.lifecycle.archive(ctx, "user");
 		const didArchive = !!archived;
 		if (workflow && !didArchive) throw new Error("Goal-X did not confirm native archival.");
-		core.setGoal(null, ctx, true, "cleared");
+		core.focus.setGoal(null, ctx, true, "cleared");
 		// Baseline lifecycle: clearing is terminal. This runs after archival and
 		// after the (user-opted) rollback flow that needs the baseline still
 		// present, and is idempotent when archival already removed it.
@@ -887,7 +871,7 @@ export function registerGoalCommands(core: GoalCore): void {
 	async function runGoalTweak(replacement: string, ctx: ExtensionContext): Promise<void> {
 		core.reconcileFocusedGoalFromDisk(ctx);
 		if (!core.state.goal) {
-			if (otherOpenGoalCount(core.goalsById, null) > 0) {
+			if (otherOpenGoalCount(core.state.goalsById, null) > 0) {
 				const selected = await chooseOpenGoal(ctx, "Tweak which open goal?");
 				if (!selected) return;
 			} else {
@@ -943,17 +927,17 @@ export function registerGoalCommands(core: GoalCore): void {
 	});
 	define("goal-direct", {
 		description: "Create and start a regular goal immediately, without drafting.",
-		handler: async (rawArgs, ctx) => { handleDirectGoalSet(rawArgs, ctx, "goal"); },
+		handler: async (rawArgs, ctx) => { await handleDirectGoalSet(rawArgs, ctx, "goal"); },
 	});
 	define("sisyphus-direct", {
 		description: "Create and start a Sisyphus goal immediately, without drafting.",
-		handler: async (rawArgs, ctx) => { handleDirectGoalSet(rawArgs, ctx, "sisyphus"); },
+		handler: async (rawArgs, ctx) => { await handleDirectGoalSet(rawArgs, ctx, "sisyphus"); },
 	});
 	define("goal-list", {
 		description: "List all open goals and the current focus.",
 		handler: async (_rawArgs, ctx) => {
 			core.reconcileFocusedGoalFromDisk(ctx);
-			ctx.ui.notify(buildGoalListText(core.goalsById, core.focusedGoalId), "info");
+			ctx.ui.notify(buildGoalListText(core.state.goalsById, core.state.focusedGoalId), "info");
 			core.updateUI(ctx);
 		},
 	});
@@ -984,7 +968,7 @@ export function registerGoalCommands(core: GoalCore): void {
 	define("goal-unfocus", {
 		description: "Stop focusing the current goal (session only; goal stays open).",
 		handler: async (_rawArgs, ctx) => {
-			unfocusGoalCommand(ctx);
+			unfocusGoalCommand(core, ctx);
 		},
 	});
 	define("goal-settings", {
@@ -1018,7 +1002,7 @@ export function registerGoalCommands(core: GoalCore): void {
 			await handleGoalResume(rawArgs, ctx);
 		},
 	});
-	const configured = loadGoalSettings(process.cwd()).commands;
+	const configured = registerRoots ? loadGoalSettings(process.cwd()).commands : core.loadedCommands;
 	const problems = commandProblems(configured);
 	core.loadedCommands = problems.length ? undefined : configured;
 	core.controlWarnings = problems;
@@ -1027,10 +1011,12 @@ export function registerGoalCommands(core: GoalCore): void {
 		const action = actions.get(id);
 		if (!action) return;
 		if (id === "goal-resume" && args.trim()) return action.handler(args, ctx); // Only the actual picker is modal.
-		core.enterGoalModal();
+		core.state.enterModal();
 		try { await action.handler(args, ctx); }
-		finally { core.exitGoalModal(); }
+		finally { core.state.exitModal(); }
 	};
+	const handlers = { pause: handleGoalPause, resume: resumeWorkflowGoal, clear: handleGoalClear, invoke: core.invokeGoalCommand };
+	if (!registerRoots) return handlers;
 	const roots = [...actions.keys()].flatMap(id => commandPaths(core.loadedCommands, id).map(route => route.split(" ")[0]!));
 	for (const root of new Set([...roots, "goal-settings"])) {
 		const rootRoutes = routes.filter(route => route.path.split(" ")[0] === root);
@@ -1046,4 +1032,5 @@ export function registerGoalCommands(core: GoalCore): void {
 		});
 	}
 
+	return handlers;
 }

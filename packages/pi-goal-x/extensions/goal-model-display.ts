@@ -1,44 +1,40 @@
-import { statusLabel } from "./goal-core.ts";
+import { createHash } from "node:crypto";
+import { statusLabel } from "./goal-display.ts";
 import { goalModelDetailedSummary } from "./goal-model-view.ts";
-import type { GoalRecord } from "./goal-record.ts";
+import type { GoalRecord, GoalStateEntry } from "./goal-record.ts";
 
-/**
- * Reconstruct UI-only usage from authoritative details, never mutate tool content.
- *
- * The anchor is the exact summary this fork generated for the record
- * (`goalModelDetailedSummary(goal)`), not a text shape: the report builders embed
- * that string verbatim as their final block. A task title, objective, or auditor
- * quotation can contain any header-like lines without displacing the real block,
- * because only the real block reproduces the whole generated summary.
- *
- * The insertion offset is the length of the generated header, rebuilt from the
- * record rather than counted in physical lines: the objective may be multi-line,
- * so line counting would split the user's own objective text. Legacy results
- * already carry their own usage rows and simply find no match here; when nothing
- * matches, the text is returned verbatim (fail-closed).
- *
- * SAFETY: this module and goal-model-view.ts import each other (the summary
- * generator lives there and imports goal-format.ts, which calls this function).
- * Both sides are hoisted function declarations used only inside function bodies,
- * so the ESM cycle is safe and never reads an uninitialized binding.
- */
+// Locate the generated summary while the complete task tree is still available.
+// Keep only its insertion point and a fingerprint, never a copy of the report.
+function digest(text: string): string {
+  return createHash("sha256").update(text).digest("base64url");
+}
+
+export function usageAnchor(text: string, goal: GoalRecord) {
+  const summary = goalModelDetailedSummary(goal);
+  const header = `Goal: ${goal.objective}\nStatus: ${statusLabel(goal)}\nAuto-continue: ${goal.autoContinue ? "on" : "off"}`;
+  const start = text.lastIndexOf(summary);
+  if (start < 0 || !summary.startsWith(header)) return undefined;
+  return { offset: start + header.length, digest: digest(text) };
+}
+
 export function restoreDisplayUsage(
   text: string,
-  goal: GoalRecord,
+  details: GoalStateEntry,
   usage: string,
 ): string {
+  const goal = details.goal;
+  if (!goal) return text;
   const createdResult = text.startsWith("Goal confirmed and created.");
   const completionResult =
     text.startsWith("Goal audit approved.") ||
     text.startsWith("Goal audit skipped.") ||
     text.startsWith("Goal complete.");
   if (!createdResult && !completionResult) return text;
-  const summary = goalModelDetailedSummary(goal);
-  const header = `Goal: ${goal.objective}\nStatus: ${statusLabel(goal)}\nAuto-continue: ${goal.autoContinue ? "on" : "off"}`;
-  if (!summary.startsWith(header)) return text;
-  const matchAt = text.lastIndexOf(summary);
-  if (matchAt < 0) return text;
-  const insertAt = matchAt + header.length;
+  // Old sessions can reconstruct the anchor from their full record.
+  const anchor = details.usageAnchor ?? ("createdAt" in goal ? usageAnchor(text, goal) : undefined);
+  if (!anchor || anchor.digest !== digest(text)) return text;
+  const insertAt = anchor.offset;
+  if (!Number.isSafeInteger(insertAt) || insertAt <= 0 || insertAt > text.length) return text;
   const tail = text.slice(insertAt);
   if (tail !== "" && !tail.startsWith("\n")) return text;
   if (tail === `\n${usage}` || tail.startsWith(`\n${usage}\n`)) return text;

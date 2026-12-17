@@ -2,7 +2,7 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
-import installGoal from "../../extensions/goal.ts";
+import installGoal from "../support/eager-goal-extension.ts";
 import { createGoal } from "../../extensions/goal-record.ts";
 import { writeActiveGoalFile } from "../../extensions/storage/goal-files.ts";
 import { goalStorageContext } from "../../extensions/storage/goal-root.ts";
@@ -45,8 +45,8 @@ export default function (pi: ExtensionAPI): void {
       at: new Date().toISOString(),
     });
     if (!seeded.ok) throw new Error("failed to seed fixture ledger");
-    core.setGoal(persisted, ctx, false, "created");
-    core.auditProgress = {
+    core.focus.setGoal(persisted, ctx, false, "created");
+    core.view.auditProgress = {
       attemptId: "fixture-attempt",
       phase: "running",
       elapsedMs: 12000,
@@ -64,17 +64,17 @@ export default function (pi: ExtensionAPI): void {
   pi.registerCommand("audit-refresh", {
     description: "模拟同一审计进度刷新",
     handler: async (_args, ctx) => {
-      if (core.auditProgress)
-        core.auditProgress = { ...core.auditProgress, elapsedMs: 34000 };
+      if (core.view.auditProgress)
+        core.view.auditProgress = { ...core.view.auditProgress, elapsedMs: 34000 };
       core.updateUI(ctx);
     },
   });
   pi.registerCommand("audit-next", {
     description: "模拟新 attempt",
     handler: async (_args, ctx) => {
-      if (core.auditProgress)
-        core.auditProgress = {
-          ...core.auditProgress,
+      if (core.view.auditProgress)
+        core.view.auditProgress = {
+          ...core.view.auditProgress,
           attemptId: "fixture-next",
         };
       core.updateUI(ctx);
@@ -83,8 +83,8 @@ export default function (pi: ExtensionAPI): void {
   pi.registerCommand("audit-card", {
     description: "模拟审计结束",
     handler: async (_args, ctx) => {
-      core.auditProgress = null;
-      core.setAuditResult("approved", "fixture result");
+      core.view.auditProgress = null;
+      core.view.setAuditResult("approved", "fixture result");
       core.updateUI(ctx);
     },
   });

@@ -9,7 +9,7 @@ import {
   type EventBus,
   type ExtensionContext,
 } from "@earendil-works/pi-coding-agent";
-import goalExtension from "../../extensions/goal.ts";
+import goalExtension from "../support/eager-goal-extension.ts";
 import {
   GOAL_EVENT_ENTRY,
   GOAL_STATE_EVENT_ENTRY,
@@ -194,7 +194,6 @@ test("real EventBus veto reaches GoalRuntime and a later result-woken attempt ca
     owedResultRunIds,
   });
   let authorizationCalls = 0;
-  const snapshots: number[] = [];
   const followUps: unknown[] = [];
   let gateCalls = 0;
   const goal = {
@@ -219,8 +218,6 @@ test("real EventBus veto reaches GoalRuntime and a later result-woken attempt ca
       });
     },
     sendFollowUp: (_content, details) => followUps.push(details),
-    sendStateSnapshot: (_ctx, _goal, checkpointSeq) =>
-      snapshots.push(checkpointSeq),
     getGoal: () => goal,
     isActionable: () => true,
   });
@@ -244,7 +241,6 @@ test("real EventBus veto reaches GoalRuntime and a later result-woken attempt ca
       0,
       "veto happens before the allowance claim",
     );
-    assert.deepEqual(snapshots, [], "the blocked attempt writes no snapshot");
     assert.deepEqual(
       followUps,
       [],
@@ -292,7 +288,6 @@ test("real EventBus veto reaches GoalRuntime and a later result-woken attempt ca
       "the native-result path permits a fresh legal scheduler attempt",
     );
     assert.equal(authorizationCalls, 1);
-    assert.deepEqual(snapshots, [1]);
     assert.equal(followUps.length, 1);
   } finally {
     runtime.clearContinuationState();
@@ -723,7 +718,7 @@ test("actual goal and subagents lifecycles gate workflow and detached foreground
       join(settingsDir, "pi-goal-x-settings.json"),
       JSON.stringify({ strictExecutionContract: true, maxAutonomousRuns: 8 }),
     );
-    core.replaceGoal(
+    core.lifecycle.create(
       {
         objective: "Exercise the real extension gate",
         autoContinue: true,
@@ -910,7 +905,7 @@ test("actual goal and subagents lifecycles gate workflow and detached foreground
 
     const wait = goalRecord.scheduler!.wait!;
     wait.nextCheckAt = Date.now() - 1;
-    core.persist(ctx as never);
+    core.goalService.persist(ctx as never);
     const budgetBeforeVeto = checkpointBudget();
     const sentBeforeVeto = sent.length;
     const gateRequests: Array<{
@@ -1073,8 +1068,8 @@ test("actual goal and subagents lifecycles gate workflow and detached foreground
         );
       assert.equal(
         allowedGoalMessages.length,
-        2,
-        "the allowed attempt sends its paired real GoalCore snapshot and checkpoint",
+        1,
+        "the allowed attempt sends only the bounded checkpoint",
       );
     } finally {
       disposeObserver();

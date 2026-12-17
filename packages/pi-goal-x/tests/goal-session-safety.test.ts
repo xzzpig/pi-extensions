@@ -1,10 +1,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
-import goalExtension from "../extensions/goal.ts";
+import goalExtension from "../extensions/goal-shell.ts";
 import { GoalAuditMessages, filterGoalSessionContext, isDelegatedGoalSession } from "../extensions/goal-session-safety.ts";
-import { registerGoalEvents } from "../extensions/goal-events.ts";
 import type { GoalCore } from "../extensions/goal-state.ts";
+import { registerGoalEvents } from "../extensions/goal-events.ts";
 
 const audit = { role: "custom", customType: "pi-goal-audit-event", content: "Audit starting", display: true };
 const checkpoint = { role: "custom", customType: "pi-goal-event", content: '<pi_goal_continuation goal_id="goal" kind="checkpoint" v="2"/>', display: false, details: { kind: "checkpoint", goalId: "goal" } };
@@ -114,7 +114,7 @@ test("child installer registers only context filtering, without constructing goa
 			assert.equal(args[0], "context_with_system");
 			context = args[1];
 		} });
-		goalExtension(pi as ExtensionAPI);
+		await goalExtension(pi as ExtensionAPI);
 		assert.deepEqual(registrations, ["on"]);
 		assert.deepEqual(await context({ messages: [audit, checkpoint, { role: "user", content: "assignment" }] }), { messages: [{ role: "user", content: "assignment" }] });
 	} finally {

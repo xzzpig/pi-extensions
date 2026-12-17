@@ -15,7 +15,7 @@ import { guardGoalWorkflowCommit, type GoalWorkflowAuditApproval } from "./goal-
 import { deleteChangeBaseline } from "./goal-change-baseline.ts";
 import { buildCompletionReport, buildTaskSummary } from "./goal-policy.ts";
 import { goalModelDetailedSummary } from "./goal-model-view.ts";
-import { goalDetails } from "./goal-format.ts";
+import { goalDetails, reportDetails } from "./goal-format.ts";
 import { nowIso, type GoalRecord } from "./goal-record.ts";
 import type { GoalCore } from "./goal-state.ts";
 import type { GoalMutationOutcome } from "./goal-service.ts";
@@ -47,12 +47,12 @@ export function commitGoalCompletion(core: GoalCore, ctx: ExtensionContext, opts
 	return guardGoalWorkflowCommit(core, ctx, opts.goal.id, () => commitGoalCompletionTransaction(core, ctx, opts), opts.auditApproval);
 }
 function commitGoalCompletionTransaction(core: GoalCore, ctx: ExtensionContext, opts: CompletionCommitOptions): CompletionCommitResult {
-	if (!core.isFocusedOperationCurrent(opts.completionFocus)) return { ...core.focusedOperationCancelledResult("Goal completion", opts.completionFocus), ok: false };
+	if (!core.state.isTokenCurrent(opts.completionFocus)) return { ...core.state.cancelledResult("Goal completion", opts.completionFocus), ok: false };
 	core.reconcileFocusedGoalFromDisk(ctx);
 	if (core.state.goal?.revision !== opts.goal.revision) return { ok: false, content: [{ type: "text", text: "Goal completion failed: the goal changed during the audit. Recheck the current requirements and retry." }], details: goalDetails(core.state.goal), terminate: false };
-	core.accountProgress(ctx);
-	core.auditProgress = null;
-	core.goalWidgetComponentRef.current?.invalidate();
+	core.progress.charge(ctx);
+	core.view.auditProgress = null;
+	core.view.widgetRef.current?.invalidate();
 	let completeResult: GoalMutationOutcome;
 	try {
 		completeResult = core.goalService.apply(ctx, {
@@ -85,10 +85,11 @@ function commitGoalCompletionTransaction(core: GoalCore, ctx: ExtensionContext, 
 		auditSkippedReason: opts.auditSkippedReason,
 		taskSummary: core.state.goal?.taskList ? buildTaskSummary(core.state.goal.taskList) : null,
 	});
+	const report = opts.trailing?.length ? [text, "", ...opts.trailing].join("\n") : text;
 	return {
 		ok: true,
-		content: [{ type: "text", text: opts.trailing?.length ? [text, "", ...opts.trailing].join("\n") : text }],
-		details: goalDetails(core.state.goal),
+		content: [{ type: "text", text: report }],
+		details: reportDetails(core.state.goal, report),
 		...(opts.terminate === false ? {} : { terminate: true }),
 	};
 }

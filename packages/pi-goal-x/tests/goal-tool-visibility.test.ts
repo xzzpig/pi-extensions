@@ -1,3 +1,6 @@
+import piGoalExtension from "./support/eager-goal-extension.ts";
+import { tmpdir } from "node:os";
+import { mkdtempSync } from "node:fs";
 /**
  * Integration tests for the CONSTANT goal-tool surface (0.4.0).
  *
@@ -14,49 +17,30 @@
  * Uses the same mock pattern as goal-core-tools.test.ts.
  */
 
-import { mkdirSync, rmSync, writeFileSync } from "node:fs";
-import { mkdtempSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { describe, it, before } from "node:test";
+import { before, describe, it } from "node:test";
 import assert from "node:assert/strict";
 
-import piGoalExtension from "../extensions/goal.ts";
 import {
 	createGoal,
 	goalFocusDetails,
-	type GoalRecord,
 	type GoalStateEntry,
 } from "../extensions/goal-record.ts";
 import { writeActiveGoalFile } from "../extensions/storage/goal-files.ts";
-import type { ToolDefinition, ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { createExtensionHarness } from "./support/extension-harness.ts";
+import type { ToolDefinition } from "@earendil-works/pi-coding-agent";
+import { removeDir, tempDir } from "./support/fs.ts";
 
 // ── Helpers ──────────────────────────────────────────────────────────────────
 
-function createMockCtx(cwd: string, sessionEntries: unknown[]): ExtensionContext {
-	return {
-		cwd,
-		hasUI: false,
-		sessionManager: {
-			getBranch: () => sessionEntries,
-			getCwd: () => cwd,
-			getSessionId: () => "test-session",
-			getRoot: () => cwd,
-			append: () => {},
-			appendModelChange: () => {},
-			appendThinkingLevelChange: () => {},
-			appendCompetingWriteCheck: () => {},
-			buildSessionContext: () => ({ messages: [], sessionId: "test", model: null, thinkingLevel: "medium" }),
-		},
-		getSystemPrompt: () => "",
-		isIdle: () => true,
-		hasPendingMessages: () => false,
-		abort: () => {},
-	} as unknown as ExtensionContext;
-}
+// One extension is loaded for the whole file; each test supplies its own session context.
+const host = createExtensionHarness({ cwd: process.cwd(), systemPrompt: "" });
+
+/** Sets the host's active tool set, which the extension must leave alone. */
 
 function testFixture() {
-	const cwd = mkdtempSync(path.join(tmpdir(), "goal-tool-vis-"));
+	const cwd = tempDir("goal-tool-vis-");
 	mkdirSync(path.join(cwd, ".pi", "goals", "archived"), { recursive: true });
 
 	const goal = createGoal({
@@ -74,8 +58,8 @@ function testFixture() {
 		{ type: "custom", customType: "pi-goal-state", data: stateEntry },
 	];
 
-	const mockCtx = createMockCtx(cwd, sessionEntries);
-	const cleanup = () => { try { rmSync(cwd, { recursive: true, force: true }); } catch {} };
+	const mockCtx = host.createContext({ cwd, sessionEntries });
+	const cleanup = () => { removeDir(cwd); };
 
 	return { cwd, goal: written, mockCtx, cleanup };
 }
@@ -100,6 +84,7 @@ const REMOVED_TOOLS = [
 	"goal_questionnaire",
 	"complete_goal", "pause_goal", "abort_goal", "propose_goal_tweak",
 	"step_complete", "propose_task_list", "complete_task", "skip_task",
+	"goal_question",
 ];
 
 // ── Test Suite ───────────────────────────────────────────────────────────────
@@ -155,7 +140,7 @@ describe("Constant tool surface", () => {
 	async function runSession(cwd: string, entries: unknown[]): Promise<void> {
 		const ss = lifecycleHandlers.get("session_start");
 		assert.ok(ss, "session_start handler must be registered");
-		await ss({ reason: "start" }, createMockCtx(cwd, entries));
+		await ss({ reason: "start" }, host.createContext({ cwd, sessionEntries: entries }));
 	}
 
 	// ── Surface installed once, before any event ───────────────────────────
@@ -185,7 +170,7 @@ describe("Constant tool surface", () => {
 			expectConstantSurface();
 			expectHostUntouched(HOST_SEED_A);
 		} finally {
-			try { rmSync(cwd, { recursive: true, force: true }); } catch {}
+			removeDir(cwd);
 		}
 	});
 
@@ -243,12 +228,17 @@ describe("Constant tool surface", () => {
 			expectHostUntouched(HOST_SEED_B);
 
 			const setTasks = registeredTools.find((t) => t.name === "set_goal_tasks");
-			const result = await (setTasks!.execute as Function)("st-1", { tasks: [] }, new AbortController().signal, undefined, createMockCtx(cwd, entries));
-			const text = result.content?.[0]?.text ?? "";
+			assert.ok(setTasks);
+			const result = await setTasks.execute("st-1", { tasks: [] }, new AbortController().signal, undefined, {
+				...host.createContext({ cwd, sessionEntries: entries }),
+				tools: [],
+				async executeTool() { throw new Error("Disabled task tools must not dispatch nested calls"); },
+			});
+			const text = result.content[0]?.type === "text" ? result.content[0].text : "";
 			assert.match(text, /disabled by settings/, "set_goal_tasks must enforce disableTasks itself");
 			expectConstantSurface();
 		} finally {
-				try { rmSync(cwd, { recursive: true, force: true }); } catch {}
+			removeDir(cwd);
 		}
 	});
 
@@ -319,13 +309,13 @@ describe("Constant tool surface", () => {
 			const bas = lifecycleHandlers.get("before_agent_start")!;
 			await bas({ systemPrompt: "", prompt: "start", systemPromptOptions: {} }, f.mockCtx);
 
-			core.goalDraftActive = true;
+			core.state.goalDraftActive = true;
 			try {
 				for (const name of ["create_goal", "update_goal", "set_goal_tasks", "update_goal_task"]) {
 					const tool = registeredTools.find((t) => t.name === name);
 					assert.ok(tool, `${name} must be registered`);
 					const result = await (tool!.execute as Function)("guard-1", name === "update_goal" ? { status: "blocked", reason: "x" } : {}, new AbortController().signal, undefined, f.mockCtx);
-					const text = result.content?.[0]?.text ?? "";
+					const text = result.content[0]?.type === "text" ? result.content[0].text : "";
 					assert.match(text, /guided goal draft is active/, `${name} must be guard-rejected during a draft`);
 				}
 				// get_goal stays available for read-only checks during a draft.
@@ -333,7 +323,7 @@ describe("Constant tool surface", () => {
 				const getResult = await (get!.execute as Function)("guard-get", {}, new AbortController().signal, undefined, f.mockCtx);
 				assert.ok(getResult, "get_goal must stay callable during a draft");
 			} finally {
-				core.goalDraftActive = false;
+				core.state.goalDraftActive = false;
 			}
 			// Surface unchanged by any of the above.
 			expectConstantSurface();
@@ -362,13 +352,12 @@ describe("Constant tool surface", () => {
 				{ type: "custom", customType: "pi-goal-state", data: { version: 3, goal: { ...paused, activePath: written.activePath } } },
 			];
 			activeToolNames = [...HOST_SEED_A];
-			apiCalls = [];
 			await runSession(f.cwd, entries);
 
 			const update = registeredTools.find((t) => t.name === "update_goal");
 			assert.ok(update);
 			const result = await (update.execute as Function)("update-p", { status: "blocked", reason: "test blocker" }, new AbortController().signal, undefined, f.mockCtx);
-			const text = result.content?.[0]?.text ?? "";
+			const text = result.content[0]?.type === "text" ? result.content[0].text : "";
 			assert.ok(text.includes("applies only to an active goal"),
 				`blocked from paused must be a state-aware failure, got: ${text.slice(0, 100)}`);
 			// The constant surface remains advertised after the rejection.
@@ -472,7 +461,6 @@ describe("Constant tool surface", () => {
 		const f = testFixture();
 		try {
 			activeToolNames = [...HOST_SEED_B];
-			apiCalls = [];
 			await runSession(f.cwd, f.mockCtx.sessionManager.getBranch() as unknown[]);
 			const ts = lifecycleHandlers.get("turn_start")!;
 			const bas = lifecycleHandlers.get("before_agent_start")!;

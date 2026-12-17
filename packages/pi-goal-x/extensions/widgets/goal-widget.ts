@@ -1,3 +1,4 @@
+import { truncateToWidth } from "./text-cache.ts";
 import { dashboardKeyboardAvailable } from "../fork-dashboard-host-keys.ts";
 import { dashboardFooterKeys, type DashboardFooterKeys } from "../fork-dashboard-key-routes.ts";
 import { dashboardHostFrame, observeDashboardHostFrame, sameDashboardHostFrame, type DashboardHostFrame } from "./fork-dashboard-host-frame.ts";
@@ -11,20 +12,18 @@ import { handleTaskWidgetMouse, taskWidgetMouseSignature, taskWidgetSourceSignat
 import { dashboardDockChildren, renderFittingTaskWidget, measureOrdinaryTaskWindow, measureDestinationTaskRows } from "./fork-task-widget-layout.ts";
 import { blockerPreviewRows } from "./fork-goal-blocker-preview.ts";
 import { compactAuditRejectionFindings, prefersCompactAuditRejection, type AuditFailureMinimumLayout, type GoalAuditFailure } from "./fork-goal-audit-failure.ts";
-import type { Theme, ThemeColor } from "@earendil-works/pi-coding-agent";
+import type { Theme } from "@earendil-works/pi-coding-agent";
 import type { Component, TUI, TuiMouseEvent, TuiMouseEventResult } from "@earendil-works/pi-tui";
-import { visibleWidth } from "@earendil-works/pi-tui";
-import { truncateToWidth } from "./text-cache.ts";
 import {
-	displayObjectiveTitle,
-	formatDuration,
-	formatTokenValue,
+
+
+
 	truncateText,
 	type GoalDisplayRecordLike,
-} from "../goal-core.ts";
-import type { GoalRecord, GoalTask, GoalTaskList, TaskStatus } from "../goal-record.ts";
+} from "../goal-display.ts";
+import type { GoalRecord,  GoalTaskList,  } from "../goal-record.ts";
 import type { GoalDashboardKeybindings, GoalSettings } from "../goal-settings.ts";
-import { sisyphusStepProgress } from "../goal-policy.ts";
+
 import type { GoalLedgerEvent } from "../goal-ledger.ts";
 import {
 	clampScrollOffset,
@@ -48,7 +47,7 @@ import {
 import { deriveAuditResultCard, deriveAuditorDashboardModel } from "./auditor-dashboard-model.ts";
 import type { TaskFooterControls } from "./fork-task-dashboard-footer.ts";
 
-type GoalWidgetColor = Extract<ThemeColor, "accent" | "warning" | "success" | "error" | "dim" | "muted" | "text">;
+
 
 export interface GoalWidgetRecord extends GoalDisplayRecordLike {
 	id: string;
@@ -169,9 +168,6 @@ export interface GoalWidgetOptions {
 	getAuditResult?: () => AuditResultView | null;
 }
 
-function fit(value: string, width: number): string {
-	return visibleWidth(value) > width ? truncateToWidth(value, width, "…") : value;
-}
 
 // ── terminal-height bound (spec 2026-08-10-widget-height-bound-scrollback-fix) ──
 
@@ -288,31 +284,15 @@ export function applyStableHeightBound(
 	return lines;
 }
 
-function heading(theme: Theme, width: number, left: string, right = ""): string {
-	if (!right) return fit(left, width);
-	const rightPart = ` ${right}`;
-	const fill = Math.max(1, width - visibleWidth(left) - visibleWidth(rightPart));
-	return fit(`${left}${theme.fg("dim", " ".repeat(fill))}${rightPart}`, width);
-}
-
-function branchLine(theme: Theme, width: number, isLast: boolean, content: string): string {
-	const prefix = isLast ? "└─" : "├─";
-	return fit(`${theme.fg("dim", prefix)} ${content}`, width);
-}
-
-function progressBar(pct: number, barWidth: number, theme: Theme): string {
-	const safeBar = Math.max(3, barWidth);
-	const filled = Math.min(safeBar, Math.max(0, Math.round((pct / 100) * safeBar)));
-	const empty = safeBar - filled;
-	return `[${theme.fg("accent", "█".repeat(filled))}${theme.fg("dim", "░".repeat(empty))}]`;
-}
 
 
-const SPINNER = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
 
-function spinnerFrame(): string {
-	return SPINNER[Math.floor(Date.now() / 80) % SPINNER.length]!;
-}
+
+
+
+
+
+
 
 export interface AuditResultView {
 	verdict: "approved" | "disapproved" | "error";
@@ -341,7 +321,7 @@ export function renderAuditResultCardView(
 	theme: Theme,
 	width: number,
 ): string[] {
-	return renderAuditResultCard(deriveAuditResultCard(view.verdict, view.report), theme, width);
+	return renderAuditResultCard(deriveAuditResultCard(view.verdict, view.report), theme, width).map(row => truncateToWidth(row, width));
 }
 
 export function renderGoalWidgetLines(goal: GoalWidgetRecord | null, theme: Theme, width: number, options: { commands?: GoalCommands; openGoalCount?: number; auditorProgress?: AuditorWidgetProgress | null; disableTasks?: boolean; stalled?: boolean; ledgerEvents?: GoalLedgerEvent[]; expanded?: boolean; debug?: boolean; model?: GoalDashboardModel | null; compactScrollOffset?: number; expandedScrollOffset?: number; expandedTaskRows?: number; compactTaskRows?: number; taskProjection?: TaskTreeProjection; taskLine?: (node: DashboardTaskNode, line: number) => void; taskHeader?: (line: number) => void; controlsLine?: (controls: TaskFooterControls) => void; footerKeys?: DashboardFooterKeys; taskArea?: (first: number, last: number) => void; hideTaskIndicators?: boolean; keybindings?: GoalDashboardKeybindings; auditorKey?: GoalKeybinding; interruptAuditKey?: GoalKeybinding; /** Terminal-height bound (see boundWidgetRenderLines); undefined = unbounded. */ terminalRows?: number } = {}): string[] {
@@ -358,7 +338,7 @@ export function renderGoalWidgetLines(goal: GoalWidgetRecord | null, theme: Them
 	const openGoalCount = options.openGoalCount ?? 0;
 	if (!goal) {
 		// Unfocused panel when open goals exist; nothing when the pool is empty.
-		return boundWidgetRenderLines(openGoalCount > 0 ? renderUnfocusedDashboard(openGoalCount, theme, width, options.commands) : [], options.terminalRows);
+		return boundWidgetRenderLines(openGoalCount > 0 ? renderUnfocusedDashboard(openGoalCount, theme, width, options.commands).map(row => truncateToWidth(row, width)) : [], options.terminalRows);
 	}
 	const safeWidth = Math.max(1, width);
 	const otherCount = Math.max(0, openGoalCount - 1);

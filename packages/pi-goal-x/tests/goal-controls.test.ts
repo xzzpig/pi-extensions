@@ -1,73 +1,61 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, writeFileSync, readFileSync, rmSync } from "node:fs";
 import path from "node:path";
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { visibleWidth, getKeybindings } from "@earendil-works/pi-tui";
-import goalExtension from "../extensions/goal.ts";
-import type { GoalCore } from "../extensions/goal-state.ts";
 import {
 	GOAL_COMMANDS, GOAL_KEY_ACTIONS, commandProblems, commandRoutes, matchCommandRoute,
 	normalizeGoalKey, sameGoalKey, parseCommandPaths, parseGoalKeybinding, keybindingProblems, commandHint,
 } from "../extensions/goal-controls.ts";
-import { loadSettingsSnapshot, mutateSettingsLayer, SettingsMutationError, invalidateGoalSettingsCache } from "../extensions/goal-settings.ts";
+import { invalidateGoalSettingsCache } from "../extensions/goal-settings.ts";
+import { loadSettingsSnapshot } from "../extensions/goal-settings.ts";
+import { mutateSettingsLayer, SettingsMutationError } from "../extensions/goal-settings.ts";
 import { syncTerminalInputPause } from "../extensions/goal-widget.ts";
 import { GoalControlsDialog, commandControlsFingerprint } from "../extensions/widgets/goal-controls-dialog.ts";
-import { createMockTheme, createMockTUI } from "./tui-test-utils.ts";
+import { createExtensionHarness } from "./support/extension-harness.ts";
+import { createMockTheme, createMockTUI } from "./support/tui-test-utils.ts";
 import { goalPrompt } from "../extensions/prompts/goal-prompts.ts";
 import { goalDialogControls } from "../extensions/goal-dialog-controls.ts";
 import { showEscapeDialog } from "../extensions/widgets/goal-escape-dialog.ts";
-import { runGoalQuestionnaire, fitDialogLines } from "../extensions/goal-questionnaire.ts";
+import { runGoalQuestionnaire } from "../extensions/goal-questionnaire.ts";
+import { fitDialogLines } from "../extensions/goal-dialog-fit.ts";
 import { detailedSummary } from "../extensions/goal-format.ts";
 import { formatRecoveryReport, runRecoveryReport } from "../extensions/goal-recovery.ts";
+import { tempDir } from "./support/fs.ts";
 
-const ESC = "\x1b", ENTER = "\r", DOWN = "\x1b[B", UP = "\x1b[A", TAB = "\t";
+const ESC = "\x1b", ENTER = "\r", DOWN = "\x1b[B", TAB = "\t";
 const F6 = "\x1b[17~";
 
 function fixture(settings: unknown = {}) {
-	const cwd = mkdtempSync(path.join(tmpdir(), "goal-controls-"));
+	const cwd = tempDir("goal-controls-");
 	mkdirSync(path.join(cwd, ".pi"));
 	const file = path.join(cwd, ".pi", "pi-goal-x-settings.json");
 	writeFileSync(file, JSON.stringify(settings));
 	const previous = { project: process.env.PI_GOAL_SETTINGS_FILE, global: process.env.PI_GOAL_GLOBAL_SETTINGS_FILE };
 	process.env.PI_GOAL_SETTINGS_FILE = file;
 	process.env.PI_GOAL_GLOBAL_SETTINGS_FILE = path.join(cwd, "global.json");
-	const handlers = new Map<string, Function>();
-	const commands = new Map<string, any>();
-	const notifications: string[] = [];
 	const messages: unknown[] = [];
-	const statuses = new Map<string, string | undefined>();
-	let terminal: ((data: string) => unknown) | undefined;
-	let busy = true, aborts = 0;
-	let activeTools = ["read", "write", "bash", "edit"];
-	const pi = {
-		on: (event: string, fn: Function) => { handlers.set(event, fn); },
-		registerCommand: (name: string, definition: any) => commands.set(name, definition),
-		registerTool: () => {}, registerMessageRenderer: () => {}, appendEntry: () => {},
-		getActiveTools: () => [...activeTools], setActiveTools: (names: string[]) => { activeTools = names; },
-		sendMessage: (message: unknown) => messages.push(message), sendUserMessage: (message: unknown) => messages.push(message),
-		getCommands: () => [...commands.keys()].map(name => ({ name, source: "extension" })),
-	};
-	const ctx = {
-		cwd, hasUI: true, isIdle: () => !busy, abort: () => { aborts++; }, hasPendingMessages: () => false,
-		getSystemPrompt: () => "base", modelRegistry: { getAvailable: () => [] },
-		sessionManager: { getBranch: () => [], getSessionId: () => "controls-session", getCwd: () => cwd },
-		ui: {
-			notify: (message: string) => notifications.push(message),
-			setStatus: (key: string, value: string | undefined) => statuses.set(key, value),
-			setWidget: () => {}, setWorkingVisible: () => {},
-			onTerminalInput: (callback: (data: string) => unknown) => { terminal = callback; return () => {}; },
-			input: async () => undefined, select: async () => undefined, confirm: async () => true,
+	let busy = true;
+	const harness = createExtensionHarness({
+		cwd,
+		hasUI: true,
+		sessionEntries: [],
+		sessionId: "controls-session",
+		isIdle: () => !busy,
+		ui: { confirm: async () => true },
+		ctx: { modelRegistry: { getAvailable: () => [] } },
+		pi: {
+			sendMessage: (message: unknown) => messages.push(message),
+			sendUserMessage: (message: unknown) => messages.push(message),
+			getCommands: () => [...harness.commands.keys()].map(name => ({ name, source: "extension" })),
 		},
-	} as unknown as ExtensionContext;
-	goalExtension(pi as never);
-	const core = (pi as unknown as { _goalCore: GoalCore })._goalCore;
-	const emit = (event: string, payload: unknown = {}) => handlers.get(event)?.(payload, ctx);
+	});
+	const { core, ctx } = harness;
 	const mutate = (scope: "global" | "project", op: "set" | "unset", key: string[], value?: unknown) => mutateSettingsLayer({ scope, cwd, mutation: { op, path: key, value } });
-	return {
-		cwd, file, core, ctx, commands, notifications, messages, statuses, emit, mutate,
-		press: (data: string) => terminal?.(data), aborts: () => aborts, idle: () => { busy = false; },
+	return Object.assign(harness, {
+		cwd, file, messages, mutate,
+		press: harness.terminalInput, aborts: () => harness.abortCount, idle: () => { busy = false; },
 		start: async () => { await core.invokeGoalCommand!("goal-direct", "Create result.txt and verify its contents.", ctx); syncTerminalInputPause(core, ctx); },
 		close: () => {
 			core.scheduler.shutdown(); core.runtime.clearContinuationState();
@@ -76,7 +64,7 @@ function fixture(settings: unknown = {}) {
 			}
 			invalidateGoalSettingsCache(); rmSync(cwd, { recursive: true, force: true });
 		},
-	};
+	});
 }
 
 test("control grammar normalizes aliases/modifiers, preserves disabled lists and rejects typos", () => {
@@ -322,7 +310,7 @@ test("modal key capture and Kitty repeats cannot pause a goal; live key edits ta
 	const h = fixture();
 	try {
 		await h.start();
-		h.core.enterGoalModal(); assert.equal(h.press(ESC), undefined); h.core.exitGoalModal();
+		h.core.state.enterModal(); assert.equal(h.press(ESC), undefined); h.core.state.exitModal();
 		h.mutate("project", "set", ["keybindings", "pause"], "f6");
 		h.press("\x1b[57369;1:2u");
 		assert.equal(h.core.state.goal?.status, "active");
@@ -343,18 +331,18 @@ test("argument-taking command shortcuts ask for input and release modal isolatio
 	const h = fixture({ keybindings: { commands: { "goal-direct": "f6" } } });
 	try {
 		let answer: string | undefined = "Create the file requested through a shortcut.";
-		h.ctx.ui.input = async () => { assert.ok(h.core.goalModalDepth > 0); return answer; };
+		h.ctx.ui.input = async () => { assert.ok(h.core.state.goalModalDepth > 0); return answer; };
 		syncTerminalInputPause(h.core, h.ctx);
 		h.press(F6); await new Promise(resolve => setTimeout(resolve, 0));
 		assert.equal(h.core.state.goal?.objective, answer);
-		assert.equal(h.core.goalModalDepth, 0);
+		assert.equal(h.core.state.goalModalDepth, 0);
 		const id = h.core.state.goal!.id;
 		answer = undefined; h.press(F6); await new Promise(resolve => setTimeout(resolve, 0));
 		assert.equal(h.core.state.goal?.id, id);
-		assert.equal(h.core.goalModalDepth, 0);
+		assert.equal(h.core.state.goalModalDepth, 0);
 		h.ctx.ui.input = async () => { throw new Error("Input closed"); };
 		h.press(F6); await new Promise(resolve => setTimeout(resolve, 0));
-		assert.equal(h.core.goalModalDepth, 0);
+		assert.equal(h.core.state.goalModalDepth, 0);
 		assert.ok(h.notifications.some(message => message.includes("Input closed")));
 	} finally { h.close(); }
 });
@@ -564,7 +552,7 @@ test("every remapped slash action and command shortcut reaches its stable handle
 			syncTerminalInputPause(h.core, h.ctx); h.press(F6);
 			await new Promise(resolve => setTimeout(resolve, 0));
 			assert.deepEqual(calls.shift(), [id, ["goal-direct", "sisyphus-direct", "goal-tweak"].includes(id) ? "From shortcut" : ""]);
-			assert.equal(h.core.goalModalDepth, 0);
+			assert.equal(h.core.state.goalModalDepth, 0);
 		} finally { h.close(); }
 	}
 });
@@ -581,12 +569,12 @@ test("custom dashboard, audit and dialog keys dispatch every advertised action",
 				continue;
 			}
 			let called: string | undefined;
-			h.core.isDashboardExpanded = () => action.context === "expanded";
-			h.core.toggleDashboardExpanded = () => { called = "toggleExpand"; };
-			h.core.toggleGoalAuditor = () => { called = "toggleAuditor"; };
-			h.core.abortAudit = () => { called = "interruptAudit"; };
-			if (action.context === "audit") h.core.auditProgress = {} as never;
-			h.core.goalWidgetComponentRef.current = {
+			h.core.view.isDashboardExpanded = () => action.context === "expanded";
+			h.core.view.toggleDashboardExpanded = () => { called = "toggleExpand"; };
+			h.core.lifecycle.toggleAuditor = () => { called = "toggleAuditor"; };
+			h.core.view.abortAudit = () => { called = "interruptAudit"; };
+			if (action.context === "audit") h.core.view.auditProgress = {} as never;
+			h.core.view.widgetRef.current = {
 				handleNavigationKey: (key: string) => { called = key; return true; },
 				handleCompactScrollKey: (key: string) => { called = key; return true; }, invalidate() {},
 			} as never;
@@ -603,7 +591,7 @@ test("questionnaire submit, text cancellation and paging hints match remapped ke
 	try {
 		let component: { render(width: number): string[]; handleInput(data: string): void } | undefined;
 		h.ctx.ui.custom = (factory => new Promise(resolve => {
-			component = factory(createMockTUI({ terminalRows: 32 }).tui, createMockTheme(), getKeybindings() as never, resolve) as typeof component;
+			component = factory(createMockTUI({ terminalRows: 32 }).tui, createMockTheme(), getKeybindings() as never, resolve) as unknown as typeof component;
 		})) as typeof h.ctx.ui.custom;
 		const question = { id: "one", question: "First?", options: ["Yes"], allowCustom: false };
 		const result = runGoalQuestionnaire(h.ctx, [question, { ...question, id: "two", question: "Second?" }]);
@@ -630,7 +618,7 @@ test("letter-based dialog controls preserve answer text, cursor keys and native 
 		assert.equal(controls.cancelEditing(ESC), true);
 		let component: { render(width: number): string[]; handleInput(data: string): void } | undefined;
 		h.ctx.ui.custom = (factory => new Promise(resolve => {
-			component = factory(createMockTUI({ terminalRows: 32 }).tui, createMockTheme(), getKeybindings() as never, resolve) as typeof component;
+			component = factory(createMockTUI({ terminalRows: 32 }).tui, createMockTheme(), getKeybindings() as never, resolve) as unknown as typeof component;
 		})) as typeof h.ctx.ui.custom;
 		const result = runGoalQuestionnaire(h.ctx, [{ id: "first", question: "First answer?", options: [] }, { id: "second", question: "Second answer?", options: [] }]);
 		for (const letter of "qnp") component!.handleInput(letter);

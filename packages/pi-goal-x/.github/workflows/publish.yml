@@ -67,6 +67,10 @@ jobs:
           registry-url: https://registry.npmjs.org
       - name: Install workspace dependencies
         uses: ./packages/pi-goal-x/.github/actions/fork-setup
+      - name: Verify precompiled shell and source parity
+        run: >-
+          TMPDIR="$PWD/node_modules" node --import ./scripts/test-adapter-hooks.mjs
+          --test tests/release/goal-built-package.test.ts
       - name: Use verified OIDC-capable npm
         run: npm install --global npm@11.19.0
       - run: pnpm run check

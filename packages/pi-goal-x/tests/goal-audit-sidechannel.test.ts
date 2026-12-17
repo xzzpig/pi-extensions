@@ -19,7 +19,7 @@ import {
 	type AuditSidechannelDeps,
 } from "../extensions/goal-audit-sidechannel.ts";
 
-const SESSION_ID = "session-1";
+
 
 function makeCtx(overrides: Record<string, unknown> = {}): ExtensionContext {
 	const base = {

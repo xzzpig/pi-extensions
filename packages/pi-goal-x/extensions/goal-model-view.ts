@@ -1,4 +1,4 @@
-import { statusLabel } from "./goal-core.ts";
+import { statusLabel } from "./goal-display.ts";
 import { contextUsageLine, modelBudgetLine, type GoalContextUsage } from "./goal-accounting.ts";
 import { detailedSummary } from "./goal-format.ts";
 import type { GoalLedgerEvent } from "./goal-ledger.ts";
@@ -8,8 +8,6 @@ import { buildTaskSummary } from "./goal-policy.ts";
 import { goalPromptParts } from "./prompts/goal-prompts.ts";
 
 // Only new generation is formatted here. Existing session messages are not projected.
-const CONTEXT_USAGE_GUARD =
-  "Usage spans goal turns, not context. Latest snapshot supersedes earlier snapshots.";
 type GoalPromptSettings = Parameters<typeof goalPromptParts>[1];
 
 function effectiveBudget(budget: number | undefined): number | undefined {
@@ -28,47 +26,9 @@ export function goalModelPromptParts(
   settings?: GoalPromptSettings,
   contextUsage?: GoalContextUsage,
 ): { state: string; counters?: string } {
-  // The upstream formatter's cumulative telemetry is intentionally discarded.
-  // Only the explicitly opted-in context observation is selected below.
-  const parts = goalPromptParts(goal, settings);
-  const guardAt = parts.state.lastIndexOf(CONTEXT_USAGE_GUARD);
-  if (
-    guardAt < 0 ||
-    guardAt + CONTEXT_USAGE_GUARD.length !== parts.state.length
-  ) {
-    throw new Error(
-      "Unable to isolate the generated goal telemetry suffix safely.",
-    );
-  }
-  const generatedPrefix = parts.state.slice(0, guardAt);
-  const limitsAt = generatedPrefix.lastIndexOf("\nLimits: ");
-  if (limitsAt < 0)
-    throw new Error("Unable to isolate the generated goal limits line safely.");
-  const policy = generatedPrefix.slice(0, limitsAt);
-
-  const constraints: string[] = [];
-  const budgetCap = effectiveBudget(goal.tokenBudget);
-  if (budgetCap !== undefined) {
-    constraints.push(
-      `Lifetime token budget cap: ${budgetCap} tokens (spending cap, not context capacity).`,
-    );
-  }
+  const { state: policy, counters: tasks } = goalPromptParts(goal, settings);
   const runLimit = settings?.maxAutonomousRuns;
-  if (
-    typeof runLimit === "number" &&
-    Number.isSafeInteger(runLimit) &&
-    runLimit >= 0
-  ) {
-    if (runLimit === 0) {
-      constraints.push(
-        "Automatic continuation is disabled by the configured zero run limit.",
-      );
-    } else {
-      constraints.push(`Maximum autonomous runs: ${runLimit}.`);
-    }
-  }
-
-  const { runs } = schedulerSummaryParts(
+  const { runs, standing } = schedulerSummaryParts(
     goal.scheduler,
     runLimit,
     settings?.showAutonomousRuns,
@@ -86,7 +46,7 @@ export function goalModelPromptParts(
     snapshotKinds.length > 0
       ? `${snapshotKinds.join(" and ")} readings are cumulative across goal turns; the newest reading is current.`
       : undefined;
-  const state = [policy, ...constraints, snapshotGuidance]
+  const state = [policy, tasks, standing, snapshotGuidance]
     .filter(Boolean)
     .join("\n");
   if (counters.length === 0) return { state };

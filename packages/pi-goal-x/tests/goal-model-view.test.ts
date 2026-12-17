@@ -3,12 +3,12 @@ import test from "node:test";
 import { readFileSync } from "node:fs";
 import { createGoal, type GoalRecord } from "../extensions/goal-record.ts";
 import {
-  goalDetails,
+  reportDetails,
   detailedSummary,
   GOAL_AUDIT_ENTRY,
   renderGoalResult,
 } from "../extensions/goal-format.ts";
-import { statusLabel } from "../extensions/goal-core.ts";
+import { statusLabel } from "../extensions/goal-display.ts";
 import { goalDetailPage } from "../extensions/goal-detail.ts";
 import { newGoalScheduler } from "../extensions/goal-scheduler-state.ts";
 import {
@@ -19,12 +19,9 @@ import {
   buildCompletionReport,
   buildGoalCreatedReport,
 } from "../extensions/goal-policy.ts";
-import {
-  budgetReachedReminderNote,
-  goalContextMessagePrompt,
-  goalStateSnapshotPrompt,
-} from "../extensions/prompts/goal-prompts.ts";
-import { createMockTheme } from "./tui-test-utils.ts";
+import { goalContextMessagePrompt } from "../extensions/prompts/goal-prompts.ts";
+import { budgetReachedReminderNote, goalStateSnapshotPrompt } from "../extensions/prompts/fork-model-view-prompts.ts";
+import { createMockTheme } from "./support/tui-test-utils.ts";
 import type { Theme } from "@earendil-works/pi-coding-agent";
 import { LiveTailRetention } from "../extensions/goal-live-retention.ts";
 import {
@@ -75,7 +72,7 @@ test("active model prompt drops context/time counters and empty limit placeholde
   assert.match(firstParts.state, /Keep working/);
 
   const eventsSource = readFileSync(
-    new URL("../extensions/goal-events.ts", import.meta.url),
+    new URL("../extensions/goal-context-parts.ts", import.meta.url),
     "utf8",
   );
   assert.match(
@@ -397,7 +394,7 @@ test("tool UI restores generated usage rows while model-facing content stays min
   });
   const createResult = {
     content: [{ type: "text", text: createText }],
-    details: goalDetails(g),
+    details: reportDetails(g, createText),
   };
   const createUi = renderGoalResult(createResult, undefined, theme)
     .render(200)
@@ -418,7 +415,7 @@ test("tool UI restores generated usage rows while model-facing content stays min
   });
   const completionResult = {
     content: [{ type: "text", text: completionText }],
-    details: goalDetails(completed),
+    details: reportDetails(completed, completionText),
   };
   const completionUi = renderGoalResult(completionResult, undefined, theme)
     .render(200)
@@ -458,7 +455,7 @@ test("tool UI restores generated usage rows while model-facing content stays min
   ] as const) {
     const result = {
       content: [{ type: "text", text }],
-      details: goalDetails(record),
+      details: reportDetails(record, text),
     };
     const ui = renderGoalResult(result, undefined, theme)
       .render(200)
@@ -473,7 +470,7 @@ test("tool UI restores generated usage rows while model-facing content stays min
   const ambiguousUi = renderGoalResult(
     {
       content: [{ type: "text", text: ambiguousReport }],
-      details: goalDetails(g),
+      details: reportDetails(g, createText),
     },
     undefined,
     theme,
@@ -582,14 +579,14 @@ test("audit rejection cost is removed only from the model-facing generated heade
 
 test("audit display remains isolated from delegated child context", () => {
   const source = readFileSync(
-    new URL("../extensions/goal.ts", import.meta.url),
+    new URL("../extensions/goal-shell.ts", import.meta.url),
     "utf8",
   );
   assert.match(
     source,
-    /if \(isDelegatedGoalSession\(\)\)[\s\S]*?registerGoalContext\(pi,\s*messages\s*=>\s*filterGoalSessionContext\(messages, true\)\)[\s\S]*?return;/,
+    /if \(isDelegatedGoalSession\(\)\)[\s\S]*?registerGoalContext\(pi,\s*messages\s*=>\s*filterGoalSessionContext\(messages, true\)\)/,
   );
-  assert.match(source, /registerGoalEvents\(core\)/);
+  assert.match(readFileSync(new URL("../extensions/goal-engine.ts", import.meta.url), "utf8"), /registerGoalEvents\(core\)/);
   assert.equal(GOAL_AUDIT_ENTRY, "pi-goal-audit-event");
 });
 
@@ -653,7 +650,7 @@ test("new completion output preserves an auditor-authored full-summary quotation
   const theme = createMockTheme() as unknown as Theme;
   const result = {
     content: [{ type: "text", text: report }],
-    details: goalDetails(g),
+    details: reportDetails(g, report),
   };
   const ui = renderGoalResult(result, undefined, theme).render(200).join("\n");
   assert.equal(
@@ -684,7 +681,7 @@ test("tool UI restores usage when the objective itself contains a generated mark
   const createUi = renderGoalResult(
     {
       content: [{ type: "text", text: createText }],
-      details: goalDetails(created),
+      details: reportDetails(created, createText),
     },
     undefined,
     theme,
@@ -707,7 +704,7 @@ test("tool UI restores usage when the objective itself contains a generated mark
   const completionUi = renderGoalResult(
     {
       content: [{ type: "text", text: completionText }],
-      details: goalDetails(completed),
+      details: reportDetails(completed, completionText),
     },
     undefined,
     theme,
@@ -749,7 +746,7 @@ test("tool UI restores usage when a task title quotes a whole generated block", 
   ]) {
     const result = {
       content: [{ type: "text", text }],
-      details: goalDetails(g),
+      details: reportDetails(g, text),
     };
     // render(200) right-pads every line, so compare after trimming each line.
     const ui = renderGoalResult(result, undefined, theme)
@@ -803,7 +800,7 @@ test("tool UI keeps a multi-line objective intact when restoring usage", () => {
   ]) {
     const result = {
       content: [{ type: "text", text }],
-      details: goalDetails(g),
+      details: reportDetails(g, text),
     };
     const ui = renderGoalResult(result, undefined, theme)
       .render(200)

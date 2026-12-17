@@ -1,3 +1,4 @@
+import { canContinueAfterTurn } from "./goal-format.ts";
 /**
  * Task-tool support for the Stage 4 consolidation:
  * flat parent-linked `set_goal_tasks` input → recursive GoalTask[] tree,
@@ -9,12 +10,12 @@
 
 import { StringEnum } from "@earendil-works/pi-ai";
 import { Type } from "typebox";
-import { defineTool, type AgentToolResult, type ExtensionContext, type Theme } from "@earendil-works/pi-coding-agent";
+import { defineTool,  type ExtensionContext,  } from "@earendil-works/pi-coding-agent";
 import { Text } from "@earendil-works/pi-tui";
 
 import type { GoalTaskUpdateSpec } from "./goal-service.ts";
 import { goalDetails, renderGoalResult } from "./goal-format.ts";
-import { statusLabel, truncateText } from "./goal-core.ts";
+import { statusLabel, truncateText } from "./goal-display.ts";
 import { loadGoalSettings } from "./goal-settings.ts";
 import { buildTaskSummary, checkSubtasksComplete, findSubtaskDepthViolation, findTaskInTree, skipAllSubtasks } from "./goal-policy.ts";
 import { showTaskConfirmation, type TaskConfirmationResult } from "./goal-task-confirmation.ts";
@@ -25,7 +26,7 @@ import {
 	UPDATE_GOAL_TASK_TOOL_NAME,
 	executionToolDraftGuardMessage,
 } from "./goal-tool-names.ts";
-import { nowIso, currentTaskIdIsPending, type GoalTask, type GoalTaskList } from "./goal-record.ts";
+import { nowIso, currentTaskIdIsPending, type GoalTask,  } from "./goal-record.ts";
 
 export const MAX_TASKS = 50;
 
@@ -203,45 +204,45 @@ export function countTasks(tasks: readonly GoalTask[] | undefined): number {
 	return total;
 }
 
-function progressSpec(input: TaskProgressInput, core: import("./goal-state.ts").GoalCore, ctx: ExtensionContext): GoalTaskUpdateSpec {
- const settings = loadGoalSettings(ctx.cwd);
- const now = nowIso();
- const evidence = input.evidence?.trim().slice(0, 200) || undefined;
- const reason = input.reason?.trim();
- return {
-  taskId: input.task_id, focusToken: core.focusedOperationToken(core.state.goal!.id),
-  ...(input.status === "start" ? {setCurrentTaskId: input.task_id} : {}),
-  validate: task => {
-   if (input.status === "start" && task.status !== "pending") return {ok: false, message: `Task "${task.id}" is ${task.status}; only pending tasks can be started.`};
-   if (input.status !== "start" && task.status === "complete") return {ok: false, message: `Task "${task.id}" is already complete and cannot be reopened.`};
-   if (input.status === "complete") {
-    if (task.status === "skipped") return {ok: false, message: `Task "${task.id}" was already skipped.`};
-    if (!settings.disableContracts && task.verificationContract && !evidence) return {ok: false, message: `Task "${task.id}" has a verification contract; provide evidence to complete it.`};
-    const gate = checkSubtasksComplete(task);
-    if (gate) return {ok: false, message: gate};
-   }
-   if (input.status === "skipped" && !reason) return {ok: false, message: "status=skipped requires a non-empty reason."};
-   if (input.status === "pending" && task.status !== "skipped") return {ok: false, message: "Only skipped tasks can be reopened with status=pending."};
-   return {ok: true};
-  },
-  update: task => {
-   if (input.status === "start") return task;
-   if (input.status === "complete") return {...task, status: "complete", completedAt: now, evidence};
-   if (input.status === "skipped") {
-    const next: GoalTask = {...task, status: "skipped", skippedAt: now, skipReason: reason};
-    return task.subtasks?.length && !task.lightweightSubtasks ? skipAllSubtasks(next, now, reason!) : next;
-   }
-   const {skippedAt, skipReason, ...rest} = task;
-   return {...rest, status: "pending"};
-  },
-  ledger: written => {
-   const base = {goalId: written.id, taskId: input.task_id, at: written.updatedAt};
-   if (input.status === "start") return [{...base, type: "task_started"}];
-   if (input.status === "complete") return [{...base, type: "task_complete", evidence}];
-   if (input.status === "skipped") return [{...base, type: "task_skipped", reason: reason!}];
-   return [{...base, type: "task_reopened"}];
-  },
- };
+export function progressSpec(input: TaskProgressInput, core: import("./goal-state.ts").GoalCore, ctx: ExtensionContext): GoalTaskUpdateSpec {
+	const settings = loadGoalSettings(ctx.cwd);
+	const now = nowIso();
+	const evidence = input.evidence?.trim().slice(0, 200) || undefined;
+	const reason = input.reason?.trim();
+	return {
+		taskId: input.task_id, focusToken: core.state.focusToken(core.state.goal!.id),
+		...(input.status === "start" ? {setCurrentTaskId: input.task_id} : {}),
+		validate: task => {
+			if (input.status === "start" && task.status !== "pending") return {ok: false, message: `Task "${task.id}" is ${task.status}; only pending tasks can be started.`};
+			if (input.status !== "start" && task.status === "complete") return {ok: false, message: `Task "${task.id}" is already complete and cannot be reopened.`};
+			if (input.status === "complete") {
+				if (task.status === "skipped") return {ok: false, message: `Task "${task.id}" was already skipped.`};
+				if (!settings.disableContracts && task.verificationContract && !evidence) return {ok: false, message: `Task "${task.id}" has a verification contract; provide evidence to complete it.`};
+				const gate = checkSubtasksComplete(task);
+				if (gate) return {ok: false, message: gate};
+			}
+			if (input.status === "skipped" && !reason) return {ok: false, message: "status=skipped requires a non-empty reason."};
+			if (input.status === "pending" && task.status !== "skipped") return {ok: false, message: "Only skipped tasks can be reopened with status=pending."};
+			return {ok: true};
+		},
+		update: task => {
+			if (input.status === "start") return task;
+			if (input.status === "complete") return {...task, status: "complete", completedAt: now, evidence};
+			if (input.status === "skipped") {
+				const next: GoalTask = {...task, status: "skipped", skippedAt: now, skipReason: reason};
+				return task.subtasks?.length && !task.lightweightSubtasks ? skipAllSubtasks(next, now, reason!) : next;
+			}
+			const {skippedAt, skipReason, ...rest} = task;
+			return {...rest, status: "pending"};
+		},
+		ledger: written => {
+			const base = {goalId: written.id, taskId: input.task_id, at: written.updatedAt};
+			if (input.status === "start") return [{...base, type: "task_started"}];
+			if (input.status === "complete") return [{...base, type: "task_complete", evidence}];
+			if (input.status === "skipped") return [{...base, type: "task_skipped", reason: reason!}];
+			return [{...base, type: "task_reopened"}];
+		},
+	};
 }
 
 // ── Tool registration (moved from goal-tools.ts in the Stage 5 module split) ─
@@ -271,7 +272,7 @@ pi.registerTool(defineTool({
 	async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
 		// Constant tool surface: during a guided draft this guard, not the tool
 		// list, keeps goal state from being mutated outside propose_goal_draft.
-		if (core.goalDraftActive) {
+		if (core.state.goalDraftActive) {
 			return { content: [{ type: "text", text: executionToolDraftGuardMessage() }], details: goalDetails(core.state.goal) };
 		}
 		core.reconcileFocusedGoalFromDisk(ctx);
@@ -323,18 +324,18 @@ pi.registerTool(defineTool({
 		const taskLines = renderTaskLines(converted.tasks);
 		const gateLabel = blockCompletion ? " (blockCompletion enabled)" : "";
 		const proposalText = [`Proposed task list${gateLabel}:`, "", ...taskLines].join("\n");
-		const taskListFocus = core.focusedOperationToken(core.state.goal.id);
+		const taskListFocus = core.state.focusToken(core.state.goal.id);
 		// Task-only confirmation: the complete result is the user's decision.
 		// No auditor toggle and no goal-state mutation happen here.
-		core.enterGoalModal();
+		core.state.enterModal();
 		let dialogResult: TaskConfirmationResult;
 		try {
 			dialogResult = await showTaskConfirmation(ctx, proposalText);
 		} finally {
-			core.exitGoalModal();
+			core.state.exitModal();
 		}
-		if (!core.isFocusedOperationCurrent(taskListFocus)) {
-			return core.focusedOperationCancelledResult("Task list proposal", taskListFocus);
+		if (!core.state.isTokenCurrent(taskListFocus)) {
+			return core.state.cancelledResult("Task list proposal", taskListFocus);
 		}
 		if (dialogResult.decision !== "confirm") {
 			return {
@@ -374,13 +375,13 @@ pi.registerTool(defineTool({
 				details: goalDetails(core.state.goal),
 			};
 		}
-		core.runtime.markTurnStopped(core.state.goal.id);
+		if (canContinueAfterTurn(ctx)) core.runtime.markTurnStopped(core.state.goal.id);
 		core.updateUI(ctx);
 		const confirmedCount = countTasks(core.state.goal.taskList?.tasks);
 		return {
 			content: [{ type: "text", text: `Task list set and confirmed. ${confirmedCount} task${confirmedCount === 1 ? "" : "s"}.${gateLabel}` }],
 			details: goalDetails(core.state.goal),
-			terminate: true,
+			terminate: canContinueAfterTurn(ctx),
 		};
 	},
 	renderCall(args, theme) {
@@ -410,24 +411,24 @@ pi.registerTool(defineTool({
 	async execute(_toolCallId, rawParams, _signal, _onUpdate, ctx) {
 		// Constant tool surface: during a guided draft this guard, not the tool
 		// list, keeps goal state from being mutated outside propose_goal_draft.
-		if (core.goalDraftActive) {
+		if (core.state.goalDraftActive) {
 			return { content: [{ type: "text", text: executionToolDraftGuardMessage() }], details: goalDetails(core.state.goal) };
 		}
   const fail = (text: string) => ({content: [{type: "text" as const, text}], details: goalDetails(core.state.goal)});
-  const normalized = normalizeTaskProgress(rawParams);
+			const normalized = normalizeTaskProgress(rawParams);
   if (!normalized.ok) return fail(normalized.message);
-  if (normalized.batch) {
-   const updates = normalized.updates;
+			if (normalized.batch) {
+				const updates = normalized.updates;
    core.reconcileFocusedGoalFromDisk(ctx);
    if (loadGoalSettings(ctx.cwd).disableTasks) return fail("update_goal_task is disabled by settings (disableTasks: true).");
    if (!core.state.goal) return fail("No goal is focused.");
    if (core.state.goal.status !== "active") return fail(`update_goal_task applies only to an active goal (current status: ${core.state.goal.status}).`);
-   const result = core.goalService.updateTasks(ctx, updates.map(u => progressSpec(u, core, ctx)));
+				const result = core.goalService.updateTasks(ctx, updates.map(u => progressSpec(u, core, ctx)));
    if (!result.ok) return fail(result.message);
-   core.updateUI(ctx);
+				core.updateUI(ctx);
    return fail(`${updates.map(u => `${u.task_id} ${u.status}`).join("; ")}. ${buildTaskSummary(result.goal.taskList!)}.`);
-  }
-  const params = normalized.updates[0]!;
+			}
+			const params = normalized.updates[0]!;
 		core.reconcileFocusedGoalFromDisk(ctx);
 		if (loadGoalSettings(ctx.cwd).disableTasks) {
 			return {
@@ -451,7 +452,7 @@ pi.registerTool(defineTool({
 		}
 		const settings = loadGoalSettings(ctx.cwd);
 		const now = nowIso();
-		const taskFocus = core.focusedOperationToken(core.state.goal.id);
+		const taskFocus = core.state.focusToken(core.state.goal.id);
 
 		if (params.status === "start") {
 			const result = core.goalService.updateTask(ctx, {

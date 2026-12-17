@@ -3,10 +3,10 @@ import { truncateToWidth, wrapTextWithAnsi } from "./text-cache.ts";
 import { borderedLine, dialogInnerWidth, horizontalRule } from "./dialog-scaffold.ts";
 import type { Component, TUI } from "@earendil-works/pi-tui";
 import type { ExtensionContext, Theme } from "@earendil-works/pi-coding-agent";
-import { displayObjectiveTitle, statusLabel } from "../goal-core.ts";
+import { displayObjectiveTitle, statusLabel } from "../goal-display.ts";
 import { openGoalsFromPool } from "../goal-pool.ts";
 import type { GoalRecord, GoalTask } from "../goal-record.ts";
-import { countAllTasks, countTaskSubtree } from "../goal-task-count.ts";
+import { countTaskSubtree } from "../goal-task-count.ts";
 
 // ── Structured line entries ──────────────────────────────────────────
 
@@ -37,7 +37,7 @@ export async function showTaskListOverlay(
 			// ── Theme helpers ─────────────────────────────────────────────
 			const accent = (s: string) => theme.fg("accent", s);
 			const dim = (s: string) => theme.fg("dim", s);
-			const success = (s: string) => theme.fg("success", s);
+
 			const muted = (s: string) => theme.fg("muted", s);
 			const bold = (s: string) => theme.bold(s);
 
@@ -67,7 +67,7 @@ export async function showTaskListOverlay(
 
 				for (const [gIdx, goal] of targetGoals.entries()) {
 					if (goal.taskList) {
-						totalTaskCount += countAllTasks(goal.taskList.tasks);
+						totalTaskCount += countTaskSubtree(goal.taskList.tasks).total;
 					}
 
 					if (gIdx > 0) {
@@ -118,7 +118,7 @@ export async function showTaskListOverlay(
 					case "goal-header": {
 						const icon = entry.icon === "⏸" ? muted("⏸") : entry.icon === "◆" ? accent("◆") : accent("●");
 						const status = dim(entry.status);
-						const prefix = `${icon}  ${bold("")}`; // placeholder, we'll build below
+						 // placeholder, we'll build below
 						const rawPrefix = `${entry.icon}  `; // raw width: icon + 2 spaces
 						const prefixWidth = visibleWidth(rawPrefix);
 						const available = innerWidth - prefixWidth;
@@ -135,7 +135,7 @@ export async function showTaskListOverlay(
 						// But we already handle it above for i=0. The status might overflow.
 						// If status doesn't fit on first line after title, put it on its own line
 						const firstLine = lines[0]!;
-						const allOnFirst = `${icon}  ${entry.title}  ${entry.status}`;
+
 						if (visibleWidth(firstLine) > innerWidth) {
 							// Status overflowed — put status on a separate dim line
 							lines[0] = `${icon}  ${wrappedTitle[0]}`;
@@ -398,6 +398,7 @@ function collectTaskEntries(
 	const statusIcon = STATUS_ICONS[task.status] ?? STATUS_ICONS.pending;
 
 	const indent = "   " + "  ".repeat(depth - 1);
+
 	const prefix = `${indent} ${branch} ${statusIcon}`;
 	entries.push({ type: "task", goalId, taskId: task.id, status: task.status, prefix, title: task.title });
 

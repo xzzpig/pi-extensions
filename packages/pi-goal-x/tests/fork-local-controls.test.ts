@@ -6,7 +6,7 @@ import * as path from "node:path";
 import { getKeybindings } from "@earendil-works/pi-tui";
 import { GoalControlsDialog } from "../extensions/widgets/goal-controls-dialog.ts";
 import { goalLocalSettingsPath, invalidateGoalSettingsCache, loadSettingsSnapshot, mutateSettingsLayer } from "../extensions/goal-settings.ts";
-import { createMockTheme, createMockTUI } from "./tui-test-utils.ts";
+import { createMockTheme, createMockTUI } from "./support/tui-test-utils.ts";
 
 const ENTER = "\r", TAB = "\t", DOWN = "\x1b[B", CTRL_S = "\x13", ESC = "\x1b", F6 = "\x1b[17~";
 function fixture() {

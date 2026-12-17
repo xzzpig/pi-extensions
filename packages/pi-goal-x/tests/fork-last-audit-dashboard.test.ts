@@ -19,7 +19,7 @@ import {
   prefersCompactAuditRejection,
   type GoalAuditFailure,
 } from "../extensions/widgets/fork-goal-audit-failure.ts";
-import { createMockTheme, createMockTUI } from "./tui-test-utils.ts";
+import { createMockTheme, createMockTUI } from "./support/tui-test-utils.ts";
 
 const at = "2026-11-20T12:00:00Z";
 const report = `Missing test evidence.\n复现实验缺少输出。\n${"补齐报告与日志。".repeat(80)}`;
@@ -430,9 +430,11 @@ test("old task gestures are rejected and compact list keys and wheel are not con
   };
   const core = {
     state: { goal: state.goal },
+    view: {
     isDashboardExpanded: () => state.expanded,
     toggleDashboardExpanded: () => {
       state.expanded = !state.expanded;
+    },
     },
   } as unknown as GoalCore;
   const ctx = { isIdle: () => true } as ExtensionContext;

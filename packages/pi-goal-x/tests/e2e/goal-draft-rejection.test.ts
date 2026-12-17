@@ -18,15 +18,13 @@ import test from "node:test";
 import assert from "node:assert/strict";
 
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
-import goalExtension from "../../extensions/goal.ts";
+import goalExtension from "../support/eager-goal-extension.ts";
 
 const theme = {
 	fg: (_color: string, value: string) => value,
 	bold: (value: string) => value,
 } as never;
 
-const CONTINUE_ANSWER = "Continue chatting — keep refining";
-const CANCEL_ANSWER = "Cancel — discard this draft";
 const OBJECTIVE = "Build a tiny app.\nSuccess criteria: it runs.";
 
 function createHarness(cwd: string) {
@@ -112,12 +110,12 @@ test("rejecting the proposal with a typed reason renders the reason in the trans
 		const reason = "Split the task list into a setup milestone and a verification milestone.";
 		const pending = h.callProposal({ objective: OBJECTIVE, sisyphus: false });
 		assert.ok(h.hasDialog(), "confirmation dialog opens");
-		h.dialogResult({ questions: [], answers: [{ id: "confirm", question: "Confirm Goal Draft", answer: reason, wasCustom: true }], cancelled: false });
+        h.dialogResult({ decision: "continue", feedback: reason, auditorEnabled: true, unavailable: false });
 		const result = await pending;
 
 		// Continue semantics: no goal is created and drafting stays alive.
 		assert.equal(h.activeGoalCount(), 0, "no goal file is created by the rejection");
-		assert.ok(h.core.goalDraftActive, "drafting stays active after the rejection");
+		assert.ok(h.core.state.goalDraftActive, "drafting stays active after the rejection");
 
 		const collapsed = h.renderResult(result, false);
 		assert.match(collapsed, /Goal draft rejected — reason:/, "collapsed heading names the rejection");
@@ -141,10 +139,10 @@ test("plain continue without a typed reason renders the no-reason heading", asyn
 
 		const pending = h.callProposal({ objective: OBJECTIVE, sisyphus: false });
 		assert.ok(h.hasDialog(), "confirmation dialog opens");
-		h.dialogResult({ questions: [], answers: [{ id: "confirm", question: "Confirm Goal Draft", answer: CONTINUE_ANSWER, wasCustom: false }], cancelled: false });
+        h.dialogResult({ decision: "continue", auditorEnabled: true, unavailable: false });
 		const result = await pending;
 
-		assert.ok(h.core.goalDraftActive, "drafting stays active");
+		assert.ok(h.core.state.goalDraftActive, "drafting stays active");
 		const collapsed = h.renderResult(result, false);
 		assert.match(collapsed, /Goal draft rejected — no reason given/);
 	} finally {
@@ -163,11 +161,11 @@ test("cancelling the proposal renders the cancelled heading and clears the draft
 
 		const pending = h.callProposal({ objective: OBJECTIVE, sisyphus: false });
 		assert.ok(h.hasDialog(), "confirmation dialog opens");
-		h.dialogResult({ questions: [], answers: [{ id: "confirm", question: "Confirm Goal Draft", answer: CANCEL_ANSWER, wasCustom: false }], cancelled: false });
+        h.dialogResult({ decision: "cancel", auditorEnabled: true, unavailable: false });
 		const result = await pending;
 
 		assert.equal(h.activeGoalCount(), 0, "cancel must not create a goal");
-		assert.equal(h.core.goalDraftActive, false, "draft cleared on cancel");
+		assert.equal(h.core.state.goalDraftActive, false, "draft cleared on cancel");
 		const collapsed = h.renderResult(result, false);
 		assert.match(collapsed, /Goal draft cancelled — no goal was created/);
 	} finally {

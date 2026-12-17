@@ -1,3 +1,4 @@
+import { GoalService } from "./goal-service.ts";
 /**
  * Workspace change manifest — baseline capture and storage.
  *
@@ -26,7 +27,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 
 import { runGit, resolveRepoScope, type RepoKind, type RepoScope } from "./goal-change-manifest.ts";
-import { GOALS_DIR, resolveGoalPath, safeUnlinkGoalFile, type GoalFileContext } from "./storage/goal-files.ts";
+import { GOALS_DIR, resolveGoalPath, type GoalFileContext } from "./storage/goal-files.ts";
 
 /** Bound on stored status entries per repository (see `statusComplete`). */
 export const MAX_BASELINE_STATUS_ENTRIES = 1_000;
@@ -261,7 +262,7 @@ export function deleteChangeBaseline(ctx: GoalFileContext, goalId: string): bool
 	try {
 		const filePath = changeBaselinePath(ctx, goalId);
 		if (!fs.existsSync(filePath)) return false;
-		safeUnlinkGoalFile(ctx, GOALS_DIR, baselineRelativePath(goalId));
+		GoalService.removeBaseline(ctx, goalId);
 		return true;
 	} catch {
 		return false;

@@ -7,9 +7,9 @@ import { appendGoalEvent } from "../../extensions/goal-ledger.ts";
 import { createGoal } from "../../extensions/goal-record.ts";
 import { loadSettingsSnapshot } from "../../extensions/goal-settings.ts";
 import type { GoalCore } from "../../extensions/goal-state.ts";
-import installGoal from "../../extensions/goal.ts";
+import installGoal from "../support/eager-goal-extension.ts";
 import {
-  readActiveGoalFiles,
+  readActiveGoalPoolView,
   writeActiveGoalFile,
 } from "../../extensions/storage/goal-files.ts";
 import { goalStorageContext } from "../../extensions/storage/goal-root.ts";
@@ -116,7 +116,7 @@ export default function (pi: ExtensionAPI): void {
   pi.on("session_start", (_event, ctx) => {
     if (ctx.cwd !== cwd) throw new Error("Fixture cwd changed");
     const storage = goalStorageContext(ctx);
-    const existing = readActiveGoalFiles(storage);
+    const existing = [...readActiveGoalPoolView(storage).values()];
     if (existing.length) {
       if (existing.length !== 1 || existing[0]!.objective !== objective)
         throw new Error("Unexpected goals in isolated fixture store");

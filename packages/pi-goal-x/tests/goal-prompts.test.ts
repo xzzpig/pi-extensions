@@ -1,21 +1,10 @@
+import { goalPromptParts } from "../extensions/prompts/goal-prompts.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { createGoal, type GoalTaskList } from "../extensions/goal-record.ts";
-import {
-	CHECKPOINT_TRIGGER_MAX_CHARS,
-	MAX_STATE_SNAPSHOT_CHARS,
-	budgetReachedReminderNote,
-	checkpointTriggerPrompt,
-	goalContextMessagePrompt,
-	goalPrompt,
-	goalStateSnapshotPrompt,
-	pausedGateBlock,
-	promptProfile,
-	staleContinuationPrompt,
-	taskListBlock,
-	unfocusedOpenGoalsPrompt,
-} from "../extensions/prompts/goal-prompts.ts";
+import { createGoal, type GoalTask } from "../extensions/goal-record.ts";
+import { CHECKPOINT_TRIGGER_MAX_CHARS, checkpointTriggerPrompt, goalContextMessagePrompt, goalPrompt, promptProfile, staleContinuationPrompt, taskListBlock, unfocusedOpenGoalsPrompt } from "../extensions/prompts/goal-prompts.ts";
+import { MAX_STATE_SNAPSHOT_CHARS, budgetReachedReminderNote, goalStateSnapshotPrompt, pausedGateBlock } from "../extensions/prompts/fork-model-view-prompts.ts";
 
 function goal(overrides = {}) {
 	return {
@@ -77,8 +66,14 @@ test("unfocused prompt keeps multi-goal focus human-owned", () => {
 	const prompt = unfocusedOpenGoalsPrompt(3);
 	assert.match(prompt, /^\[PI GOAL UNFOCUSED\]/);
 	assert.match(prompt, /3 open pi goals exist,/);
-	assert.match(prompt, /Do not choose or switch focus autonomously/);
+	assert.match(prompt, /Do not choose or switch focus yourself/);
 	assert.match(prompt, /\/goal-focus/);
+});
+
+test("unfocused prompt does not stop unrelated work (#135)", () => {
+	const prompt = unfocusedOpenGoalsPrompt(1);
+	assert.match(prompt, /Do what the user asks as ordinary work/);
+	assert.doesNotMatch(prompt, /before doing goal work/);
 });
 
 test("unfocused prompt uses singular grammar for exactly one open goal", () => {
@@ -176,6 +171,11 @@ test("continuation checkpoint never embeds the task list (issue #30)", () => {
 	const continuation = checkpointTriggerPrompt(g.id);
 	assert.equal(continuation.includes("[TASK LIST"), false);
 	assert.equal(continuation, '<pi_goal_continuation goal_id="goal-t1" kind="checkpoint" v="2"/>', "marker carries only goal id metadata");
+});
+
+test("checkpoint trigger omits taskListBlock when no taskList", () => {
+	const continuation = checkpointTriggerPrompt(goal().id);
+	assert.equal(continuation.includes("[TASK LIST"), false);
 });
 
 // ── Subtask hierarchical display ──────────────────────────────────────────────
@@ -525,4 +525,66 @@ test("allowance configuration refreshes cached guidance without bloating disable
 	const zero = goalPrompt(current, { maxAutonomousRuns: 0 });
 	assert.doesNotMatch(zero, /Saved decisions terminate/);
 	assert.match(zero, /0\/0 \(automatic continuation disabled\)/);
+});
+
+test("a task update changes only the snapshot block, not the policy block (#108)", () => {
+	const tasks = [{ id: "a", title: "First", status: "pending" as const }, { id: "b", title: "Second", status: "pending" as const }];
+	const before = goal({ taskList: { tasks, blockCompletion: true, proposedAt: "2026-01-01T00:00:00Z" } });
+	const after = { ...before, currentTaskId: "b", taskList: { ...before.taskList!, tasks: [{ ...tasks[0]!, status: "complete" as const }, tasks[1]!] } };
+	const a = goalPromptParts(before), b = goalPromptParts(after);
+	assert.equal(b.state, a.state, "the policy block is unchanged, so the cached prefix survives");
+	assert.notEqual(b.counters, a.counters);
+	assert.match(b.counters, /TASK LIST — 1\/2 tasks complete/);
+});
+
+// #176: finishing the last subtask clears the current task, so the open phase needs a pointer.
+function phaseGoal(currentTaskId?: string, first: GoalTask = { id: "p1", title: "Phase one", status: "pending", subtasks: [{ id: "p1a", title: "Step", status: "complete" }] }) {
+	const goal = createGoal({ objective: "Ship it", autoContinue: true, sisyphus: false });
+	goal.currentTaskId = currentTaskId;
+	goal.taskList = {
+		blockCompletion: false,
+		proposedAt: "2026-11-25T00:00:00.000Z",
+		tasks: [first, { id: "p2", title: "Phase two", status: "pending", subtasks: [{ id: "p2a", title: "Docs", status: "pending" }] }],
+	};
+	return goal;
+}
+
+test("taskListBlock names a phase whose subtasks all ended, above the pending list (#176)", () => {
+	const lines = taskListBlock(phaseGoal()).split("\n");
+	const wrap = lines.findIndex(line => line.includes("Wrap-up: every subtask of p1 has ended"));
+	assert.ok(wrap > 0 && wrap < lines.findIndex(line => line.includes("[ ] p1:")));
+	assert.match(lines[wrap]!, /update_goal_task\(\{task_id:"p1", status:"complete"\}\)/);
+});
+
+test("taskListBlock wrap-up counts skipped subtasks and waits for open or nested ones (#176)", () => {
+	const skipped = phaseGoal(undefined, { id: "p1", title: "Phase one", status: "pending", subtasks: [{ id: "p1a", title: "Step", status: "skipped" }] });
+	assert.match(taskListBlock(skipped), /Wrap-up: every subtask of p1/);
+	const open = phaseGoal(undefined, { id: "p1", title: "Phase one", status: "pending", subtasks: [{ id: "p1a", title: "Step", status: "pending" }] });
+	assert.doesNotMatch(taskListBlock(open), /Wrap-up/);
+	const nested = phaseGoal(undefined, {
+		id: "outer", title: "Outer", status: "pending",
+		subtasks: [{ id: "inner", title: "Inner", status: "pending", subtasks: [{ id: "leaf", title: "Leaf", status: "complete" }] }],
+	});
+	assert.match(taskListBlock(nested), /Wrap-up: every subtask of inner/);
+});
+
+test("taskListBlock has no wrap-up when a task is current, for checklists, or with tasks off (#176)", () => {
+	assert.doesNotMatch(taskListBlock(phaseGoal("p1")), /Wrap-up/);
+	const checklist = phaseGoal(undefined, { id: "p1", title: "Phase one", status: "pending", lightweightSubtasks: true, subtasks: [{ id: "p1a", title: "Step", status: "complete" }] });
+	assert.doesNotMatch(taskListBlock(checklist), /Wrap-up/);
+	assert.equal(taskListBlock(phaseGoal(), { disableTasks: true } as never), "");
+});
+
+test("draft style: ask interviews first, propose drafts at once with stated assumptions", async () => {
+	const { goalDraftingPrompt } = await import("../extensions/prompts/goal-draft-prompts.ts");
+	const ask = goalDraftingPrompt("add csv export", "goal");
+	assert.match(ask, /ask a focused question/);
+	assert.doesNotMatch(ask, /Do not interview the user/);
+	for (const focus of ["goal", "sisyphus"] as const) {
+		const propose = goalDraftingPrompt("add csv export", focus, undefined, "propose");
+		assert.match(propose, /Do not interview the user/);
+		assert.match(propose, /Assumptions:/);
+		assert.doesNotMatch(propose, /ask a focused question/);
+		assert.match(propose, /Verify command: `npm test`/, "the draft prompt tells the agent about the verify command");
+	}
 });

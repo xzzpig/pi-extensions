@@ -76,7 +76,7 @@ export async function fixture(
         options.setup?.(core);
         pi.on("session_start", async (_event, ctx) => {
           baseUi = ctx.ui;
-          core.replaceGoal(
+          core.lifecycle.create(
             {
               objective: "Ordinary fixture goal without opsx marker",
               skipAuditor: options.legacySkip,
@@ -90,7 +90,7 @@ export async function fixture(
         pi.registerCommand("fixture-other-goal", {
           description: "Fixture setup",
           handler: async (_args, ctx) => {
-            core.replaceGoal(
+            core.lifecycle.create(
               {
                 objective: "Other fixture goal",
                 autoContinue: false,
@@ -118,7 +118,7 @@ export async function fixture(
         pi.registerCommand("fixture-buffer-aba", {
           description: "Exercise actual GoalService turn buffering",
           handler: async (_args, ctx) => {
-            core.goalService.beginTurn(ctx, core.focusedGoalId);
+            core.goalService.beginTurn(ctx, core.state.focusedGoalId);
             assert.ok(
               core.goalService.apply(ctx, {
                 mutate: (g) => ({ ...g, objective: "First buffered revision" }),
@@ -149,7 +149,7 @@ export async function fixture(
           description: "Exercise an idle pause with residual native accounting",
           handler: async (_args, ctx) => {
             assert.equal(core.state.goal?.status, "paused");
-            core.goalService.beginTurn(ctx, core.focusedGoalId);
+            core.goalService.beginTurn(ctx, core.state.focusedGoalId);
             assert.ok(
               core.goalService.apply(ctx, {
                 mutate: (g) => ({
@@ -164,7 +164,7 @@ export async function fixture(
         pi.registerCommand("fixture-unfocus", {
           description: "Fixture setup",
           handler: async (_args, ctx) => {
-            core.setFocusedGoalId(null, ctx, "unfocused");
+            core.focus.setFocus(null, ctx, "unfocused");
           },
         });
       },

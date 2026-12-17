@@ -73,7 +73,7 @@ for (const scenario of cases)
             ],
           });
         }
-        observedState = h.core.auditProgress?.checks?.[0]?.state;
+        observedState = h.core.view.auditProgress?.checks?.[0]?.state;
         h.events.emit(SUBAGENT_DELEGATION_RESPONSE_EVENT, {
           ...request,
           status: scenario.verdict === "error" ? "failed" : "completed",
@@ -128,3 +128,27 @@ for (const scenario of cases)
       rmSync(cwd, { recursive: true, force: true });
     }
   });
+
+test("completion cannot cross a focus change while the audit module loads", async () => {
+  const cwd = mkdtempSync(path.join(tmpdir(), "goal-lazy-audit-"));
+  try {
+    mkdirSync(path.join(cwd, ".pi", "goals", "archived"), { recursive: true });
+    const h = createHarness(cwd);
+    await start(h);
+    let launches = 0;
+    h.events.on(SUBAGENT_DELEGATION_REQUEST_EVENT, () => { launches++; });
+    const pending = h.tools.get("update_goal")!.execute(
+      "stale-complete", { status: "complete" }, new AbortController().signal,
+      undefined, h.ctx as ExtensionToolContext,
+    );
+    h.core.state.assignFocusedGoalId(null);
+    h.core.state.assignFocusedGoalId(h.goal.id);
+    const result = await pending;
+    const first = result.content[0];
+    assert.match(first?.type === "text" ? first.text : "", /completion cancelled/i);
+    assert.equal(launches, 0);
+    assert.equal(h.core.state.goal.status, "active");
+  } finally {
+    rmSync(cwd, { recursive: true, force: true });
+  }
+});

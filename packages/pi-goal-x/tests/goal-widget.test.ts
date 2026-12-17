@@ -2,10 +2,10 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import type { Theme } from "@earendil-works/pi-coding-agent";
-import { truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
+import { visibleWidth } from "@earendil-works/pi-tui";
 import { renderGoalWidgetLines, renderAuditorWidgetLines, renderAuditResultCardView, GoalWidgetComponent, applyStableHeightBound, type GoalWidgetRecord, type AuditorWidgetProgress } from "../extensions/widgets/goal-widget.ts";
 import type { GoalTask } from "../extensions/goal-record.ts";
-import { createMockTUI, createMockTheme } from "./tui-test-utils.ts";
+import { createMockTUI, createMockTheme } from "./support/tui-test-utils.ts";
 import { createGoal } from "../extensions/goal-record.ts";
 import { newGoalScheduler } from "../extensions/goal-scheduler-state.ts";
 import { deriveGoalDashboardModel } from "../extensions/widgets/goal-dashboard-model.ts";
@@ -516,6 +516,7 @@ test("GoalWidgetComponent unfocused with 38 open goals at width 109", () => {
 // ── §19.5 dashboard interaction tests ────────────────────────────────────────
 
 import { syncTerminalInputPause } from "../extensions/goal-widget.ts";
+import type { GoalCore as TerminalInputCore } from "../extensions/goal-state.ts";
 
 const CTRL_SHIFT_T = "\u001b[27;6;84~";
 const CTRL_SHIFT_A = "\u001b[27;6;65~";
@@ -537,29 +538,23 @@ function keybindingHarness(initialExpanded = false) {
 		},
 	} as never;
 	const core = {
-		goalModalDepth: 0,
-		auditProgress: null,
-		state: { goal: null },
-		pauseActiveGoal: () => { consumed.push("pause"); },
+		state: { goal: null, goalModalDepth: 0, focusRevision: 0 },
 		interruption: { pause: () => { consumed.push("pause"); } },
-		abortAudit: () => { consumed.push("abort-audit"); },
-		isDashboardExpanded: () => expanded,
-		toggleDashboardExpanded: () => { expanded = !expanded; consumed.push("toggle"); },
-		toggleGoalAuditor: () => { consumed.push("toggle-auditor"); },
-		goalWidgetComponentRef: {
-			current: {
-				invalidate: () => { consumed.push("invalidate"); },
-				handleNavigationKey: () => { consumed.push("nav"); return true; },
-				handleCompactScrollKey: () => { consumed.push("scroll"); return true; },
-			},
+		view: {
+			auditProgress: null,
+			abortAudit: () => { consumed.push("abort-audit"); },
+			isDashboardExpanded: () => expanded,
+			toggleDashboardExpanded: () => { expanded = !expanded; consumed.push("toggle"); },
+			widgetRef: { current: { invalidate: () => { consumed.push("invalidate"); }, handleNavigationKey: () => { consumed.push("scroll"); return true; } } },
 		},
+		lifecycle: { toggleAuditor: () => { consumed.push("toggle-auditor"); } },
 		terminalInputUnsubscribe: null,
-	} as never;
-	syncTerminalInputPause(core as never, ctx as never);
+	} as unknown as TerminalInputCore;
+	syncTerminalInputPause(core, ctx as never);
 	return {
 		core,
 		fire: (data: string) => inputCb?.(data),
-		resync: () => syncTerminalInputPause(core as never, ctx as never),
+		resync: () => syncTerminalInputPause(core, ctx as never),
 		listenerCount: () => subscriptions.size,
 		expanded: () => expanded,
 		consumed,
@@ -645,7 +640,7 @@ test("ctrl+shift+a toggles the focused goal's auditor and refreshes the widget",
 
 test("ctrl+shift+a is inert while a goal modal is open", () => {
 	const h = keybindingHarness();
-	(h.core as unknown as { goalModalDepth: number }).goalModalDepth = 1;
+	h.core.state.goalModalDepth = 1;
 	(h.core as unknown as { state: { goal: unknown } }).state.goal = { status: "active", autoContinue: true };
 	h.fire(CTRL_SHIFT_A);
 	assert.deepEqual(h.consumed, [], "modal depth guard swallows the chord");
@@ -660,7 +655,6 @@ const KITTY_CTRL_SHIFT_A_REPEAT = "\u001b[97:65;6:2u";
 const KITTY_CTRL_SHIFT_T_RELEASE = "\u001b[116:84;6:3u";
 const KITTY_CTRL_SHIFT_T_REPEAT = "\u001b[116:84;6:2u";
 const KITTY_ESC_RELEASE = "\u001b[27;1:3u";
-const KITTY_CTRL_SHIFT_DOWN_REPEAT = "\u001b[1;6:2B";
 const KITTY_CTRL_SHIFT_DOWN_RELEASE = "\u001b[1;6:3B";
 
 test("kitty release sequences never fire shortcuts and pass through unconsumed", () => {
@@ -678,8 +672,8 @@ test("kitty repeat events still scroll but never re-fire the state toggles", () 
 	const h = keybindingHarness();
 	h.fire(CTRL_SHIFT_T);
 	assert.equal(h.expanded(), true, "press expands the dashboard");
-	h.fire(KITTY_CTRL_SHIFT_DOWN_REPEAT);
-	assert.deepEqual(h.consumed, ["toggle", "scroll"], "held ctrl+shift+down keeps scrolling");
+	h.fire("\u001b[1;1:2B");
+	assert.deepEqual(h.consumed, ["toggle", "scroll"], "held down keeps scrolling in the expanded view");
 	h.fire(KITTY_CTRL_SHIFT_A_REPEAT);
 	h.fire(KITTY_CTRL_SHIFT_T_REPEAT);
 	assert.deepEqual(h.consumed, ["toggle", "scroll"], "repeats must not flap the toggles");
@@ -820,18 +814,18 @@ function scrollHarness(initialExpanded = false, g: GoalWidgetRecord = manyTasksG
 		},
 	} as never;
 	const core = {
-		goalModalDepth: 0,
-		auditProgress: null,
-		state: { goal: null },
-		pauseActiveGoal: () => { consumed.push("pause"); },
+		state: { goal: null, goalModalDepth: 0, focusRevision: 0 },
 		interruption: { pause: () => { consumed.push("pause"); } },
-		abortAudit: () => { consumed.push("abort-audit"); },
-		isDashboardExpanded: () => expanded,
-		toggleDashboardExpanded: () => { expanded = !expanded; consumed.push("toggle"); },
-		goalWidgetComponentRef: { current: component },
+		view: {
+			auditProgress: null,
+			abortAudit: () => { consumed.push("abort-audit"); },
+			isDashboardExpanded: () => expanded,
+			toggleDashboardExpanded: () => { expanded = !expanded; consumed.push("toggle"); },
+			widgetRef: { current: component },
+		},
 		terminalInputUnsubscribe: null,
-	} as never;
-	syncTerminalInputPause(core as never, ctx as never);
+	} as unknown as TerminalInputCore;
+	syncTerminalInputPause(core, ctx as never);
 	return {
 		fire: (data: string) => {
 			const result = inputCb?.(data);
@@ -1143,11 +1137,6 @@ test("GoalWidgetComponent bounds the audit dashboard, result card, debug panel, 
 	}).render(100);
 	assert.ok(card.length <= Math.max(1, 6 - WIDGET_HEIGHT_RESERVE), `card rendered ${card.length}`);
 	assert.match(card[0]!, /^╭─ Audit result/, "card header preserved");
-
-	// Debug panel at its natural height (36) on a 36-row terminal.
-	const debug = mk({ rows: 36, extra: { getDebugMode: () => true } }).render(100);
-	assert.ok(debug.length <= Math.max(1, 36 - WIDGET_HEIGHT_RESERVE), `debug rendered ${debug.length}`);
-	assert.match(debug[0]!, /^╭─ pi-goal-x/, "dashboard header preserved");
 
 	// Unfocused panel on a 4-row terminal.
 	const unfocused = new GoalWidgetComponent({

@@ -41,7 +41,7 @@ export function createAgentTweakPorts(core: GoalCore, ctx: ExtensionContext,
   authoritativeGoal: () => readAuthoritativeGoal(ctx, core), activeDraft, validateParams,
   precheckAdmission: (tweak) => {
    const result = validateAgentTweakAdmission(tweak, { goal: core.state.goal, runningGoalId: core.runningGoalId,
-    stoppedGoalId: core.currentTurnStoppedGoalId(), schedulerDenied: core.scheduler.isDenied() });
+    stoppedGoalId: core.runtime.currentTurnStoppedGoalId(), schedulerDenied: core.scheduler.isDenied() });
    return result.ok ? undefined : result.message;
   },
   flushAndReconcile: () => {
@@ -51,7 +51,7 @@ export function createAgentTweakPorts(core: GoalCore, ctx: ExtensionContext,
    return undefined;
   },
   currentGoal: () => core.state.goal, runningGoalId: () => core.runningGoalId,
-  stoppedGoalId: () => core.currentTurnStoppedGoalId(), schedulerDenied: () => core.scheduler.isDenied(),
+  stoppedGoalId: () => core.runtime.currentTurnStoppedGoalId(), schedulerDenied: () => core.scheduler.isDenied(),
  };
 }
 

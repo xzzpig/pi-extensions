@@ -84,18 +84,18 @@ export function dispatchDashboardKey(
   for (const [route, keys] of dashboardKeyRoutes({
     settings,
     goal: core.state.goal,
-    audit: !!core.auditProgress,
-    expanded: core.isDashboardExpanded(),
+    audit: !!core.view.auditProgress,
+    expanded: core.view.isDashboardExpanded(),
     isIdle: () => ctx.isIdle(),
   })) {
     if (!keys.some((key) => matchesKey(data, key))) continue;
     switch (route) {
       case "interruptAudit":
-        core.abortAudit(ctx);
+        core.view.abortAudit();
         break;
       case "collapse":
       case "toggleExpand":
-        core.toggleDashboardExpanded();
+        core.view.toggleDashboardExpanded();
         break;
       case "pause":
         core.interruption.pause(ctx);
@@ -107,8 +107,8 @@ export function dispatchDashboardKey(
         core.interruption.interruptTurn(ctx);
         break;
       case "toggleAuditor":
-        core.toggleGoalAuditor(ctx);
-        core.goalWidgetComponentRef.current?.invalidate();
+        core.lifecycle.toggleAuditor(ctx);
+        core.view.widgetRef.current?.invalidate();
         break;
     }
     return "consume";

@@ -11,14 +11,14 @@
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import type { GoalCheckpointDetailsV3, GoalRecord } from "./goal-record.ts";
 import { checkpointTriggerPrompt } from "./prompts/goal-prompts.ts";
-import { POST_STOP_ALLOWED_TOOLS } from "./goal-tool-names.ts";
+import { POST_STOP_ALLOWED_TOOLS } from "./goal-startup.ts";
 import { networkErrorBackoffPlan, type NetworkErrorBackoffPlan, type NetworkErrorRecoveryPolicy } from "./network-error-backoff.ts";
 
-export const CONTINUATION_IDLE_RETRY_MS = 50;
+const CONTINUATION_IDLE_RETRY_MS = 50;
 
 const POST_STOP_ALLOWED = new Set<string>(POST_STOP_ALLOWED_TOOLS);
 
-export interface GoalRuntimeHooks {
+interface GoalRuntimeHooks {
 	authorize?(ctx: ExtensionContext, goal: GoalRecord): Record<string, unknown> | null;
 	/** Synchronous final veto before an automatic checkpoint claims allowance or appends messages. */
 	shouldDeferAutoContinue?(ctx: ExtensionContext, goal: GoalRecord): boolean;
@@ -26,13 +26,6 @@ export interface GoalRuntimeHooks {
 	dispatchFailed?(ctx: ExtensionContext): void;
 	/** Dispatch a hidden follow-up checkpoint message (pi.sendMessage + triggerTurn). */
 	sendFollowUp(content: string, details: Record<string, unknown>): void;
-	/**
-	 * Persist the per-turn state snapshot (pi.sendMessage, no triggerTurn)
-	 * immediately before the checkpoint marker. before_agent_start does not
-	 * fire on sendCustomMessage-triggered turns, so this snapshot is the only
-	 * goal context the model receives on an auto-continue turn.
-	 */
-	sendStateSnapshot(ctx: ExtensionContext, goal: GoalRecord, checkpointSeq: number): void;
 	/** Current focused goal (state.goal). */
 	getGoal(): GoalRecord | null;
 	/** Whether a checkpointed goal id is still actionable (active + autoContinue). */
@@ -100,7 +93,7 @@ export class GoalRuntime {
 		const goalId = goal.id;
 		if (!force && this.continuationPendingFor(goalId)) return;
 		this.clearContinuationTimer();
-		let delay = CONTINUATION_IDLE_RETRY_MS;
+		let delay: number;
 		try {
 			delay = ctx.isIdle() && !ctx.hasPendingMessages() ? 0 : CONTINUATION_IDLE_RETRY_MS;
 		} catch {
@@ -151,13 +144,7 @@ export class GoalRuntime {
 		this.networkErrorRetryAttempt = 0;
 	}
 
-	/**
-	 * Issue #30: the delivered follow-up must trigger the turn, and it no longer
-	 * carries goal state itself — the state rides the paired snapshot message
-	 * sent first via hooks.sendStateSnapshot (before_agent_start does not fire
-	 * on sendCustomMessage-triggered turns). The persisted marker stays a tiny
-	 * bounded record; before_agent_start keeps enriching user-driven turns.
-	 */
+	/** The checkpoint triggers a turn; request-time retention supplies goal context. */
 	private sendQueuedContinuation(ctx: ExtensionContext, scheduledGoalId: string): void {
 		this.continuationTimer = null;
 		this.continuationScheduledFor = null;
@@ -218,7 +205,6 @@ export class GoalRuntime {
 		if (!authorization) return;
 		this.checkpointSeq += 1;
 		this.continuationQueuedFor = currentGoal.id;
-		this.hooks.sendStateSnapshot(ctx, currentGoal, this.checkpointSeq);
 		const details: GoalCheckpointDetailsV3 = {
 			version: 3,
 			generation: String(authorization.generation),

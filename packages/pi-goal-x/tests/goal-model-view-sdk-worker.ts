@@ -16,10 +16,8 @@ import {
   buildCompletionReport,
   buildGoalCreatedReport,
 } from "../extensions/goal-policy.ts";
-import {
-  goalContextMessagePrompt,
-  goalStateSnapshotPrompt,
-} from "../extensions/prompts/goal-prompts.ts";
+import { goalContextMessagePrompt } from "../extensions/prompts/goal-prompts.ts";
+import { goalStateSnapshotPrompt } from "../extensions/prompts/fork-model-view-prompts.ts";
 import { filterGoalSessionContext } from "../extensions/goal-session-safety.ts";
 import { compactGoalCheckpointContext } from "../extensions/goal-events.ts";
 import { LiveTailRetention } from "../extensions/goal-live-retention.ts";

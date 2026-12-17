@@ -2,7 +2,7 @@ import {mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync} from "node:
 import {tmpdir} from "node:os";
 import path from "node:path";
 import {EventEmitter} from "node:events";
-import goalExtension from "../extensions/goal.ts";
+import goalExtension from "./support/eager-goal-extension.ts";
 import {createGoal, goalFocusDetails} from "../extensions/goal-record.ts";
 import {writeActiveGoalFile} from "../extensions/storage/goal-files.ts";
 import {readGoalLedger} from "../extensions/goal-ledger.ts";
@@ -41,7 +41,7 @@ export function stabilizationHarness(auditor?: (...args: any[]) => Promise<any>)
   getActiveTools: () => activeTools, setActiveTools: (names: string[]) => { activeTools = names; toolInstalls++; },
  };
  const ctx: any = {
-  cwd, hasUI: false, isIdle: () => true, hasPendingMessages: () => false, getSystemPrompt: () => "stable host policy", getContextUsage: () => ({tokens: 20, contextWindow: 1000}),
+  cwd, mode: "tui", hasUI: false, isIdle: () => true, hasPendingMessages: () => false, getSystemPrompt: () => "stable host policy", getContextUsage: () => ({tokens: 20, contextWindow: 1000}),
   sessionManager: {getSessionId: () => "same-session", getCwd: () => cwd, getRoot: () => cwd, getBranch: () => [{type: "custom", customType: "pi-goal-focus", data: goalFocusDetails(goal.id, "created")}]},
   ui: {notify: (text: string) => notices.push(text), setStatus() {}, setWidget() {}, select: async () => undefined, input: async () => undefined, confirm: async () => false, custom: async () => "continue_working", onTerminalInput: (next: typeof listener) => {listener = next; return () => {listener = undefined;};}},
   modelRegistry: {getAvailable: () => []},
@@ -58,7 +58,7 @@ export function stabilizationHarness(auditor?: (...args: any[]) => Promise<any>)
   disk: () => readFileSync(path.join(cwd, written.activePath!), "utf8"),
   ledger: () => readGoalLedger({cwd}).events,
   async cleanup() {
-   try {await event("session_shutdown");} finally {core.stopAuditAnimation(); core.scheduler.shutdown(); core.clearContinuationState(); core.clearAuditResult(); rmSync(cwd, {recursive: true, force: true});}
+   try {await event("session_shutdown");} finally {core.view.stopAuditAnimation(); core.scheduler.shutdown(); core.clearContinuationState(); core.view.clearAuditResult(); rmSync(cwd, {recursive: true, force: true});}
   },
  };
 }

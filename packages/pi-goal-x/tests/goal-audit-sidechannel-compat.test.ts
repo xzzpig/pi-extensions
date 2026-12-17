@@ -32,7 +32,7 @@ describe("audit side channel compatibility", () => {
 				const path = await import("node:path");
 				const pkg = process.env.PKG_DIR;
 				const { createHarness, start } = await import(pathToFileURL(path.join(pkg, "tests/fixtures/fork-audit-completion-harness.ts")).href);
-				const { readActiveGoalFiles } = await import(pathToFileURL(path.join(pkg, "extensions/storage/goal-files.ts")).href);
+				const { readActiveGoalPoolView } = await import(pathToFileURL(path.join(pkg, "extensions/storage/goal-files.ts")).href);
 				const { readGoalLedger } = await import(pathToFileURL(path.join(pkg, "extensions/goal-ledger.ts")).href);
 				const fs = await import("node:fs");
 				const os = await import("node:os");
@@ -49,7 +49,7 @@ describe("audit side channel compatibility", () => {
 					console.log(JSON.stringify({
 						error: result.content[0].text,
 						status: h.core.state.goal?.status,
-						disk: readActiveGoalFiles({cwd}).find(goal => goal.id === h.goal.id)?.status,
+						disk: readActiveGoalPoolView({cwd}).get(h.goal.id)?.status,
 						closed: events.some(event => event.type === "goal_completed" || event.type === "goal_archived"),
 						verdict: events.findLast(event => event.type === "audit_result")?.verdict,
 						requests,
@@ -184,7 +184,7 @@ describe("audit side channel compatibility", () => {
 			sendMessage() {},
 		};
 		const core = createGoalCore(pi as never);
-		core.setAuditSessionId("session-1");
+		core.state.auditSessionId = "session-1";
 		const ctx = {
 			cwd: process.cwd(),
 			sessionManager: { getSessionId: () => "session-1", getEntries: () => [], getLeafId: () => null },
@@ -194,7 +194,7 @@ describe("audit side channel compatibility", () => {
 			ui: { setStatus: () => {}, notify: () => {} },
 		};
 		const record = { id: "g1", revision: 0, objective: "o", status: "active" as const, tasks: [], createdAt: new Date().toISOString() };
-		core.setGoal(record as never, ctx as never, false);
+		core.focus.setGoal(record as never, ctx as never, false);
 		const makeDeps = (onPrompt: (input: never) => Promise<void>) => ({
 			ctx: ctx as never,
 			goalPayload: { goal: record },
@@ -203,7 +203,6 @@ describe("audit side channel compatibility", () => {
 			nodeId: "goal-completion:g1:0",
 			getAuditDeadlineAt: () => Date.now() + 60_000,
 			sessionFactory: (async (input: never) => {
-				let listener: ((message: unknown) => void) | undefined;
 				const session = {
 					prompt: async () => {
 						await onPrompt(input);
@@ -213,12 +212,7 @@ describe("audit side channel compatibility", () => {
 						release?.();
 					},
 					dispose: () => {},
-					subscribeMessageEnd: (handler: (message: unknown) => void) => {
-						listener = handler;
-						return () => {
-							listener = undefined;
-						};
-					},
+					subscribeMessageEnd: () => () => {},
 				};
 				return session;
 			}) as never,
@@ -251,7 +245,7 @@ describe("audit side channel compatibility", () => {
 		await new Promise((resolve) => setTimeout(resolve, 25));
 		assert.ok(submitRef.execute, "the ask is really in flight");
 		// REAL seam: the goal leaves active while the model is still running.
-		core.setGoal({ ...record, revision: 1, status: "paused" } as never, ctx as never, false);
+		core.focus.setGoal({ ...record, revision: 1, status: "paused" } as never, ctx as never, false);
 		// A LATE, perfectly legal answer arrives after the revocation.
 		await submitRef.execute!("call-1", { kind: "reply", message: "ALPHA" });
 		releaseLifecycle();
@@ -291,7 +285,7 @@ describe("audit side channel compatibility", () => {
 		const pi = { events: { on, emit() {} }, on, registerTool() {}, registerCommand() {}, sendMessage() {} };
 		const core = createGoalCore(pi as never);
 		registerGoalEvents(core);
-		core.setAuditSessionId("session-1");
+		core.state.auditSessionId = "session-1";
 		const ctx = {
 			cwd: process.cwd(),
 			sessionManager: { getSessionId: () => "session-1", getEntries: () => [], getLeafId: () => null },
@@ -301,7 +295,7 @@ describe("audit side channel compatibility", () => {
 			ui: { setStatus: () => {}, notify: () => {} },
 		};
 		const record = { id: "g1", revision: 0, objective: "o", status: "active" as const, tasks: [], createdAt: new Date().toISOString() };
-		core.setGoal(record as never, ctx as never, false);
+		core.focus.setGoal(record as never, ctx as never, false);
 		let release: (() => void) | undefined;
 		const gate = new Promise<void>((resolve) => {
 			release = resolve;

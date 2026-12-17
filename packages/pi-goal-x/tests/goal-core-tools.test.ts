@@ -1,3 +1,8 @@
+import { invalidateGoalSettingsCache } from "../extensions/goal-settings.ts";
+import { tmpdir } from "node:os";
+import { mkdtempSync, rmSync } from "node:fs";
+import { activeGoalFiles, ledgerEvents, removeDir, tempDir } from "./support/fs.ts";
+import { createExtensionHarness } from "./support/extension-harness.ts";
 import { appendGoalEvent } from "../extensions/goal-ledger.ts";
 /**
  * Stage 3 core-tools tests: create_goal / get_goal / update_goal.
@@ -15,23 +20,21 @@ import { appendGoalEvent } from "../extensions/goal-ledger.ts";
  *    active, with the goal_blocked ledger event.
  */
 
-import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, readdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import test from "node:test";
 import assert from "node:assert/strict";
 
-import type { ExtensionContext, ToolDefinition } from "@earendil-works/pi-coding-agent";
-import goalExtension from "../extensions/goal.ts";
 import { createGoal, goalFocusDetails, normalizeGoalRecord } from "../extensions/goal-record.ts";
 import { parseGoalFile, writeActiveGoalFile } from "../extensions/storage/goal-files.ts";
-import { goalLedgerPath } from "../extensions/goal-ledger.ts";
+
 import { detailedSummary, STATE_ENTRY } from "../extensions/goal-format.ts";
 
 interface HarnessOptions {
 	cwd: string;
 	sessionEntries: unknown[];
 	hasUI?: boolean;
+	mode?: "tui" | "rpc" | "json" | "print";
 	runCompletionAuditor?: (...args: any[]) => Promise<any>;
 	settings?: Record<string, unknown>;
 	uiCustom?: (...args: any[]) => Promise<any>;
@@ -39,57 +42,21 @@ interface HarnessOptions {
 }
 
 function createHarness(options: HarnessOptions) {
-	const handlers = new Map<string, Function>();
-	const commands = new Map<string, any>();
-	const tools = new Map<string, ToolDefinition>();
-	let activeTools = ["read", "bash", "edit", "write"];
-	const pi = {
-		registerTool: (def: ToolDefinition) => { tools.set(def.name, def); },
-		registerCommand: (name: string, def: any) => { commands.set(name, def); },
-		on: (event: string, handler: Function) => { handlers.set(event, handler); },
-		appendEntry: () => {},
-		registerMessageRenderer: () => {},
-		sendMessage: (message: any, opts?: any) => { options.onSendMessage?.(message, opts); },
-		getActiveTools: () => [...activeTools],
-		setActiveTools: (names: string[]) => { activeTools = [...names]; },
-		hasUI: options.hasUI ?? false,
-	};
-	const ctx = {
+	return createExtensionHarness({
 		cwd: options.cwd,
-		hasUI: options.hasUI ?? false,
-		sessionManager: {
-			getBranch: () => options.sessionEntries,
-			getCwd: () => options.cwd,
-			getSessionId: () => "core-tools-session",
-			getRoot: () => options.cwd,
-		},
-		ui: {
-			notify: () => {},
-			setStatus: () => {},
-			setWidget: () => {},
-			onTerminalInput: () => () => {},
-			select: async () => undefined,
-			confirm: async () => false,
-			custom: options.uiCustom ?? (async () => undefined),
-		},
-		getSystemPrompt: () => "base prompt",
-		isIdle: () => true,
-		hasPendingMessages: () => false,
-		abort: () => {},
-	} as unknown as ExtensionContext;
-	goalExtension(pi as any, { runCompletionAuditor: options.runCompletionAuditor });
-	return {
-		handlers,
-		commands,
-		tools,
-		ctx,
-		get activeTools() { return [...activeTools]; },
-		get core() { return (pi as unknown as { _goalCore: any })._goalCore; },
-	};
+		sessionEntries: options.sessionEntries,
+		hasUI: options.hasUI,
+		mode: options.mode,
+		sessionId: "core-tools-session",
+		systemPrompt: "base prompt",
+		runCompletionAuditor: options.runCompletionAuditor,
+		ui: options.uiCustom ? { custom: options.uiCustom } : undefined,
+		pi: options.onSendMessage ? { sendMessage: options.onSendMessage } : undefined,
+	});
 }
 
 function makeFixture(opts: { objective?: string; tokenBudget?: number; pauseReason?: string; status?: string } = {}) {
-	const cwd = mkdtempSync(path.join(tmpdir(), "goal-core-"));
+	const cwd = tempDir("goal-core-");
 	mkdirSync(path.join(cwd, ".pi", "goals", "archived"), { recursive: true });
 	const goal = createGoal({
 		objective: opts.objective ?? "=== Goal ===\nObjective: Core tools test",
@@ -103,23 +70,6 @@ function makeFixture(opts: { objective?: string; tokenBudget?: number; pauseReas
 	const sessionEntries = [{ type: "custom", customType: "pi-goal-focus", data: goalFocusDetails(goal.id, "created") }];
 	const cleanup = () => { try { rmSync(cwd, { recursive: true, force: true }); } catch { /* best-effort; failure must not fail the test */ } };
 	return { cwd, goal: written, sessionEntries, cleanup };
-}
-
-function activeGoalFiles(cwd: string): string[] {
-	try {
-		return readdirSync(path.join(cwd, ".pi", "goals")).filter((n) => n.startsWith("active_goal_"));
-	} catch {
-		return [];
-	}
-}
-
-function ledgerEvents(cwd: string): Array<Record<string, unknown>> {
-	const filePath = goalLedgerPath({ cwd });
-	try {
-		return readFileSync(filePath, "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l) as Record<string, unknown>);
-	} catch {
-		return [];
-	}
 }
 
 async function start(h: ReturnType<typeof createHarness>): Promise<void> {
@@ -145,7 +95,7 @@ test("disableTasks keeps the tool surface constant; task tools enforce the setti
 			assert.ok(h.activeTools.includes(present), `${present} must be advertised (constant surface)`);
 		}
 		for (const absent of [
-			"propose_task_list", "complete_task", "skip_task",
+			"propose_task_list", "complete_task", "skip_task", "goal_question",
 			"complete_goal", "pause_goal", "abort_goal",
 			"propose_goal_tweak", "step_complete",
 		]) {
@@ -184,8 +134,26 @@ test("create_goal creates, focuses, and reports other open goals", async () => {
 	}
 });
 
+test("create_goal ends the turn only where a continuation can follow", async () => {
+	for (const mode of ["tui", "rpc", "print", "json"] as const) {
+		const f = makeFixture();
+		try {
+			const h = createHarness({ cwd: f.cwd, sessionEntries: f.sessionEntries, mode });
+			await start(h);
+			const result = await (h.tools.get("create_goal")!.execute as any)("create-ui", {
+				objective: "=== Goal ===\nObjective: Terminate check",
+				mode: "regular",
+			}, undefined, undefined, h.ctx);
+			const continues = mode === "tui" || mode === "rpc";
+			assert.equal(result.terminate, continues, continues ? `${mode}: the auto-continue takes over` : `${mode}: the run goes on in the same turn`);
+		} finally {
+			f.cleanup();
+		}
+	}
+});
+
 test("create_goal accepts token_budget and sisyphus mode", async () => {
-	const cwd = mkdtempSync(path.join(tmpdir(), "goal-core-budget-"));
+	const cwd = tempDir("goal-core-budget-");
 	mkdirSync(path.join(cwd, ".pi", "goals", "archived"), { recursive: true });
 	try {
 		const h = createHarness({ cwd, sessionEntries: [] });
@@ -254,7 +222,7 @@ test("create_goal enforces the configured max objective length setting", async (
 
 test("get_goal returns the complete stable snapshot", async () => {
 	const now = new Date().toISOString();
-	const cwd = mkdtempSync(path.join(tmpdir(), "goal-core-snapshot-"));
+	const cwd = tempDir("goal-core-snapshot-");
 	mkdirSync(path.join(cwd, ".pi", "goals", "archived"), { recursive: true });
 	const goal = createGoal({ objective: "Snapshot goal", autoContinue: true, sisyphus: true }, Date.UTC(2026, 7, 4, 11, 0, 0));
 	goal.tokenBudget = 1000;
@@ -297,7 +265,7 @@ test("get_goal returns the complete stable snapshot", async () => {
 
 test("get_goal default is concise; verbose retains full diagnostics", async () => {
 	const now = new Date().toISOString();
-	const cwd = mkdtempSync(path.join(tmpdir(), "goal-core-concise-"));
+	const cwd = tempDir("goal-core-concise-");
 	mkdirSync(path.join(cwd, ".pi", "goals", "archived"), { recursive: true });
 	const goal = createGoal({ objective: "Concise snapshot goal", autoContinue: true, sisyphus: false }, Date.UTC(2026, 7, 4, 11, 0, 0));
 	goal.verificationContract = "Run npm test (0 failures).";
@@ -351,7 +319,7 @@ test("update_goal(complete) runs the auditor without a verification-summary para
 		await start(h);
 		h.core.state.goal!.usage.activeSeconds = 61;
 		h.core.state.goal!.usage.tokensUsed = 321;
-		h.core.persist(h.ctx);
+		h.core.goalService.persist(h.ctx);
 		appendGoalEvent(h.ctx, { type: "audit_result", goalId: h.core.state.goal!.id, verdict: "disapproved", report: "Findings:\n- [BLOCKER] Missing boundary test\n" + "x".repeat(1000), at: new Date().toISOString() });
 		const update = h.tools.get("update_goal")!;
 		const completionResult = await (update.execute as any)("update-1", { status: "complete" }, undefined, undefined, h.ctx);
@@ -371,7 +339,7 @@ test("update_goal(complete) runs the auditor without a verification-summary para
 		assert.ok(events.some((e) => e.type === "audit_result" && (e as any).verdict === "approved"), "audit_result ledger event");
 		assert.ok(events.some((e) => e.type === "goal_completed"), "goal_completed ledger event");
 		// §15.4: approval shows the result card during deferred completion.
-		assert.equal(h.core.auditResult?.verdict, "approved", "approval sets the result card verdict");
+		assert.equal(h.core.view.auditResult?.verdict, "approved", "approval sets the result card verdict");
 	} finally {
 		f.cleanup();
 	}
@@ -379,7 +347,7 @@ test("update_goal(complete) runs the auditor without a verification-summary para
 
 test("update_goal(complete) with a rejection keeps the goal open with feedback", async () => {
 	const f = makeFixture();
-	const disapproved = { approved: false, disapproved: true, output: "Missing requirement\n<disapproved/>", model: "mock" };
+	const disapproved = { approved: false, disapproved: true, output: "Missing requirement", model: "mock" };
 	try {
 		const h = createHarness({
 			cwd: f.cwd,
@@ -391,13 +359,14 @@ test("update_goal(complete) with a rejection keeps the goal open with feedback",
 		const result = await (update.execute as any)("update-2", { status: "complete" }, undefined, undefined, h.ctx);
 		const text = result.content?.[0]?.text ?? "";
 		assert.ok(text.includes("Goal audit rejected"), "rejection feedback returned");
+		assert.ok(text.includes("Missing requirement") && !text.includes("<disapproved/>"), "the verdict marker is not shown");
 		assert.equal(activeGoalFiles(f.cwd).length, 1, "goal stays open");
 		const events = ledgerEvents(f.cwd);
 		assert.ok(events.some((e) => e.type === "audit_result" && (e as any).verdict === "disapproved"), "disapproved audit recorded");
 		// §15.4: the result card state is set for the widget, then clears.
-		assert.deepEqual(h.core.auditResult?.verdict, "disapproved", "rejection sets the result card verdict");
-		h.core.clearAuditResult();
-		assert.equal(h.core.auditResult, null, "clearAuditResult restores the normal dashboard state");
+		assert.deepEqual(h.core.view.auditResult?.verdict, "disapproved", "rejection sets the result card verdict");
+		h.core.view.clearAuditResult();
+		assert.equal(h.core.view.auditResult, null, "clearAuditResult restores the normal dashboard state");
 	} finally {
 		f.cleanup();
 	}
@@ -506,7 +475,7 @@ test("update_goal(paused) surfaces an apply failure instead of claiming success 
 // ── Stage 1 hardening: lifecycle authority and completion paths ──────────────
 
 test("legacy paused record with autoContinue:true stays paused after session restore", async () => {
-	const cwd = mkdtempSync(path.join(tmpdir(), "goal-core-pausedrestore-"));
+	const cwd = tempDir("goal-core-pausedrestore-");
 	mkdirSync(path.join(cwd, ".pi", "goals", "archived"), { recursive: true });
 	// Legacy on-disk record: paused status with a stale true continuation flag.
 	const legacy = normalizeGoalRecord({
@@ -535,7 +504,34 @@ test("legacy paused record with autoContinue:true stays paused after session res
 		assert.equal(parsed?.status, "paused", "disk record must stay paused after restore");
 		assert.equal(parsed?.autoContinue, true, "autoContinue flag survives as data");
 	} finally {
-		try { rmSync(cwd, { recursive: true, force: true }); } catch { /* best-effort; failure must not fail the test */ }
+		removeDir(cwd);
+	}
+});
+
+test("update_goal(complete) skips the audit when the auditor is disabled in the global settings file", async () => {
+	const f = makeFixture();
+	const globalFile = path.join(f.cwd, "global-settings.json");
+	const previous = process.env.PI_GOAL_GLOBAL_SETTINGS_FILE;
+	let auditorCalled = 0;
+	try {
+		writeFileSync(globalFile, JSON.stringify({ disabled: true }));
+		process.env.PI_GOAL_GLOBAL_SETTINGS_FILE = globalFile;
+		invalidateGoalSettingsCache();
+		const h = createHarness({
+			cwd: f.cwd,
+			sessionEntries: f.sessionEntries,
+			runCompletionAuditor: async () => { auditorCalled += 1; throw new Error("auditor must not run"); },
+		});
+		await start(h);
+		const update = h.tools.get("update_goal")!;
+		const result = await (update.execute as any)("update-global", { status: "complete" }, undefined, undefined, h.ctx);
+		assert.ok((result.content?.[0]?.text ?? "").includes("auditor disabled in settings"));
+		assert.equal(auditorCalled, 0, "a globally disabled auditor must not run");
+	} finally {
+		if (previous === undefined) delete process.env.PI_GOAL_GLOBAL_SETTINGS_FILE;
+		else process.env.PI_GOAL_GLOBAL_SETTINGS_FILE = previous;
+		invalidateGoalSettingsCache();
+		f.cleanup();
 	}
 });
 

@@ -11,7 +11,7 @@ import { showTweakProposalDialog } from "../extensions/goal-tweak-confirmation.t
 import {
   createMockExtensionContext,
   createMockTheme,
-} from "./tui-test-utils.ts";
+} from "./support/tui-test-utils.ts";
 
 for (const chatLines of [7, 43, 80])
   for (const kind of ["create", "tweak"] as const)

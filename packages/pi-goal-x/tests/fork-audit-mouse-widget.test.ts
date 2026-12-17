@@ -26,7 +26,7 @@ import {
   renderAuditorWidgetLines,
 } from "../extensions/widgets/goal-widget.ts";
 import { AuditDashboardViewport } from "../extensions/widgets/fork-audit-viewport.ts";
-import { createMockTheme, createMockTUI } from "./tui-test-utils.ts";
+import { createMockTheme, createMockTUI } from "./support/tui-test-utils.ts";
 
 function progress(attemptId: string | undefined = "a"): AuditorProgress {
   return {
@@ -890,20 +890,19 @@ function keyboardFooterHarness(
     calls.push("toggle");
   };
   const core = {
-    state: { goal },
-    goalModalDepth: 0,
-    uiPromptDepth: 0,
+    state: { goal, goalModalDepth: 0, uiPromptDepth: 0 },
+    view: {
     auditProgress: progress() as AuditorProgress | null,
     isDashboardExpanded: () => expanded,
     toggleDashboardExpanded: toggle,
     abortAudit: () => {
       calls.push("audit-stop");
     },
+    widgetRef: { current: null as GoalWidgetComponent | null }, },
     interruption: {
       pause: () => calls.push("pause"),
       interruptTurn: () => calls.push("host-stop"),
     },
-    goalWidgetComponentRef: { current: null as GoalWidgetComponent | null },
   };
   const ctx = {
     cwd,
@@ -923,12 +922,12 @@ function keyboardFooterHarness(
     theme: createMockTheme(),
     getGoal: () => goal,
     getSettings: () => loadGoalSettings(cwd),
-    getExpanded: core.isDashboardExpanded,
-    getAuditorProgress: () => core.auditProgress,
+    getExpanded: core.view.isDashboardExpanded,
+    getAuditorProgress: () => core.view.auditProgress,
     onToggleExpanded: toggle,
     isIdle: ctx.isIdle,
   });
-  core.goalWidgetComponentRef.current = widget;
+  core.view.widgetRef.current = widget;
   syncTerminalInputPause(core as never, ctx as never);
   const footer = () => {
     const lines = widget.render(96);
@@ -971,7 +970,7 @@ test("真实输入分派与两个底边框一致：Pi 中断先于普通切换�
   assert.doesNotMatch(footer(), /Ctrl\+Shift\+T/);
   assert.deepEqual(fire(ctrlShiftT), { consume: true });
   assert.deepEqual(calls, ["host-stop"]);
-  core.auditProgress = null;
+  core.view.auditProgress = null;
   assert.match(footer(), /\[展开\]/);
   assert.doesNotMatch(footer(), /Ctrl\+Shift\+T/);
   assert.deepEqual(fire(ctrlShiftT), { consume: true });
@@ -1092,14 +1091,14 @@ test("不提示配置语法接受但 Pi 解码不支持的键，同时保留可�
       dashboard: { toggleExpand: ["ctrl+f8", "ctrl+pageUp", "f8"] },
     },
   });
-  assert.match(footer(), /^╰─ \[展开清单\] Ctrl\+PageUp\/F8 · F7: stop audit/);
-  assert.doesNotMatch(footer(), /Shift\+Esc|Ctrl\+F8/);
+  assert.match(footer(), /^╰─ \[展开清单\] Ctrl\+F8\/Ctrl\+PageUp\/F8 · F7: stop audit/);
+  assert.doesNotMatch(footer(), /Shift\+Esc/);
   assert.equal(fire("\x1b[27;2u"), undefined);
-  assert.equal(fire("\x1b[19;5~"), undefined);
-  assert.deepEqual(calls, []);
+  assert.deepEqual(fire("\x1b[19;5~"), { consume: true });
+  assert.deepEqual(calls, ["toggle"]);
   assert.deepEqual(fire("\x1b[18~"), { consume: true });
   assert.deepEqual(fire("\x1b[5;5~"), { consume: true });
-  assert.deepEqual(calls, ["audit-stop", "toggle"]);
+  assert.deepEqual(calls, ["toggle", "audit-stop", "toggle"]);
   const unsupportedOnly = keyboardFooterHarness(t, {
     keybindings: { interruptAudit: "shift+escape" },
   });
@@ -1129,7 +1128,7 @@ for (const mode of [
       autoContinue: false,
       sisyphus: false,
     });
-    if (mode !== "task press") core.auditProgress = progress();
+    if (mode !== "task press") core.view.auditProgress = progress();
     let input: ((data: string) => unknown) | undefined;
     const ctx = {
       cwd,
@@ -1150,12 +1149,12 @@ for (const mode of [
       tui: createMockTUI().tui,
       theme: createMockTheme(),
       getGoal: () => core.state.goal,
-      getAuditorProgress: () => core.auditProgress,
-      getAuditResult: () => core.auditResult,
-      getExpanded: () => core.isDashboardExpanded(),
-      onToggleExpanded: () => core.toggleDashboardExpanded(),
+      getAuditorProgress: () => core.view.auditProgress,
+      getAuditResult: () => core.view.auditResult,
+      getExpanded: () => core.view.isDashboardExpanded(),
+      onToggleExpanded: () => core.view.toggleDashboardExpanded(),
     });
-    core.goalWidgetComponentRef.current = widget;
+    core.view.widgetRef.current = widget;
     syncTerminalInputPause(core, ctx as never);
     const before = widget.render(80);
     const y = auditFooter(before);
@@ -1169,11 +1168,11 @@ for (const mode of [
     const pending = mode !== "task press" && mode !== "audit press";
     if (pending) assert.deepEqual(widget.handleMouse(click), { handled: true });
     if (mode === "audit detached") {
-      core.clearGoalWidget(ctx as never);
-      assert.equal(core.goalWidgetComponentRef.current, null);
+      core.view.clear(ctx as never);
+      assert.equal(core.view.widgetRef.current, null);
       await new Promise((resolve) => setTimeout(resolve, 575));
       assert.equal(
-        core.isDashboardExpanded(),
+        core.view.isDashboardExpanded(),
         false,
         "卸载的组件不能再切换面板",
       );
@@ -1182,35 +1181,35 @@ for (const mode of [
 
     // None of these transitions draws until after the source has returned.
     if (mode === "audit ordinary progress") {
-      core.auditProgress = { ...core.auditProgress!, elapsedMs: 2000 };
+      core.view.auditProgress = { ...core.view.auditProgress!, elapsedMs: 2000 };
       widget.render(80);
       await new Promise((resolve) => setTimeout(resolve, 575));
       assert.equal(
-        core.isDashboardExpanded(),
+        core.view.isDashboardExpanded(),
         true,
         "普通审计刷新保留同一目标的有效单击",
       );
       return;
     } else if (mode === "audit attempt") {
-      core.auditProgress = progress("b");
-      core.auditProgress = progress("a");
+      core.view.auditProgress = progress("b");
+      core.view.auditProgress = progress("a");
     } else if (mode === "audit result") {
-      core.setAuditResult("approved", "temporary result");
-      core.clearAuditResult();
+      core.view.setAuditResult("approved", "temporary result");
+      core.view.clearAuditResult();
     } else {
       assert.deepEqual(input?.(ctrlShiftT), { consume: true });
-      assert.equal(core.isDashboardExpanded(), true);
+      assert.equal(core.view.isDashboardExpanded(), true);
       assert.deepEqual(input?.(ctrlShiftT), { consume: true });
-      assert.equal(core.isDashboardExpanded(), false);
+      assert.equal(core.view.isDashboardExpanded(), false);
     }
     assert.deepEqual(widget.render(80), before);
     if (!pending) assert.equal(widget.handleMouse(click), undefined);
     await new Promise((resolve) => setTimeout(resolve, 575));
-    assert.equal(core.isDashboardExpanded(), false, "旧按下或延迟操作不会复活");
+    assert.equal(core.view.isDashboardExpanded(), false, "旧按下或延迟操作不会复活");
     assert.equal(widget.handleMouse(press), undefined);
     assert.deepEqual(widget.handleMouse(click), { handled: true });
     if (mode !== "task press")
       await new Promise((resolve) => setTimeout(resolve, 575));
-    assert.equal(core.isDashboardExpanded(), true, "同一位置的新手势仍然可用");
+    assert.equal(core.view.isDashboardExpanded(), true, "同一位置的新手势仍然可用");
   });
 }

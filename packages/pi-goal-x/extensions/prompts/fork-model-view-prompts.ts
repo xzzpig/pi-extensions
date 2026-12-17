@@ -12,7 +12,7 @@ import { AUDIT_FEEDBACK_REFERENCE, AUDIT_REPORT_POINTER, goalAdjustmentGuidance 
 import { commandInstructions } from "../goal-controls.ts";
 import { budgetRemaining, modelBudgetLine } from "../goal-accounting.ts";
 import { promptSafeObjective } from "../goal-contract.ts";
-import { formatTokenValue, statusLabel } from "../goal-core.ts";
+import { formatTokenValue, statusLabel } from "../goal-display.ts";
 import { countTaskSubtree } from "../goal-task-count.ts";
 import { findTaskInTree } from "../goal-policy.ts";
 import type { GoalRecord } from "../goal-record.ts";

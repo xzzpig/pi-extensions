@@ -25,11 +25,24 @@ export interface HostDialogGeometry {
 function childOffset(owner: Component, target: Component): number | undefined {
   if (owner === target) return 0;
   const container = owner as Component & {
+    childLines?: { children: Component[]; parts: readonly (readonly string[])[] };
     mouseLayout?: {
       children?: Array<{ component: Component; height: number }>;
     };
   };
   let offset = 0;
+  // Newer Pi Containers cache each child’s rendered lines, older ones only heights.
+  const layout = container.childLines;
+  if (layout && Array.isArray(layout.children) && Array.isArray(layout.parts)) {
+    for (const [index, child] of layout.children.entries()) {
+      const part = layout.parts[index];
+      if (!part) return undefined;
+      const nested = childOffset(child, target);
+      if (nested !== undefined) return offset + nested;
+      offset += part.length;
+    }
+    return undefined;
+  }
   for (const child of container.mouseLayout?.children ?? []) {
     const nested = childOffset(child.component, target);
     if (nested !== undefined) return offset + nested;

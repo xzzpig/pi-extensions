@@ -1,8 +1,8 @@
+import { writeProjectSettings } from "./support/settings.ts";
 /**
  * Tests for the goal settings system (.pi/goal-settings.json + env var overrides).
  */
 import * as fs from "node:fs";
-import * as os from "node:os";
 import * as path from "node:path";
 import assert from "node:assert/strict";
 import test from "node:test";
@@ -27,9 +27,9 @@ import {
 	AUDITOR_PROJECT_RESOURCES_MIGRATION_NOTICE,
 } from "../extensions/goal-settings.ts";
 
-// ── parseGoalSettings ───────────────────────────────────────────────────
+// ── parseSettings ───────────────────────────────────────────────────
 
-test("parseGoalSettings: null/undefined returns empty defaults", () => {
+test("parseSettings: null/undefined returns empty defaults", () => {
 	assert.deepEqual(parseGoalSettings(null), {});
 	assert.deepEqual(parseGoalSettings(undefined as unknown), {});
 	assert.deepEqual(parseGoalSettings(""), {});
@@ -37,36 +37,36 @@ test("parseGoalSettings: null/undefined returns empty defaults", () => {
 	assert.deepEqual(parseGoalSettings([]), {});
 });
 
-test("parseGoalSettings: empty object returns empty defaults", () => {
+test("parseSettings: empty object returns empty defaults", () => {
 	assert.deepEqual(parseGoalSettings({}), {});
 });
 
-test("parseGoalSettings: both flags false returns false defaults", () => {
+test("parseSettings: both flags false returns false defaults", () => {
 	const result = parseGoalSettings({ disableTasks: false, disableContracts: false });
 	assert.equal(result.disableTasks, false);
 	assert.equal(result.disableContracts, false);
 });
 
-test("parseGoalSettings: both flags true", () => {
+test("parseSettings: both flags true", () => {
 	const result = parseGoalSettings({ disableTasks: true, disableContracts: true });
 	assert.equal(result.disableTasks, true);
 	assert.equal(result.disableContracts, true);
 });
 
-test("parseGoalSettings: boolean false stored correctly", () => {
+test("parseSettings: boolean false stored correctly", () => {
 	const result = parseGoalSettings({ disableTasks: false, disableContracts: true });
 	assert.equal(result.disableTasks, false);
 	assert.equal(result.disableContracts, true);
 });
 
-test("parseGoalSettings: string true/false values accepted", () => {
+test("parseSettings: string true/false values accepted", () => {
 	assert.deepEqual(parseGoalSettings({ disableTasks: "true", disableContracts: "false" }), {
 		disableTasks: true,
 		disableContracts: false,
 	});
 });
 
-test("parseGoalSettings: autoSelectSingleGoal accepted as bool or string; explicit false preserved (layering)", () => {
+test("parseSettings: autoSelectSingleGoal accepted as bool or string; explicit false preserved (layering)", () => {
 	assert.deepEqual(parseGoalSettings({ autoSelectSingleGoal: true }), { autoSelectSingleGoal: true });
 	assert.deepEqual(parseGoalSettings({ autoSelectSingleGoal: "true" }), { autoSelectSingleGoal: true });
 	// Issue #27 layering requirement: explicit false must survive parsing so a
@@ -157,7 +157,7 @@ test("formatGoalKeybinding: renders readable labels for named keys", () => {
 	assert.equal(formatGoalKeybinding("ctrl+alt+enter"), "Ctrl+Alt+Enter");
 });
 
-test("parseGoalSettings: task keybindings use pi-tui key names", () => {
+test("parseSettings: task keybindings use pi-tui key names", () => {
 	assert.deepEqual(parseGoalSettings({ keybindings: { dashboard: {
 		toggleExpand: "ctrl+shift+t",
 		scrollUp: "ctrl+shift+up",
@@ -170,13 +170,13 @@ test("parseGoalSettings: task keybindings use pi-tui key names", () => {
 	assert.equal(loadGoalSettings("/tmp/does-not-exist", {}).keybindings?.dashboard.toggleExpand, "ctrl+shift+t");
 });
 
-test("parseGoalSettings: unknown nested task keybindings become diagnostics, valid siblings still apply", () => {
+test("parseSettings: unknown nested task keybindings become diagnostics, valid siblings still apply", () => {
 	const result = parseSettingsLayer({ keybindings: { dashboard: { expand: "ctrl+t", scrollUp: "ctrl+u" } } }, "project", "t.json");
 	assert.equal(result.layer.keybindings?.dashboard?.scrollUp, "ctrl+u", "valid sibling key still applies");
 	assert.ok(result.diagnostics.some((d) => d.code === "unknown_key" && d.settingPath === "keybindings.dashboard.expand"));
 });
 
-test("parseGoalSettings: multiple unknown keys rejected with the full list", () => {
+test("parseSettings: multiple unknown keys rejected with the full list", () => {
 	assert.throws(
 		() => parseGoalSettings({ disableTasks: true, foo: "bar", baz: 42 }),
 		/foo, baz/,
@@ -219,7 +219,7 @@ test("goalSettingsPath: respects PI_GOAL_SETTINGS_FILE env var", () => {
 // ── loadGoalSettingsFileConfig ──────────────────────────────────────────
 
 function withTempDir(fn: (dir: string) => void): void {
-	const dir = fs.mkdtempSync(path.join(os.tmpdir(), "goal-settings-test-"));
+	const dir = tempDir("goal-settings-test-");
 	try {
 		fn(dir);
 	} finally {
@@ -346,7 +346,7 @@ test("loadGoalSettings: both flags disabled via file", () => {
 
 // ── objectiveMaxChars (goal length limit setting) ────────────────────────
 
-test("parseGoalSettings: objectiveMaxChars accepted as number or string, 0 allowed", () => {
+test("parseSettings: objectiveMaxChars accepted as number or string, 0 allowed", () => {
 	assert.deepEqual(parseGoalSettings({ objectiveMaxChars: 0 }), { objectiveMaxChars: 0 });
 	assert.deepEqual(parseGoalSettings({ objectiveMaxChars: 5000 }), { objectiveMaxChars: 5000 });
 	assert.deepEqual(parseGoalSettings({ objectiveMaxChars: "2500" }), { objectiveMaxChars: 2500 });
@@ -401,7 +401,7 @@ test("loadGoalSettings: objectiveMaxChars defaults to no limit and honors the en
 
 // ── networkRecovery (provider-error recovery backoff) ─────────────────
 
-test("parseGoalSettings: networkRecovery accepts valid layers and rejects invalid leaves", () => {
+test("parseSettings: networkRecovery accepts valid layers and rejects invalid leaves", () => {
 	assert.deepEqual(parseGoalSettings({ networkRecovery: { maxAttempts: 0 } }), { networkRecovery: { maxAttempts: 0 } });
 	assert.deepEqual(parseGoalSettings({ networkRecovery: { maxAttempts: 8, maxDelayMs: 30_000 } }), {
 		networkRecovery: { maxAttempts: 8, maxDelayMs: 30_000 },
@@ -431,9 +431,9 @@ test("loadGoalSettings: networkRecovery defaults to unbounded and honors file + 
 	});
 });
 
-test("saveGoalSettingsFileConfig: task keybindings round-trip", () => {
+test("project settings: task keybindings round-trip", () => {
 	withTempDir((dir) => {
-		saveGoalSettingsFileConfig(dir, { keybindings: { dashboard: {
+		writeProjectSettings(dir, { keybindings: { dashboard: {
 			toggleExpand: "ctrl+shift+t",
 			scrollUp: "ctrl+shift+up",
 			scrollDown: "ctrl+shift+down",
@@ -446,14 +446,14 @@ test("saveGoalSettingsFileConfig: task keybindings round-trip", () => {
 	});
 });
 
-test("saveGoalSettingsFileConfig: objectiveMaxChars persists (including 0) and clears", () => {
+test("project settings: objectiveMaxChars persists (including 0) and clears", () => {
 	withTempDir((dir) => {
-		saveGoalSettingsFileConfig(dir, { objectiveMaxChars: 5000 });
+		writeProjectSettings(dir, { objectiveMaxChars: 5000 });
 		const loaded = loadGoalSettingsFileConfig(dir);
 		assert.equal(loaded.objectiveMaxChars, 5000, "persisted value round-trips");
-		saveGoalSettingsFileConfig(dir, { objectiveMaxChars: 0 });
+		writeProjectSettings(dir, { objectiveMaxChars: 0 });
 		assert.equal(loadGoalSettingsFileConfig(dir).objectiveMaxChars, 0, "0 (no limit) persists explicitly");
-		saveGoalSettingsFileConfig(dir, {});
+		writeProjectSettings(dir, {});
 		assert.equal(loadGoalSettingsFileConfig(dir).objectiveMaxChars, undefined, "cleared when omitted");
 	});
 });
@@ -524,13 +524,10 @@ test("saveGoalSettingsFileConfig: auditor agent round-trips and deprecated resou
 });
 
 
-import {
-	goalContextMessagePrompt,
-	goalStateSnapshotPrompt,
-	taskListBlock,
-	verificationContractBlock,
-} from "../extensions/prompts/goal-prompts.ts";
+import { goalContextMessagePrompt, taskListBlock, verificationContractBlock } from "../extensions/prompts/goal-prompts.ts";
+import { goalStateSnapshotPrompt } from "../extensions/prompts/fork-model-view-prompts.ts";
 import { createGoal } from "../extensions/goal-record.ts";
+import { tempDir } from "./support/fs.ts";
 
 function goalWithTaskList(overrides: Partial<GoalRecord> & { objective?: string } = {}): GoalRecord {
 	const g: GoalRecord = {
@@ -613,22 +610,22 @@ test("stateSnapshotPrompt: task list suppressed when disableTasks is true", () =
 
 // ── subtaskDepth ────────────────────────────────────────────────────────
 
-test("parseGoalSettings: parses subtaskDepth as number", () => {
+test("parseSettings: parses subtaskDepth as number", () => {
 	const result = parseGoalSettings({ disableTasks: false, disableContracts: false, subtaskDepth: 2 });
 	assert.equal(result.subtaskDepth, 2);
 });
 
-test("parseGoalSettings: parses subtaskDepth string", () => {
+test("parseSettings: parses subtaskDepth string", () => {
 	const result = parseGoalSettings({ disableTasks: false, disableContracts: false, subtaskDepth: "3" });
 	assert.equal(result.subtaskDepth, 3);
 });
 
-test("parseGoalSettings: rejects subtaskDepth below 1", () => {
+test("parseSettings: rejects subtaskDepth below 1", () => {
 	const result = parseGoalSettings({ disableTasks: false, disableContracts: false, subtaskDepth: 0 });
 	assert.equal(result.subtaskDepth, undefined);
 });
 
-test("parseGoalSettings: rejects non-numeric subtaskDepth", () => {
+test("parseSettings: rejects non-numeric subtaskDepth", () => {
 	const result = parseGoalSettings({ disableTasks: false, disableContracts: false, subtaskDepth: "abc" });
 	assert.equal(result.subtaskDepth, undefined);
 });

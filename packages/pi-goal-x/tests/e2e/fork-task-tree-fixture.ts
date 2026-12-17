@@ -5,7 +5,7 @@ import type {
 } from "@earendil-works/pi-coding-agent";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
-import installGoal from "../../extensions/goal.ts";
+import installGoal from "../support/eager-goal-extension.ts";
 import { createGoal, cloneGoal } from "../../extensions/goal-record.ts";
 import type { GoalCore } from "../../extensions/goal-state.ts";
 
@@ -38,13 +38,13 @@ export default function (pi: ExtensionAPI): void {
       proposedAt: new Date().toISOString(),
     };
     goal.currentTaskId = "child";
-    core.setGoal(goal, ctx, false, "created");
+    core.focus.setGoal(goal, ctx, false, "created");
   });
   const change = (ctx: ExtensionContext, id: string): void => {
     if (!core.state.goal) throw new Error("fixture goal missing");
     const goal = cloneGoal(core.state.goal);
     goal.currentTaskId = id;
-    core.setGoal(goal, ctx, false);
+    core.focus.setGoal(goal, ctx, false);
   };
   pi.registerCommand("fixture-next", {
     description: "测试：切换到任务 t23",
@@ -57,21 +57,21 @@ export default function (pi: ExtensionAPI): void {
   pi.registerCommand("fixture-audit", {
     description: "测试：展示审计视图",
     handler: async (_args, ctx) => {
-      core.auditProgress = { phase: "running", elapsedMs: 0, recentOutput: [] };
+      core.view.auditProgress = { phase: "running", elapsedMs: 0, recentOutput: [] };
       core.updateUI(ctx);
     },
   });
   pi.registerCommand("fixture-audit-end", {
     description: "测试：结束审计视图",
     handler: async (_args, ctx) => {
-      core.auditProgress = null;
+      core.view.auditProgress = null;
       core.updateUI(ctx);
     },
   });
   pi.registerCommand("fixture-card", {
     description: "测试：模拟结果卡",
     handler: async (_args, ctx) => {
-      core.setAuditResult("approved", "fixture result");
+      core.view.setAuditResult("approved", "fixture result");
       core.updateUI(ctx);
     },
   });

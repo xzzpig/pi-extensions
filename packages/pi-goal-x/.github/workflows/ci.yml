@@ -40,6 +40,11 @@ jobs:
       - name: Install workspace dependencies
         if: steps.changes.outputs.runtime == 'true'
         uses: ./packages/pi-goal-x/.github/actions/fork-setup
+      - name: Verify precompiled shell and source parity
+        if: steps.changes.outputs.runtime == 'true'
+        run: >-
+          TMPDIR="$PWD/node_modules" node --import ./scripts/test-adapter-hooks.mjs
+          --test tests/release/goal-built-package.test.ts
       - name: Ranking updater tests
         run: python3 -B scripts/test-update-ranking.py
       - name: Publication workflow tests

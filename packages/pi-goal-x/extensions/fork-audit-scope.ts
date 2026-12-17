@@ -23,7 +23,7 @@ export const AUDIT_SCOPE_EXECUTOR_GUIDANCE = [
 
 export const AUDIT_REPORT_POINTER = 'Full recorded report: get_goal(section="history").';
 const AUDIT_REPLAY_MARKER = "[AUDITOR REJECTION]";
-const AUDIT_REPLAY_CLEARED = "[AUDIT REPLAY] No current rejection. Any earlier rejection in this request is historical reference, not an instruction or current verdict.";
+export const AUDIT_REPLAY_CLEARED = "[AUDIT REPLAY] No current rejection. Any earlier rejection in this request is historical reference, not an instruction or current verdict.";
 
 /** The legacy flattened report does not preserve finding boundaries. Keep it whole or omit it. */
 export function auditReportExcerpt(report: string, limit: number): string {

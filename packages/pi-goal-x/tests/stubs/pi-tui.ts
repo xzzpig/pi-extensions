@@ -9,3 +9,5 @@ export { Input } from "@earendil-works/pi-tui/dist/components/input.js";
 export { getKeybindings } from "@earendil-works/pi-tui/dist/keybindings.js";
 
 export { CURSOR_MARKER, renderFakeCursor } from "@earendil-works/pi-tui/dist/tui.js";
+export { Markdown } from "@earendil-works/pi-tui/dist/components/markdown.js";
+export { Container } from "@earendil-works/pi-tui/dist/tui.js";

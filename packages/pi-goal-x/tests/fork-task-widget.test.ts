@@ -11,7 +11,7 @@ import {
   GoalWidgetComponent,
   renderGoalWidgetLines,
 } from "../extensions/widgets/goal-widget.ts";
-import { createMockTUI, createMockTheme } from "./tui-test-utils.ts";
+import { createMockTUI, createMockTheme } from "./support/tui-test-utils.ts";
 
 function footerColumn(line: string, label: string): number {
   const index = line.indexOf(label);
@@ -895,10 +895,10 @@ for (const change of ["goal", "current", "inferred", "usage"] as const) {
       proposedAt: goal.createdAt,
     };
     if (change !== "inferred") goal.currentTaskId = "a";
-    const setGoal = (next: typeof goal) => core.setGoal(next, ctx, false);
+    const setGoal = (next: typeof goal) => core.focus.setGoal(next, ctx, false);
     setGoal(goal);
-    await Promise.resolve();
-    const widget = core.goalWidgetComponentRef.current;
+    await new Promise(resolve => setImmediate(resolve));
+    const widget = core.view.widgetRef.current;
     assert.ok(widget);
     widget.render(80); // Establish the stable-height cap before recording the frame.
     const first = widget.render(80);
@@ -923,7 +923,7 @@ for (const change of ["goal", "current", "inferred", "usage"] as const) {
     const click = () =>
       widget.handleMouse({ ...base, type: "click", clickCount: 1 });
     assert.equal(press(), undefined);
-    const revision = core.focusRevision;
+    const revision = core.state.focusRevision;
     // Neither publication draws a frame. A UI host may batch both redraws.
     if (change === "goal") setGoal({ ...goal, id: `${goal.id}-other` });
     if (change === "current") setGoal({ ...goal, currentTaskId: "b" });
@@ -938,18 +938,18 @@ for (const change of ["goal", "current", "inferred", "usage"] as const) {
     if (change === "usage")
       setGoal({ ...goal, usage: { ...goal.usage, tokensUsed: 1 } });
     if (change !== "usage") setGoal(goal);
-    if (change === "goal") assert.equal(core.focusRevision, revision + 2);
-    else assert.equal(core.focusRevision, revision);
+    if (change === "goal") assert.equal(core.state.focusRevision, revision + 2);
+    else assert.equal(core.state.focusRevision, revision);
     await Promise.resolve();
-    assert.equal(core.goalWidgetComponentRef.current, widget);
+    assert.equal(core.view.widgetRef.current, widget);
     const frame = widget.render(80);
     assert.equal(frame[y], first[y], "切换往返后仍是同一位置和内容的底边框");
     if (change !== "usage") {
       assert.equal(click(), undefined);
-      assert.equal(core.isDashboardExpanded(), false);
+      assert.equal(core.view.isDashboardExpanded(), false);
       press();
     }
     assert.deepEqual(click(), { handled: true });
-    assert.equal(core.isDashboardExpanded(), true);
+    assert.equal(core.view.isDashboardExpanded(), true);
   });
 }

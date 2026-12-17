@@ -95,7 +95,7 @@ async function showTaskListConfirmationDialog(ctx: ExtensionContext, proposalTex
 
 				render(width: number): string[] {
 					const termWidth = Math.max(1, width);
-					const innerWidth = dialogInnerWidth(termWidth, termWidth);
+					const innerWidth = Math.max(0, dialogInnerWidth(termWidth, termWidth));
 
 					const line = (leftContent: string): string => borderedLine(accent, innerWidth, leftContent);
 
@@ -136,7 +136,7 @@ async function showTaskListConfirmationDialog(ctx: ExtensionContext, proposalTex
 					lines.push(line(p + truncateToWidth(dim(footer), Math.max(1, innerWidth - p.length), "…")));
 					lines.push(accent(`└${horizLine}┘`));
 
-					return lines;
+					return lines.map(row => truncateToWidth(row, termWidth));
 				},
 
 				handleInput(data: string): void {

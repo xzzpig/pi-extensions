@@ -24,7 +24,7 @@ import type {
   ExtensionContext,
   ToolDefinition,
 } from "@earendil-works/pi-coding-agent";
-import goalExtension from "../extensions/goal.ts";
+import goalExtension from "./support/eager-goal-extension.ts";
 import { createGoal, goalFocusDetails } from "../extensions/goal-record.ts";
 import { writeActiveGoalFile } from "../extensions/storage/goal-files.ts";
 import { appendGoalEvent, goalLedgerPath } from "../extensions/goal-ledger.ts";
@@ -35,7 +35,7 @@ import {
 import { LIVE_CONTEXT_TYPE } from "../extensions/goal-live-retention.ts";
 import { newGoalScheduler } from "../extensions/goal-scheduler-state.ts";
 import { goalContextMessagePrompt } from "../extensions/prompts/goal-prompts.ts";
-import { createMockTheme } from "./tui-test-utils.ts";
+import { createMockTheme } from "./support/tui-test-utils.ts";
 import type { Theme } from "@earendil-works/pi-coding-agent";
 
 interface HarnessOptions {
@@ -305,7 +305,7 @@ test("active context handler omits context telemetry and keeps real constraints"
     await start(h);
     h.core.state.goal!.usage.activeSeconds = 61;
     h.core.state.goal!.usage.tokensUsed = 25;
-    h.core.persist(h.ctx);
+    h.core.goalService.persist(h.ctx);
     let contextUsageReads = 0;
     (h.ctx as any).getContextUsage = () => {
       contextUsageReads++;
@@ -515,7 +515,7 @@ test("real create and completion tool cards keep authoritative usage while model
     await start(h);
     h.core.state.goal!.usage.activeSeconds = 61;
     h.core.state.goal!.usage.tokensUsed = 321;
-    h.core.persist(h.ctx);
+    h.core.goalService.persist(h.ctx);
     const update = h.tools.get("update_goal")!;
     const result = await (update.execute as any)(
       "complete-card",

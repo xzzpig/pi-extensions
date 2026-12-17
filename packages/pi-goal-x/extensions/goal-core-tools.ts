@@ -1,3 +1,5 @@
+import { canContinueAfterTurn } from "./goal-format.ts";
+import { cloneGoal } from "./goal-record.ts";
 import { AUDIT_FEEDBACK_REFERENCE } from "./fork-audit-scope.ts";
 import { planUpdateGoal } from "./goal-tool-inputs.ts";
 import { commandHint } from "./goal-controls.ts";
@@ -6,18 +8,18 @@ import { goalDetailPage, type GoalDetailSection } from "./goal-detail.ts";
 import { taskIndex } from "./goal-task-index.ts";
 import { StringEnum } from "@earendil-works/pi-ai";
 import { Type } from "typebox";
-import { defineTool, type AgentToolResult, type ExtensionContext, type Theme } from "@earendil-works/pi-coding-agent";
+import { defineTool, type AgentToolResult, type ExtensionContext,  } from "@earendil-works/pi-coding-agent";
 import { Text } from "@earendil-works/pi-tui";
-import { statusLabel, truncateText } from "./goal-core.ts";
+import { statusLabel, truncateText } from "./goal-display.ts";
 import { extractVerificationContract } from "./goal-contract.ts";
-import { goalDetails, renderGoalResult } from "./goal-format.ts";
+import { goalDetails, reportDetails, renderGoalResult } from "./goal-format.ts";
 import {
 	excludeGoalModelAuditUsage,
 	goalModelDetailedSummary,
 	projectGoalModelLedgerEvents,
 } from "./goal-model-view.ts";
 import { modelBudgetLine } from "./goal-accounting.ts";
-import { buildGoalCreatedReport, buildTaskSummary, findTaskInTree, validateGoalAgentPause, validateGoalBlock } from "./goal-policy.ts";
+import { buildGoalCreatedReport, buildTaskSummary,  validateGoalAgentPause, validateGoalBlock } from "./goal-policy.ts";
 import { buildUnfocusedOpenGoalsSummary, otherOpenGoalCount } from "./goal-pool.ts";
 import { readGoalLedger, goalOracleState } from "./goal-ledger.ts";
 import { loadGoalSettings } from "./goal-settings.ts";
@@ -71,8 +73,8 @@ pi.registerTool(defineTool({
 	}, { additionalProperties: false }),
 	async execute(_toolCallId, _params, _signal, _onUpdate, ctx) {
 		core.reconcileFocusedGoalFromDisk(ctx);
-		if (core.state.goal) core.syncGoalPromptFromDisk(ctx);
-		const view = core.goalForDisplay() ?? core.state.goal;
+		if (core.state.goal) core.lifecycle.syncPromptFromDisk(ctx);
+		const view = core.view.goalForDisplay() ?? core.state.goal;
 		const params = (_params ?? {}) as { verbose?: boolean; include_history?: boolean; section?: "summary" | GoalDetailSection; task_id?: string; cursor?: string };
 		const taskId = params.task_id?.trim() || undefined;
 		// PR E profile: legacy-v1 keeps pre-optimization verbose-by-default output;
@@ -80,10 +82,10 @@ pi.registerTool(defineTool({
 		// policy already lives in the injected active-goal system block.
 		const verbose = promptProfile() === "legacy-v1" || params.verbose === true;
 		const includeHistory = params.include_history === true || verbose;
-		const otherCount = otherOpenGoalCount(core.goalsById, core.focusedGoalId);
+		const otherCount = otherOpenGoalCount(core.state.goalsById, core.state.focusedGoalId);
 		if (!view) {
-			const text = otherOpenGoalCount(core.goalsById, null) > 0
-				? `${buildUnfocusedOpenGoalsSummary(otherOpenGoalCount(core.goalsById, null))}\n\nCall create_goal with the objective to create and focus a new goal, or ask the user to run ${commandHint("goal-focus", core.loadedCommands)} to choose an open goal.`
+			const text = otherOpenGoalCount(core.state.goalsById, null) > 0
+				? `${buildUnfocusedOpenGoalsSummary(otherOpenGoalCount(core.state.goalsById, null))}\n\nCall create_goal with the objective to create and focus a new goal, or ask the user to run ${commandHint("goal-focus", core.loadedCommands)} to choose an open goal.`
 				: "No goal is set in this session. Call create_goal with the objective when the user explicitly asks to start a persistent goal.";
 			return {
 				content: [{ type: "text", text }],
@@ -133,7 +135,7 @@ pi.registerTool(defineTool({
 			}
 			return {
 				content: [{ type: "text", text: lines.join("\n") }],
-				details: goalDetails(view),
+				details: { ...goalDetails(view), goal: view ? cloneGoal(view) : null },
 			};
 		}
 
@@ -160,8 +162,8 @@ pi.registerTool(defineTool({
 		}
   if (params.include_history) {
    const history = buildGoalHistoryBlock(view, excludeGoalModelAuditUsage(readGoalLedger(ctx).events));
-   if (history) lines.push(history);
-  }
+		if (history) lines.push(history);
+	}
 		return {
 			content: [{ type: "text", text: lines.join("\n") }],
 			details: goalDetails(view),
@@ -190,7 +192,7 @@ pi.registerTool(defineTool({
 	async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
 		// Constant tool surface: during a guided draft this guard, not the tool
 		// list, keeps goal state from being mutated outside propose_goal_draft.
-		if (core.goalDraftActive) {
+		if (core.state.goalDraftActive) {
 			return { content: [{ type: "text", text: executionToolDraftGuardMessage() }], details: goalDetails(core.state.goal) };
 		}
 		core.reconcileFocusedGoalFromDisk(ctx);
@@ -217,7 +219,7 @@ pi.registerTool(defineTool({
 			tokenBudget = budgetGate.value;
 		}
 		const { objective: cleanedObjective, verificationContract } = extractVerificationContract(objective);
-		core.replaceGoal(
+		core.lifecycle.create(
 			{ objective: cleanedObjective, autoContinue: true, sisyphus: sisyphusFlag },
 			ctx,
 			true,
@@ -225,7 +227,7 @@ pi.registerTool(defineTool({
 			tokenBudget,
 		);
 		const created = core.state.goal;
-		const otherCount = otherOpenGoalCount(core.goalsById, core.focusedGoalId);
+		const otherCount = otherOpenGoalCount(core.state.goalsById, core.state.focusedGoalId);
 		const otherLine = otherCount > 0
 			? `\n${otherCount} other open goal${otherCount === 1 ? "" : "s"} remain in .pi/goals — this goal is now the session focus.`
 			: "";
@@ -235,10 +237,11 @@ pi.registerTool(defineTool({
 		const bootstrapLine = derived && derived.length > 0
 			? `\n\nThe objective contains ${derived.length} ordered step${derived.length === 1 ? "" : "s"}; propose them as the task tree with set_goal_tasks if the user wants tracked milestones.`
 			: "";
+		const text = `${buildGoalCreatedReport({ objective: created?.objective ?? objective, detailedSummary: goalModelDetailedSummary(created), tokenBudget: created?.tokenBudget })}${bootstrapLine}${otherLine}`;
 		return {
-			content: [{ type: "text", text: `${buildGoalCreatedReport({ objective: created?.objective ?? objective, detailedSummary: goalModelDetailedSummary(created), tokenBudget: created?.tokenBudget })}${bootstrapLine}${otherLine}` }],
-			details: goalDetails(created),
-			terminate: true,
+			content: [{ type: "text", text }],
+			details: reportDetails(created, text),
+			terminate: canContinueAfterTurn(ctx),
 		};
 	},
 	renderCall(args, theme) {
@@ -323,7 +326,7 @@ pi.registerTool(defineTool({
 
 	// ── opt-in Oracle flow (issue #26) ───────────────────────────────────
 	const goalAtBlock = core.state.goal;
-	const focusToken = core.focusedOperationToken(goalAtBlock.id);
+	const focusToken = core.state.focusToken(goalAtBlock.id);
 	const fingerprint = buildBlockerFingerprint(goalAtBlock, reason);
 	const consult = goalOracleState(ctx, goalAtBlock.id, fingerprint);
 
@@ -386,9 +389,11 @@ pi.registerTool(defineTool({
 		recentEvidence: "",
 	});
 
-	if (!core.isFocusedOperationCurrent(focusToken)) {
-		return core.focusedOperationCancelledResult("Blocker Oracle", focusToken);
+	if (!core.state.isTokenCurrent(focusToken)) {
+		return core.state.cancelledResult("Blocker Oracle", focusToken);
 	}
+
+	core.progress.chargeTokens(ctx, run.tokens ?? 0);
 
 	if (!run.ok) {
 		if (run.errorCode === "aborted") {
@@ -475,7 +480,7 @@ async function runGoalAgentPauseFlow(ctx: ExtensionContext, reason: string | und
 		return { content: [{ type: "text", text: 'update_goal({ status: "paused" }) requires a "reason" describing why the work is pausing.' }], details: goalDetails(core.state.goal) };
 	}
 	if (!core.state.goal) throw new Error("Goal disappeared during pause validation.");
-	core.accountProgress(ctx);
+	core.progress.charge(ctx);
 	const trimmedAction = suggestedAction?.trim();
 	const result = core.goalService.apply(ctx, {
 		reconcile: false,
@@ -527,7 +532,7 @@ pi.registerTool(defineTool({
 	promptGuidelines: [
 		// PR E §54: capability + hard boundary here; the WHEN rules (evidence,
 		// third-identical-blocker, objective immutability) live once in the
-		// persisted goal-context message (pi-goal-context-event) — do not
+		// request-time goal policy — do not
 		// restate them in all four schema surfaces.
 		"An optional completion_summary is passed to the auditor as an UNTRUSTED claim — it is never evidence and can never substitute for real artifacts.",
 	],
@@ -546,22 +551,22 @@ pi.registerTool(defineTool({
 	async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
 		// Constant tool surface: during a guided draft this guard, not the tool
 		// list, keeps goal state from being mutated outside propose_goal_draft.
-		if (core.goalDraftActive) {
+		if (core.state.goalDraftActive) {
 			return { content: [{ type: "text", text: executionToolDraftGuardMessage() }], details: goalDetails(core.state.goal) };
 		}
-  const planned = planUpdateGoal(params);
-  if (!planned.ok) return {isError: true, content: [{type: "text", text: planned.message}], details: {}, terminate: false};
-  core.flushGoalTransaction(ctx);
-  const plan = planned.plan;
-  switch (plan.action) {
-   case "continuation": return core.scheduler.declare(ctx, plan.continuation);
+			const planned = planUpdateGoal(params);
+			if (!planned.ok) return {isError: true, content: [{type: "text", text: planned.message}], details: {}, terminate: false};
+			core.goalService.flushTurn(ctx);
+			const plan = planned.plan;
+			switch (plan.action) {
+				case "continuation": return core.scheduler.declare(ctx, plan.continuation);
    case "blocked": return runGoalBlockedFlow(ctx, plan.reason, plan.attemptedActions);
    case "paused": return runGoalAgentPauseFlow(ctx, plan.reason, plan.suggestedAction);
-   case "complete": return deps.runGoalCompletionFlow(core, ctx, plan.completionSummary);
-  }
+				case "complete": return deps.runGoalCompletionFlow(core, ctx, plan.completionSummary);
+			}
 	},
 	renderCall(args, theme) {
-		return new Text(theme.fg("toolTitle", "update_goal ") + theme.fg("muted", args?.status ?? ""), 0, 0);
+		return new Text(theme.fg("toolTitle", "update_goal ") + theme.fg("muted", typeof args?.status === "string" ? args.status : ""), 0, 0);
 	},
 	renderResult(result, _options, theme) {
 		return renderGoalResult(result, _options, theme);

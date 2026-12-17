@@ -113,6 +113,7 @@ export interface GoalAuditorSettings {
   thinkingLevel?: AuditorThinkingLevel;
   /** Completion-audit wall-clock cap in milliseconds (1..2_147_483_647). */
   timeoutMs?: number;
+  maxToolCalls?: number;
   changeManifest?: "auto" | "off";
   changeManifestDepth?: number;
   /** Inject parent-rendered ledger/turn warm context into the audit (default true). */
@@ -227,6 +228,16 @@ export const AUDITOR_FIELDS: readonly AuditorFieldDescriptor[] = [
     statusFormat: "defaultText",
     statusFallback: DEFAULT_AUDITOR_AGENT,
     invalidMessage: "auditor.agent",
+  },
+  {
+    key: "maxToolCalls",
+    kind: "int",
+    tier: "request",
+    persistence: "defined",
+    statusLabel: "auditor tool call limit",
+    statusFormat: "defaultText",
+    statusFallback: "0",
+    invalidMessage: "auditor.maxToolCalls must be a nonnegative integer (0 = unlimited)",
   },
   {
     key: "timeoutMs",

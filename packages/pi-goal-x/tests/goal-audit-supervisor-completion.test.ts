@@ -10,12 +10,12 @@
  * focus-cancel branches — never as a user message or a second completion path.
  */
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync,  } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { describe, it } from "node:test";
 import type { ExtensionContext, ToolDefinition } from "@earendil-works/pi-coding-agent";
-import goalExtension from "../extensions/goal.ts";
+import goalExtension from "./support/eager-goal-extension.ts";
 import { createGoal, goalFocusDetails } from "../extensions/goal-record.ts";
 import { writeActiveGoalFile } from "../extensions/storage/goal-files.ts";
 import { goalLedgerPath } from "../extensions/goal-ledger.ts";
@@ -210,12 +210,12 @@ describe("update_goal(complete) with the supervisor side channel", () => {
 			assert.ok(coordination, "the structured record travels in details too");
 			assert.equal(coordination.records.length, 1);
 
-			// Billing: parent tool usage = auditor + side, parent budget untouched.
+			// Billing: parent tool usage = auditor + side, both charged to the goal.
 			const usage = result.usage as { input: number; totalTokens: number; cost: { total: number } };
 			assert.equal(usage.input, AUDITOR_USAGE.input + SIDE_USAGE.inputTokens);
 			assert.equal(usage.totalTokens, AUDITOR_USAGE.input + AUDITOR_USAGE.output + AUDITOR_USAGE.cacheRead + AUDITOR_USAGE.cacheWrite + SIDE_USAGE.tokens);
 			assert.equal(Math.round(usage.cost.total * 1000), Math.round((AUDITOR_USAGE.cost + SIDE_USAGE.costUsd) * 1000));
-			assert.equal(h.core.state.goal?.usage?.tokensUsed ?? 0, budgetBefore, "the parent turn budget is not modified by side billing");
+			assert.equal(h.core.state.goal?.usage?.tokensUsed ?? 0, budgetBefore + usage.totalTokens, "the goal pays for both accounts once");
 
 			// The record is never a user message or a wake: only the pre-existing
 			// goal-context rehydration message may be sent, and never a turn trigger.

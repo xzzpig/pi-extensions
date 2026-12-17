@@ -24,6 +24,6 @@ test("context capture resolves the goal-x SDK rather than the hoisted workspace 
 	});
 	assert.equal(result.status, 0, result.stderr);
 	const output = JSON.parse(result.stdout);
-	assert.equal(output.version, "1.4.0");
+	assert.equal(output.version, "1.10.0");
 	assert.deepEqual(output.functions, ["function", "function", "function", "function"]);
 });

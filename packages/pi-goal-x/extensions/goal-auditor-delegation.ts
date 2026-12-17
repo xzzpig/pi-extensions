@@ -50,7 +50,7 @@ import {
 } from "./goal-auditor.ts";
 
 /** Why an audit attempt was cancelled; lifecycle revocation is not an Escape park. */
-type CancellationReason = "user_abort" | "terminal_timeout" | "coordination_error" | "lifecycle_revoked";
+type CancellationReason = "tool_limit" | "user_abort" | "terminal_timeout" | "coordination_error" | "lifecycle_revoked";
 
 export interface GoalAuditorEvents {
 	on(event: string, handler: (data: unknown) => void): (() => void) | void;
@@ -88,6 +88,8 @@ export interface GoalAuditorSupervisorHandoff {
 }
 
 export interface GoalAuditorResult {
+	/** Aggregate from an auditor without a detailed delegation usage record. */
+	tokens?: number;
 	approved: boolean;
 	disapproved: boolean;
 	output: string;
@@ -470,6 +472,7 @@ export async function runGoalCompletionAuditor(args: GoalCompletionAuditorArgs):
 	}
 	// One resolved value feeds BOTH the delegation request timeoutMs (runner-side
 	// kill deadline) and the local terminal timer, so the two can never drift.
+	const maxToolCalls = settings.auditor?.maxToolCalls ?? 0;
 	const terminalTimeoutMs = args.timeouts?.terminalMs ?? resolveAuditorTerminalTimeoutMs(settings);
 	if (!args.events) {
 		return {
@@ -700,6 +703,9 @@ export async function runGoalCompletionAuditor(args: GoalCompletionAuditorArgs):
 			reason: CancellationReason,
 			acknowledged = false,
 		): GoalAuditorResult {
+			if (reason === "tool_limit") {
+				return { approved: false, disapproved: true, output: "", error: `Goal auditor exceeded its tool call limit (${maxToolCalls}).` };
+			}
 			if (reason === "coordination_error") {
 				return {
 					approved: false,
@@ -895,6 +901,10 @@ export async function runGoalCompletionAuditor(args: GoalCompletionAuditorArgs):
 		subscribe(SUBAGENT_DELEGATION_UPDATE_EVENT, (value) => {
 			if (settleStarted || settled || !matchingIdentity(value, identity)) return;
 			const update = value as SubagentDelegationUpdate;
+			if (maxToolCalls > 0 && typeof update.toolCount === "number" && update.toolCount > maxToolCalls) {
+				cancelAttempt("tool_limit");
+				return;
+			}
 			if (!started) {
 				started = true;
 				if (startedTimer) clearTimeout(startedTimer);
@@ -931,6 +941,17 @@ export async function runGoalCompletionAuditor(args: GoalCompletionAuditorArgs):
 			if (cancellationReason) {
 				finish(cancellationResult(cancellationReason, true));
 				return;
+			}
+			if (maxToolCalls > 0 && response.status === "completed") {
+				const count = terminalUsage?.toolCalls;
+				if (count === undefined || !Number.isSafeInteger(count)) {
+					finish({ approved: false, disapproved: true, output: "", error: "Goal auditor did not report a valid final tool count for the configured limit." });
+					return;
+				}
+				if (count > maxToolCalls) {
+					finish(cancellationResult("tool_limit"));
+					return;
+				}
 			}
 			if (response.status === "invalid_request") {
 				finish({

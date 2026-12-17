@@ -9,7 +9,7 @@ import {
   createMockExtensionContext,
   createMockTheme,
   createMockTUI,
-} from "./tui-test-utils.ts";
+} from "./support/tui-test-utils.ts";
 import { showProposalDialog } from "../extensions/goal-questionnaire.ts";
 import { showTweakProposalDialog } from "../extensions/goal-tweak-confirmation.ts";
 import { buildDraftConfirmationText } from "../extensions/goal-draft.ts";
@@ -76,7 +76,7 @@ function frame(dialog: Dialog, width: number, max: number): string[] {
       visibleWidth(line) <= width,
       `width ${visibleWidth(line)} exceeds ${width}`,
     );
-  return lines;
+  return [...lines];
 }
 
 test("creation proposal keeps original blank lines, middle and nested tasks reachable with fixed actions", async () => {

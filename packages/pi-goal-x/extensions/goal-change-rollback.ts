@@ -1,3 +1,4 @@
+import { GoalService } from "./goal-service.ts";
 /**
  * Workspace change manifest — `/goal-clear` rollback.
  *
@@ -27,7 +28,8 @@ import * as path from "node:path";
 
 import { runGit } from "./goal-change-manifest.ts";
 import type { RepoChangeEntry, RepoDelta, ChangeDelta } from "./goal-change-delta.ts";
-import { ARCHIVED_GOALS_DIR, ensureDirectory, isSafeRelativeUnder, resolveGoalPath, type GoalFileContext } from "./storage/goal-files.ts";
+import { isSafeRelativeUnder } from "./storage/goal-paths.ts";
+import { ARCHIVED_GOALS_DIR, resolveGoalPath, type GoalFileContext } from "./storage/goal-files.ts";
 
 /** Total backup size ceiling; exceeding it aborts the rollback (never a partial backup). */
 export const MAX_ROLLBACK_BACKUP_BYTES = 32 * 1024 * 1024;
@@ -222,7 +224,7 @@ export async function writeRollbackBackup(
 	}
 	let dir: string;
 	try {
-		ensureDirectory(ctx, relDir);
+		GoalService.createRollbackDirectory(ctx, dirName);
 		dir = resolveGoalPath(ctx, ARCHIVED_GOALS_DIR, relDir);
 	} catch (error) {
 		return { ok: false, dir: null, reason: `cannot create backup directory: ${messageOf(error)}`, bytes: 0 };

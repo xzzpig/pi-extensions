@@ -9,7 +9,8 @@
  */
 import { readFileSync, lstatSync } from "node:fs";
 import { isDeepStrictEqual } from "node:util";
-import { findJsonObjectEnd, extractObjectiveFromBody, GOALS_DIR, resolveGoalPath } from "./storage/goal-files.ts";
+import { findJsonObjectEnd, extractObjectiveFromBody } from "./storage/goal-file-format.ts";
+import { GOALS_DIR, resolveGoalPath } from "./storage/goal-files.ts";
 import { normalizeGoalRecord, type GoalRecord } from "./goal-record.ts";
 
 /**

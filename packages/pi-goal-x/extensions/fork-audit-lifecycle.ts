@@ -30,11 +30,11 @@ export function createAuditLifecycle(core: GoalCore, storage: GoalStorageContext
 			return false;
 		} finally {
 			run.phase = "settled";
-			if (core.activeAudit === run) {
-				core.activeAudit = null;
-				core.stopAuditAnimation();
-				core.auditProgress = null;
-				core.goalWidgetComponentRef.current?.invalidate();
+			if (core.state.activeAudit === run) {
+				core.state.activeAudit = null;
+				core.view.stopAuditAnimation();
+				core.view.auditProgress = null;
+				core.view.widgetRef.current?.invalidate();
 			}
 		}
 	}

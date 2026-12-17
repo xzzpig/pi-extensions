@@ -4,7 +4,6 @@ import test from "node:test";
 import {
 	ALL_REGISTERED_GOAL_TOOLS,
 	CORE_GOAL_TOOL_NAMES,
-	CORE_GOAL_TOOLS,
 	CREATE_GOAL_TOOL_NAME,
 	DRAFTING_GOAL_TOOLS,
 	FIVE_GOAL_TOOLS,
@@ -17,7 +16,7 @@ import {
 	TASK_TOOL_NAMES,
 	UPDATE_GOAL_TASK_TOOL_NAME,
 	UPDATE_GOAL_TOOL_NAME,
-} from "../extensions/goal-tool-names.ts";
+} from "../extensions/goal-startup.ts";
 
 const CORE = ["create_goal", "get_goal", "update_goal"];
 
@@ -27,7 +26,7 @@ const DRAFTING = ["propose_goal_draft"];
 
 // Removed steady-state lifecycle tools — none may exist in the module.
 const REMOVED_STEADY = [
-	"propose_goal_tweak", "step_complete", "abort_goal", "propose_task_list",
+	"propose_goal_tweak", "step_complete", "abort_goal", "propose_task_list", "goal_question",
 	"complete_task", "skip_task", "complete_goal", "pause_goal",
 ];
 
@@ -43,7 +42,6 @@ test("fixed profiles: core three, task two, all five registered", () => {
 	assert.deepEqual(CORE_GOAL_TOOL_NAMES, CORE);
 	assert.deepEqual(TASK_TOOL_NAMES, ["set_goal_tasks", "update_goal_task"]);
 	assert.deepEqual(FIVE_GOAL_TOOLS, [...CORE, ...TASK_TOOL_NAMES]);
-	assert.deepEqual(CORE_GOAL_TOOLS, CORE);
 	assert.deepEqual(DRAFTING_GOAL_TOOLS, DRAFTING);
 	// The registry is the fixed five plus the drafting-only tool; drafting
 	// isolation comes from the tools' own guards, not from a separate profile.
@@ -72,10 +70,10 @@ test("question tools are removed — clarification belongs to pi-ask's ask_user"
 
 test("no steady-state lifecycle tools or phase heuristics remain", async () => {
 	const fs = await import("node:fs/promises");
-	const source = await fs.readFile("extensions/goal-tool-names.ts", "utf8");
+	const source = await fs.readFile("extensions/goal-startup.ts", "utf8");
 	for (const removed of REMOVED_STEADY) {
 		assert.ok(!source.includes(`const ${removed.toUpperCase().replace(/-/g, "_")}_TOOL_NAME`),
-			`removed constant ${removed} must not exist in goal-tool-names.ts`);
+			`removed constant ${removed} must not exist in goal-startup.ts`);
 	}
 	assert.ok(!source.includes("GoalToolPhase"), "GoalToolPhase must be gone");
 	assert.ok(!source.includes("lifecycleToolNamesForGoalStatus"), "lifecycleToolNamesForGoalStatus must be gone");

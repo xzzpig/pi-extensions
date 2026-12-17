@@ -160,9 +160,9 @@ describe("audit lifecycle full chain (same attempt)", () => {
 				};
 				const core = createGoalCore({ events: { on, emit() {} }, on, registerTool() {}, registerCommand() {}, sendMessage() {} } as never);
 				registerGoalEvents(core);
-				core.setAuditSessionId("session-1");
+				core.state.auditSessionId = "session-1";
 				const a = { id: "g1", revision: 0, objective: "o", status: "active" as const, tasks: [], createdAt: new Date().toISOString() };
-				const b = { id: "g2", revision: 0, objective: "p", status: "active" as const, tasks: [], createdAt: new Date().toISOString() };
+
 				const c = { id: "g3", revision: 0, objective: "q", status: "active" as const, tasks: [], createdAt: new Date().toISOString() };
 				const ctx = {
 					cwd: dir,
@@ -177,7 +177,7 @@ describe("audit lifecycle full chain (same attempt)", () => {
 					},
 					ui: { setStatus() {}, notify() {} },
 				};
-				core.setGoal(a as never, ctx as never, false);
+				core.focus.setGoal(a as never, ctx as never, false);
 
 				const victim = await startAudit({ goalId: "g1", sessionId: "session-1", dir });
 				const sibling = await startAudit({ goalId: "g2", sessionId: "session-1", dir });
@@ -202,10 +202,10 @@ describe("audit lifecycle full chain (same attempt)", () => {
 					})();
 				let seamDone: Promise<void> = Promise.resolve();
 				if (seam === "focus_away_back") {
-					core.setGoal(c as never, ctx as never, false);
-					core.setGoal(a as never, ctx as never, false);
+					core.focus.setGoal(c as never, ctx as never, false);
+					core.focus.setGoal(a as never, ctx as never, false);
 				} else if (seam === "same_id_removal") {
-					core.setGoal({ ...a, revision: 1, status: "archived" } as never, ctx as never, false);
+					core.focus.setGoal({ ...a, revision: 1, status: "archived" } as never, ctx as never, false);
 				} else if (seam === "reload") {
 					seamDone = (async () => {
 						await runHandler("session_tree", { reason: "reload" });

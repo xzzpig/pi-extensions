@@ -4,13 +4,15 @@ import { appendGoalEvent, appendGoalEvents, type GoalLedgerEvent } from "./goal-
 import { findTaskInTree, updateTaskInTree } from "./goal-policy.ts";
 import {
 	GOALS_DIR,
+	ARCHIVED_GOALS_DIR,
+	serializeGoalFile,
 	archiveGoalFile,
 	atomicWriteGoalFile,
 	ensureDirectory,
 	mergeGoalPromptFromDisk,
 	parseGoalFile,
-	readActiveGoalPool,
- readActiveGoalPoolView,
+
+	readActiveGoalPoolView,
 	resolveGoalPath,
 	safeUnlinkGoalFile,
 	sanitizeGoalPaths,
@@ -148,6 +150,19 @@ function resolveUpdatedCurrentTaskId(spec: GoalTaskUpdateSpec, current: string |
 }
 
 export class GoalService {
+	static removeBaseline(ctx: GoalFileContext, goalId: string): void {
+		safeUnlinkGoalFile(ctx, GOALS_DIR, `${GOALS_DIR}/${goalId}.baseline.json`);
+	}
+
+	static createRollbackDirectory(ctx: GoalFileContext, name: string): void {
+		if (!/^rollback_[^/\\]+$/.test(name)) throw new Error("Invalid rollback directory");
+		ensureDirectory(ctx, `${ARCHIVED_GOALS_DIR}/${name}`);
+	}
+
+	static stageWorkflowSuccessor(ctx: GoalFileContext, draft: GoalRecord): void {
+		atomicWriteGoalFile(ctx, GOALS_DIR, `${GOALS_DIR}/.workflow-${draft.id}.md`, serializeGoalFile(draft));
+	}
+
 	private readonly ref: GoalServiceRef;
 
 	/**
@@ -241,8 +256,8 @@ export class GoalService {
      }
     }
     this.ref.onDiagnostic({ severity: "warning", source: "storage", goalId: goal.id, message: this.flushError });
-    return null;
-   }
+				return null;
+			}
    const base = freshDisk;
 			const next = { ...goal, revision: (base.revision ?? 0) + 1 };
 			const written = this.turn.archive || next.status === "complete"
@@ -263,7 +278,7 @@ export class GoalService {
  flushForAudit(ctx: GoalServiceContext, agentReview = false): string | null {
   this.flushTurn(ctx, agentReview);
   return this.flushError;
- }
+	}
 
 	/** End the turn: flush any pending transaction (safe to call always). */
 	endTurn(ctx: GoalServiceContext): void {
@@ -338,7 +353,7 @@ export class GoalService {
   if (unchanged) {
    const same = focused ? view.get(focused) : undefined;
    if (same) this.ref.onReconciled(same);
-   return true;
+				return true;
   }
   const fresh = new Map(source);
 		// P1-3: overlay the buffered goal so in-turn mutations are visible to
@@ -528,15 +543,15 @@ export class GoalService {
 
 /**
  * Disk-fresh single-task transaction. Pipeline:
- *  1. reconcile the focused record;
- *  2. validate focus token/id;
+	 *  1. reconcile the focused record;
+	 *  2. validate focus token/id;
  *  3. load the fresh task from the cloned disk record;
  *  4. validate the requested transition against that fresh task;
  *  5. update only that task's path;
  *  6. write the active file, append the ledger, and commit.
- * Expected races (removed task, removed task list) return typed failures
- * instead of throwing.
- */
+	 * Expected races (removed task, removed task list) return typed failures
+	 * instead of throwing.
+	 */
 		updateTask(ctx: GoalServiceContext, spec: GoalTaskUpdateSpec): GoalTaskUpdateOutcome {
 		// P1-3: during a turn, apply to the buffered goal in memory (validation
 		// still runs against the current in-turn state); the flush writes once.
@@ -591,22 +606,22 @@ export class GoalService {
 		return this.updateTaskAttempt(ctx, spec, 1);
 	}
 
- /** Ordered all-or-nothing batch. Each validator sees earlier changes in the clone. */
- updateTasks(ctx: GoalServiceContext, specs: GoalTaskUpdateSpec[]): GoalMutationOutcome {
+	/** Ordered all-or-nothing batch. Each validator sees earlier changes in the clone. */
+	updateTasks(ctx: GoalServiceContext, specs: GoalTaskUpdateSpec[]): GoalMutationOutcome {
   if (!this.reconcileFocused(ctx)) return {ok: false, message: "No focused goal to mutate."};
- const current = this.ref.getFocused();
+		const current = this.ref.getFocused();
   if (!current?.taskList) return {ok: false, message: "The goal has no task list."};
-  let lock: GoalLock | undefined;
-  try {
-  let base = current;
-  if (!this.turn.active) {
-   lock = acquireGoalLock(ctx, current.id);
-   const fresh = this.readFreshDiskGoal(ctx, current);
+		let lock: GoalLock | undefined;
+		try {
+			let base = current;
+			if (!this.turn.active) {
+				lock = acquireGoalLock(ctx, current.id);
+				const fresh = this.readFreshDiskGoal(ctx, current);
    if (!fresh || (fresh.revision ?? 0) !== (current.revision ?? 0)) return {ok: false, message: "The goal changed in another process; no updates applied. Refresh and retry."};
    if (fresh.status !== "active" || !fresh.taskList) return {ok: false, message: "The persisted goal is no longer active with tasks; no updates applied."};
    base = {...fresh, usage: current.usage};
-  }
-  const next = cloneGoal(base);
+			}
+			const next = cloneGoal(base);
   const locations = new Map<string, {tasks: GoalTask[]; index: number}>();
   const indexTasks = (tasks: GoalTask[]): void => {
    for (let i = 0; i < tasks.length; i++) { const task = tasks[i]!; locations.set(task.id, {tasks, index: i}); if (task.subtasks) indexTasks(task.subtasks); }
@@ -640,10 +655,10 @@ export class GoalService {
   const written = writeActiveGoalFile(ctx, {...next, revision: (base.revision ?? 0) + 1});
   this.appendLedgerEventsBestEffort(ctx, events);
   this.trackBaseline(written.id, written.usage);
-  this.ref.setFocused(written);
+			this.ref.setFocused(written);
   return {ok: true, goal: written, previousGoalId: current.id, goalId: written.id, focusChanged: false};
-  } finally { lock?.release(); }
- }
+		} finally { lock?.release(); }
+	}
 
 	/**
 	 * Disk-fresh single-task transaction (follow-up Stage 4 adds the per-goal
@@ -780,6 +795,7 @@ export class GoalService {
 				this.ref.setFocused(written);
 				return written;
 			}
+			if (savedContent(freshDisk) === savedContent(current)) return current;
 			const merged = mergeGoalPromptFromDisk(ctx, { ...current, updatedAt: nowIso(), revision: capturedRevision + 1 });
 			const written = merged.status === "complete" ? archiveGoalFile(ctx, merged) : writeActiveGoalFile(ctx, merged);
 			this.trackBaseline(written.id, written.usage);
@@ -805,27 +821,27 @@ export class GoalService {
 	}
 
 	/** Audit outcomes can bypass the current turn without flushing unrelated work. */
- appendEvents(ctx: GoalServiceContext, events: GoalLedgerEvent[], opts: {immediate?: boolean} = {}): boolean {
+	appendEvents(ctx: GoalServiceContext, events: GoalLedgerEvent[], opts: {immediate?: boolean} = {}): boolean {
   if (this.turn.active && !opts.immediate && this.turnContext && goalStorageRoot(this.turnContext) === goalStorageRoot(ctx)) {
-   this.turn.ledger.push(...events);
-   return true;
-  }
+			this.turn.ledger.push(...events);
+			return true;
+		}
   return this.appendLedgerEventsBestEffort(ctx, events);
- }
+	}
 
- /** Detach an outgoing session's buffer after its final persistence attempt. */
- endSession(ctx?: GoalServiceContext): void {
-  try {
+	/** Detach an outgoing session's buffer after its final persistence attempt. */
+	endSession(ctx?: GoalServiceContext): void {
+		try {
    const storage = this.turnContext ?? ctx;
-   if (storage) this.flushTurn(storage);
-  } finally {
+			if (storage) this.flushTurn(storage);
+		} finally {
    if (this.turn.active) this.ref.onDiagnostic({severity: "warning", source: "storage", message: this.flushError ?? "Outgoing goal changes could not be persisted before session replacement."});
    this.turn = {active: false, goalId: null, goal: null, archive: false, ledger: []};
    this.turnContext = null;
    this.turnBase = null;
    this.lastPersistedUsage = null;
-  }
- }
+		}
+	}
 
 	/** Diagnostic write for the debug widget toggle (separate debug dir; not a goal mutation). */
 	writeDebugFile(ctx: GoalServiceContext, relPath: string, content: string): void {
@@ -842,4 +858,14 @@ export class GoalService {
 			// Debug file removal is best-effort.
 		}
 	}
+}
+
+function savedContent(goal: GoalRecord): string {
+	const sorted = (value: unknown): unknown => {
+		if (Array.isArray(value)) return value.map(sorted);
+		if (value === null || typeof value !== "object") return value;
+		return Object.fromEntries(Object.entries(value).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)).map(([key, item]) => [key, sorted(item)]));
+	};
+	const { updatedAt: _updatedAt, revision: _revision, ...rest } = goal;
+	return JSON.stringify(sorted(rest));
 }

@@ -12,7 +12,7 @@ import { showProposalDialog } from "../extensions/goal-questionnaire.ts";
 import {
   createMockExtensionContext,
   createMockTheme,
-} from "./tui-test-utils.ts";
+} from "./support/tui-test-utils.ts";
 
 async function setup(footerStart: number) {
   let input = (_data: string) => {};
@@ -103,6 +103,7 @@ async function setup(footerStart: number) {
     done: () => done,
     setFooter: async (height: number) => {
       footerHeight = height;
+      tui.requestRender(true);
       await draw();
     },
   };

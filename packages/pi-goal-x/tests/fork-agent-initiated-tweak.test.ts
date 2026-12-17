@@ -11,8 +11,9 @@ import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSyn
 import { tmpdir } from "node:os";
 import path from "node:path";
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
-import goalExtension from "../extensions/goal.ts";
-import { findJsonObjectEnd, parseGoalFile } from "../extensions/storage/goal-files.ts";
+import goalExtension from "./support/eager-goal-extension.ts";
+import { findJsonObjectEnd } from "../extensions/storage/goal-file-format.ts";
+import { parseGoalFile } from "../extensions/storage/goal-files.ts";
 import { readGoalLedger } from "../extensions/goal-ledger.ts";
 import {
 	continuedDraftSession,
@@ -22,7 +23,7 @@ import {
 	type AgentTweakAdmissionState,
 } from "../extensions/goal-agent-tweak.ts";
 import { createGoal } from "../extensions/goal-record.ts";
-import { createMockExtensionContext, createMockTheme, createMockTUI, invokeCustomFactory } from "./tui-test-utils.ts";
+import { createMockExtensionContext, createMockTheme, createMockTUI, invokeCustomFactory } from "./support/tui-test-utils.ts";
 import { renderTweakReview } from "../extensions/goal-tweak-review.ts";
 import { runBasicTweakDialog, showTweakProposalDialog } from "../extensions/goal-tweak-confirmation.ts";
 
@@ -113,7 +114,7 @@ function createHarness(cwd: string, opts: { hasUI?: boolean } = {}): Harness {
 		useRichTUI: () => { richTUI = true; },
 		stopTurn: () => { core.runningGoalId = null; },
 		entries: () => [...entries],
-		draftActive: () => core.goalDraftActive === true,
+		draftActive: () => core.state.goalDraftActive === true,
 		core,
 	};
 }
@@ -868,7 +869,7 @@ for (const change of ["id", "objective"] as const) {
   try {
    const h = createHarness(cwd, { hasUI: true });
    await h.sessionStart(); await h.commands.get("goal-direct")!.handler("Initial objective", h.ctx); h.markRunning();
-   const before = diskGoal(cwd); const token = h.core.focusedOperationToken(before.id);
+   const before = diskGoal(cwd); const token = h.core.state.focusToken(before.id);
    const service = h.core.goalService;
    service.beginTurn(h.ctx, before.id);
    assert.equal(service.apply(h.ctx, { reconcile: false, mutate: (g: any) => ({ ...g, usage: { ...g.usage, tokensUsed: g.usage.tokensUsed + 10 } }) }).ok, true);
@@ -886,7 +887,7 @@ for (const change of ["id", "objective"] as const) {
    const result = await proposal(h, { objective: "Must not apply", sisyphus: false, tweak: { goal_id: before.id, reason: "Race" } });
    assert.equal(changed, true); assert.equal(h.hasDialog(), false);
    assert.match(result.content.map((x: any) => x.text ?? "").join("\n"), /changed|rejected/i);
-   assert.equal(h.core.state.goal.id, before.id); assert.equal(h.core.isFocusedOperationCurrent(token), true);
+   assert.equal(h.core.state.goal.id, before.id); assert.equal(h.core.state.isTokenCurrent(token), true);
    const { readAuthoritativeGoalAtPath } = await import("../extensions/fork-goal-authority.ts");
    const actual = readAuthoritativeGoalAtPath(file)!;
    assert.equal(actual.id, change === "id" ? "different-goal-id" : before.id);
@@ -929,7 +930,7 @@ test("admission flush with unavailable lock-time read retains focus and token", 
  try {
   const h = createHarness(cwd, { hasUI: true }); await h.sessionStart();
   await h.commands.get("goal-direct")!.handler("Initial objective", h.ctx); h.markRunning();
-  const before = diskGoal(cwd); const token = h.core.focusedOperationToken(before.id);
+  const before = diskGoal(cwd); const token = h.core.state.focusToken(before.id);
   const service = h.core.goalService; service.beginTurn(h.ctx, before.id);
   assert.equal(service.apply(h.ctx, { reconcile: false, mutate: (g: any) => ({ ...g, usage: { ...g.usage, tokensUsed: g.usage.tokensUsed + 10 } }) }).ok, true);
   const original = service.readFreshDiskGoal.bind(service); let calls = 0;
@@ -937,7 +938,7 @@ test("admission flush with unavailable lock-time read retains focus and token", 
   const result = await proposal(h, { objective: "Must not apply", sisyphus: false, tweak: { goal_id: before.id, reason: "Read failure" } });
   assert.equal(calls, 1); assert.equal(h.hasDialog(), false);
   assert.match(result.content.map((x: any) => x.text ?? "").join("\n"), /changed|rejected/i);
-  assert.equal(h.core.state.goal.id, before.id); assert.equal(h.core.isFocusedOperationCurrent(token), true);
+  assert.equal(h.core.state.goal.id, before.id); assert.equal(h.core.state.isTokenCurrent(token), true);
   const actual = diskGoal(cwd); assert.equal(actual.objective, before.objective); assert.equal(actual.revision, before.revision);
  } finally { rmSync(cwd, { recursive: true, force: true }); }
 });
@@ -1039,8 +1040,8 @@ test("continued agent draft targeting A rejects running B before flushing", asyn
   let flushes = 0; const original = h.core.goalService.flushForAudit.bind(h.core.goalService);
   h.core.goalService.flushForAudit = (...args: any[]) => { flushes++; return original(...args); };
   const result = await proposal(h, { objective: "Wrong goal", sisyphus: false });
-  assert.match(result.content.map((x: any) => x.text ?? "").join("\n"), /another goal|bound/i);
-  assert.equal(flushes, 0); assert.equal(h.draftActive(), true); assert.equal(h.core.state.goal.id, b.id);
+  assert.match(result.content.map((x: any) => x.text ?? "").join("\n"), /No guided goal draft is active/i);
+  assert.equal(flushes, 0); assert.equal(h.draftActive(), false); assert.equal(h.core.state.goal.id, b.id);
  } finally { rmSync(cwd, { recursive: true, force: true }); }
 });
 

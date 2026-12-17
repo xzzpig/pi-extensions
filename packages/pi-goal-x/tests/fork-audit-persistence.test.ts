@@ -20,7 +20,7 @@ for (const failedType of ["audit_started", "audit_result", "audit_skipped"] as c
    assert.equal(result.isError, true);
    assert.match(result.content[0].text, /could not be persisted/);
    assert.equal(h.core.state.goal?.status, "active");
-   assert.equal(h.core.activeAudit, null);
+   assert.equal(h.core.state.activeAudit, null);
    assert.equal(auditorCalls, failedType === "audit_result" ? 1 : 0);
    assert.ok(!h.sent.some(message => JSON.stringify(message).includes("Goal completed —")), "no completion notice may precede a failed audit outcome");
   } finally { await h.cleanup(); }

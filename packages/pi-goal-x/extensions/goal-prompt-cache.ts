@@ -1,3 +1,4 @@
+import { protectHistoryPrefix } from "./fork-cache-anchor.ts";
 import { asRecord } from "./goal-record.ts";
 
 /**
@@ -5,7 +6,7 @@ import { asRecord } from "./goal-record.ts";
  * never enters history, so that block cannot be reused on the next request.
  * Move that existing breakpoint to the preceding cacheable history block.
  * Implicit caches and cacheRetention=none have no marker and are untouched.
- * Reuse the provider's TTL and marker count rather than enabling caching here.
+ * Reuse the provider's TTL and respect the four-marker limit rather than enabling caching here.
  *
  * The live tail may span several request-only blocks (stable goal state plus
  * volatile counters) and previously sent tails may be retained verbatim
@@ -61,6 +62,7 @@ export function cacheGoalHistory(payload: unknown, liveContent: string | readonl
 		const message = asRecord(messages[i]);
 		if (!message || !["user", "assistant", "tool"].includes(String(message.role))) continue;
 		if (typeof message.content === "string" && message.content.length > 0 && !live.has(message.content)) {
+            protectHistoryPrefix(root, messages, i, tail.cache_control);
 			message.content = [{ type: "text", text: message.content, cache_control: tail.cache_control }];
 			delete tail.cache_control;
 			return payload;
@@ -71,6 +73,7 @@ export function cacheGoalHistory(payload: unknown, liveContent: string | readonl
 			// Thinking blocks cannot carry cache_control. Never split/reorder tool pairs.
 			// Live tails are transient by construction: never anchor the breakpoint on one.
 			if (!block || isLiveText(block) || !["text", "image", "tool_use", "tool_result"].includes(String(block.type))) continue;
+            protectHistoryPrefix(root, messages, i, tail.cache_control);
 			block.cache_control ??= tail.cache_control;
 			delete tail.cache_control;
 			return payload;

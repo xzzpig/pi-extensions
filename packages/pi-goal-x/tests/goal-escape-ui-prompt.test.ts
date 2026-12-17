@@ -21,7 +21,7 @@ import path from "node:path";
 
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 
-import piGoalExtension from "../extensions/goal.ts";
+import piGoalExtension from "./support/eager-goal-extension.ts";
 import { runGoalCompletionFlow } from "../extensions/goal-completion.ts";
 import type { GoalAuditorResult, GoalCompletionAuditorArgs } from "../extensions/goal-auditor.ts";
 import {
@@ -31,7 +31,7 @@ import {
 	type GoalStateEntry,
 } from "../extensions/goal-record.ts";
 import type { GoalCore } from "../extensions/goal-state.ts";
-import { createMockTheme, createMockTUI } from "./tui-test-utils.ts";
+import { createMockTheme, createMockTUI } from "./support/tui-test-utils.ts";
 
 const FIXTURE_GOAL = readFileSync(new URL("./fixtures/goals/active_goal_fixture.md", import.meta.url), "utf8");
 const ESCAPE = "\x1b";
@@ -223,7 +223,7 @@ test("Escape is yielded to a foreign ui_prompt span, then pauses the goal again 
 	await startSession(h, goal);
 
 	await h.fireStart();
-	assert.equal(h.core.uiPromptDepth, 1, "ui_prompt_start opens one span");
+	assert.equal(h.core.state.uiPromptDepth, 1, "ui_prompt_start opens one span");
 
 	// pi-tui runs input listeners first: the handler must yield, not consume.
 	const yielded = h.terminalInput(ESCAPE);
@@ -231,7 +231,7 @@ test("Escape is yielded to a foreign ui_prompt span, then pauses the goal again 
 	assert.equal(pauseCount(h), 0, "the goal must not pause while a foreign dialog owns Escape");
 
 	await h.fireEnd();
-	assert.equal(h.core.uiPromptDepth, 0, "ui_prompt_end closes the span");
+	assert.equal(h.core.state.uiPromptDepth, 0, "ui_prompt_end closes the span");
 
 	const afterClose = h.terminalInput(ESCAPE);
 	assert.equal(afterClose, undefined, "Escape on a live goal passes back to pi (stops the turn)");
@@ -252,23 +252,23 @@ test("Escape during an audit does not abort it while a foreign dialog is open; i
 		await waitFor(() => h.auditorStarted()),
 		`the completion flow must have started the audit (result: ${JSON.stringify(flowResult)})`,
 	);
-	assert.ok(h.core.auditProgress, "auditProgress marks a running audit");
-	assert.ok(h.core.auditAbortController, "the audit owns an AbortController");
+	assert.ok(h.core.view.auditProgress, "auditProgress marks a running audit");
+	assert.ok(h.core.state.auditAbortController, "the audit owns an AbortController");
 
 	// Foreign dialog open: Escape closes the dialog, the audit keeps running.
 	await h.fireStart();
 	const duringDialog = h.terminalInput(ESCAPE);
 	assert.equal(duringDialog, undefined, "Escape is yielded while the dialog is open");
-	assert.equal(h.core.auditAborted, false, "the audit must not be marked aborted");
-	assert.ok(h.core.auditProgress, "the audit keeps its progress state");
-	assert.equal(h.core.auditAbortController?.signal.aborted, false, "the audit controller must not abort");
+	assert.equal(h.core.state.auditAborted, false, "the audit must not be marked aborted");
+	assert.ok(h.core.view.auditProgress, "the audit keeps its progress state");
+	assert.equal(h.core.state.auditAbortController?.signal.aborted, false, "the audit controller must not abort");
 
 	// Dialog closed: Escape now belongs to the goal and aborts the audit.
 	await h.fireEnd();
 	const afterClose = h.terminalInput(ESCAPE);
 	assert.deepEqual(afterClose, { consume: true }, "Escape is consumed so pi does not also abort the tool run");
-	assert.equal(h.core.auditAborted, true, "the audit is marked aborted");
-	assert.equal(h.core.auditAbortController, null, "the audit controller is cleared");
+	assert.equal(h.core.state.auditAborted, true, "the audit is marked aborted");
+	assert.equal(h.core.state.auditAbortController, null, "the audit controller is cleared");
 
 	// The aborted audit reaches the Escape dialog; close it so the flow settles.
 	assert.ok(await waitFor(() => h.overlayShown()), "the escape dialog opens after an aborted audit");
@@ -286,10 +286,10 @@ test("stray ui_prompt_end events never underflow the depth and re-enable Escape"
 	// unblocked while a real dialog is open.
 	await h.fireEnd();
 	await h.fireEnd();
-	assert.equal(h.core.uiPromptDepth, 0, "an unmatched end never drives the depth negative");
+	assert.equal(h.core.state.uiPromptDepth, 0, "an unmatched end never drives the depth negative");
 
 	await h.fireStart();
-	assert.equal(h.core.uiPromptDepth, 1, "a real span after stray ends is counted exactly once");
+	assert.equal(h.core.state.uiPromptDepth, 1, "a real span after stray ends is counted exactly once");
 	h.terminalInput(ESCAPE);
 	assert.equal(pauseCount(h), 0, "Escape stays blocked while the real dialog is open");
 
@@ -305,12 +305,12 @@ test("session_start clears a leaked ui_prompt span so Escape is never permanentl
 
 	// A span that never closed (host bug, or a dialog torn down by the session).
 	await h.fireStart();
-	assert.equal(h.core.uiPromptDepth, 1, "the leaked span is tracked");
+	assert.equal(h.core.state.uiPromptDepth, 1, "the leaked span is tracked");
 	h.terminalInput(ESCAPE);
 	assert.equal(pauseCount(h), 0, "the leak blocks Escape in the current session");
 
 	await startSession(h, goal);
-	assert.equal(h.core.uiPromptDepth, 0, "the new session resets the span depth");
+	assert.equal(h.core.state.uiPromptDepth, 0, "the new session resets the span depth");
 
 	const afterReset = h.terminalInput(ESCAPE);
 	assert.equal(afterReset, undefined, "Escape behaves normally again");
@@ -322,7 +322,7 @@ test("regression: with no dialog open Escape pauses the live goal and stops the 
 	const h = createHarness(cwd);
 	await startSession(h, goal);
 
-	assert.equal(h.core.uiPromptDepth, 0, "no span is open");
+	assert.equal(h.core.state.uiPromptDepth, 0, "no span is open");
 	const result = h.terminalInput(ESCAPE);
 	assert.equal(result, undefined, "Escape must pass back to pi so the current turn stops");
 	assert.equal(pauseCount(h), 1, "the live goal pauses as before");

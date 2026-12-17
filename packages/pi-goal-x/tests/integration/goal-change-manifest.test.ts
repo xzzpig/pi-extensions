@@ -7,14 +7,14 @@
  * (mock pi, injected auditor), so it exercises the wiring the unit suites stub.
  */
 
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync,  readdirSync, readFileSync,  writeFileSync } from "node:fs";
+
 import path from "node:path";
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 
 import type { ExtensionContext, ToolDefinition } from "@earendil-works/pi-coding-agent";
-import goalExtension from "../../extensions/goal.ts";
+import goalExtension from "../support/eager-goal-extension.ts";
 import { createGoal, goalFocusDetails } from "../../extensions/goal-record.ts";
 import { writeActiveGoalFile } from "../../extensions/storage/goal-files.ts";
 import { listBaselineGoalIds } from "../../extensions/goal-change-baseline.ts";

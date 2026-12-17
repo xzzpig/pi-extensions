@@ -11,10 +11,12 @@ function fixture() {
 	let stopped = 0;
 	let invalidated = 0;
 	const core = {
-		activeAudit: null,
+		state: { activeAudit: null },
+		view: {
 		auditProgress: {},
 		stopAuditAnimation: () => { stopped++; },
-		goalWidgetComponentRef: { current: { invalidate: () => { invalidated++; } } },
+		widgetRef: { current: { invalidate: () => { invalidated++; } } },
+		},
 		goalService: { appendEvents: (ctx: GoalStorageContext, rows: GoalLedgerEvent[], opts: { immediate: boolean }) => {
 			assert.equal(ctx, storage);
 			assert.equal(opts.immediate, true);
@@ -23,7 +25,7 @@ function fixture() {
 		} },
 	} as unknown as GoalCore;
 	const lifecycle = createAuditLifecycle(core, storage, "goal-1", "audit-1");
-	core.activeAudit = lifecycle.run;
+	core.state.activeAudit = lifecycle.run;
 	return { core, events, ...lifecycle, stopped: () => stopped, invalidated: () => invalidated };
 }
 
@@ -33,7 +35,7 @@ test("lifecycle cancellation aborts and settles the original audit exactly once"
 	h.run.cancel("second cancellation");
 	assert.equal(h.run.controller.signal.aborted, true);
 	assert.equal(h.run.phase, "settled");
-	assert.equal(h.core.activeAudit, null);
+	assert.equal(h.core.state.activeAudit, null);
 	assert.equal(h.events.length, 1);
 	assert.deepEqual({ ...h.events[0], at: undefined }, { type: "audit_result", auditId: "audit-1", goalId: "goal-1", verdict: "error", report: "Goal focus changed during completion audit.", at: undefined });
 	assert.equal(h.stopped(), 1);
@@ -43,9 +45,9 @@ test("lifecycle cancellation aborts and settles the original audit exactly once"
 test("a stale audit cannot clear a replacement audit's UI", () => {
 	const h = fixture();
 	const replacement = { controller: new AbortController(), phase: "running" as const, cancel() {} };
-	h.core.activeAudit = replacement;
+	h.core.state.activeAudit = replacement;
 	assert.equal(h.settle({ type: "audit_result", auditId: "audit-1", goalId: "goal-1", verdict: "error", report: "retired", at: "now" }), true);
-	assert.equal(h.core.activeAudit, replacement);
+	assert.equal(h.core.state.activeAudit, replacement);
 	assert.equal(h.stopped(), 0);
 	assert.equal(h.invalidated(), 0);
 });

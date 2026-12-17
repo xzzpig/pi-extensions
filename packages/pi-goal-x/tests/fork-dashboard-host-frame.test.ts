@@ -19,7 +19,7 @@ import { syncTerminalInputPause } from "../extensions/goal-widget.ts";
 import { loadGoalSettings } from "../extensions/goal-settings.ts";
 import { createGoal } from "../extensions/goal-record.ts";
 import { GoalWidgetComponent } from "../extensions/widgets/goal-widget.ts";
-import { createMockTheme } from "./tui-test-utils.ts";
+import { createMockTheme } from "./support/tui-test-utils.ts";
 
 // Use Pi's own dynamic reference, as passed to extension widget factories.
 const { createInteractiveTuiReference } = (await import(
@@ -247,7 +247,7 @@ test("真实全屏宿主先处理搜索和视口键，两个底边框只提示�
     sisyphus: false,
   });
   let auditStops = 0;
-  core.abortAudit = () => {
+  core.view.abortAudit = () => {
     auditStops++;
   };
   const seen: string[] = [];
@@ -268,14 +268,15 @@ test("真实全屏宿主先处理搜索和视口键，两个底边框只提示�
     tui,
     theme: createMockTheme(),
     getGoal: () => core.state.goal,
-    getAuditorProgress: () => core.auditProgress,
-    getExpanded: () => core.isDashboardExpanded(),
-    onToggleExpanded: () => core.toggleDashboardExpanded(),
+    getAuditorProgress: () => core.view.auditProgress,
+    getExpanded: () => core.view.isDashboardExpanded(),
+    onToggleExpanded: () => core.view.toggleDashboardExpanded(),
     getSettings: () => loadGoalSettings(cwd),
-    isKeyboardBlocked: () => core.uiPromptDepth > 0,
+    isKeyboardBlocked: () => core.state.uiPromptDepth > 0,
   });
-  core.goalWidgetComponentRef.current = widget;
+  core.view.widgetRef.current = widget;
   const footer = () => {
+    tui.requestRender(true);
     draw();
     return tui.getScreenLines().find((line) => line.startsWith("╰"))!;
   };
@@ -309,15 +310,15 @@ test("真实全屏宿主先处理搜索和视口键，两个底边框只提示�
       "hide shortcuts while transcript search owns focus",
     );
     input(f8);
-    assert.equal(core.isDashboardExpanded(), false);
+    assert.equal(core.view.isDashboardExpanded(), false);
     assert.deepEqual(seen.splice(0), [f8]);
     input(search);
     assert.equal(tui.hasOverlay(), false);
-    assert.equal(core.isDashboardExpanded(), false);
+    assert.equal(core.view.isDashboardExpanded(), false);
     input(f8);
-    assert.equal(core.isDashboardExpanded(), true);
+    assert.equal(core.view.isDashboardExpanded(), true);
     input(f8);
-    core.auditProgress = {
+    core.view.auditProgress = {
       phase: "running",
       attemptId: "a",
       elapsedMs: 0,
@@ -333,15 +334,15 @@ test("真实全屏宿主先处理搜索和视口键，两个底边框只提示�
     assert.doesNotMatch(footer(), /F[78]|stop audit/);
     input(f8);
     input("\x1b[18~");
-    assert.equal(core.isDashboardExpanded(), false);
+    assert.equal(core.view.isDashboardExpanded(), false);
     assert.equal(auditStops, 0);
     input(search);
     assert.match(footer(), /\[展开清单\] F8 · F7: stop audit/);
-    core.uiPromptDepth++;
+    core.state.uiPromptDepth++;
     assert.doesNotMatch(footer(), /F[78]|stop audit/);
     input(f8);
-    assert.equal(core.isDashboardExpanded(), false);
-    core.uiPromptDepth--;
+    assert.equal(core.view.isDashboardExpanded(), false);
+    core.state.uiPromptDepth--;
     input(f8);
     assert.match(footer(), /\[收起清单\] Esc\/F8/);
     input(f8);
@@ -357,7 +358,7 @@ test("真实全屏宿主先处理搜索和视口键，两个底边框只提示�
     input(top);
     assert.equal(auditStops, 1);
     input(search);
-    assert.equal(core.isDashboardExpanded(), true);
+    assert.equal(core.view.isDashboardExpanded(), true);
     assert.equal(tui.hasOverlay(), false);
   } finally {
     core.terminalInputUnsubscribe?.();

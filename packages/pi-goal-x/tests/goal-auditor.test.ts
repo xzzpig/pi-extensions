@@ -1,7 +1,7 @@
+import path from "node:path";
+import os from "node:os";
 import assert from "node:assert/strict";
 import * as fs from "node:fs";
-import * as os from "node:os";
-import * as path from "node:path";
 import test from "node:test";
 
 import { buildGoalAuditorPrompt } from "../extensions/goal-auditor.ts";
@@ -427,7 +427,7 @@ test("D-01/D-05/I-12: subscribes before request and projects progress from the d
 	assert.equal(capturedRequest?.agent, "goal-auditor");
 	assert.equal(capturedRequest?.model, "openai/gpt-5");
 	assert.equal(capturedRequest?.thinking, "high");
-	assert.equal((capturedRequest?.result as { kind?: string }).kind, "structured");
+	assert.equal((capturedRequest?.result as { kind?: string } | undefined)?.kind, "structured");
 	assert.equal(result.approved, true);
 	assert.equal(result.disapproved, false);
 	assert.equal(result.model, "openai/gpt-5");
@@ -1005,4 +1005,41 @@ test("usage: an invalid_request terminal response cannot inject usage", async ()
 	const result = await runGoalCompletionAuditor({ ...baseArgs(events) });
 	assert.equal(result.approved, false);
 	assert.equal("usage" in result, false);
+});
+
+test("auditor limits: minutes are aliases, never an implicit unlimited timeout", () => {
+	assert.equal(resolveAuditorTerminalTimeoutMs(parseGoalSettings({ auditorTimeoutMinutes: 0 })), 30 * 60_000);
+	assert.equal(parseGoalSettings({ auditorTimeoutMinutes: 2 }).auditor?.timeoutMs, 120_000);
+	assert.equal(parseGoalSettings({ auditorTimeoutMinutes: 2, auditor: { timeoutMs: 5000 } }).auditor?.timeoutMs, 5000);
+	assert.equal(parseGoalSettings({ auditorMaxToolCalls: 2, auditor: { maxToolCalls: 3 } }).auditor?.maxToolCalls, 3);
+});
+
+test("auditor limits: an excess update cancels the child and a late approval cannot win", async () => {
+	const events = new FakeEvents();
+	let cancellations = 0;
+	events.on(SUBAGENT_DELEGATION_CANCEL_EVENT, () => { cancellations++; });
+	events.on(SUBAGENT_DELEGATION_REQUEST_EVENT, value => {
+		const id = identity(value as Parameters<typeof identity>[0]);
+		events.emit(SUBAGENT_DELEGATION_UPDATE_EVENT, { ...id, toolCount: 2 });
+		assert.equal(cancellations, 0);
+		events.emit(SUBAGENT_DELEGATION_UPDATE_EVENT, { ...id, toolCount: 3 });
+		events.emit(SUBAGENT_DELEGATION_RESPONSE_EVENT, { ...id, status: "completed", usage: DELEGATION_USAGE,
+			result: { kind: "structured", value: { verdict: "approved", report: "Verified.", findings: [] } } });
+	});
+	const result = await runGoalCompletionAuditor({ ...baseArgs(events), settings: parseGoalSettings({ auditorMaxToolCalls: 2 }) });
+	assert.equal(cancellations, 1);
+	assert.equal(result.approved, false);
+	assert.match(result.error ?? "", /tool call limit/);
+	assert.deepEqual(result.usage, DELEGATION_USAGE);
+});
+
+test("auditor limits: check terminal usage even without progress updates", async () => {
+	for (const limit of [0, 3, 4]) {
+		const events = new FakeEvents();
+		respondWithUsage(events, { status: "completed", usage: DELEGATION_USAGE,
+			result: { kind: "structured", value: { verdict: "approved", report: "Verified.", findings: [] } } });
+		const result = await runGoalCompletionAuditor({ ...baseArgs(events), settings: { auditor: { maxToolCalls: limit } } });
+		assert.equal(result.approved, limit !== 3);
+		assert.deepEqual(result.usage, DELEGATION_USAGE);
+	}
 });

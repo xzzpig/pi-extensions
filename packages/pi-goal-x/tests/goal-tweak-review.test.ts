@@ -6,7 +6,7 @@ import path from "node:path";
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { TweakReview, withTweakReview, renderTweakReview, renderTweakCall } from "../extensions/goal-tweak-review.ts";
 import type { GoalRecord } from "../extensions/goal-record.ts";
-import { createMockTheme } from "./tui-test-utils.ts";
+import { createMockTheme } from "./support/tui-test-utils.ts";
 
 function fixture() {
 	const cwd = mkdtempSync(path.join(tmpdir(), "tweak-review-"));

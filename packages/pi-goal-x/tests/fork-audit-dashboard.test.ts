@@ -11,7 +11,7 @@ import { renderAuditorDashboard } from "../extensions/widgets/goal-dashboard-ren
 import { auditDashboardBody } from "../extensions/widgets/fork-auditor-dashboard-renderer.ts";
 import { AuditDashboardViewport } from "../extensions/widgets/fork-audit-viewport.ts";
 import { GoalWidgetComponent } from "../extensions/widgets/goal-widget.ts";
-import { createMockTheme, createMockTUI } from "./tui-test-utils.ts";
+import { createMockTheme, createMockTUI } from "./support/tui-test-utils.ts";
 
 const theme = createMockTheme();
 function item(

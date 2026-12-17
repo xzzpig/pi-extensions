@@ -1,10 +1,12 @@
+import { canContinueAfterTurn } from "./goal-format.ts";
 import { TweakReview, withTweakReview, renderTweakReview, renderTweakCall } from "./goal-tweak-review.ts";
 import { commandHint, commandInstructions } from "./goal-controls.ts";
+import { trustVerifyCommand } from "./goal-verify-command.ts";
 import { Type } from "typebox";
-import { defineTool, type ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { defineTool, type ExtensionCommandContext, type ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { Text } from "@earendil-works/pi-tui";
 import { extractVerificationContract } from "./goal-contract.ts";
-import { buildDraftConfirmationText, buildProposalSummary, buildTweakConfirmationText, goalDraftingPrompt, type GoalDraftingFocus } from "./goal-draft.ts";
+import { buildDraftConfirmationText, buildProposalSummary, buildTweakConfirmationText, goalDraftingPrompt } from "./goal-draft.ts";
 import { renderConfirmationTasks } from "./goal-task-confirmation.ts";
 import { deriveTasksFromObjective } from "./goal-task-derive.ts";
 import { goalDetails, renderGoalResult } from "./goal-format.ts";
@@ -23,120 +25,32 @@ import { convertFlatTasks, countTasks, type FlatTaskInput } from "./goal-task-to
 import { PROPOSE_DRAFT_TOOL_NAME } from "./goal-tool-names.ts";
 import { workflowTweakRejection } from "./goal-workflow-tweak.ts";
 
-export type GoalDraftMode = GoalDraftingFocus | "tweak";
-
-export const DRAFT_ENTRY = "pi-goal-draft";
-export const DRAFT_ENTRY_VERSION = 1;
-
-/**
- * Branch-local durable draft session, persisted through custom session entries
- * so an unconfirmed draft survives compaction and tree navigation. It is never
- * a project goal file or ledger event.
- */
-export interface GoalDraftSession {
-	version: 1;
-	mode: GoalDraftMode;
-	seed: string;
-	targetGoalId?: string;
-	startedAt: string;
-	auditorEnabled: boolean;
-	/** Why an autonomous agent proposed this revision; absent for user-initiated tweaks. */
-	reason?: string;
-	/** True when this draft was created by an agent-initiated tweak proposal. */
-	agentInitiated?: boolean;
-	/** Tombstone marker: set when the draft is cancelled, confirmed, or replaced. */
-	clearedAt?: string;
-}
-
-export interface ActiveGoalDraft {
-	mode: GoalDraftMode;
-	originalTopic: string;
-	targetGoalId?: string;
-	startedAt: string;
-	auditorEnabled: boolean;
-	/** Why an autonomous agent proposed this revision; absent for user-initiated tweaks. */
-	reason?: string;
-	/** True when this draft was created by an agent-initiated tweak proposal. */
-	agentInitiated?: boolean;
-}
-
-const activeDrafts = new WeakMap<GoalCore, ActiveGoalDraft>();
-
-function activeDraft(core: GoalCore): ActiveGoalDraft | undefined { return activeDrafts.get(core); }
-
-export function hasActiveDraft(core: GoalCore): boolean { return activeDraft(core) !== undefined; }
-
-function draftSessionEntry(core: GoalCore, session: GoalDraftSession): void {
-	try {
-		core.pi.appendEntry(DRAFT_ENTRY, session);
-	} catch {
-		// Draft-session entry append is best-effort; a failed append must not break drafting.
-	}
-}
-
-export function clearGoalDrafting(core: GoalCore, ctx: ExtensionContext): void {
-	if (!activeDrafts.has(core)) return;
-	const existing = activeDrafts.get(core)!;
-	activeDrafts.delete(core);
-	core.goalDraftActive = false;
-	// Tombstone the durable entry: the last entry wins on rehydration.
-	draftSessionEntry(core, { version: 1, mode: existing.mode, seed: existing.originalTopic, targetGoalId: existing.targetGoalId, startedAt: existing.startedAt, auditorEnabled: existing.auditorEnabled, clearedAt: nowIso() });
-	void ctx;
-}
-
-/**
- * Rehydrate a durable draft on session_start / session_tree. Restores the
- * transient drafting profile only for a valid, un-cleared draft whose tweak
- * target still matches the focused goal; stale tweak drafts are tombstoned.
- */
-export function rehydrateDraft(core: GoalCore, ctx: ExtensionContext): void {
-	activeDrafts.delete(core);
-	let session: GoalDraftSession | null = null;
-	try {
-		const entries = ctx.sessionManager.getBranch();
-		for (let i = entries.length - 1; i >= 0; i--) {
-			const entry = entries[i] as { type?: string; customType?: string; data?: unknown };
-			if (entry.type === "custom" && entry.customType === DRAFT_ENTRY) {
-				session = entry.data as GoalDraftSession;
-				break;
-			}
-		}
-	} catch {
-		session = null;
-	}
-	if (!session || session.version !== DRAFT_ENTRY_VERSION || session.clearedAt) {
-		// No durable draft: make sure a previous drafting state is not left
-		// active (e.g. after a stale entry or an interrupted session). The tool
-		// surface is constant now — no profile restore needed.
-		core.goalDraftActive = false;
-		return;
-	}
-	if (session.mode === "tweak") {
-		core.reconcileFocusedGoalFromDisk(ctx);
-		if (!core.state.goal || core.state.goal.id !== session.targetGoalId) {
-			// The tweak target is gone or no longer focused — the draft is stale.
-			draftSessionEntry(core, { ...session, clearedAt: nowIso() });
-			ctx.ui.notify("The goal tweak draft is stale (its target goal changed); it was discarded.", "warning");
-			core.goalDraftActive = false;
-			return;
-		}
-	}
-	activeDrafts.set(core, { mode: session.mode, originalTopic: session.seed, targetGoalId: session.targetGoalId, startedAt: session.startedAt, auditorEnabled: session.auditorEnabled, ...(session.reason ? { reason: session.reason } : {}), ...(session.agentInitiated ? { agentInitiated: true } : {}) });
-	core.goalDraftActive = true;
-}
+import { activeDraft, setActiveDraft, clearGoalDrafting, draftSessionEntry, type ActiveGoalDraft, type GoalDraftMode, type GoalDraftSession } from "./fork-draft-state.ts";
+export { DRAFT_ENTRY, DRAFT_ENTRY_VERSION, clearGoalDrafting, hasActiveDraft, rehydrateDraft, setActiveDraft, type ActiveGoalDraft, type GoalDraftMode, type GoalDraftSession } from "./fork-draft-state.ts";
 
 async function awaitDraftChoice(core: GoalCore, ctx: ExtensionContext, label: string): Promise<"resume" | "replace" | "cancel"> {
 	void core;
 	const choices = ["Resume the existing draft", "Replace it with a new draft", "Cancel"];
-	core.enterGoalModal();
+	core.state.enterModal();
 	try {
 		const selected = await ctx.ui.select(`A ${label.toLowerCase()} is already active`, choices);
 		if (!selected || selected === choices[0]!) return "resume";
 		if (selected === choices[2]) return "cancel";
 		return "replace";
 	} finally {
-		core.exitGoalModal();
+		core.state.exitModal();
 	}
+}
+
+/**
+ * `pi -p` exits as soon as the command returns, which would cut the draft turn off and leave the
+ * extension holding a stale context. A one-shot run waits here until the draft turn has finished.
+ * The message is sent without waiting, so first give the turn a moment to begin.
+ */
+async function waitForDraftTurn(ctx: ExtensionContext): Promise<void> {
+	if (!("waitForIdle" in ctx)) return;
+	for (let tick = 0; tick < 100 && ctx.isIdle(); tick++) await new Promise(resolve => setTimeout(resolve, 5));
+	await (ctx as ExtensionCommandContext).waitForIdle();
 }
 
 export async function startGoalDrafting(core: GoalCore, ctx: ExtensionContext, mode: GoalDraftMode, topic: string, targetGoal?: GoalRecord): Promise<void> {
@@ -167,8 +81,8 @@ export async function startGoalDrafting(core: GoalCore, ctx: ExtensionContext, m
 	const auditorEnabled = mode === "tweak"
 		? !(targetGoal?.skipAuditor ?? (loadGoalSettings(ctx.cwd).auditor?.disabled === true))
 		: loadGoalSettings(ctx.cwd).auditor?.disabled !== true;
-	activeDrafts.set(core, { mode, originalTopic: trimmed, targetGoalId: targetGoal?.id, startedAt, auditorEnabled });
-	core.goalDraftActive = true;
+	await core.loadTools?.();
+	setActiveDraft(core, { mode, originalTopic: trimmed, targetGoalId: targetGoal?.id, startedAt, auditorEnabled });
 	draftSessionEntry(core, { version: 1, mode, seed: trimmed, targetGoalId: targetGoal?.id, startedAt, auditorEnabled });
 	core.clearContinuationState();
 	core.clearActiveAccounting();
@@ -184,6 +98,7 @@ export async function startGoalDrafting(core: GoalCore, ctx: ExtensionContext, m
 	].join("\n") : goalDraftingPrompt(trimmed, mode, core.loadedCommands);
 	try {
 		core.pi.sendUserMessage(prompt, { deliverAs: ctx.isIdle() ? "followUp" : "steer" });
+		if (!canContinueAfterTurn(ctx)) await waitForDraftTurn(ctx);
 	} catch (err) {
 		clearGoalDrafting(core, ctx);
 		ctx.ui.notify("Could not start " + label.toLowerCase() + ": " + (err instanceof Error ? err.message : String(err)), "error");
@@ -192,7 +107,7 @@ export async function startGoalDrafting(core: GoalCore, ctx: ExtensionContext, m
 
 function proposedTaskList(core: GoalCore, ctx: ExtensionContext, tasks: FlatTaskInput[] | undefined, blockCompletion: boolean | undefined): { ok: true; value?: GoalTaskList } | { ok: false; message: string } {
 	if (tasks === undefined) return { ok: true };
-	if (!core.tasksEnabled) return { ok: false, message: "Task lists are disabled by settings; omit tasks from this proposal." };
+	if (!core.state.tasksEnabled) return { ok: false, message: "Task lists are disabled by settings; omit tasks from this proposal." };
 	const converted = convertFlatTasks(tasks, { maxSubtaskDepth: loadGoalSettings(ctx.cwd).subtaskDepth ?? 1 });
 	if (!converted.ok) return converted;
 	return { ok: true, value: { tasks: converted.tasks, blockCompletion: blockCompletion === true, proposedAt: nowIso() } };
@@ -280,8 +195,8 @@ export function registerDraftingTools(core: GoalCore): void {
 			}, ctx, params.tweak !== undefined || activeDraft(core)?.agentInitiated === true), params.tweak);
 			const decisionPorts = {
 				activeDraft: () => activeDraft(core),
-				setActive: (active: boolean) => { core.goalDraftActive = active; },
-				setDraft: (draft: ActiveGoalDraft) => activeDrafts.set(core, draft),
+				setActive: (active: boolean) => { core.state.goalDraftActive = active; },
+				setDraft: (draft: ActiveGoalDraft) => setActiveDraft(core, draft),
 				persistSession: (session: GoalDraftSession) => draftSessionEntry(core, session),
 				clearDraft: () => clearGoalDrafting(core, ctx),
 			};
@@ -300,16 +215,17 @@ export function registerDraftingTools(core: GoalCore): void {
 			const target = draft.mode === "tweak" ? (prepared.target ?? core.state.goal) : undefined;
 			if (draft.mode === "tweak" && (!target || target.id !== draft.targetGoalId)) return { content: [{ type: "text", text: commandInstructions("The goal changed while drafting; review it and start /goal-tweak again.", core.loadedCommands) }], details: goalDetails(core.state.goal) };
 			if (target?.status === "complete") return {content: [{type: "text", text: "Completed goals cannot be tweaked."}], details: goalDetails(target)};
-			const proposalToken = target ? core.focusedOperationToken(target.id) : undefined;
+			const proposalToken = target ? core.state.focusToken(target.id) : undefined;
 			const proposalRevision = target?.revision ?? 0;
 			const review = target ? new TweakReview(ctx, target, objective, taskResult.value, params.token_budget, draft.auditorEnabled, draft.reason, draft.agentInitiated === true) : undefined;
 			const proposedBudget = params.token_budget === undefined ? target?.tokenBudget : params.token_budget ?? undefined;
 			const budgetSummary = target ? `Current ${formatGoalBudget(target.tokenBudget)}\nProposed ${formatGoalBudget(proposedBudget)}` : formatGoalBudget(proposedBudget);
 			let confirmation: { decision: ProposalDecision; auditorEnabled: boolean; unavailable: boolean; feedback?: string };
-			if (shouldAutoConfirmProposal({ hasUI: ctx.hasUI, autoConfirmEnv: process.env.PI_GOAL_AUTO_CONFIRM })) {
+			const automatic = shouldAutoConfirmProposal({ hasUI: ctx.hasUI, autoConfirmEnv: process.env.PI_GOAL_AUTO_CONFIRM });
+			if (automatic) {
 				confirmation = { decision: "confirm" as const, auditorEnabled: draft.auditorEnabled, unavailable: false };
 			} else {
-				core.enterGoalModal();
+				core.state.enterModal();
 				try {
 					confirmation = await awaitProposalDecision(review ? review.confirm(draft.agentInitiated ? _signal : undefined) : showProposalDialog(ctx, proposalText(draft, objective, params.auto_continue !== false, taskResult.value, target ?? undefined, params.token_budget), draft.mode === "sisyphus" ? "sisyphus" : "goal", draft.auditorEnabled), draft.agentInitiated ? _signal : undefined);
 				} catch (error) {
@@ -317,7 +233,7 @@ export function registerDraftingTools(core: GoalCore): void {
 					if (review) review.recordFailure(error);
 					return { isError: true, content: [{ type: "text", text: `${proposalDialogFailureMessage(error)} Do not retry the dialog until the host issue is resolved.` }], details: goalDetails(core.state.goal) };
 				} finally {
-					core.exitGoalModal();
+					core.state.exitModal();
 				}
 			}
 			if (_signal?.aborted && draft.agentInitiated) {
@@ -383,9 +299,10 @@ export function registerDraftingTools(core: GoalCore): void {
 					const derived = deriveTasksFromObjective(extracted.objective);
 					return derived && derived.length > 0 ? { tasks: derived, blockCompletion: false, proposedAt: nowIso() } : undefined;
 				})();
-				core.replaceGoal({ objective: extracted.objective, autoContinue: params.auto_continue !== false, sisyphus: expectedSisyphus, taskList: effectiveTaskList, skipAuditor }, ctx, true, extracted.verificationContract, proposedBudget);
+				core.lifecycle.create({ objective: extracted.objective, autoContinue: params.auto_continue !== false, sisyphus: expectedSisyphus, taskList: effectiveTaskList, skipAuditor }, ctx, true, extracted.verificationContract, proposedBudget);
 				clearGoalDrafting(core, ctx);
 				const created = core.state.goal;
+				if (!automatic && created?.verificationContract === extracted.verificationContract) trustVerifyCommand(ctx.cwd, extracted.verificationContract);
 				return { content: [{ type: "text", text: `${summary}\n\n${buildGoalCreatedReport({
 					objective: extracted.objective,
 					confirmed: true,
@@ -395,7 +312,7 @@ export function registerDraftingTools(core: GoalCore): void {
 					verificationContract: created?.verificationContract,
 					auditorEnabled: !skipAuditor,
 					tokenBudget: created?.tokenBudget,
-				})}` }], details: goalDetails(core.state.goal), terminate: true };
+				})}` }], details: goalDetails(core.state.goal), terminate: canContinueAfterTurn(ctx) };
 			}
 			if (!target) return { content: [{ type: "text", text: commandInstructions("The goal changed while drafting; review it and start /goal-tweak again.", core.loadedCommands) }], details: goalDetails(core.state.goal) };
 			const token = proposalToken!;
@@ -408,7 +325,7 @@ export function registerDraftingTools(core: GoalCore): void {
 				const reason = checked.conflict === "goal" ? "Goal tweak was not applied: the goal changed while reviewing this proposal; re-read it and propose again." : "The active draft changed while reviewing this proposal; the tweak was NOT applied and the new draft was left untouched.";
 				return { content: [{ type: "text", text: `${summary}\n\n${reason}` }], details: goalDetails(core.state.goal) };
 			}
-			if (finalFlushError || core.goalService.isTurnBuffered() || !core.isFocusedOperationCurrent(token) || core.state.goal?.revision !== proposalRevision || core.state.goal?.status === "complete") {
+			if (finalFlushError || core.goalService.isTurnBuffered() || !core.state.isTokenCurrent(token) || core.state.goal?.revision !== proposalRevision || core.state.goal?.status === "complete") {
 				// A manual tweak keeps its draft on conflict (baseline behavior);
 				// an agent proposal only clears a draft it still owns.
 				if (draft.agentInitiated) commitAgentTweakDecision({ decision: "cancel", unavailable: true, registered, proposal: draft, ports: decisionPorts });
@@ -448,7 +365,7 @@ export function registerDraftingTools(core: GoalCore): void {
 			core.clearContinuationState();
 			// The objective changed: re-supply the authoritative goal-context
 			// message so the policy message in history matches the live goal.
-			core.sendGoalContextMessage(ctx, "tweaked");
+
 			if (!budgetReached(result.goal)) core.runtime.consumePostBudgetReminder();
 			else { core.runtime.armPostBudgetReminder(); core.clearActiveAccounting(); core.scheduler.cancelTimer(); }
 			core.updateUI(ctx);
@@ -456,14 +373,15 @@ export function registerDraftingTools(core: GoalCore): void {
 			if (resumed) {
 				// Resume glue mirrors replaceGoal: restart accounting and queue
 				// the auto-continuation so the revived goal keeps going.
-				core.beginAccounting();
+				core.progress.begin();
 				const scheduling = core.scheduler.declare(ctx, {kind: "ready"});
 				if (!scheduling.terminate) schedulingNote = "\n" + scheduling.content.filter(item => item.type === "text").map(item => item.text).join("\n");
-				core.queueContinuation(ctx, true);
+				core.scheduler.schedule(ctx);
 			}
+			if (!automatic && result.goal.verificationContract === extracted.verificationContract) trustVerifyCommand(ctx.cwd, extracted.verificationContract);
 			if (draft.agentInitiated) commitAgentTweakDecision({ decision: "confirm", unavailable: false, registered, proposal: draft, ports: decisionPorts });
 			else clearGoalDrafting(core, ctx);
-			return { content: [{ type: "text", text: `${summary}\n\nGoal tweak confirmed and applied.\n${formatGoalBudget(result.goal.tokenBudget)}${schedulingNote}${result.goal.status === "budget_limited" ? "\nConsumed tokens already meet this budget; the goal remains budget-limited." : result.goal.status === "paused" ? commandInstructions("\nGoal remains paused. Use /goal-resume to continue when scheduling permits.", core.loadedCommands) : ""}` }], details: goalDetails(result.goal), terminate: true };
+			return { content: [{ type: "text", text: `${summary}\n\nGoal tweak confirmed and applied.\n${formatGoalBudget(result.goal.tokenBudget)}${schedulingNote}${result.goal.status === "budget_limited" ? "\nConsumed tokens already meet this budget; the goal remains budget-limited." : result.goal.status === "paused" ? commandInstructions("\nGoal remains paused. Use /goal-resume to continue when scheduling permits.", core.loadedCommands) : ""}` }], details: goalDetails(result.goal), terminate: canContinueAfterTurn(ctx) };
 			});
 		},
 		renderCall(args, theme, context) {

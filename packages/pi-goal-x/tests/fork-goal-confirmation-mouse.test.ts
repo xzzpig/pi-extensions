@@ -24,7 +24,7 @@ import {
   createMockExtensionContext,
   createMockTheme,
   createMockTUI,
-} from "./tui-test-utils.ts";
+} from "./support/tui-test-utils.ts";
 import { showProposalDialog } from "../extensions/goal-questionnaire.ts";
 import {
   showTweakProposalDialog,
@@ -90,7 +90,7 @@ function open(
   component.focused = true;
   const render = (nextWidth = width): string[] => {
     width = nextWidth;
-    frame = component.render(width);
+    frame = [...component.render(width)];
     return frame;
   };
   const find = (needle: string, end = false) => {

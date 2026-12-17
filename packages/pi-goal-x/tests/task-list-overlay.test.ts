@@ -14,7 +14,7 @@ import test from "node:test";
 import { readFileSync } from "node:fs";
 
 import type { Component } from "@earendil-works/pi-tui";
-import { createMockExtensionContext, invokeCustomFactory, renderComponent } from "./tui-test-utils.ts";
+import { createMockExtensionContext, invokeCustomFactory, renderComponent } from "./support/tui-test-utils.ts";
 import { showTaskListOverlay } from "../extensions/widgets/task-list-overlay.ts";
 import type { GoalRecord } from "../extensions/goal-record.ts";
 
@@ -311,7 +311,7 @@ test("scroll state changes on page up/down", async () => {
 
 	// Scroll up
 	componentHandle.handleInput?.("up");
-	const linesUp = renderComponent(component, 80);
+	assert.deepEqual(renderComponent(component, 80), lines0);
 
 	// PgDn
 	componentHandle.handleInput?.("pagedown");

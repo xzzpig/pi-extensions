@@ -3,7 +3,7 @@ import test from "node:test";
 
 import { visibleWidth, type Component, type TUI } from "@earendil-works/pi-tui";
 import type { ExtensionUIContext, KeybindingsManager } from "@earendil-works/pi-coding-agent";
-import { createMockExtensionContext, createMockTheme, createMockTUI, type MockExtensionContext } from "./tui-test-utils.ts";
+import { createMockExtensionContext, createMockTheme, createMockTUI, type MockExtensionContext } from "./support/tui-test-utils.ts";
 import {
 	showTweakProposalDialog,
 	type TweakProposalDialogOptions,
@@ -15,7 +15,7 @@ const ESCAPE = "\x1b";
 const DOWN = "\x1b[B";
 const UP = "\x1b[A";
 const PAGE_DOWN = "\x1b[6~";
-const PAGE_UP = "\x1b[5~";
+
 
 type DialogComponent = Component & { handleInput(data: string): void };
 
@@ -62,7 +62,7 @@ function openDialog(
 		tui: terminal,
 		result,
 		settled: () => settled,
-		render: (width = 100) => dialog.render(width),
+		render: (width = 100) => [...dialog.render(width)],
 		// Mirror the host render loop: a key handled by the dialog is followed by
 		// a render, which is where selection-follow scroll state is consumed.
 		keys: (data) => {

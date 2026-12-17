@@ -12,7 +12,7 @@ import {
   readChangeBaseline,
   writeChangeBaselineIfAbsent,
 } from "../../extensions/goal-change-baseline.ts";
-import { readActiveGoalFiles } from "../../extensions/storage/goal-files.ts";
+import { readActiveGoalPoolView } from "../../extensions/storage/goal-files.ts";
 import assert from "node:assert/strict";
 import * as fs from "node:fs";
 import * as path from "node:path";
@@ -400,7 +400,7 @@ test("snapshot sees buffered logical objective without flushing old disk", async
           )!;
           snapshots.push(control.getSnapshot()!);
           const beforeDisk = files(f.goalsRoot);
-          core.goalService.beginTurn(ctx, core.focusedGoalId);
+          core.goalService.beginTurn(ctx, core.state.focusedGoalId);
           assert.ok(
             core.goalService.apply(ctx, {
               mutate: (g) => ({
@@ -459,7 +459,7 @@ test("snapshot capture rejects a focus change within its synchronous boundary", 
           core.goalService.isTurnBuffered = () => {
             if (!fired) {
               fired = true;
-              core.setFocusedGoalId(null, ctx, "unfocused");
+              core.focus.setFocus(null, ctx, "unfocused");
             }
             return original();
           };
@@ -489,7 +489,7 @@ test("logical snapshot over the existing identity budget is unavailable, not tru
           const old = core.state.goal?.objective;
           assert.ok(old);
           const disk = files(f.goalsRoot);
-          core.goalService.beginTurn(ctx, core.focusedGoalId);
+          core.goalService.beginTurn(ctx, core.state.focusedGoalId);
           try {
             assert.ok(
               core.goalService.apply(ctx, {
@@ -857,7 +857,7 @@ test("native successor stays hidden on failed binding and retries with the same 
   assert.equal(f.control.getIdentity()?.goalId, active.goalId);
   assert.equal(f.control.getIdentity()?.status, "paused");
   assert.deepEqual(
-    readActiveGoalFiles(command).map(({ id }) => id),
+    [...readActiveGoalPoolView(command).values()].map(({ id }) => id),
     [active.goalId],
   );
   assert.equal(fs.existsSync(path.join(f.goalsRoot, "archived")), false);
@@ -869,7 +869,7 @@ test("native successor stays hidden on failed binding and retries with the same 
     code: "handoff-refused",
     reason: "Injected failure after source archival",
   });
-  assert.deepEqual(readActiveGoalFiles(command), []);
+  assert.deepEqual([...readActiveGoalPoolView(command).values()], []);
   assert.equal(f.control.getIdentity(), undefined);
   failPublish = false;
   const retry = { ...input, recover: true as const };
@@ -891,13 +891,13 @@ test("native successor stays hidden on failed binding and retries with the same 
   assert.equal(source?.id, active.goalId);
   assert.equal(source?.status, "paused");
   assert.equal(source?.taskList?.tasks[0]?.evidence, "Original evidence");
-  const [successor] = readActiveGoalFiles(command);
+  const [successor] = [...readActiveGoalPoolView(command).values()];
   assert.equal(successor?.taskList?.tasks[0]?.status, "pending");
   assert.equal(successor?.taskList?.tasks[0]?.evidence, undefined);
   const repeated = await f.control.handoffPaused(command, retry);
   assert.ok(repeated.ok);
   assert.equal(repeated.identity.goalId, result.identity.goalId);
-  assert.equal(readActiveGoalFiles(command).length, 1);
+  assert.equal([...readActiveGoalPoolView(command).values()].length, 1);
   assert.equal(fs.readFileSync(tracked, "utf8"), "work before replan\n");
   assert.equal((await f.control.handoffPaused(command, input)).ok, false);
 });

@@ -7,7 +7,7 @@ import {
   GoalWidgetComponent,
   renderGoalWidgetLines,
 } from "../extensions/widgets/goal-widget.ts";
-import { createMockTheme, createMockTUI } from "./tui-test-utils.ts";
+import { createMockTheme, createMockTUI } from "./support/tui-test-utils.ts";
 
 const longReason = `等外部确认。\n第二条说明。\n${"很长的中文段落".repeat(90)}\nTAIL-OF-BLOCKER`;
 const theme = createMockTheme();

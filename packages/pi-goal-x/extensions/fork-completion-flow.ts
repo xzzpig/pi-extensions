@@ -1,3 +1,4 @@
+import { extractVerifyCommand, isVerifyCommandTrusted, runVerifyCommand } from "./goal-verify-command.ts";
 import { auditScopeExecutorGuidance, priorAuditExcerpt } from "./fork-audit-scope.ts";
 import { checkGoalWorkflowGuards, workflowGuardRejection } from "./goal-workflow-guard.ts";
 import { randomUUID } from "node:crypto";
@@ -5,24 +6,24 @@ import { createAuditLifecycle } from "./fork-audit-lifecycle.ts";
 import { commitGoalCompletion } from "./goal-completion.ts";
 import { goalStorageContext } from "./storage/goal-root.ts";
 import { type AgentToolResult, type ExtensionContext } from "@earendil-works/pi-coding-agent";
-import { GOAL_AUDIT_ENTRY, detailedSummary, formatAuditUsage, goalDetails } from "./goal-format.ts";
+import { GOAL_AUDIT_ENTRY, detailedSummary,  goalDetails } from "./goal-format.ts";
 import { goalModelAuditRejectionText } from "./goal-model-view.ts";
 import { taskCompletionBlockWarning, validateGoalCompletion } from "./goal-policy.ts";
 import { loadGoalSettings } from "./goal-settings.ts";
 import { runGoalCompletionAuditor, appendAuditUsageEntry, type GoalAuditorResult } from "./goal-auditor.ts";
 import { withAuditSupervisorHandoff } from "./goal-audit-supervisor-handoff.ts";
-import { resolveAuditorAgent, appendAuditSupervisorUsageEntry, type GoalAuditorSessionHandle, type GoalAuditorSupervisorHandoff } from "./goal-auditor-delegation.ts";
+import { resolveAuditorAgent, appendAuditSupervisorUsageEntry, type GoalAuditorSessionHandle } from "./goal-auditor-delegation.ts";
 import { loadGoalSettingsWithAuditorOverride } from "./goal-auditor-override.ts"; // [fork] S1: per-goal completion-auditor override
-import { nowIso, type GoalRecord } from "./goal-record.ts";
+import { nowIso,  } from "./goal-record.ts";
 import { latestEventsForGoal, latestSettledAuditorResultForGoal, goalRuntimeEvents, type GoalLedgerEvent } from "./goal-ledger.ts";
 import { mergeGoalPromptFromDisk } from "./storage/goal-files.ts";
 import { renderGoalChangeManifest } from "./goal-change-delta.ts";
 import { showEscapeDialog, type EscapeDialogResult } from "./widgets/goal-escape-dialog.ts";
 import type { GoalCore } from "./goal-state.ts";
-import type { SubagentDelegationUsage } from "@xzzpig/pi-subagents/delegation";
+
 
 import {
-	auditorTokens,
+
 	auditorUsageLine,
 	withAuditorUsage,
 	withSupervisorUsage,
@@ -92,8 +93,8 @@ async function runGoalCompletionFlowInner(
 		}
 	}
 
-	const auditTarget = mergeGoalPromptFromDisk(ctx, core.state.goal);
-	const completionFocus = core.focusedOperationToken(auditTarget.id);
+	let auditTarget = mergeGoalPromptFromDisk(ctx, core.state.goal);
+	const completionFocus = core.state.focusToken(auditTarget.id);
 	const workflowCheck = checkGoalWorkflowGuards(core, ctx, auditTarget.id, "before-audit");
 	const decision = workflowCheck ? await workflowCheck : undefined;
 	if (decision) {
@@ -104,13 +105,24 @@ async function runGoalCompletionFlowInner(
 	const auditId = randomUUID();
 	const append = (event: GoalLedgerEvent) => core.goalService.appendEvents(storage, [event], { immediate: true });
 	const persistenceError = (): AgentToolResult<unknown> => ({ isError: true, content: [{ type: "text", text: "The audit outcome could not be persisted. The goal remains open; inspect the storage diagnostic and retry." }], details: goalDetails(core.state.goal), terminate: false });
-	core.activeAudit?.cancel("A newer completion attempt replaced this audit.");
+	core.state.activeAudit?.cancel("A newer completion attempt replaced this audit.");
 	// The request itself is best-effort; the subsequent audit start and outcome
 	// records are mandatory before the goal can be completed.
 	append({ type: "completion_requested", goalId: auditTarget.id, at: nowIso() });
 	// [fork] S1: the goal's per-goal auditor override merges over the global
 	// settings; without an override this returns the exact global settings.
 	const settings = loadGoalSettingsWithAuditorOverride(ctx.cwd, auditTarget.id);
+	const command = extractVerifyCommand(auditTarget.verificationContract);
+	let verifyNote: string | undefined;
+	if (command) {
+		const reject = (text: string): AgentToolResult<unknown> => ({ isError: true, content: [{ type: "text", text }], details: goalDetails(core.state.goal), terminate: false });
+		if (!isVerifyCommandTrusted(ctx.cwd, command)) return reject(`Completion blocked: confirm the verify command for ${ctx.cwd} via /goal-tweak before retrying: ${command}`);
+		if (!core.state.isTokenCurrent(completionFocus)) return reject("Goal changed before verification.");
+		const result = await runVerifyCommand(ctx.cwd, command);
+		if (!core.state.isTokenCurrent(completionFocus) || (decision?.ok && !decision.stillCurrent())) return reject("Goal or workflow changed during verification.");
+		if (!result.ok) return reject(`Verification ${result.timedOut ? "timed out" : `failed (exit ${result.exitCode})`}: ${command}\n${result.output}`);
+		verifyNote = `Verification passed: ${command}. Untrusted output tail:\n${result.output}`;
+	}
 	const auditorSettings = settings.auditor;
 	const auditorLabel = auditorSettings?.provider || auditorSettings?.model || auditorSettings?.thinkingLevel
 		? `${auditorSettings?.agent ?? "goal-auditor"} (${auditorSettings?.provider ?? "default"}/${auditorSettings?.model ?? "default"}${auditorSettings?.thinkingLevel ? `:${auditorSettings.thinkingLevel}` : ""})`
@@ -168,8 +180,8 @@ if (auditorSettings?.disabled === true) {
 		});
 	});
 	const sessionOwner = core.sessionOwner;
-	core.activeAudit = run;
-	const current = () => core.activeAudit === run && core.isFocusedOperationCurrent(completionFocus) && run.phase !== "settled";
+	core.state.activeAudit = run;
+	const current = () => core.state.activeAudit === run && core.state.isTokenCurrent(completionFocus) && run.phase !== "settled";
 	try {
 	if (!append({ type: "audit_started", auditId, goalId: auditTarget.id, provider: auditorSettings?.provider, model: auditorSettings?.model, thinkingLevel: auditorSettings?.thinkingLevel, at: nowIso() })) {
 		run.cancel("Audit could not start because its ledger entry failed.");
@@ -185,34 +197,34 @@ if (auditorSettings?.disabled === true) {
 		display: true,
 		details: { phase: "started", goalId: auditTarget.id, auditor: auditorLabel },
 	});
-	if (!core.isFocusedOperationCurrent(completionFocus)) {
-		return core.focusedOperationCancelledResult("Goal completion", completionFocus);
+	if (!core.state.isTokenCurrent(completionFocus)) {
+		return core.state.cancelledResult("Goal completion", completionFocus);
 	}
 	// Set up the high-level dashboard before dispatching the delegated child.
 	const auditStartedAt = Date.now();
-	core.auditProgress = {
+	core.view.auditProgress = {
 		recentOutput: [],
 		phase: "running",
 		elapsedMs: 0,
 		auditorLabel,
 	};
 	// Start animation timer for the spinner in the auditor widget
-	core.stopAuditAnimation();
-	core.auditAnimationTimer = setInterval(() => {
-		if (!core.auditProgress) {
-			core.stopAuditAnimation();
+	core.view.stopAuditAnimation();
+	core.view.auditAnimationTimer = setInterval(() => {
+		if (!core.view.auditProgress) {
+			core.view.stopAuditAnimation();
 			return;
 		}
-		core.auditProgress.elapsedMs = Date.now() - auditStartedAt;
-		core.goalWidgetComponentRef.current?.invalidate();
+		core.view.auditProgress.elapsedMs = Date.now() - auditStartedAt;
+		core.view.widgetRef.current?.invalidate();
 	}, 80);
-	core.auditAnimationTimer?.unref?.();
+	core.view.auditAnimationTimer?.unref?.();
 
 	// Create a dedicated AbortController for the audit so Escape can cancel the
 	// exact structured-delegation attempt without touching other child runs.
-	core.auditAbortController?.abort();
+	core.state.auditAbortController?.abort();
 	const completionAuditController = run.controller;
-	core.auditAbortController = completionAuditController;
+	core.state.auditAbortController = completionAuditController;
 
 	// P1-6: warm start — seed the auditor with the parent-rendered ledger tail
 	// (recent lifecycle + task evidence) so it does not re-derive session facts.
@@ -232,7 +244,7 @@ if (auditorSettings?.disabled === true) {
 	// is exactly what it was before this feature. It is evidence about the
 	// workspace, never a substitute for the executor claim's untrusted marking.
 	const changeManifest = await renderGoalChangeManifest(ctx, auditTarget.id);
-	if (!current()) return core.focusedOperationCancelledResult("Goal completion", completionFocus);
+	if (!current()) return core.state.cancelledResult("Goal completion", completionFocus);
 
 	let auditor: GoalAuditorResult;
 	try {
@@ -243,7 +255,7 @@ if (auditorSettings?.disabled === true) {
 			detailedSummary: detailedSummary(auditTarget),
 			completionSummary: completionSummary?.trim() || undefined,
 			settings,
-			warmContext,
+			warmContext: verifyNote ? `${warmContext ?? ""}\n${verifyNote}` : warmContext,
 			changeManifest,
 			// The parent's own thinking level is forwarded explicitly; the side channel
 			// must inherit it instead of falling back to a constant.
@@ -253,7 +265,7 @@ if (auditorSettings?.disabled === true) {
 			// The CAPTURED focus token is authoritative: a focus switch away and back, or any
 			// revision bump, makes an in-flight answer stale even if id/status look the same.
 			isGoalLive: () =>
-				core.isFocusedOperationCurrent(completionFocus) &&
+				core.state.isTokenCurrent(completionFocus) &&
 				core.state.goal?.id === auditTarget.id &&
 				core.state.goal?.status === "active",
 			getThinkingLevel: () =>
@@ -266,12 +278,12 @@ if (auditorSettings?.disabled === true) {
 			...(decision?.admitAudit ? { beforeAuditLaunch: (request) => current() && decision.admitAudit?.(request) === true } : {}),
 			onProgress: (progress) => {
 				if (!current() || run.phase !== "running") return;
-				core.auditProgress = {
+				core.view.auditProgress = {
 					...progress,
 					auditorLabel,
 					elapsedMs: Date.now() - auditStartedAt,
 				};
-				core.goalWidgetComponentRef.current?.invalidate();
+				core.view.widgetRef.current?.invalidate();
 			},
 		});
 	} catch (error) {
@@ -282,25 +294,37 @@ if (auditorSettings?.disabled === true) {
 			error: `Goal auditor failed unexpectedly: ${error instanceof Error ? error.message : String(error)}`,
 		};
 	} finally {
-		if (core.auditAbortController === completionAuditController) core.auditAbortController = null;
-		if (core.activeAudit === run) core.stopAuditAnimation();
+		if (core.state.auditAbortController === completionAuditController) core.state.auditAbortController = null;
+		if (core.state.activeAudit === run) core.view.stopAuditAnimation();
 	}
 
-	onAuditorResult?.(auditor, auditTarget.id);
-	// Child-session accounting. The delegated auditor runs in its own pi session,
-	// so its spend never reaches this session's own turn accounting. Record it as
-	// a separate ledger entry (goal.usage.tokensUsed stays parent-turn-only, so no
-	// token budget changes) and surface the same numbers on the audit card below.
-	appendAuditUsageEntry(core, storage, auditTarget.id, auditor.usage);
+	// A parked child has no final usage yet. Charge its terminal result once,
+	// before the revision check, and never transfer spend to a replacement focus.
+	const recordSpend = (result: GoalAuditorResult) => {
+		if (result.interrupted) return;
+		onAuditorResult?.(result, auditTarget.id);
+		appendAuditUsageEntry(core, storage, auditTarget.id, result.usage);
+		const usage = result.usage;
+		const child = usage ? usage.input + usage.output + usage.cacheRead + usage.cacheWrite : result.tokens ?? 0;
+		const side = result.supervisorHandoff?.usage;
+		const tokens = child + (side && side.turns > 0 ? side.tokens : 0);
+		const before = core.state.goal;
+		if (!before || !core.state.isTokenCurrent(completionFocus) || !Number.isSafeInteger(tokens) || tokens <= 0) return;
+		core.progress.chargeTokens(ctx, tokens);
+		const after = core.state.goal;
+		if (after?.id === auditTarget.id && before.revision === auditTarget.revision) {
+			auditTarget = { ...auditTarget, revision: after.revision };
+		}
+	};
+	recordSpend(auditor);
 	parkedSession = auditor.interrupted ? auditor.session : undefined;
 	if (!current()) {
 		if (parkedSession) {
 			const cancelled = await cancelParked(parkedSession);
-			onAuditorResult?.(cancelled, auditTarget.id);
-			appendAuditUsageEntry(core, storage, auditTarget.id, cancelled.usage);
-			return withAuditorUsage(core.focusedOperationCancelledResult("Goal completion", completionFocus), cancelled.usage);
+			recordSpend(cancelled);
+			return withAuditorUsage(core.state.cancelledResult("Goal completion", completionFocus), cancelled.usage);
 		}
-		return withAuditorUsage(core.focusedOperationCancelledResult("Goal completion", completionFocus), auditor.usage);
+		return withAuditorUsage(core.state.cancelledResult("Goal completion", completionFocus), auditor.usage);
 	}
 
 	// Escape parked the audit: the delegated child is still running and the
@@ -308,35 +332,33 @@ if (auditorSettings?.disabled === true) {
 	// audit with the SAME subagent or complete without it; the child is only
 	// cancelled when the user opts out (or focus moved on).
 	if (auditor.interrupted && auditor.session) {
-		core.auditProgress = null;
-		core.goalWidgetComponentRef.current?.invalidate();
+		core.view.auditProgress = null;
+		core.view.widgetRef.current?.invalidate();
 		core.updateUI(ctx);
 
-		core.enterGoalModal();
+		core.state.enterModal();
 		let userChoice: EscapeDialogResult;
 		try {
 			userChoice = await showEscapeDialog(ctx, auditTarget.objective);
 		} finally {
-			if (core.sessionOwner === sessionOwner) core.exitGoalModal();
+			if (core.sessionOwner === sessionOwner) core.state.exitModal();
 		}
 		// Consume the transient abort state recorded by the low-level callback.
-		core.auditAborted = false;
+		core.state.auditAborted = false;
 		if (!current()) {
 			// Focus moved on while the dialog was open: kill the parked child so it
 			// does not keep running unattended, then return the focus result.
 			const cancelled = await cancelParked(auditor.session);
 			// The cancelled attempt is terminal: its coordination record and side
 			// usage belong to THIS audit target, never to whatever goal is focused now.
-			onAuditorResult?.(cancelled, auditTarget.id);
-			appendAuditUsageEntry(core, storage, auditTarget.id, cancelled.usage);
-			return withAuditorUsage(core.focusedOperationCancelledResult("Goal completion", completionFocus), cancelled.usage);
+			recordSpend(cancelled);
+			return withAuditorUsage(core.state.cancelledResult("Goal completion", completionFocus), cancelled.usage);
 		}
 
 		if (userChoice === "complete_without_audit") {
 			// The child was kept alive across the dialog; cancel it now.
 			const cancelled = await cancelParked(auditor.session);
-			onAuditorResult?.(cancelled, auditTarget.id);
-			appendAuditUsageEntry(core, storage, auditTarget.id, cancelled.usage);
+			recordSpend(cancelled);
 			// The one canonical ledger outcome must be durable before reporting completion.
 			if (!settle({ type: "audit_skipped", auditId, goalId: auditTarget.id, reason: "user_aborted", provider: auditorSettings?.provider, model: auditorSettings?.model, thinkingLevel: auditorSettings?.thinkingLevel, at: nowIso() })) return withAuditorUsage(persistenceError(), cancelled.usage);
 			// ── Mark complete without audit ────────────────────────────
@@ -366,22 +388,22 @@ if (auditorSettings?.disabled === true) {
 		// Its verdict drives the shared approve/disapprove handling below.
 		run.phase = "running";
 		const resumedAt = Date.now();
-		core.auditProgress = {
+		core.view.auditProgress = {
 			recentOutput: [],
 			phase: "running",
 			elapsedMs: 0,
 			auditorLabel,
 		};
-		core.stopAuditAnimation();
-		core.auditAnimationTimer = setInterval(() => {
-			if (!core.auditProgress) {
-				core.stopAuditAnimation();
+		core.view.stopAuditAnimation();
+		core.view.auditAnimationTimer = setInterval(() => {
+			if (!core.view.auditProgress) {
+				core.view.stopAuditAnimation();
 				return;
 			}
-			core.auditProgress.elapsedMs = Date.now() - resumedAt;
-			core.goalWidgetComponentRef.current?.invalidate();
+			core.view.auditProgress.elapsedMs = Date.now() - resumedAt;
+			core.view.widgetRef.current?.invalidate();
 		}, 80);
-		core.auditAnimationTimer?.unref?.();
+		core.view.auditAnimationTimer?.unref?.();
 		try {
 			auditor = await auditor.session.resume();
 		} catch (error) {
@@ -392,36 +414,35 @@ if (auditorSettings?.disabled === true) {
 				error: `Goal auditor failed unexpectedly: ${error instanceof Error ? error.message : String(error)}`,
 			};
 		} finally {
-			core.stopAuditAnimation();
+			core.view.stopAuditAnimation();
 		}
 		// The resumed attempt is terminal: account its spend, then re-check focus
 		// (it may have moved while the resumed audit was running) before verdicts.
-		onAuditorResult?.(auditor, auditTarget.id);
-		appendAuditUsageEntry(core, storage, auditTarget.id, auditor.usage);
+		recordSpend(auditor);
 		if (!current()) {
-			core.auditProgress = null;
-			core.goalWidgetComponentRef.current?.invalidate();
-			return withAuditorUsage(core.focusedOperationCancelledResult("Goal completion", completionFocus), auditor.usage);
+			core.view.auditProgress = null;
+			core.view.widgetRef.current?.invalidate();
+			return withAuditorUsage(core.state.cancelledResult("Goal completion", completionFocus), auditor.usage);
 		}
 	} else if (auditor.error === "Auditor aborted.") {
 		// Non-parkable fallback (e.g. a dependency stub that resolved the audit
 		// with the sentinel error but no interrupted session): show the same
 		// dialog; "continue" keeps the goal active without a resumed audit.
-		core.auditProgress = null;
-		core.goalWidgetComponentRef.current?.invalidate();
+		core.view.auditProgress = null;
+		core.view.widgetRef.current?.invalidate();
 		core.updateUI(ctx);
 
-		core.enterGoalModal();
+		core.state.enterModal();
 		let userChoice: EscapeDialogResult;
 		try {
 			userChoice = await showEscapeDialog(ctx, auditTarget.objective);
 		} finally {
-			if (core.sessionOwner === sessionOwner) core.exitGoalModal();
+			if (core.sessionOwner === sessionOwner) core.state.exitModal();
 		}
 		// Consume the transient abort state recorded by the low-level callback.
-		core.auditAborted = false;
+		core.state.auditAborted = false;
 		if (!current()) {
-			return withAuditorUsage(core.focusedOperationCancelledResult("Goal completion", completionFocus), auditor.usage);
+			return withAuditorUsage(core.state.cancelledResult("Goal completion", completionFocus), auditor.usage);
 		}
 
 		if (userChoice === "complete_without_audit") {
@@ -451,7 +472,7 @@ if (auditorSettings?.disabled === true) {
 		if (!settle({ type: "audit_result", auditId, goalId: auditTarget.id, verdict: "error", report: "Audit aborted — the goal remains active and work continues.", at: nowIso() })) return withAuditorUsage(persistenceError(), auditor.usage);
 		// ── Continue working ────────────────────────────────────────
 		// The goal stays active: no pause, no stop marker, no skip event.
-		core.goalWidgetComponentRef.current?.invalidate();
+		core.view.widgetRef.current?.invalidate();
 		core.updateUI(ctx);
 		return withAuditorUsage({
 			content: [{ type: "text", text: "Audit aborted — the goal remains active and work continues." }],
@@ -460,15 +481,15 @@ if (auditorSettings?.disabled === true) {
 	}
 
 	// Show final audit output briefly before clearing
-	if (core.auditProgress && auditor.output) {
+	if (core.view.auditProgress && auditor.output) {
 		const outputLines = auditor.output.split("\n").slice(0, 8);
-		core.auditProgress = {
-			...core.auditProgress,
+		core.view.auditProgress = {
+			...core.view.auditProgress,
 			phase: "done",
 			recentOutput: outputLines,
 			elapsedMs: Date.now() - auditStartedAt,
 		};
-		core.goalWidgetComponentRef.current?.invalidate();
+		core.view.widgetRef.current?.invalidate();
 	}
 	// A terminal result is claimed once against the original owner's ledger.
 	const verdict = auditor.approved ? "approved" : auditor.error ? "error" : "disapproved" as const;
@@ -477,9 +498,9 @@ if (auditorSettings?.disabled === true) {
 		// Clear auditor progress to restore normal widget state, then show the
 		// §15.4 result card briefly so the required next work is visible before
 		// the normal dashboard returns (the goal stays open).
-		core.auditProgress = null;
-		core.setAuditResult(auditor.error ? "error" : "disapproved", auditor.output || "Auditor produced no output.");
-		core.goalWidgetComponentRef.current?.invalidate();
+		core.view.auditProgress = null;
+		core.view.setAuditResult(auditor.error ? "error" : "disapproved", auditor.output || "Auditor produced no output.");
+		core.view.widgetRef.current?.invalidate();
 		const rejectionText = [
 			"Goal audit rejected.",
 			"",
@@ -518,7 +539,7 @@ if (auditorSettings?.disabled === true) {
 		details: { phase: "approved", goalId: auditTarget.id, auditor: auditor.model },
 	});
 	// §15.4: the approval card shows during the deferred archival window.
-	core.setAuditResult("approved", auditor.output || "Auditor approved completion.");
+	core.view.setAuditResult("approved", auditor.output || "Auditor approved completion.");
 	// Account for any remaining elapsed time.
 	// Deferred archival happens inside commitGoalCompletion; archival occurs at
 	// turn_end so the agent can see the auditor approval before the goal is

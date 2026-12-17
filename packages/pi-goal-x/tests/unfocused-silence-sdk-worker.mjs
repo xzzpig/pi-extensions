@@ -27,7 +27,7 @@ import {
 	SessionManager,
 	SettingsManager,
 } from '@earendil-works/pi-coding-agent';
-import goalExtension from '../extensions/goal.ts';
+import goalExtension from './support/eager-goal-extension.ts';
 import { createGoal, goalFocusDetails } from '../extensions/goal-record.ts';
 import { writeActiveGoalFile } from '../extensions/storage/goal-files.ts';
 
@@ -127,7 +127,7 @@ try {
 	// ── Phase 1: fresh unfocused session ───────────────────────────────────
 	const freshManager = SessionManager.create(cwd, path.join(cwd, 'sessions'));
 	await bootSession(freshManager, { label: 'fresh' });
-	assert.equal(core.focusedGoalId, null, 'the fresh fixture session must start unfocused');
+	assert.equal(core.state.focusedGoalId, null, 'the fresh fixture session must start unfocused');
 
 	await session.prompt('Read the note and answer briefly.');
 	await until(() => session.isIdle);
@@ -197,7 +197,7 @@ try {
 	const reopened = SessionManager.open(sessionFile, path.join(cwd, 'sessions'));
 	const phase3Start = calls.length;
 	await bootSession(reopened, { label: 'reload' });
-	assert.equal(core.focusedGoalId, null, 'reload must not restore a focus');
+	assert.equal(core.state.focusedGoalId, null, 'reload must not restore a focus');
 	await session.prompt('Reloaded ordinary turn.');
 	await until(() => session.isIdle);
 	assert.equal(calls.length - phase3Start, 1, 'the reloaded turn makes exactly one provider request');
@@ -217,7 +217,7 @@ try {
 	focusManager.appendCustomEntry('pi-goal-focus', goalFocusDetails(goal.id, 'selected'));
 	const phase4Start = calls.length;
 	await bootSession(focusManager, { label: 'focus-cycle' });
-	assert.equal(core.focusedGoalId, goal.id, 'the focus entry must focus the goal');
+	assert.equal(core.state.focusedGoalId, goal.id, 'the focus entry must focus the goal');
 
 	await session.prompt('Focused ordinary turn.');
 	await until(() => session.isIdle);
@@ -231,13 +231,13 @@ try {
 	const unfocusStart = calls.length;
 	await session.prompt('/goal-unfocus');
 	await until(() => session.isIdle);
-	assert.equal(core.focusedGoalId, null, '/goal-unfocus detaches the session');
+	assert.equal(core.state.focusedGoalId, null, '/goal-unfocus detaches the session');
 	await session.prompt('Unfocused ordinary turn.');
 	await until(() => session.isIdle);
 	assert.equal(calls.length - unfocusStart, 1, 'the unfocused turn makes exactly one provider request');
 	const unfocusedBody = bodies()[unfocusStart];
 	assert.ok(!unfocusedBody.includes('PI GOAL UNFOCUSED'), 'unfocus must not add a reminder');
-	assert.ok(!unfocusedBody.includes('PI GOAL ACTIVE'), 'unfocus must drop the active context');
+	assert.ok(unfocusedBody.includes("PI GOAL ACTIVE") && unfocusedBody.lastIndexOf("PI GOAL ON HOLD") > unfocusedBody.lastIndexOf("PI GOAL ACTIVE"), "a retained active prefix must be superseded by the hold declaration");
 	assert.equal(fs.existsSync(path.join(cwd, goal.activePath)), true, 'unfocus must not archive or delete the goal');
 	const afterUnfocus = JSON.parse(fs.readFileSync(path.join(cwd, goal.activePath), 'utf8').split('\n\n')[0]);
 	assert.equal(afterUnfocus.status, 'active', 'unfocus leaves the goal active');

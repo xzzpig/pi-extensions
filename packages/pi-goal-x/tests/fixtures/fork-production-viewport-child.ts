@@ -32,7 +32,14 @@ import type { GoalRecord } from "../../extensions/goal-record.ts";
 import {
   createMockExtensionContext,
   createMockTheme,
-} from "../tui-test-utils.ts";
+} from "../support/tui-test-utils.ts";
+
+// Match the sequences emitted by the captured terminal, including OSC's BEL terminator.
+const esc = String.fromCharCode(27);
+const bel = String.fromCharCode(7);
+const csiPattern = new RegExp(String.raw`${esc}\[[0-?]*[ -/]*[@-~]`, "g");
+const oscPattern = new RegExp(String.raw`${esc}\][^${bel}]*${bel}`, "g");
+const cursorVisibilityPattern = new RegExp(String.raw`${esc}\[\?25([hl])`, "g");
 
 async function setup(
   footerStart: number,
@@ -63,7 +70,7 @@ async function setup(
     },
     stop() {},
     write(data: string) {
-      for (const match of data.matchAll(/\x1b\[\?25([hl])/g))
+      for (const match of data.matchAll(cursorVisibilityPattern))
         cursorVisible = match[1] === "h";
     },
     hideCursor() {
@@ -296,6 +303,7 @@ async function setup(
   assert.ok(component);
   editor.clear();
   editor.addChild(component);
+  tui.requestRender(); // Pi schedules a content render after replacing the editor.
   tui.setFocus(component);
   const draw = async () => {
     for (let i = 0; i < 4; i++) {
@@ -345,6 +353,7 @@ async function setup(
     copied: () => copied,
     setFooter: async (n: number) => {
       footerHeight = n;
+      tui.requestRender();
       await draw();
     },
   };
@@ -1288,8 +1297,8 @@ for (const kind of ["create", "tweak"] as const)
       await h.draw();
       const text = h
         .screen()
-        .replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, "")
-        .replace(/\x1b\][^\x07]*\x07/g, "")
+        .replace(csiPattern, "")
+        .replace(oscPattern, "")
         .replace(/\s/g, "");
       assert.ok(
         text.includes("XABCDEFG"),
@@ -1320,7 +1329,7 @@ for (const kind of ["create", "tweak"] as const)
       const y = h.tui
         .getScreenLines()
         .findIndex((line) =>
-          line.replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, "").startsWith("G"),
+          line.replace(csiPattern, "").startsWith("G"),
         );
       assert.ok(y >= 0);
       h.send(0, { x: 0, y }, "M");
@@ -1383,7 +1392,7 @@ for (const kind of ["create", "tweak"] as const)
         const y = h.tui
           .getScreenLines()
           .findIndex((line) =>
-            line.replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, "").startsWith("G"),
+            line.replace(csiPattern, "").startsWith("G"),
           );
         assert.ok(y >= 0);
         h.send(0, { x: 0, y }, "M");
@@ -1424,7 +1433,7 @@ for (const kind of ["create", "tweak"] as const)
       const y = h.tui
         .getScreenLines()
         .findIndex((line) =>
-          line.replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, "").startsWith("A"),
+          line.replace(csiPattern, "").startsWith("A"),
         );
       assert.ok(y >= 0);
       h.send(0, { x: 0, y }, "M");
@@ -1456,7 +1465,7 @@ test("oversized grapheme first fragment survives narrow width roundtrip", async 
       const lines = h.tui.getScreenLines();
       if (
         lines.some((line) =>
-          line.replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, "").startsWith("<"),
+          line.replace(csiPattern, "").startsWith("<"),
         )
       ) {
         found = true;
@@ -1498,7 +1507,7 @@ test("production confirmation frames distinguish hard breaks and NBSP at 119/120
         h.input("\x1b[B");
         h.input("\r");
         await h.draw();
-        frames.push(h.screen().replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, ""));
+        frames.push(h.screen().replace(csiPattern, ""));
       } finally {
         h.component.dispose?.();
         h.tui.stop();
@@ -1769,10 +1778,12 @@ for (const gesture of ["task press", "audit press", "audit pending"] as const) {
         assert.equal(acceptedClicks, 1, "native click is now queued");
       }
       editorRows = 5;
+      tui.requestRender();
       draw();
       assert.equal(point().y, old.y - 2, "the editor moved the painted footer");
       if (!pending) {
         editorRows = 3;
+        tui.requestRender();
         draw();
         assert.deepEqual(
           point(),

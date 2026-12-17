@@ -122,14 +122,14 @@ export async function awaitProposalDecision<T>(decision: Promise<T>, signal?: Ab
 /** Evaluate draft ownership and authoritative goal/execution gates at decision time. */
 export function checkAgentDecision(ctx: ExtensionContext, core: GoalCore, draft: ActiveGoalDraft,
  registered: boolean, current: ActiveGoalDraft | undefined,
- token: ReturnType<GoalCore["focusedOperationToken"]> | undefined, revision: number): {
+ token: ReturnType<GoalCore["state"]["focusToken"]> | undefined, revision: number): {
  fresh: GoalRecord | null; conflict?: "goal" | "draft";
 } {
  if (!draft.agentInitiated) return { fresh: null };
  const fresh = readAuthoritativeGoal(ctx, core);
- if (!token || !core.isFocusedOperationCurrent(token) || !fresh || fresh.id !== draft.targetGoalId
+ if (!token || !core.state.isTokenCurrent(token) || !fresh || fresh.id !== draft.targetGoalId
   || fresh.revision !== revision || fresh.status !== "active" || core.runningGoalId !== draft.targetGoalId
-  || core.scheduler.isDenied() || core.currentTurnStoppedGoalId() !== null) return { fresh, conflict: "goal" };
+  || core.scheduler.isDenied() || core.runtime.currentTurnStoppedGoalId() !== null) return { fresh, conflict: "goal" };
  if (!canMutateDraft(current, draft, registered)) return { fresh, conflict: "draft" };
  return { fresh };
 }

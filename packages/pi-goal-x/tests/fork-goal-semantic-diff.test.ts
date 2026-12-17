@@ -7,7 +7,7 @@ import type {
   ExtensionUIContext,
 } from "@earendil-works/pi-coding-agent";
 import { showTweakProposalDialog } from "../extensions/goal-tweak-confirmation.ts";
-import { createMockExtensionContext } from "./tui-test-utils.ts";
+import { createMockExtensionContext } from "./support/tui-test-utils.ts";
 import { convertFlatTasks } from "../extensions/goal-task-tools.ts";
 import { projectTweakCandidate } from "../extensions/goal-tweak-projection.ts";
 import test from "node:test";

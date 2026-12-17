@@ -16,7 +16,7 @@ import path from "node:path";
 import test from "node:test";
 
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
-import goalExtension from "../extensions/goal.ts";
+import goalExtension from "./support/eager-goal-extension.ts";
 import { createGoal, goalFocusDetails, type GoalRecord } from "../extensions/goal-record.ts";
 import { writeActiveGoalFile } from "../extensions/storage/goal-files.ts";
 import { invalidateGoalSettingsCache, loadGoalSettings, mutateSettingsLayer } from "../extensions/goal-settings.ts";
@@ -252,7 +252,9 @@ test("focus to unfocus to focus cycles never emit a reminder", async () => {
 		await harness.commands.get("goal-unfocus")!.handler("", harness.ctx);
 		const unfocused = await ordinaryTurn(harness, "unfocused request");
 		assert.equal(hasReminder(unfocused), false, "unfocus must not add a reminder");
-		assert.equal(hasActiveContext(unfocused), false, "unfocus must drop the active context");
+		const text = requestText(unfocused);
+		assert.ok(hasActiveContext(unfocused), "the earlier policy remains in the cached prefix");
+		assert.ok(text.lastIndexOf("[PI GOAL ON HOLD]") > text.lastIndexOf("[PI GOAL ACTIVE]"), "the hold supersedes the earlier policy");
 		assert.deepEqual(harness.steeringMessages(), []);
 
 		sessionEntries.splice(0, sessionEntries.length, unfocusedEntry());

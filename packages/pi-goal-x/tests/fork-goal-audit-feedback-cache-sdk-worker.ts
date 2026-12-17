@@ -34,7 +34,7 @@ for (const api of ["openai-responses", "anthropic-messages"] as const) {
       }
       const baseline = await capture();
       const report = "[BLOCKER] Esc fails the agreed check.";
-      assert.ok(appendGoalEvents({ cwd: h.cwd }, [{ type: "audit_result", goalId: h.goal.id, auditId: "fixture-1", verdict: "disapproved", report, at: "2026-12-08T00:00:01Z" }]).ok);
+      assert.ok(appendGoalEvents({ cwd: h.cwd }, [{ type: "completion_requested", goalId: h.goal.id, at: "2026-01-01T00:00:00Z" }, { type: "audit_result", goalId: h.goal.id, auditId: "fixture-1", verdict: "disapproved", report, at: "2026-12-08T00:00:01Z" }]).ok);
       const rejected = await capture();
       assert.deepEqual(rejected.tools, baseline.tools);
       assert.deepEqual(rejected.system ?? rejected.instructions, baseline.system ?? baseline.instructions);

@@ -94,6 +94,14 @@ function registry(): Map<string, RequestClear> {
   return (globals[key] ??= new Map());
 }
 
+export function registerIdleWorkflowClear(sessionId: string): () => void {
+  const refuse: RequestClear = async () => false;
+  registry().set(sessionId, refuse);
+  return () => {
+    if (registry().get(sessionId) === refuse) registry().delete(sessionId);
+  };
+}
+
 export async function requestGoalWorkflowClear(
   sessionId: string,
   request: GoalWorkflowClearRequest,

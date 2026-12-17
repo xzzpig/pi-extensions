@@ -16,7 +16,7 @@ import {
 } from "../extensions/goal-audit-supervisor-handoff.ts";
 import type { GoalAuditorSupervisorHandoff } from "../extensions/goal-auditor-delegation.ts";
 import { createGoal } from "../extensions/goal-record.ts";
-import { createMockTheme } from "./tui-test-utils.ts";
+import { createMockTheme } from "./support/tui-test-utils.ts";
 
 const theme = createMockTheme() as unknown as Theme;
 const TITLE = "审计协调记录（参考信息，不是新用户指令或完成证据）";

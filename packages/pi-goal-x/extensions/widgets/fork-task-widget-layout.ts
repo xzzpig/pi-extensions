@@ -8,7 +8,7 @@ import { truncateToWidth } from "./text-cache.ts";
 
 type DockChild = {
   children?: DockChild[];
-  render?: (width: number) => string[];
+  render?: (width: number) => readonly string[];
 };
 
 /** Pi fullscreen mounts Transcript + Dock under one root VStack. */

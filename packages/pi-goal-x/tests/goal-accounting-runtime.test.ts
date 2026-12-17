@@ -103,7 +103,6 @@ function makeRuntime(overrides: Partial<{
 	const sent: Array<{ content: string; details: Record<string, unknown> }> = [];
 	const runtime = new GoalRuntime({
 		sendFollowUp: (content, details) => { sent.push({ content, details }); },
-		sendStateSnapshot: () => {},
 		getGoal: () => overrides.getGoal?.() ?? null,
 		isActionable: (id) => overrides.isActionable ? overrides.isActionable(id) : false,
 	});
