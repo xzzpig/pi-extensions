@@ -4,6 +4,387 @@ What changed in each released version of pi-tidy (published as
 `@andy8647/pi-toolbox` up to 0.4.1). Versions follow
 [semantic versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.14.2] - 2026-12-15
+
+### Added
+
+**A model that thinks without showing it no longer looks idle.** Some providers send only a summary of the thinking,
+and then nothing for a while. The `thinking` row used to stop moving 1.5 seconds after its last word. It now keeps
+spinning for as long as the provider has the thought open, and counts the seconds while no new words come in
+(`◐ thinking  4s · …solving the equation`). It stops when the thought ends or the reply or a call starts. This works
+with every provider that reports when a thought starts, also when the thought has no text at all.
+
+**`◐ waiting  12s` while a request has no answer yet.** A grey row above the editor, shown once a request has been
+silent for a second and gone with the first thought, word or call. It is its own state because the silence does not
+say whether the model is thinking. Nothing of it is written to the session.
+
+**`foldedReplyGap`: a blank row between a folded run's summary and its reply.** Off by default, so the reply still
+sits right under the line. Turn it on in `/tidy settings` or with `"foldedReplyGap": true` (#123, thanks @oryband).
+
+- Replies from the Google AI Ultra plan (`google-ai-ultra`) carry the Google icon instead of the generic robot.
+
+## [0.14.1] - 2026-12-15
+
+### Fixed
+
+- A run that pi started without a message of yours, for example for a background job's notice or a scheduled task,
+  opened to an empty line when the run before it had ended without a reply. Its calls had joined the tool group of that
+  run, which stays folded. The run's first step now starts a group of its own, so opening the run shows its calls
+  (#121, thanks @oryband).
+
+## [0.14.0] - 2026-12-08
+
+### Added
+
+**Background jobs from any extension.** Until now only pi-processes jobs got a live row; an extension that runs work in
+the background some other way left its start call as an ordinary row and its reports as full blocks in the chat. Such
+an extension can now send `details.backgroundJob` (`{ toolCallId, id, status, exitCode?, signal?, endTime? }`) on the
+message that reports a job's end, and optionally name the job in `details.backgroundJobs` on the tool result that
+started it, with its `startTime`, to show it while it runs. A row under the call then shows the job's state
+(`▸ ✗ fixture build  exit 3 · 9s`), a text report stops being drawn as a block, and a click on the row opens its text.
+The model still receives every message. A resumed session rebuilds the rows from the transcript (a job started inside
+another tool only when that tool's `details` is an object, not an array, or absent). `hideJobNotifications: false`
+draws the reports again, and `backgroundJobs: false` turns job rows off. See [Background jobs from any
+extension](README.md#background-jobs-from-any-extension) (#114, thanks @demrom).
+
+### Changed
+
+**One kind of row for everything a call starts in the background.** A pi-processes job, a billion-context sub-agent and
+another extension's job used to be drawn three different ways; they now follow the same rules.
+
+- The work hangs on a row under the call that started it, in every layout: grouped, `groupTools: false`, a call in
+  `alwaysShowTools`, and a turn on the rail. A `process start` call used to give its row up to the job; it now keeps its
+  own row, and the job's row sits under it, the way a job started inside a program already did.
+- A message reporting on that work is not drawn again while its call is on screen, folded included, whatever
+  `groupTools`, `frameMessages` and `collapseTurns` say. Sub-agent notices used to move only with turn folding and
+  message frames on. `hideJobNotifications: false` keeps every such message where it arrived.
+- A folded group keeps a row only for what is still running. A failed sub-agent no longer keeps its row there: the
+  group's line counts it with the other failures, as it does a failed job.
+- A turn's summary counts failed jobs (`1 job failed`) beside failed sub-agents, open or folded.
+- A click on an opened row's text no longer closes it; the row itself does.
+
+After a `/reload` from an earlier version, restart pi: the earlier version's patches stay installed until then and can
+still hide or show these messages the old way.
+
+### Fixed
+
+- pi-processes 0.14's notifications are hidden under their job's row again. 0.14 draws each report under a new message
+  type and keeps an undrawn copy under the old one, which was the only type read.
+
+## [0.13.2] - 2026-12-07
+
+### Fixed
+
+- A finished background job took the exit code, signal and times of a later answer that contradicted its ending,
+  while keeping its status: a job that had exited 0 could read `✓ ticker  exited 1 · 1m12s` (#117, thanks @demrom). An
+  answer whose status the row refuses no longer changes its exit code, signal, start or end time.
+- A background job started while every other running job was older than 5 minutes waited for the once-a-minute tick
+  the older jobs had set: until something else redrew the chat, its spinner stood still and its elapsed time froze for
+  up to a minute (#118, thanks @demrom). It now turns from its first second.
+
+## [0.13.1] - 2026-12-01
+
+### Fixed
+
+- While the agent was working, every tool group already in the transcript was redrawn from scratch on each frame
+  instead of reusing its rows, so a long session with its runs open streamed more slowly the longer it got (#109, thanks
+  @Hellcake). On the benchmark's 1500-component transcript with every run open, a frame drops from about 25 ms to
+  1.6 ms, the same as when nothing is running.
+- A background job's notification whose job never appeared, for example because compaction dropped the call that
+  started it, added another copy of itself on every repaint (#110, thanks @Hellcake). It is kept once now, and such a
+  job keeps at most ten, like any other.
+- After compaction rebuilt the chat, tidy kept the old messages that had shown live thinking, and the tool calls grouped
+  with them, so they could never be freed (#111, thanks @Hellcake).
+
+## [0.13.0] - 2026-12-01
+
+### Added
+
+**Copy a reply, or your message, in one click.** The final reply's top edge ends in a copy chip that copies the whole
+answer as the model wrote it, Markdown and all; your message's top edge has one for what you typed. Both light up under
+the pointer and show a tick after a click, like the code block and path chips. With `icons: false` the chip is the word
+`copy`, so your message now has a label in its top edge where it had none. On a reply edge too narrow for both the
+model's name and the chip, the chip is left out.
+
+## [0.12.1] - 2026-12-01
+
+### Fixed
+
+- With `icons: false`, a sub-agent notice or an extension message drew a stray `…` at the right edge of its body when
+  the text fitted (#105, thanks @Hellcake).
+- With `icons: true`, a sub-agent notice's top border stopped one cell short of the right edge (#106, thanks
+  @Hellcake).
+
+## [0.12.0] - 2026-11-28
+
+### Added
+
+**`/tidy settings`: change tidy from inside pi** (#98, #99, thanks @wuhaoyujerry). `/tidy settings` (or a bare
+`/tidy`) opens a popup with your current value for each option: `↑`/`↓` to move, `←`/`→` or `Space` to change a
+value, type to filter, `Enter` to save, `Esc` to cancel. A change shows on the transcript behind the popup as you make
+it. Saving writes only the keys you changed into `tidy` in `settings.json` and leaves every other key alone, a
+`settings.json` linked in from a dotfiles repo included; cancelling puts the transcript back and writes nothing. The few
+options that hook in at startup, such as turning `enabled` back on, say when they need a `/reload`.
+
+**`replyMetrics`: TTFT and tok/s on the final reply** (#96, thanks @yuzhi535). Off by default. On, the reply's top
+edge reads `think 18:35 · TTFT 14ms · 26.9 tok/s`: the mean wait for the first token over the run's model requests,
+and output tokens over the requests' whole duration. Both are measured from the live stream, so a resumed session's
+replies show neither. The popup above has the switch.
+
+### Fixed
+
+**Long code blocks keep all their wrapped rows with Open TUI** (#100, #101, thanks @wuhaoyujerry). Open TUI frames
+and wraps a code block before tidy sees it, and tidy then drew its closing rule over the second row of a long line.
+tidy now leaves a block another extension already framed as that extension drew it.
+
+**`#100` gets no swatch.** 0.11.1 stopped painting `#7250`, but three decimal digits still read as `#RGB`, so an issue
+or pull request number below 1000 got a colored dot. Three digits are a color now only when all three are the same:
+`#333` and `#000` keep their dot, `#100` and `#123` do not.
+
+**A sub-agent launched inside `codemode` is counted and placed with the turn that launched it** (#102, thanks
+@Pasitearko). Its notice names the nested call (`<codemode call>/3`), which tidy looked for among the turn's own calls
+and never found, so the notice stayed a card of its own and the turn's summary left it out. The `codemode` call now
+stands in for the calls its program made, once its result has said which ones those were.
+
+### Changed
+
+**Developed and tested against pi 1.7.0** (was 1.5.0). pi 1.6.0 made a component's rendered rows read-only and
+cached; tidy never wrote into pi's rows, and its types now say so.
+
+## [0.11.1] - 2026-11-22
+
+### Added
+
+**A quote's copy chip sits in the cell in front of its gutter** (`󰆒│ Note: …`). pi draws a blockquote as a `│`
+gutter, and tidy had nothing to hang a chip from the way a fenced block's two rules carry one, so copying a quoted
+note meant a drag. The chip takes the blank cell Markdown leaves in front of the border, so the border and the text
+keep their columns and nothing re-wraps; it lights up under the pointer and shows a tick for a moment after the click,
+the same as a code block's. What it copies is the block's own source, `>` prefixes and all: a reader who copies a
+quote wants it to paste back as one, with the bold and the links that the rows only show the result of. A quote that
+opens on a fenced block keeps that block's chip and gets no second one on the row, and a narrow quote with no blank
+cell in front of its border keeps pi's rows. `cleanCopy` takes the glyph off a selection, as it takes the rules off.
+
+**`userMessageFill`: your message's edges can take the whole width again** (#92). Before 0.11 the rail was two
+full-width rules; 0.11 drew it with the frame's code, which hugs the text, so under the rail default a short prompt's
+rules stopped short while the reply's ran across the screen. `true` takes them to the whole width in either style. The
+text still wraps at `userMessageMaxWidth`, and the default keeps the hug.
+
+### Fixed
+
+**An image in an extension's message stays inside its frame** (#91). An image is one row with the picture on it and
+blank rows that hold its height. tidy trimmed blank rows off the edges of an extension's body before framing it, so an
+image at the end of a message (an attachment notice) lost all of its rows but one and was drawn over the frame's
+bottom edge and the lines under it. A body with an image now keeps every row it drew. If you turned `frameMessages`
+off to get around this, you can turn it back on: compactions, branch summaries, extension messages and `!` commands
+get their frames back.
+
+**Links are left as they were written, and `#7250` gets no swatch** (#94). `hexSwatches` puts its dot in before
+Markdown reads the text, and the dot's escapes carry a `[`. In a link labelled `[#7250](…)` that bracket opened the
+label instead, so the link read `39m #7250` and leaked part of its hyperlink sequence; in a URL whose anchor spells a
+color (`…/page#fade`, `<https://…/#bad>`) the dot cut the link in two. A link's label, its URL, an autolink and a bare
+URL now get no swatch. Four decimal digits are no longer a color either: the pattern read `#7250` as `#RGBA`, and in a
+transcript it is a pull request or an issue every time. `#333` and `#000000` still get their dot.
+
+**A pi build without two of pi's private methods no longer crashes on a mouse event** (#93). tidy finds a tool box's
+body through `hasRendererDefinition()` and `getRenderShell()`. Pi-Bolt 1.3 replaced them, and rendering already fell
+back to pi's own box when they were missing, but a pointer over a box called them from pi's input handler, where
+nothing caught the error, and pi exited. The pointer now goes to pi's own handling, and the session starts with one
+warning that tidy leaves those boxes' frames and clicks to pi.
+
+## [0.11.0] - 2026-11-21
+
+### Added
+
+**`diffContext`: how much unchanged code an edit's diff keeps around each change** (0 to 4, default 4). pi writes
+four lines on each side of every change and has no setting for it, so a small edit in a long file could still take a
+dozen rows. Fewer lines are cut out of pi's diff text and the rest fold into one `...` row, in the two panes, in the
+unified diff and in an edit inside a program's call list. Asked for by a viewer of the 0.10 demo. The unified diff
+(`splitDiff: false`, or a box too narrow for panes) is now laid out by tidy from that text with pi's own renderer, as
+the panes are: its path sits in the top border the way every other box's does, and its rows line up with the panes'
+instead of sitting a cell further in.
+
+### Changed
+
+**One style for everything: `tidy.style`, `frame` or `rail`** (#65). A screen used to mix three looks: an opened run
+hung its process on a `│`, the tool boxes on it were closed boxes, your message was a frame and the reply was rules.
+Now one key draws every surface tidy puts an edge on — your messages, the final reply, tool boxes, thinking and error
+boxes, compaction, branch and extension messages, your `!` commands. `frame` is the rounded box. `rail` is the same
+box with its sides and corners taken away: the rules above and below stay, the label sits in the same cells and the
+text keeps its column, so switching moves nothing. **`rail` is the default**: with fewer lines on screen the text is
+what stands out. `style: "frame"` brings back the rounded boxes everywhere. The lines that say what belongs together are not a style and both
+draw them: an opened run's line, which comes down into the reply's top edge and now ends in its bottom one, and an
+open group's gutter. `userMessageStyle` and `finalReplyStyle` stay, as overrides for one surface (`frame`, `rail` or
+`off`); unset, they follow `style`. `rules` reads as `rail`, which is what it now is. The old `rail` (rules plus a `│`
+in front of the text) is gone, and with it `userMessagePaddingY` and `userMessageColors`: your message takes
+`messageBorderColors.user` in either style, and a rail is drawn by the same code as the frame, so it hugs your text and
+can sit on the right. In a rail reply a code block's rules join nothing and open in the column they close in
+(`─ fish 󰆒 ───`). `frameMessages` no longer gates your message's frame; it only decides compactions, branch
+summaries, extension notices and `!` commands.
+
+**The transcript breathes.** tidy trims pi's blank rows off every message it draws, so a settled screen had almost
+none: a run's summary sat on the reply's top edge, and one run sat on the one before it. The gaps are now tidy's own,
+on one scale: none inside one thing, one row between your message and its run, two between runs. Folded, the reply
+sits right under the run's summary. A closed reply frame keeps a row clear inside its top and bottom
+edges. Opened, a run reads as steps: pi's blank row after a thought, which cut it off from the text it led to and left
+it hanging under the step before, is gone, and each step that says something stands one row clear of the last
+instead. The reply is the last step and stands clear the same way.
+
+**One grey for the edges, colour where it says something.** Every message edge (the reply's, your message's, an opened
+run's line, a code block's rules) is the theme's `border` grey, and the model's name on the reply is the one accent. A
+folded summary's words are grey and each tool's icon wears its box's colour (`toolColors`), so `bash×5 · write×1`
+still reads at a glance without the line shouting; an opened group's header takes back its `accent` marker and
+`toolTitle` count. Thinking stays yellow. The new defaults are `messageBorderColors.assistant` and `.user` `"border"`.
+
+**An open run's summary no longer repeats a failure count** its group line already shows; folded, it is still the
+summary's to say. **deepseek's glyph is md-dolphin**, one cell and one colour like the other providers', instead of the
+whale emoji.
+
+**A change at the end of a long line is no longer cut off.** A source line wider than a pane — a long URL with a
+query string, a long import list, a minified JSON value — was truncated on both sides. When the edit sat near the end
+of such a line the two panes drew identical-looking text: the reader could see that the line had changed but not what
+had changed, and the word-level emphasis was cut away with it. Now a pair the panes cannot show in full leaves the
+columns and is drawn across the whole box — old above new, each wrapped onto as many rows as it needs, the number and
+the bar on the first row, the row tint carried onto the continuation rows. Only a changed side breaks out (an
+unchanged row has no change to lose, so it is still cut at the pane edge), and the decision is made per pair, so a
+short edit next to a long one stays side by side.
+
+**The panes are three columns wider.** The `old` / `new` header is gone: left is old and right is new, so it labelled
+nothing, and its labels being three cells wide pushed the rule one cell off every row below them. The number column is
+now the width of the file's highest line number instead of a fixed three, the bar sits against the digits rather than
+after a gap, and the numbers are left-aligned.
+
+Settings you wrote out keep their values: a `userMessageStyle`, `finalReplyStyle` or `messageBorderColors` copied from
+an older README keeps that surface as it was and outranks `style`. Remove a key to follow `style` and the new defaults.
+
+## [0.10.0] - 2026-11-19
+
+### Added
+
+**`fabric_exec` reads as the calls its program made**, the way a `codemode` script does (#86, thanks @cmz488). pi-fabric
+keeps those calls on its own result rather than as tool rows, so tidy used to show one call where three had run, with
+the program's first line where the arguments go. Now the folded row says what the program ran (`bash×2 edit×1`), the
+group and turn summaries hang it on the entry (`fabric_exec×1 (bash×2 edit×1)`), and the opened box lists every call,
+an edit's diff under its own row. Fabric's routine `native.load` calls are left out, as its own card leaves them out.
+
+**Any tool can get the same call list.** A tool that runs a program and writes `details.calls` on its result —
+codemode's shape, with optional `output`, `diff` and `cost` per call — is drawn like codemode and fabric, whatever it is
+called. The README's new *Nested calls* section has the fields.
+
+**A failure inside a program shows on a folded group** as `1 nested failed`, in red, the way the folded turn already
+said it. A script that caught the failure and went on still succeeds, so nothing else on the line said it happened.
+
+**A background sub-agent's notice comes home to the turn that launched it** (#59). billion-context's `acp_delegate`
+runs in the background and reports when it ends, often after you have moved on to another prompt, so the report used
+to sit in the middle of later work with nothing tying it to the call that started it. With billion-context's
+`pi.subagents.notifyStructured: true` (0.1.216 and later), each report names that call, and tidy now draws it there: a
+row under the `acp_delegate` call (`▸ ✓ researcher completed`) that opens to the full text on a click, while the turn's
+summary counts the runs once each — `1 sub-agent failed` in red next to the other failures, `sub-agents 2 completed`
+after the timings. A failure keeps its row even under a folded group. The report stays where it arrived whenever
+nothing can own it: no launching call recorded, runs from different turns, a turn compacted away, or
+`collapseTurns: "off"`. Only where it is drawn changes; the session and what the model reads are untouched, and resume
+and `/reload` rebuild the same picture from the session.
+
+**billion-context's reports are drawn as tidy's notices**, the way pi-subagents' are: the agent and how it ended in the
+border (`researcher failed`), the text as the body, one line until clicked.
+
+### Changed
+
+**codemode's opened box is drawn from its record instead of from pi's rows.** It looks the same, with these
+differences:
+
+- `script · N lines` counts the script's lines, not the rows pi wrapped them into.
+- The output's fold row says `N lines` unless the script returned several values (`N items`, as before).
+- A script that called no tool still folds its script and its output, instead of showing pi's box unfolded.
+- On a narrow box a call's duration stays on its row; it used to wrap onto a row of its own or go missing.
+- A clipped argument is completed from pi's own record of the call when it has one, so a long command is no longer
+  cut at 200 characters.
+
+**Nested calls hang on the call that ran them, everywhere.** Two kinds of program in one group each keep their own
+list (`codemode×1 (bash×1) fabric_exec×1 (edit×1)`); before, the first one named took everything. `N calls` counts what
+the model called.
+
+**`/skill:<name>` is drawn as your prompt.** pi showed a skill invocation as a `[skill] grill-me` box in the colours of
+an extension's notice, above the turn it started, with anything you typed after the command in a second box under it.
+It is now one user message, in your user message style (frame or rail, alignment, the time): `/skill:grill-me ▸` and the
+text you typed. A click on it, or ctrl+o, opens the skill's own text inside it. `messageBorderColors.skill` is no longer
+read: the invocation takes the `user` color.
+
+### Fixed
+
+**An opened thinking run inside a group lines up with its row, and no longer repeats it.** Its text used to start three
+cells in from the rail, under the `thinking` label, with the row above still showing the same first sentence. It now
+starts on the row itself and continues on the row's text column, the one an opened call's body already hangs on. Lists
+and code blocks in the reasoning keep their own indentation from there.
+
+**Everything hung under a row in a group starts on that row's arguments' column.** A background job's matched lines
+(`· matched stderr: …`), an opened `process` call's body, and the jobs a script started each had a left edge of their
+own, a few cells in from the rail, so they read as loose rows rather than as part of the call above them.
+
+## [0.9.8] - 2026-11-15
+
+### Added
+
+**Markdown and LaTeX files read as documents.** A `write` preview and an expanded `read` now draw `.md` through pi's
+own `Markdown` component, and `.tex` with highlighted source plus Unicode maths where `renderLatex` can draw it. A
+reply's bare `\begin{align}` gets wrapped so pi picks it up at all, and a folded read preview picks up the current
+theme when it is reopened. `tidy.renderMarkdown: false` and `tidy.renderLatex: false` bring back the source. Thanks to
+@yuzhi535 for the implementation ([#83](https://github.com/Andy8647/pi-tidy/pull/83)).
+
+### Changed
+
+**An opened call hangs its body on its arguments, every tool now, not just bash.** It used to start three cells in,
+so a read's path and the file under it sat at two left edges. Bodies give up as many cells as that column is deep,
+and below about 84 columns an `edit`'s panes give way to pi's unified diff.
+
+### Fixed
+
+**A steer or a follow-up is a run of its own.** A message typed while the agent worked landed inside the same run,
+under a summary that covered it, and a follow-up pushed the answer before it out of the fold. It now closes the run
+it interrupted and starts a new one; a session saved earlier restores the same way. Thanks to @angribot for the report
+([#84](https://github.com/Andy8647/pi-tidy/issues/84)).
+
+## [0.9.7] - 2026-11-13
+
+### Added
+
+**A payload is highlighted as the language it is written in, not just shell.** 0.9.5 taught the tokenizer that a shell's
+`-c` takes a script, which left the form an agent reaches for most often flat: `python3 -c "…"` came out as one
+`syntaxString` token, twelve rows of the same green. A flag takes a program only when the word before it is an
+interpreter, so `python3 -c`, `node -e`, `bun -e`, `ruby -e`, `perl -e`, `php -r` and `lua -e` now hand their payload to
+pi's highlight.js, which paints it with the same `syntax*` tokens the shell around it uses. `-c` on `grep` or `sort`
+still counts and checks: a flag on its own means nothing. Double-quoted payloads are read as code too.
+
+**A heredoc's body belongs to the command that owns it.** `python3 - <<'PY'` used to tokenize its body as shell, so
+`import pathlib` arrived as a command word with an argument. The body is now read whole, up to the line that ends it,
+and highlighted as whatever the command before it runs: shell for `bash <<'EOF'`, python for `python3 -`, nothing at all
+when no interpreter is named (`cat <<'EOF'` is data). An unterminated heredoc, which is every frame but the last while
+the arguments stream in, is left alone.
+
+### Changed
+
+**A summary counts through a script.** `codemode×2` said how many scripts ran and nothing about what they ran:
+the calls inside a script never reach the model as calls of their own, so the group header and the folded turn
+summary named the wrapper and stopped there. Both now hang what the script did on the entry that ran it —
+`codemode×1 (bash×4 read×2)` — while `N calls` keeps counting rows, so opening the group still shows that many.
+Open, the group header drops the list, because each row below already names its own calls. MCP tools count as
+their server (`chrome_devtools×2`) in both lists, top-level and nested, instead of `mcp×2` beside a server name.
+
+**A command's own lines hang on its first word.** pi draws a shell command as one `Text`, so line two of a script
+started at the frame's edge and read as the box's content rather than the command's body. Opened, the rows after the
+first now start where the command does: after `$ ` in a box of its own, and under the icon and name when a group row
+carries the command. The output under it takes the same column, so a call reads as one block. The body wraps that much
+narrower, so no row grows past the frame.
+
+**Folding a turn forgets what was open inside it.** A turn that was folded and reopened came back with every box and
+every expanded thinking run still open, because the boxes were hidden rather than collapsed and the reasoning lives in
+pi's own visibility switch. Hiding a call or a thought now collapses it: reopening a turn starts from the rows it
+opened with, which is what folding a group already did for the boxes it holds. The `groupOpen` default and the output
+budgets are untouched.
+
+**A double-quoted `-c` payload is a script.** The outer shell expands `$HOME` before the inner shell ever sees it, but
+what is displayed is still a script, and a six-row script in one colour is the thing 0.9.5 set out to fix. The quotes
+stay strings.
+
 ## [0.9.6] - 2026-11-13
 
 ### Fixed

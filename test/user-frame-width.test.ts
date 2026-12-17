@@ -10,6 +10,7 @@ import { test } from "node:test";
 import { initTheme, UserMessageComponent } from "@earendil-works/pi-coding-agent";
 import { visibleWidth } from "@earendil-works/pi-tui";
 import { visibleText } from "../src/draw/frame-draw.ts";
+import { chipLabels } from "../src/turns/code-blocks.ts";
 import { patchContainerBoxes } from "../src/messages/message-frame.ts";
 
 initTheme("dark");
@@ -17,7 +18,7 @@ const colors = { user: "toolTitle", custom: "warning" };
 const options = { includeUser: true, icons: true };
 
 /** The frame's own width, without the indent right alignment puts in front of it. */
-function frameWidth(lines: string[]): number {
+function frameWidth(lines: readonly string[]): number {
   return Math.max(...lines.map((line) => visibleWidth(line.trimStart())));
 }
 
@@ -33,7 +34,7 @@ test("a fraction of the width wraps the text earlier and the frame hugs it", () 
   assert.ok(frameWidth(capped) <= 53, `0.5 of 100 leaves 50 columns of text plus the border: ${frameWidth(capped)}`);
   assert.ok(capped.length > full.length, "the text wrapped into more rows");
   assert.ok(visibleWidth(capped[0]!.trimStart()) === frameWidth(capped), "the top border is the widest row");
-  assert.match(capped[0]!, /^ +╭─+ \u{f007} ─╮$/u);
+  assert.match(capped[0]!, new RegExp(`^ +╭─+ \u{f007} ${chipLabels(true).copy} ─╮$`, "u"));
   // Right alignment still ends every row at the terminal's edge.
   assert.ok(capped.every((line) => visibleWidth(line) === 100));
 });
@@ -46,7 +47,7 @@ test("a column cap keeps CJK text whole", () => {
   assert.ok(frameWidth(plain) <= 33, `30 columns of text plus the border: ${frameWidth(plain)}`);
   for (const line of plain) assert.ok(visibleWidth(line) <= 100, "no row overflows the terminal");
   // Every character survived: a split double-width cell loses or garbles one.
-  assert.equal(plain.join("").replace(/[│╭╮╰╯─\s]/gu, ""), text);
+  assert.equal(plain.slice(1).join("").replace(/[│╭╮╰╯─\s]/gu, ""), text);
 });
 
 test("a cap wider than the terminal changes nothing", () => {
@@ -73,4 +74,28 @@ test("changing the max width invalidates an existing message's cache", () => {
 
   patchContainerBoxes(colors, { ...options, userAlign: "right" });
   assert.deepEqual(message.render(80), auto, "and back to the whole width");
+});
+
+test("userMessageFill takes the edges to the whole width, rail or frame, and the text still wraps at the cap (#92)", () => {
+  const message = new UserMessageComponent("hi there");
+  for (const userOpen of [true, false]) {
+    patchContainerBoxes(colors, { ...options, userOpen });
+    const hugged = message.render(80).map(visibleText);
+    assert.ok(frameWidth(hugged) < 30, `a short message hugs its text by default: ${frameWidth(hugged)}`);
+
+    patchContainerBoxes(colors, { ...options, userOpen, userFill: true });
+    const filled = message.render(80).map(visibleText);
+    assert.equal(frameWidth(filled), 80, `${userOpen ? "rail" : "frame"}: the edges reach the whole width`);
+    assert.equal(visibleWidth(filled[0]!), 80, "the top edge");
+    assert.equal(visibleWidth(filled.at(-1)!), 80, "the bottom edge");
+    assert.ok(filled.some((line) => line.includes("hi there")), "the text is still inside");
+  }
+
+  const long = "word ".repeat(40).trim();
+  patchContainerBoxes(colors, { ...options, userFill: true, userMaxWidth: 40, userAlign: "right" });
+  const capped = new UserMessageComponent(long).render(100).map(visibleText);
+  assert.equal(frameWidth(capped), 100, "filled even with a cap");
+  const text = capped.slice(1, -1).map((line) => line.replace(/[│]/g, "").trim());
+  assert.ok(text.every((line) => visibleWidth(line) <= 40), "the text wraps at the cap");
+  assert.ok(capped.every((line) => visibleWidth(line) === 100), "right alignment has nothing left to indent");
 });

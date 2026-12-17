@@ -95,8 +95,8 @@ function openBox(chat: Container) {
 
 const strip = (s: string) => s.replace(/\x1b(?:\[[0-9;:?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\)?)/g, "").trimEnd();
 
-function frame(chat: Container): string[] {
-  let lines: string[] = [];
+function frame(chat: Container): readonly string[] {
+  let lines: readonly string[] = [];
   for (let i = 0; i < 5; i++) {
     const before = renders.count;
     lines = chat.render(W);
@@ -132,7 +132,7 @@ test("an opened codemode call shows its call rows, with the script and output fo
   const lines = frame(chat);
   const body = lines.join("\n");
   assert.ok(body.includes("▸ script · 1 line"), body);
-  assert.ok(body.includes("▸ output · 1 item"), body);
+  assert.ok(body.includes("▸ output · 1 line"), body);
   assert.ok(body.includes("bash"), "call row kept");
   assert.ok(body.includes("read"), "call row kept");
   assert.ok(!body.includes("const a = await"), "script folded away");
@@ -161,7 +161,7 @@ test("clicking the output row opens the items, without pi's markers", () => {
   openBox(chat);
   click(chat, "▸ output");
   const body = frame(chat).join("\n");
-  assert.ok(body.includes("▾ output · 1 item"), body);
+  assert.ok(body.includes("▾ output · 1 line"), body);
   assert.ok(body.includes('#0 ok exit=0 "/tmp"'), "the item is shown");
   assert.ok(!body.includes("==> text 1/1 <=="), "the marker became the count on the row");
 });
@@ -195,17 +195,22 @@ test("the fold rows light up under the pointer before they are clicked", () => {
   resetHover();
 });
 
-test("every body row starts on the same rail, icons on or off", () => {
+test("every body row starts on the row's arguments column, icons on or off", () => {
   for (const icons of [false, true]) {
     resetGroups();
     patchToolBoxFrames({ icons, groupTools: true });
     const chat = transcript();
     openBox(chat);
-    const body = frame(chat).filter((line) => line.trim().startsWith("│"));
+    const lines = frame(chat);
+    // The row above the body says where the arguments start; the body (its own
+    // rail, then the fold labels) has to begin on that same cell, so an opened
+    // call reads as one block instead of a row and a list at two left edges.
+    const row = lines.find((line) => line.includes("codemode ✓"))!;
+    const head = row.indexOf("codemode ✓") + "codemode ✓".length;
+    const argsColumn = head + row.slice(head).search(/\S/);
+    const body = lines.filter((line) => line.trim().startsWith("│"));
     assert.ok(body.length >= 4, body.join("\n"));
-    // ` │   │ <row>`: the group's rail, then the body's. The fold labels used to
-    // take the kind icon in front of them and lose the column.
-    for (const line of body) assert.match(line, /^ │ {3}│ /, line);
+    for (const line of body) assert.equal(line.indexOf("│", 2), argsColumn, line);
   }
   patchToolBoxFrames({ icons: false, groupTools: true });
 });

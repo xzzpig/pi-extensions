@@ -9,10 +9,11 @@
  * replies exactly as they are and the caller says so once at load.
  */
 
-import { highlightCode } from "@earendil-works/pi-coding-agent";
-import { visibleWidth } from "@earendil-works/pi-tui";
+import { sliceByColumn, visibleWidth } from "@earendil-works/pi-tui";
 import { visibleText } from "../draw/frame-draw.ts";
+import { paint } from "../draw/paint.ts";
 import { renderSplitDiff } from "../tools/split-diff.ts";
+import { highlightLines } from "../tools/lang-support.ts";
 import type { ThemeLike } from "../theme-access.ts";
 
 /**
@@ -43,12 +44,24 @@ export const RULE_GLYPH = "─";
  * block it cannot parse with one flat colour, so an alias can only add: `fish` is a
  * shell (bash's grammar reads its keywords, strings and comments right), while `.env`
  * and TOML are the same `key = value` + `# comment` shape as INI.
+ *
+ * `markdown` and `latex` are the two `highlightLines` draws itself when pi's
+ * highlighter has no grammar for them, which on a cold start is always.
  */
 const HIGHLIGHT_ALIASES: Record<string, string> = {
   fish: "bash",
   toml: "ini",
   env: "ini",
   dotenv: "ini",
+  md: "markdown",
+  markdown: "markdown",
+  mdx: "markdown",
+  tex: "latex",
+  latex: "latex",
+  ltx: "latex",
+  sty: "latex",
+  cls: "latex",
+  bib: "latex",
 };
 
 /** A fenced block found while the reply was rendered, in row order. */
@@ -78,11 +91,15 @@ export interface CodeBlockOptions {
   splitDiff: boolean;
   splitDiffMinWidth: number;
   canCopy: boolean;
+  /** The rule's own glyphs: the colour of the edges it joins. Its label stays muted. */
+  ruleColor: string;
 }
 
 /** A reply's blocks, plus the chip showing `copied` and the one under the pointer. */
 export interface CodeBlocks {
   blocks: CodeBlock[];
+  /** The quoted blocks that carry a chip, in row order, and the cells the chips cover. */
+  quoteSpans?: ChipSpan[];
   flash?: { index: number; until: number };
   /** The block whose chip the pointer is on, from the last move packet. */
   hover?: number;
@@ -91,10 +108,76 @@ export interface CodeBlocks {
 /** One column range a click on a chip covers. */
 export interface ChipSpan {
   row: number;
-  /** Index into `CodeBlocks.blocks`. */
+  /** Index into `CodeBlocks.blocks`, or a negative one for a quote's chip. */
   index: number;
   x: number;
   end: number;
+  /** What this chip copies, when it carries its own text: a quote does, a code block is read back by `index`. */
+  text?: string;
+}
+
+/**
+ * A quote's chip. A quoted block has no rule to hang one from, so it goes in the cell
+ * in front of the border, which is Markdown's own left padding: blank on every row, so
+ * the border and the text keep their columns and nothing re-wraps.
+ */
+export interface QuoteChip {
+  /** The border's first row without `│ `: how the block is found again among the rows. */
+  first: string;
+  /** The block's source, `>` prefixes and all: exactly what the chip copies. */
+  text: string;
+  chip: string;
+}
+
+/** The chip a `blockquote` token earns, or undefined when copying is off or it has no source. */
+export function quoteChip(lines: readonly string[], token: { raw?: string }, options: CodeBlockOptions): QuoteChip | undefined {
+  if (!options.canCopy) return undefined;
+  // The source, not the rendered text: a reader who copies a quote wants the `>`s back,
+  // and the bold and the links that the rows only show the result of.
+  const text = (token.raw ?? "").trimEnd();
+  if (!text.trim()) return undefined;
+  const first = visibleText(lines[0] ?? "").replace(/^│ ?/, "").trimEnd();
+  // A row that already carries a block's chip has no room for a second one: a quote that
+  // opens on a fenced block is copied by that block's chip, not by one in front of it.
+  if (!first || (lines[0] ?? "").includes(COPY_CHIP) || first.trimStart().startsWith(RULE_GLYPH)) return undefined;
+  return { first, text, chip: COPY_CHIP };
+}
+
+/**
+ * The rows with each quote's chip drawn where it goes, and the cells the chips cover.
+ * A quote whose first row has no blank cell in front of its border keeps its rows.
+ */
+export function spliceQuoteChips(rows: readonly string[], quotes: readonly QuoteChip[], theme: ThemeLike): { rows: string[]; spans: ChipSpan[] } {
+  const out = [...rows];
+  const spans: ChipSpan[] = [];
+  let cursor = 0;
+  for (const [index, quote] of quotes.entries()) {
+    const found = quoteRow(out, cursor, quote.first);
+    if (!found) continue;
+    const row = out[found.row]!;
+    const width = visibleWidth(row);
+    const chip = chipWord(theme, quote.chip, false);
+    out[found.row] = sliceByColumn(row, 0, found.col) + chip + sliceByColumn(row, found.col + 1, width - found.col - 1);
+    // A negative index, so a quote's chip never answers with a code block's text.
+    spans.push({ row: found.row, index: -1 - index, x: found.col, end: found.col + 1, text: quote.text });
+    cursor = found.row + 1;
+  }
+  return { rows: out, spans };
+}
+
+/**
+ * Where a quote starts: the first row at or below `from` that carries the quote's own first
+ * line behind its border, and a blank cell in front of that border for the chip.
+ */
+function quoteRow(rows: readonly string[], from: number, first: string): { row: number; col: number } | undefined {
+  for (let row = from; row < rows.length; row++) {
+    const text = visibleText(rows[row]!);
+    const match = /^( +)│ /.exec(text);
+    if (!match) continue;
+    if (!text.slice(match[0].length).startsWith(first)) continue;
+    return { row, col: match[1]!.length - 1 };
+  }
+  return undefined;
 }
 
 function infoWord(lang: string | undefined): string {
@@ -107,17 +190,18 @@ function bodyIndent(row: string | undefined): string {
 }
 
 /**
- * `─ fish copy ───────`: one colour, one row of the width asked for. The label and
- * the chip sit together right after the joint, and the rule runs on from there.
+ * `─ fish copy ───────`: one row of the width asked for. The label and the chip sit
+ * together right after the joint, and the rule runs on from there in the colour of
+ * the edges it joins, so a block inside a frame is drawn in the frame's own line.
  */
-function ruleRow(cells: number, theme: ThemeLike, lang = "", chip = ""): string {
+function ruleRow(cells: number, theme: ThemeLike, color: string, lang = "", chip = ""): string {
   const head = lang ? ` ${lang} ` : "";
   const chipPart = chip ? `${chip} ` : "";
   const fill = cells - visibleWidth(head) - visibleWidth(chipPart);
   // A label longer than the row keeps the rule honest: the words go, not the line.
-  if (cells < 4 || fill < 2) return theme.fg("muted", RULE_GLYPH.repeat(Math.max(0, cells)));
+  if (cells < 4 || fill < 2) return paint(theme, color, RULE_GLYPH.repeat(Math.max(0, cells)));
   // The chip keeps its own escapes, so the `copied` swap is a plain string replace.
-  return theme.fg("muted", head) + (chip ? chipWord(theme, chip, false) + theme.fg("muted", " ") : "") + theme.fg("muted", RULE_GLYPH.repeat(fill));
+  return theme.fg("muted", head) + (chip ? chipWord(theme, chip, false) + theme.fg("muted", " ") : "") + paint(theme, color, RULE_GLYPH.repeat(fill));
 }
 
 /** The chip's painted word: muted at rest, lit while the pointer is on it. */
@@ -170,8 +254,8 @@ export function isRuleOnly(line: string): boolean {
  * the shape is not what this expects, or the block is off, and then the caller keeps
  * pi's rows untouched.
  *
- * `lines` is the opening fence, one row per code line, the closing fence, and
- * sometimes a blank after it, so the body's extent is known without reading rows.
+ * Pi's own renderer returns an opening fence, one row per source line, a closing
+ * fence, and sometimes a blank after it.
  */
 export function ruleCodeToken(
   lines: readonly string[],
@@ -179,19 +263,21 @@ export function ruleCodeToken(
   width: number,
   options: CodeBlockOptions,
 ): { lines: string[]; block: CodeBlock } | undefined {
-  const count = token.text.split("\n").length;
-  if (!options.enabled || lines.length < count + 2 || width < 4) return undefined;
+  if (!options.enabled || width < 4) return undefined;
+  const closingFence = 1 + token.text.split("\n").length;
+  // A renderer like Open TUI may already have framed and wrapped the body.
+  if (visibleText(lines[0] ?? "") !== `\`\`\`${token.lang ?? ""}` || visibleText(lines[closingFence] ?? "") !== "```") return undefined;
   const lang = infoWord(token.lang);
   const indent = bodyIndent(lines[1]);
   // A replaced body can be a different number of rows (a diff's panes are), so the
   // block is rebuilt around it rather than patched in place.
   const replaced = bodyRows(token.text, lang, width, visibleWidth(indent), options);
-  const rows = replaced ? replaced.map((row) => `${indent}${row.trimEnd()}`) : lines.slice(1, 1 + count);
+  const rows = replaced ? replaced.map((row) => `${indent}${row.trimEnd()}`) : lines.slice(1, closingFence);
   const chip = options.canCopy ? chipLabels(options.icons).copy : "";
-  const open = ruleRow(width, options.theme, lang, chip);
-  const close = ruleRow(width, options.theme);
+  const open = ruleRow(width, options.theme, options.ruleColor, lang, chip);
+  const close = ruleRow(width, options.theme, options.ruleColor);
   return {
-    lines: [open, ...rows, close, ...lines.slice(2 + count)],
+    lines: [open, ...rows, close, ...lines.slice(closingFence + 1)],
     block: { lang, text: token.text, open: visibleText(open), close: visibleText(close), copyable: options.canCopy, chip },
   };
 }
@@ -199,7 +285,8 @@ export function ruleCodeToken(
 /**
  * Rows to put in place of pi's body, or undefined to keep pi's. A `diff` block goes
  * side by side when it fits, with the same renderer and switch as an edit's diff;
- * a language pi has no grammar for gets the closest one.
+ * a language pi has no grammar for gets the closest one — and Markdown and LaTeX,
+ * which pi's highlighter cannot parse at all on a cold start, get ours.
  */
 function bodyRows(text: string, lang: string, width: number, indent: number, options: CodeBlockOptions): string[] | undefined {
   if (lang === "diff" && options.splitDiff && options.splitDiffMinWidth <= width) {
@@ -207,7 +294,7 @@ function bodyRows(text: string, lang: string, width: number, indent: number, opt
     if (panes) return panes.lines;
   }
   const alias = HIGHLIGHT_ALIASES[lang];
-  return alias ? highlightCode(text, alias) : undefined;
+  return alias ? highlightLines(text, alias, options.theme) : undefined;
 }
 
 /**
@@ -215,7 +302,9 @@ function bodyRows(text: string, lang: string, width: number, indent: number, opt
  * whether it had one. What is left is the rule's own glyphs and its label.
  */
 function ruleText(row: string): { bare: string; prefixed: boolean } {
-  const text = visibleText(row).trim();
+  // A quote's chip sits in front of the border, so a block that opens on the quote's
+  // first row is met through it: `󰆒│ ─ fish ─` is still the block's opening rule.
+  const text = visibleText(row).trim().replace(new RegExp(`^${COPY_CHIP}\\s*`), "");
   const prefix = /^(?:[│>]\s*|\d+[.)]\s+)/.exec(text);
   return prefix ? { bare: text.slice(prefix[0].length).trim(), prefixed: true } : { bare: text, prefixed: false };
 }

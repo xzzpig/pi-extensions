@@ -10,10 +10,12 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { createEditToolDefinition, initTheme, Theme, ToolExecutionComponent } from "@earendil-works/pi-coding-agent";
+import { createBashToolDefinition, createEditToolDefinition, initTheme, Theme, ToolExecutionComponent } from "@earendil-works/pi-coding-agent";
 import { colorToHex, Container } from "@earendil-works/pi-tui";
+import { agentRunning } from "../src/live.ts";
 import { patchToolBoxFrames } from "../src/tools/tool-frame.ts";
-import { resetGroups, thinkingRuns } from "../src/tools/tool-groups.ts";
+import { renderGroupedTool } from "../src/tools/tool-group-view.ts";
+import { noteBoundary, openGroup, resetGroups, thinkingRuns } from "../src/tools/tool-groups.ts";
 
 initTheme("dark");
 const theme = (globalThis as unknown as Record<symbol, any>)[Symbol.for("@earendil-works/pi-coding-agent:theme")];
@@ -181,4 +183,52 @@ test("thinking runs come back as the same array until the text grows", () => {
 
   message.content.push({ type: "thinking", thinking: "Then the tests." });
   assert.deepEqual(thinkingRuns(message), ["Reading the config first", "Then the tests."]);
+});
+
+test("a settled call keeps its rows while a run is in flight", () => {
+  resetGroups();
+  noteBoundary({});
+  const bashDef = createBashToolDefinition(cwd);
+  const call = (command: string) => {
+    const c = new ToolExecutionComponent("bash", `call-${++nextId}`, { command }, {}, bashDef as any, ui as any, cwd);
+    c.setArgsComplete();
+    c.markExecutionStarted();
+    return c as unknown as Parameters<typeof renderGroupedTool>[0];
+  };
+  const done = call("ls");
+  (done as unknown as ToolExecutionComponent).updateResult({ content: [{ type: "text", text: "a" }], isError: false, durationMs: 20 } as any, false);
+  const running = call("pnpm test");
+  const body = ["unchanged body"];
+  const draw = (tool: Parameters<typeof renderGroupedTool>[0]) =>
+    renderGroupedTool(tool, W, theme, { icons: false, pinned: false }, () => body);
+
+  // One frame, top to bottom: the settled call's rows.
+  const frame = () => {
+    const rows = draw(done);
+    draw(running);
+    return rows;
+  };
+
+  agentRunning.set(true);
+  try {
+    frame();
+    openGroup(done);
+    const rows = frame();
+    // A run in flight used to send every call in the transcript down the uncached
+    // path, so a long session paid for each of them on every streamed token.
+    assert.equal(frame(), rows, "the same array, from the cache");
+
+    // Still let go when the call's own row moves: the running call lands with a
+    // wider note and duration, so the column every row shares grows.
+    (running as unknown as ToolExecutionComponent).updateResult(
+      { content: [{ type: "text", text: Array.from({ length: 120 }, (_, i) => `${i}`).join("\n") }], isError: false, durationMs: 83_000 } as any,
+      false,
+    );
+    frame();
+    const moved = frame();
+    assert.notEqual(moved, rows);
+    assert.notDeepEqual(moved, rows, "the row is re-aligned to the wider column");
+  } finally {
+    agentRunning.set(false);
+  }
 });

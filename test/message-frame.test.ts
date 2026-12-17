@@ -19,14 +19,14 @@ const THEME_KEY = Symbol.for("@earendil-works/pi-coding-agent:theme");
 
 const { patchContainerBoxes, patchMessageBoxes } = await import("../src/frame.ts");
 const { USER_MESSAGE_TIME } = await import("../src/messages/user-message.ts");
+const { chipLabels } = await import("../src/turns/code-blocks.ts");
 const {
   BranchSummaryMessageComponent,
   CompactionSummaryMessageComponent,
   CustomMessageComponent,
-  SkillInvocationMessageComponent,
   UserMessageComponent,
 } = await import("@earendil-works/pi-coding-agent");
-const { Box, Text, visibleWidth } = await import("@earendil-works/pi-tui");
+const { Box, Container, Text, visibleWidth } = await import("@earendil-works/pi-tui");
 
 /**
  * The tag-based theme above keeps assertions readable, but its `<fg:…>` tags
@@ -69,7 +69,6 @@ function fakeMessage() {
 for (const [name, Component, arg, color, icon] of [
   ["compaction", CompactionSummaryMessageComponent, fakeMessage(), COLORS.compaction, "\u{f066}"],
   ["branch summary", BranchSummaryMessageComponent, fakeMessage(), COLORS.branch, "\u{f126}"],
-  ["skill invocation", SkillInvocationMessageComponent, { name: "demo", content: "skill text" }, COLORS.skill, "\u{f0d0}"],
 ] as const) {
   test(`${name} box gets a rounded transparent frame in its own color`, () => {
     patchMessageBoxes(COLORS, true);
@@ -98,7 +97,7 @@ test("expanded compaction box renders its summary inside the frame", () => {
   patchMessageBoxes(COLORS, true);
   const component = new CompactionSummaryMessageComponent(fakeMessage() as any);
   component.setExpanded(true);
-  const lines: string[] = component.render(60);
+  const lines: readonly string[] = component.render(60);
   const body = lines.join("\n");
   assert.match(lines[0], new RegExp(`^<fg:${COLORS.compaction}>╭─+╮</fg>$`), "still framed when expanded");
   assert.ok(body.includes("summary text"), "summary kept");
@@ -122,22 +121,6 @@ test("the kind label moves into the top border and its spacer row goes away", ()
   });
 });
 
-test("an expanded skill box lifts its label; a collapsed one keeps it inline with the name", () => {
-  withAnsiTheme(() => {
-    patchMessageBoxes(COLORS, true);
-    const expanded = new SkillInvocationMessageComponent({ name: "demo", content: "skill text" } as any);
-    expanded.setExpanded(true);
-    const expandedRows = expanded.render(50).map(plainRow);
-    assert.match(expandedRows[0]!, /^╭─ .*\[skill\] ─+╮$/, "label in the border when it stands alone");
-    assert.ok(expandedRows[1]!.includes("demo"), "the skill name leads the body");
-
-    // Collapsed, the label shares its row with the name, so it is body, not title.
-    const collapsedRows = new SkillInvocationMessageComponent({ name: "demo", content: "skill text" } as any).render(50).map(plainRow);
-    assert.match(collapsedRows[0]!, /^╭─+╮$/, "plain border");
-    assert.ok(collapsedRows[1]!.includes("[skill]"), "label stays on the row with the name");
-  });
-});
-
 test("a custom message's type label moves into the border; a user's own [brackets] do not", () => {
   withAnsiTheme(() => {
     patchContainerBoxes(COLORS, { icons: true, includeUser: true });
@@ -156,7 +139,7 @@ test("a custom message's type label moves into the border; a user's own [bracket
 test("user message gets a frame in the user color and keeps its OSC133 zone markers", () => {
   patchContainerBoxes(COLORS, { icons: true, includeUser: true });
   const component = new UserMessageComponent("hello **world**" as never);
-  const lines: string[] = component.render(60);
+  const lines: readonly string[] = component.render(60);
 
   assert.match(lines[0], /^\x1b\]133;A\x07/, "zone start on first line");
   assert.match(lines.at(-1)!, /^\x1b\]133;B\x07\x1b\]133;C\x07/, "zone end+final on last line");
@@ -189,16 +172,17 @@ test("a framed user message hugs its text and carries the user icon in its top b
     // No blank row above the frame: pi puts a `Spacer(1)` in front of a user
     // message already, and a second one read as a stray gap (issue #29).
     const short = new UserMessageComponent("hi" as never).render(60).map(plain);
-    assert.deepEqual(short, ["╭────╮", "│ hi │", "╰────╯"]);
+    // The chip copies what you typed; with icons off it is the word.
+    assert.deepEqual(short, ["╭─ copy ─────╮", "│ hi         │", "╰────────────╯"]);
 
     // With icons the icon sits in the top border, not on the text's row, and
     // the box is never narrower than it needs.
     patchContainerBoxes(COLORS, { icons: true, includeUser: true });
     const iconedShort = new UserMessageComponent("hi" as never).render(60).map(plain);
     // Wider than its label, so the top border stays a border (#49).
-    assert.deepEqual(iconedShort, ["╭─ \u{f007} ─────╮", "│ hi      │", "╰─────────╯"]);
+    assert.deepEqual(iconedShort, [`╭─ \u{f007} ${chipLabels(true).copy} ─────╮`, "│ hi        │", "╰───────────╯"]);
     const iconed = new UserMessageComponent("hello there" as never).render(60).map(plain);
-    assert.deepEqual(iconed, ["╭─ \u{f007} ─────────╮", "│ hello there │", "╰─────────────╯"]);
+    assert.deepEqual(iconed, [`╭─ \u{f007} ${chipLabels(true).copy} ───────╮`, "│ hello there │", "╰─────────────╯"]);
     patchContainerBoxes(COLORS, { icons: false, includeUser: true });
 
     // A long one wraps, and the frame hugs the widest wrapped row, never past 60.
@@ -227,7 +211,7 @@ test("a user message puts a muted clock next to its icon", () => {
 test("custom message with default rendering gets a frame in the custom color", () => {
   patchContainerBoxes(COLORS, { icons: true, includeUser: true });
   const component = new CustomMessageComponent({ customType: "notice", content: "pay attention" } as any);
-  const lines: string[] = component.render(60);
+  const lines: readonly string[] = component.render(60);
   assert.ok(lines.some((l) => l.includes(`<fg:${COLORS.custom}>╭`)), "rounded top border in custom color");
   const body = lines.join("\n");
   assert.ok(body.includes("[notice]"), "label kept");
@@ -249,7 +233,7 @@ test("a custom message from another extension keeps its renderer and gets the fr
     { customType: "ad-process:notification", content: "ignored" } as any,
     (() => body) as any,
   );
-  const lines: string[] = component.render(60);
+  const lines: readonly string[] = component.render(60);
   assert.equal(lines.length, 3, "one body row between two borders");
   assert.ok(lines[0]!.includes(`<fg:${COLORS.custom}>╭`), "top border in the custom color");
   assert.ok(lines[1]!.includes("matched stdout: READY"), "body row kept");
@@ -268,6 +252,36 @@ test("an extension message that is not a subagent notice takes the custom glyph"
   const top = component.render(50)[0]!;
   assert.ok(top.includes("\u{f12e}"), "the custom message glyph");
   assert.ok(!top.includes("\u{f0c0}"), "not the subagent glyph");
+});
+
+test("an extension message's image keeps the rows it is drawn into (#91)", async () => {
+  const { Image, setCapabilities, resetCapabilitiesCache, setCellDimensions } = await import("@earendil-works/pi-tui");
+  // A 1×1 PNG; the size pi lays it out at comes from `dimensions`, a portrait screenshot.
+  const png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==";
+  setCellDimensions({ widthPx: 37, heightPx: 17 });
+  try {
+    for (const images of ["kitty", "iterm2"] as const) {
+      setCapabilities({ images, trueColor: true, hyperlinks: false });
+      patchContainerBoxes(COLORS, { icons: true, includeUser: true });
+      const image = new Image(png, "image/png", { fallbackColor: (s) => s }, { maxWidthCells: 60, maxHeightCells: 16 }, {
+        widthPx: 550,
+        heightPx: 1052,
+      });
+      const imageRows = image.render(56).length;
+      assert.ok(imageRows > 4, `${images}: a tall image, got ${imageRows} rows`);
+      // The image last, as an attachment notice draws it: its blank rows sit at the body's edge.
+      const body = new Container();
+      body.addChild(new Text("Attached [#image 1] shot.png", 0, 0));
+      body.addChild(image);
+      const component = new CustomMessageComponent({ customType: "image-paste", content: "x" } as any, (() => body) as any);
+      const out = component.render(60);
+      // Top border, the label row, the image's rows, bottom border.
+      assert.equal(out.length, 1 + 1 + imageRows + 1, `${images}: every row the image reserved is inside the frame`);
+      assert.ok(out.slice(1, -1).every((row) => row.startsWith("<fg:customCol>│</fg>")), `${images}: inside the side borders`);
+    }
+  } finally {
+    resetCapabilitiesCache();
+  }
 });
 
 // ── Notices Tidy can name from the message itself ──────────────────────────
@@ -383,6 +397,33 @@ test("a notice with only a type keeps the kind word in the border", () => {
   assert.ok(top.includes("watchdog blocker"), "the kind word, then the severity");
 });
 
+test("a notice and an extension's padded rows fit their frame: no ellipsis, every row full width (#105, #106)", () => {
+  // The repro from #105: a renderer that pads its row out to the width it is given.
+  const padded = () => ({ render: (width: number) => ["Short custom message".padEnd(width)], invalidate() {} });
+  const notice = {
+    customType: "subagent_control_notice",
+    content: "Short subagent notice",
+    details: { event: { agent: "Scout", type: "done" } },
+  };
+  for (const icons of [false, true]) {
+    patchContainerBoxes(COLORS, { icons, includeUser: true });
+    for (const width of [40, 74]) {
+      for (const [what, component] of [
+        ["notice", new CustomMessageComponent(notice as any, notDrawn as any)],
+        ["custom", new CustomMessageComponent({ customType: "frame-probe", content: "x" } as any, padded as any)],
+      ] as const) {
+        const { out } = withColors(() => (component as any).render(width) as string[]);
+        const rows = out.filter((row) => row !== "");
+        for (const row of rows) {
+          assert.equal(visibleWidth(row), width, `${what}, icons ${icons}, width ${width}: ${JSON.stringify(plainRow(row))}`);
+          assert.ok(!plainRow(row).includes("…"), `${what}, icons ${icons}: padding alone is not clipped`);
+        }
+        assert.ok(plainRow(rows[0]!).endsWith("╮"), `${what}, icons ${icons}: the top border reaches the right edge`);
+      }
+    }
+  }
+});
+
 test("unknown border color falls back to the original render", () => {
   patchMessageBoxes(COLORS, true);
   const component = new CompactionSummaryMessageComponent(fakeMessage() as any);
@@ -393,7 +434,7 @@ test("unknown border color falls back to the original render", () => {
     bg: (c: string, t: string) => t,
     bold: (t: string) => t,
   };
-  const lines: string[] = component.render(60);
+  const lines: readonly string[] = component.render(60);
   // Original Box render has no rounded border.
   assert.ok(!lines.some((l) => l.includes("╭")), "no frame on fallback");
 });

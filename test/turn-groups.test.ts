@@ -9,7 +9,9 @@ import { visibleText } from "../src/draw/frame-draw.ts";
 import { patchToolBoxFrames } from "../src/tools/tool-frame.ts";
 import { resetGroups } from "../src/tools/tool-groups.ts";
 import { claimHover, disableHoverForTests, enableHoverForTests, resetHover } from "../src/hover.ts";
-import { expandTurnForTool, TurnStore, TURN_ENTRY, turnOptions, turnStore, type CollapseTurns } from "../src/turns/turn-state.ts";
+import { expandTurnForTool, TurnStore, TURN_ENTRY, turnOptions, turnStore, type CollapseTurns, type Turn } from "../src/turns/turn-state.ts";
+import { summaryLine } from "../src/turns/turn-view.ts";
+import { getTheme } from "../src/theme-access.ts";
 
 initTheme("dark");
 const cwd = process.cwd();
@@ -34,6 +36,7 @@ function fixture(mode: CollapseTurns, groupOpen: boolean, pinned = "edit", expan
   }));
   const final: any = { ...messages[0], timestamp: 1500, stopReason: "stop", content: [{ type: "text", text: "Done" }] };
   const chat = new Container(); chat.addChild(new UserMessageComponent("Go"));
+  const tools: any[] = [];
   for (const message of messages) {
     chat.addChild(new AssistantMessageComponent(message, true));
     const call = message.content[1];
@@ -45,6 +48,7 @@ function fixture(mode: CollapseTurns, groupOpen: boolean, pinned = "edit", expan
     tool.setArgsComplete(); tool.markExecutionStarted();
     tool.updateResult({ content: [{ type: "text", text: "ok" }], isError: false, durationMs: 10 });
     chat.addChild(tool);
+    tools.push(tool);
   }
   chat.addChild(new AssistantMessageComponent(final, true));
   const store = new TurnStore(); turnStore.set(store);
@@ -57,11 +61,11 @@ function fixture(mode: CollapseTurns, groupOpen: boolean, pinned = "edit", expan
       { type: "custom", customType: TURN_ENTRY, data: saved },
     ]);
   }
-  return { chat, store };
+  return { chat, store, tools };
 }
 
-function rawFrame(chat: Container): string[] {
-  let rows: string[] = [];
+function rawFrame(chat: Container): readonly string[] {
+  let rows: readonly string[] = [];
   for (let pass = 0; pass < 5; pass++) rows = chat.render(W);
   return rows;
 }
@@ -86,6 +90,68 @@ function openGroups(chat: Container) {
   }
   assert.ok(headers(chat).every(line => line.includes("▾")));
 }
+
+test("folding a turn forgets which of its calls were open", () => {
+  const { chat, tools } = fixture("afterRun", false);
+  openTurn(chat, "afterRun");
+  openGroups(chat);
+  // Open a call's box the way a reader does: a click on its row.
+  send(chat, "click", (line) => line.includes("read ✓"));
+  assert.ok(tools.some((tool) => tool.expanded), "a call is open before the turn folds");
+
+  send(chat, "click", summary);
+  assert.ok(!frame(chat).some((line) => line.includes("THOUGHT_")), "the turn folded");
+
+  // Reopening starts from the plain rows the turn opened with, not from whatever
+  // was open inside it: the same rule a group follows for the boxes it holds.
+  send(chat, "click", summary);
+  assert.deepEqual(
+    tools.map((tool) => tool.expanded),
+    tools.map(() => false),
+    "reopening the turn starts from collapsed calls",
+  );
+});
+
+test("folding a turn forgets which thinking run was open", () => {
+  const { chat } = fixture("afterRun", false);
+  // An opened run's row takes a tick off the rail; a folded one sits on the rail.
+  const open = () => frame(chat).some((line) => line.includes("THOUGHT_0") && line.includes("├─"));
+  const thoughts = () => frame(chat).filter((line) => line.includes("THOUGHT_0")).length;
+  openTurn(chat, "afterRun");
+  openGroups(chat);
+  // Open a thought the way a reader does: a click on its row. The row takes a
+  // tick and the run's text starts on it.
+  send(chat, "click", (line) => line.includes("THOUGHT_0"));
+  assert.ok(open(), frame(chat).join("\n"));
+
+  send(chat, "click", summary);
+  assert.ok(!frame(chat).some((line) => line.includes("THOUGHT_")), "the turn folded");
+
+  // Reopening starts from the folded row: a turn forgets the thinking it had open,
+  // the way it forgets its boxes.
+  send(chat, "click", summary);
+  assert.equal(thoughts(), 1, frame(chat).join("\n"));
+  assert.ok(!open(), frame(chat).join("\n"));
+});
+
+test("a folded turn says what its scripts ran, not just how many scripts", () => {
+  const turn: Turn = {
+    messages: new Map(),
+    tools: new Map([
+      ["a", { name: "codemode", args: {}, nested: [{ name: "bash", count: 2 }, { name: "read", count: 1 }] }],
+      ["b", { name: "mcp__chrome_devtools__list_pages", args: {} }],
+    ]),
+    outcome: "completed",
+    startedAt: 1000,
+    endedAt: 2000,
+  };
+  const line = visibleText(summaryLine(turn, getTheme()!, 160, false, 2500));
+  // `2 calls` is still what opening the turn shows; the parenthesised kinds say
+  // what the one script in it did.
+  assert.match(line, /2 calls/, line);
+  assert.match(line, /codemode×1 \(bash×2 read×1\)/, line);
+  assert.match(line, /chrome_devtools×1/, `an MCP tool counts as its server, as nested ones do: ${line}`);
+});
 
 test("restored folded turns keep thoughts in the groups split by pinned tools", () => {
   for (const mode of ["off", "afterRun", "live"] as const) for (const groupOpen of [false, true]) {
@@ -247,4 +313,87 @@ test("a settled carrier hands back the same rows until something on them changes
 
   carrier.lastMessage.content[0].thinking = "A_NEW_THOUGHT";
   assert.match(visibleText(carrier.render(W).join("\n")), /A_NEW_THOUGHT/, "new text is drawn, not served from the last frame");
+});
+
+/**
+ * A wrapper that records its own calls is counted through the same way whichever
+ * record it keeps: pi's `codemode` list, or pi-fabric's audits.
+ */
+function wrappedTurn(toolName: string, result: Record<string, unknown>): Turn {
+  const store = new TurnStore();
+  turnStore.set(store);
+  store.begin(1000);
+  const step = {
+    role: "assistant", timestamp: 1100, provider: "test", model: "test", stopReason: "toolUse",
+    content: [{ type: "toolCall", id: "wrapped", name: toolName, arguments: {} }],
+  } as any;
+  const done = { role: "assistant", timestamp: 1300, provider: "test", model: "test", stopReason: "stop", content: [{ type: "text", text: "Done" }] } as any;
+  store.note({ role: "user", timestamp: 1000, content: "Go" } as any, true);
+  store.note(step, true);
+  store.note({ role: "toolResult", toolCallId: "wrapped", toolName, timestamp: 1200, isError: false, content: [{ type: "text", text: "ok" }], ...result } as any, true);
+  store.note(done, true);
+  const turn = store.byTool.get("wrapped")!;
+  store.settle(false, 1800);
+  return turn;
+}
+
+function wrappedLine(turn: Turn): string {
+  return visibleText(summaryLine(turn, getTheme()!, 200, false, 2000));
+}
+
+test("every program's calls hang on its own entry, codemode's and fabric's alike", () => {
+  const script = wrappedLine(wrappedTurn("codemode", {
+    details: { calls: [{ name: "bash", status: "ok" }, { name: "read", status: "error" }] },
+  }));
+  assert.match(script, /codemode×1 \(bash×1 read×1\)/, script);
+  assert.match(script, /1 nested failed/, script);
+
+  const program = wrappedLine(wrappedTurn("fabric_exec", {
+    details: {
+      audits: [
+        { ref: "pi.bash", tool: "bash", success: true, args: {}, result: { ok: true, output: "x" } },
+        { ref: "pi.read", tool: "read", success: false, error: "nope", args: {} },
+        { ref: "native.load", tool: "load", success: true, args: {}, result: { ok: true } },
+      ],
+    },
+  }));
+  // One call by the model; what its program ran hangs on it, the failure inside
+  // is a nested one, and fabric's own plumbing stays out of the count.
+  assert.match(program, /\b1 calls?\b/, program);
+  assert.match(program, /fabric_exec×1 \(bash×1 read×1\)/, program);
+  assert.match(program, /1 nested failed/, program);
+  assert.ok(!/(^|[^d] )1 failed/.test(program), program);
+  assert.ok(!program.includes("load×1"), "fabric's own plumbing stays out of the count");
+});
+
+test("a run woken without a message of yours opens to its own calls, not an empty line", () => {
+  resetGroups(); resetHover();
+  patchToolBoxFrames({ groupTools: true, groupOpen: false, icons: false, alwaysShowTools: ["edit", "write"] });
+  turnOptions.set({ ...turnOptions.get(), collapseTurns: "afterRun", frameFinalReply: true, icons: false });
+  const step = (id: string, at: number): any => ({
+    role: "assistant", timestamp: at, provider: "openai", model: "test", durationMs: 10, stopReason: "toolUse",
+    content: [{ type: "toolCall", id, name: "read", arguments: { path: `${cwd}/${id}.ts` } }],
+  });
+  const user = { role: "user", timestamp: 1000, content: "Go" };
+  const first = step("first-run-call", 1100);
+  const woken = step("woken-run-call", 2100);
+  const chat = new Container(); chat.addChild(new UserMessageComponent("Go"));
+  const tool = (message: any) => {
+    const call = message.content[0];
+    const component = new ToolExecutionComponent(call.name, call.id, call.arguments, {}, createReadToolDefinition(cwd) as any, { requestRender() {} } as any, cwd);
+    component.setArgsComplete(); component.markExecutionStarted();
+    component.updateResult({ content: [{ type: "text", text: "ok" }], isError: false, durationMs: 10 });
+    return component;
+  };
+  // pi starts the second run for a job's notice: no message of yours, no text before its call.
+  chat.addChild(new AssistantMessageComponent(first, true)); chat.addChild(tool(first));
+  chat.addChild(new AssistantMessageComponent(woken, true)); chat.addChild(tool(woken));
+  const store = new TurnStore(); turnStore.set(store);
+  store.begin(1000); store.note(user, true); store.note(first, true); store.settle(false, 1500);
+  store.begin(2000); store.note(woken, true); store.settle(false, 2500);
+  const second = store.byMessage.get("assistant:2100:openai:test")!;
+  second.open = true;
+  const lines = frame(chat);
+  assert.ok(lines.some((line) => /\b1 call\b/.test(line) && lines.indexOf(line) > lines.findIndex((l) => /▾ took/.test(l))),
+    `the open run shows a group of its own calls:\n${lines.join("\n")}`);
 });
