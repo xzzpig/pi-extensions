@@ -2,7 +2,7 @@
 
 Release history for `@xzzpig/pi-goal-x`; version headings refer only to this fork.
 Upstream history: [CHANGELOG.md](./CHANGELOG.md).
-Current upstream baseline (not a claim about older releases): [v0.34.1 / 27d9facf49e6](https://github.com/tmonk/pi-goal-x/tree/27d9facf49e66ee677770a74e26198a8bdcada8a).
+Current upstream baseline (not a claim about older releases): [v0.36.4 / 331d76e97859](https://github.com/tmonk/pi-goal-x/tree/331d76e97859e12854d8071c0073c9dd5446db12).
 
 Historical entries below were migrated from the repository's existing changelogs; missing dates and historical baselines have not been invented.
 
@@ -38,6 +38,17 @@ The previous mixed log placed the following fork baseline-capture notes under up
   no git object is created.
 - The auditor's tool whitelist, its `structured_output` verdict contract, the
   completion transaction, and the dashboard phase semantics are unchanged.
+
+## [0.13.0] - 2026-12-18
+
+### Upstream sync
+
+- Adopt [pi-goal-x v0.36.4](https://github.com/tmonk/pi-goal-x/tree/331d76e97859e12854d8071c0073c9dd5446db12): lazy engine, precompiled npm shell with source fallback, RPC controls, project-local settings and bounded live context. Existing session records need no migration.
+- Verification commands require explicit trust for the command and working directory in the Pi agent directory. An untrusted or failing command blocks completion. RPC alone cannot grant trust.
+- Auditor, supervisor and Oracle usage now consume the goal budget. Audit extensions remain explicit; Oracle project resources require opt-in and project trust. The auditor timeout defaults to 30 minutes; `auditor.maxToolCalls` defaults to 0 (unlimited).
+- `/goal-resume` submits text before attempting resume, even if resume fails. Busy sessions use steering; an interrupted turn can discard that message. Check delivery before resending. Idle sessions use a follow-up.
+- Four consecutive automatic turns without tools pause by default (`maxIdleTurns: 0` disables this; slow backoff retains its exception). HTTP 499 is retryable. Unfocus supersedes retained policy with an on-hold notice.
+- Keep shared tweak diffs, explicit handoff confirmation, structured delegated verdicts and workflow gates. Protect stable history with a TTL-compatible cache breakpoint where capacity permits.
 
 ## [0.12.12] - 2026-12-11
 

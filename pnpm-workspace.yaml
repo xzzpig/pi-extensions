@@ -23,7 +23,7 @@ catalog:
 # Keep the @earendil-works core tree the host-facing packages compile against
 # at the version the host pi runs (1.1.0). Without these, pi-coding-agent's
 # caret ranges pull newer releases (e.g. pi-agent-core 1.4.0) into dev-time
-# types. Subagents requires Pi 1.2.0 and goal-x requires Pi 1.4.0;
+# Subagents uses Pi 1.2.0. Goal-X tests on 1.10.0 and supports 1.4.0+;
 # parent-specific overrides preserve each SDK baseline without raising the
 # shared catalog.
 # Sentinel and OpenSpec use the Pi 1.5 SDK for pi-schema; the subagents
@@ -47,6 +47,13 @@ overrides:
   "@xzzpig/pi-sandbox>@earendil-works/pi-tui": "1.5.2"
   "@earendil-works/pi-coding-agent@1.5.0>@earendil-works/pi-agent-core": "1.5.0"
   "@earendil-works/pi-coding-agent@1.5.2>@earendil-works/pi-agent-core": "1.5.2"
+  "@earendil-works/pi-coding-agent@1.10.0>@earendil-works/pi-agent-core": "1.10.0"
+  "@earendil-works/pi-coding-agent@1.10.0>@earendil-works/pi-ai": "1.10.0"
+  "@earendil-works/pi-coding-agent@1.10.0>@earendil-works/pi-codemode": "1.10.0"
+  "@earendil-works/pi-coding-agent@1.10.0>@earendil-works/pi-mcp": "1.10.0"
+  "@earendil-works/pi-coding-agent@1.10.0>@earendil-works/pi-tui": "1.10.0"
+  "@earendil-works/pi-agent-core@1.10.0>@earendil-works/pi-ai": "1.10.0"
+  "@earendil-works/pi-ai@1.10.0>@earendil-works/pi-telemetry": "1.10.0"
   "@earendil-works/pi-coding-agent@1.7.0>@earendil-works/pi-agent-core": "1.7.0"
   "@earendil-works/pi-coding-agent@1.5.0>@earendil-works/pi-ai": "1.5.0"
   "@earendil-works/pi-coding-agent@1.5.2>@earendil-works/pi-ai": "1.5.2"
@@ -68,9 +75,9 @@ overrides:
   "@earendil-works/pi-ai@1.7.0>@earendil-works/pi-telemetry": "1.7.0"
   "@xzzpig/pi-sessions>@earendil-works/pi-coding-agent": "1.4.0"
   "@xzzpig/pi-sessions>@earendil-works/pi-tui": "1.4.0"
-  "@xzzpig/pi-goal-x>@earendil-works/pi-ai": "1.4.0"
-  "@xzzpig/pi-goal-x>@earendil-works/pi-coding-agent": "1.4.0"
-  "@xzzpig/pi-goal-x>@earendil-works/pi-tui": "1.4.0"
+  "@xzzpig/pi-goal-x>@earendil-works/pi-ai": "1.10.0"
+  "@xzzpig/pi-goal-x>@earendil-works/pi-coding-agent": "1.10.0"
+  "@xzzpig/pi-goal-x>@earendil-works/pi-tui": "1.10.0"
   "@earendil-works/pi-coding-agent@1.4.0>@earendil-works/pi-agent-core": "1.4.0"
   "@earendil-works/pi-coding-agent@1.4.0>@earendil-works/pi-ai": "1.4.0"
   "@earendil-works/pi-coding-agent@1.4.0>@earendil-works/pi-codemode": "1.4.0"

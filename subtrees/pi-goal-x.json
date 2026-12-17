@@ -4,13 +4,18 @@
   "prefix": "packages/pi-goal-x",
   "source": "https://github.com/tmonk/pi-goal-x.git",
   "remote": "upstream-pi-goal-x",
-  "ref": "v0.34.1",
-  "version": "v0.34.1",
-  "upstreamCommit": "27d9facf49e66ee677770a74e26198a8bdcada8a",
+  "ref": "v0.36.4",
+  "version": "v0.36.4",
+  "upstreamCommit": "331d76e97859e12854d8071c0073c9dd5446db12",
   "squash": true,
-  "lastSyncedAt": "2026-10-29T16:24:28Z",
-  "notes": "Forked from the pi-goal-x upstream. Capability contracts live in openspec (spec goal-completion-auditing; the goal-persisted-event-channels spec for the persisted message channels; the S1/S2 auditor seams for pi-openspec-x live in openspec change add-pi-openspec-x, design D10; openspec change minimize-goal-model-telemetry / goal-lifecycle for the main-model view boundary; and openspec change silence-unfocused-goal-prompts for the retired unfocused model reminder) and openspec change show-dynamic-audit-checklist for attempt-local checklist presentation, and in the package-local spec specs/2026-09-12-escape-foreign-ui-prompt-guard for the Escape/ui-prompt guard. The focused-goal workflow control contract is documented in openspec change harden-opsx-flow-lifecycle and specs/2026-11-17-workflow-control inside the package. 外部目标根的回滚备份约定见 specs/2026-11-19-rollback-storage-root。 此次获批的既有扩展集成测试对齐不改变 goal-x 生产语义，见 harden-opsx-flow-lifecycle 实施记录。 新版目标交接与受限取消聚焦约定见 unify-opsx-planning-entry-and-replan 的 goal-lifecycle 增量。交接可能归档源目标，使用严格交互的原生任务确认，不影响普通任务确认默认值。 焦点观察约定见 OpenSpec 的 goal-lifecycle 规格及归档变更 show-opsx-flow-status-pill。",
+  "lastSyncedAt": "2026-12-18T02:49:13+08:00",
+  "notes": "Forked from the pi-goal-x upstream. Capability contracts live in openspec (spec goal-completion-auditing; the goal-persisted-event-channels spec for the persisted message channels; the S1/S2 auditor seams for pi-openspec-x live in openspec change add-pi-openspec-x, design D10; openspec change minimize-goal-model-telemetry / goal-lifecycle for the main-model view boundary; and openspec change silence-unfocused-goal-prompts for the retired unfocused model reminder) and openspec change show-dynamic-audit-checklist for attempt-local checklist presentation, and in the package-local spec specs/2026-09-12-escape-foreign-ui-prompt-guard for the Escape/ui-prompt guard. The focused-goal workflow control contract is documented in openspec change harden-opsx-flow-lifecycle and specs/2026-11-17-workflow-control inside the package. 外部目标根的回滚备份约定见 specs/2026-11-19-rollback-storage-root。 此次获批的既有扩展集成测试对齐不改变 goal-x 生产语义，见 harden-opsx-flow-lifecycle 实施记录。 新版目标交接与受限取消聚焦约定见 unify-opsx-planning-entry-and-replan 的 goal-lifecycle 增量。交接可能归档源目标，使用严格交互的原生任务确认，不影响普通任务确认默认值。 焦点观察约定见 OpenSpec 的 goal-lifecycle 规格及归档变更 show-opsx-flow-status-pill。 On sync remove resurrected package-lock.json (workspace pnpm), goal-draft-start.ts, goal-drafting-tools.ts and goal-settings-menu.ts after reconciling their behavior into fork handlers.",
   "knownDebt": [
+    {
+      "kind": "other",
+      "path": "packages/pi-goal-x/tests/goal-runtime-speed.test.ts",
+      "reason": "[policy] Fork engine budget: <=85 files and <730000 source characters versus upstream 75/530000. Measured 82/708468 after isolating audit execution; retain synchronous workflow and cancellation support. Revisit when upstream supports equivalent features."
+    },
     {
       "kind": "other",
       "path": "packages/pi-goal-x/extensions/goal-{commands,scheduler}.ts",
@@ -115,12 +120,6 @@
       "recordedAt": "2026-09-28T05:40:00+08:00"
     },
     {
-      "kind": "noise",
-      "path": "packages/pi-goal-x/tests/integration/extension.test.ts",
-      "reason": "[artifact] Diff-alignment artifact: the fork's code move and try-block wrapping indent these upstream-origin lines one level deeper than upstream, so the raw-vs-`-w` numstat delta is whitespace that cannot be restored without breaking the fork structure.",
-      "recordedAt": "2026-09-28T05:40:00+08:00"
-    },
-    {
       "kind": "lint",
       "path": "packages/pi-goal-x/tests/integration/extension.test.ts",
       "reason": "[baseline] Two error-swallowing findings in best-effort temporary-directory cleanup are byte-identical in the merge base, pre-sync fork and upstream v0.34.1. Preserve upstream bytes under the current-change-only lint policy; revisit if the upstream fixture cleanup changes."
@@ -219,9 +218,90 @@
       "path": "packages/pi-goal-x/tests/fork-production-viewport.test.ts",
       "reason": "[test] The real-SDK viewport child suite needs ~119s on this machine against upstream's 120s execFileSync cap, so the full parallel suite failed with ETIMEDOUT (measured: isolated 113.9s, full run 120039ms). The cap is raised to 240s with the assertions untouched; lower it again once upstream gives the child a stable budget or the suite gets faster.",
       "recordedAt": "2026-12-08"
+    },
+    {
+      "kind": "lint",
+      "path": "packages/pi-goal-x/extensions/goal-engine.ts",
+      "reason": "[baseline] Upstream 0.36.4 (331d76e97859) uses unknown tool returns and double casts on the stand-in event and tool registration APIs."
+    },
+    {
+      "kind": "lint",
+      "path": "packages/pi-goal-x/extensions/goal-events.ts",
+      "reason": "[baseline] Upstream 0.36.4 (331d76e97859) retains an empty catch around rejectCheckpoint when a continuation is no longer actionable."
+    },
+    {
+      "kind": "lint",
+      "path": "packages/pi-goal-x/extensions/goal-oracle.ts",
+      "reason": "[baseline] The two modelRegistry and createAgentSession double casts are unchanged from upstream 331d76e97859."
+    },
+    {
+      "kind": "deleted",
+      "path": "packages/pi-goal-x/extensions/goal-draft-start.ts",
+      "reason": "[policy] Draft start and one-shot wait are integrated in goal-drafting.ts with fork draft ownership."
+    },
+    {
+      "kind": "deleted",
+      "path": "packages/pi-goal-x/extensions/goal-drafting-tools.ts",
+      "reason": "[policy] The fork proposal/tweak tool shares goal-drafting.ts; do not install a second questionnaire tool."
+    },
+    {
+      "kind": "deleted",
+      "path": "packages/pi-goal-x/extensions/goal-settings-menu.ts",
+      "reason": "[policy] The fork command menu edits nested auditor settings via the shared settings layer."
+    },
+    {
+      "kind": "noise",
+      "path": "packages/pi-goal-x/extensions/goal-auditor.ts",
+      "reason": "[artifact] Diff alignment across retained fork blocks: Delegated auditor replaces inline child sessions; resource loader extracted for lazy loading."
+    },
+    {
+      "kind": "noise",
+      "path": "packages/pi-goal-x/extensions/goal-commands.ts",
+      "reason": "[artifact] Diff alignment across retained fork blocks: Retained workflow control, settings menu and command dispatch replace upstream command blocks."
+    },
+    {
+      "kind": "noise",
+      "path": "packages/pi-goal-x/extensions/goal-core-tools.ts",
+      "reason": "[artifact] Diff alignment across retained fork blocks: Fork detailed queries and workflow gates keep nested tool handlers and Oracle accounting."
+    },
+    {
+      "kind": "noise",
+      "path": "packages/pi-goal-x/extensions/goal-service.ts",
+      "reason": "[artifact] Diff alignment across retained fork blocks: Fork ownership checks and storage facade retain scoped mutation paths."
+    },
+    {
+      "kind": "noise",
+      "path": "packages/pi-goal-x/extensions/goal-shell.ts",
+      "reason": "[artifact] Diff alignment across retained fork blocks: Per-engine draft renderers and lazy workflow registration surround upstream dispatch."
+    },
+    {
+      "kind": "noise",
+      "path": "packages/pi-goal-x/extensions/goal-task-confirmation.ts",
+      "reason": "[artifact] Diff alignment across retained fork blocks: Interactive handoff confirmation retains a distinct dialog guard."
+    },
+    {
+      "kind": "noise",
+      "path": "packages/pi-goal-x/extensions/goal-task-tools.ts",
+      "reason": "[artifact] Diff alignment across retained fork blocks: Preserve fork batch validation and task confirmation inside native tool handlers."
+    },
+    {
+      "kind": "noise",
+      "path": "packages/pi-goal-x/extensions/prompts/goal-prompts.ts",
+      "reason": "[artifact] Diff alignment across retained fork blocks: Bounded policy and objective allocations retain fork audit guidance."
+    },
+    {
+      "kind": "noise",
+      "path": "packages/pi-goal-x/extensions/widgets/goal-dashboard-renderer.ts",
+      "reason": "[artifact] Diff alignment across retained fork blocks: Retain fork dashboard task and audit regions and rendering boundaries."
+    },
+    {
+      "kind": "noise",
+      "path": "packages/pi-goal-x/extensions/widgets/goal-escape-dialog.ts",
+      "reason": "[artifact] Diff alignment across retained fork blocks: Fork dialog preserves parked-auditor continuation and explicit bypass."
     }
   ],
   "reapplyOnSync": [
+    "Keep the 50000-character light shell gate, fork engine 85-file/730000-character gate and lazy-module assertions. Keep fork-audit-registry.ts synchronous and shared; register the default auditor at session start but load completion on demand with session/focus/draft checks.",
     "在 goal-state.ts 的焦点赋值路径上保留最小会话级焦点变更通知接缝；实际变更且有当前会话时才发出，协议与异常隔离在 fork-only 模块中。",
     "带正文恢复：保留 goal-commands.ts 将带正文分支交给 fork-goal-resume-message.ts 的接缝，只传入既有目标选择（同步通知选定目标）和恢复回调；监听、等待、身份复核和发送均由 fork 模块处理；带正文的恢复等待不持有外层模态，保留真实选择器模态和原 Esc 路由；goal-scheduler.ts 保留 user-message 启动模式，复用恢复写入但不安排 kickoff。重生成测试清单。",
     "上次审计失败展示：重施 goal-ledger-index.ts 的共享尝试投影接缝，以及 goal-ledger.ts 的派生版本校验、终态字段校验与有界 widget getter；goal-state.ts 将 getter 接到两个 widget 注册入口，widgets/goal-widget.ts、goal-dashboard-model.ts、goal-dashboard-renderer.ts 保留普通视图失败摘要、基线任务窗口试算和极矮布局接缝，goal-status.ts 保留 verbose 完整报告接缝。同步重生成 tests/.test-manifest.json，保持新增行为覆盖在 fork 测试中。",
@@ -265,7 +345,7 @@
     "packaging identity (repository.url, files allowlist, per-package lockfile policy) is enforced by scripts/check-fork-identity.mjs — run `node scripts/check-fork-identity.mjs` after every subtree pull/sync",
     "Keep pi.changelogPath pointing to ./FORK-CHANGELOG.md, ship the fork log and any upstream changelog, and retain README release-history navigation. Never append fork releases to the upstream log; follow docs/fork-changelogs.md.",
     "Preserve the narrow optional GoalWorkflowClear hooks in goal-commands.ts around native clear confirmation and archival, including routeNativeGoalClear after the target is resolved; unclaimed goals keep ordinary rollback.",
-    "Preserve the resumeWithWorkflowPreparation seam at the native focus-confirmed session restore and both forms of goal-resume before scheduler.resume; retain scoped workflow control. With a user message, await preparation, preserve the user-message scheduler mode, and send the message only on successful resume. Keep the native event bus in tests/stabilization-utils.ts so the blocker-result regression exercises ordinary resume through the preparation seam.",
+    "Preserve the resumeWithWorkflowPreparation seam at the native focus-confirmed session restore and both forms of goal-resume before scheduler.resume; retain scoped workflow control. Send text first (idle followUp, busy steer) independently of resume success. Preserve user-message mode and never replay interrupted steering. Keep the native event bus in tests/stabilization-utils.ts so the blocker-result regression exercises ordinary resume through the preparation seam.",
     "同步后核对 tests/integration/extension.test.ts 的既有设置用例：测试设置仅使用 fixture，断言当前嵌套字段、全部菜单行、两原生任务工具禁用拒绝以及重新启用后真实写入。",
     "Retain the optional requireInteractive switch in goal-task-confirmation.ts for the fork-only successor handoff; normal task confirmation defaults stay unchanged.",
     "Preserve the task-list confirmation frame in goal-task-confirmation.ts: render the box at the host overlay width instead of the fixed 64-column cap, and truncate the footer hint to the frame so the right border cannot overflow the dialog.",
@@ -275,7 +355,12 @@
     "在 goal-commands.ts 将原生 unfocus handler 接到 fork-only workflow control，在 reconcile 之后、变更焦点前复核已确认的身份；普通 /goal-unfocus 不传此守卫。",
     "在 goal-completion.ts 保留最终事务 guardGoalWorkflowCommit 薄包装：事务主体仍在上游文件且未重排，只有已注册 guard 的目标异步复验，并把既有独立审计成功路径的审计身份交给提交前检查，成功提交后才通知已注册的观察方；编排在 fork-only fork-completion-flow.ts 的审计前检查，并等待所有提交结果后才发布 completed 通知。",
     "可配置供应商错误恢复(configure-goal-provider-error-recovery)：重施 goal-events.ts 的 agent_end 接缝（改调 fork-only extensions/fork-provider-error-recovery.ts，并删除失效的 hasNetworkErrorAssistantMessage import）、goal-format.ts 的 isNonTransientProviderErrorText 导出，以及 tests/goal-settings.test.ts 中 networkRecovery resolved 形状新增 recoverableErrors 的三处断言（显式传入临时 PI_GOAL_GLOBAL_SETTINGS_FILE，禁止读取操作者配置）；保留 networkRecovery.recoverableErrors 叶子、其默认 [] 与 docs/provider-error-recovery.md 的 files 条目。同时重施 tests/fork-production-viewport.test.ts 的 240s 子进程超时（上游 120s 在本机会 ETIMEDOUT，断言不变）。",
-    "审计范围反馈 (guard-goal-audit-scope)：同步时重施 goal-auditor.ts 的共享审计指引、prompts/goal-prompts.ts 的执行策略、goal-events.ts/goal-state.ts 的有效拒绝与有界动态回放接缝、goal-compaction.ts/goal-format.ts 的历史参考措辞、goal-core-tools.ts 的页外提示、package.json 的审计反馈文档、tests/.test-manifest.json 的测试入口及 tests/goal-core-tools.test.ts 的既有 warm context 断言（过长多行报告只指向完整记录）。"
+    "审计范围反馈 (guard-goal-audit-scope)：同步时重施 goal-auditor.ts 的共享审计指引、prompts/goal-prompts.ts 的执行策略、goal-events.ts/goal-state.ts 的有效拒绝与有界动态回放接缝、goal-compaction.ts/goal-format.ts 的历史参考措辞、goal-core-tools.ts 的页外提示、package.json 的审计反馈文档、tests/.test-manifest.json 的测试入口及 tests/goal-core-tools.test.ts 的既有 warm context 断言（过长多行报告只指向完整记录）。",
+    "Use upstream live retention and bounded continuation triggers without new pi-goal-context-event or pi-goal-state-event snapshots. Preserve existing sessions, compact tool details, explicit verbose and paginated reads, and the synchronous continuation veto.",
+    "Oracle resource binding requires explicit projectResources and trusted project; keep upstream RPC auditor toggle and local three-scope settings.",
+    "Keep the lazy engine, source fallback, external Pi packages and staged precompiled shell. Separate synchronous audit invalidation from lazy completion; recheck ownership across import. Preserve verify trust under the agent directory and reject untrusted commands before audit.",
+    "Charge delegated audit, supervisor and Oracle tokens to the owning goal. Only named auditor extensions; no automatic project discovery. Keep structured verdict and explicit trust for Oracle resources.",
+    "Keep the optional stable assistant cache anchor inside the four-marker limit, TTL compatible and off thinking blocks. Read both childLines and mouseLayout in fullscreen confirmation."
   ],
   "doNotReintroduce": [
     "不要把焦点通知变成控制请求、持久化事件或授权证明；通知失败不改变原生焦点操作与调度。",
@@ -313,6 +398,7 @@
     "Never allow headless defaults or PI_GOAL_AUTO_CONFIRM to authorize a first successor handoff that archives the source goal.",
     "Do not move workflow tweak admission before confirmation, revive in-place goal revision for successor handoff, or recapture its execution baseline.",
     "Do not change production settings-lock limits to stabilize the concurrent test fixture, or replace observed native child bootstrap in the continuation SDK test with a root launch acknowledgement.",
-    "Do not turn networkRecovery.recoverableErrors into a default-on list, a regular-expression field, or an append-only extension of a fork built-in list: the confirmed contract is an empty default, literal case-insensitive substrings, and the built-in quota/billing denial evaluated first (openspec/specs/goal-lifecycle/spec.md, change configure-goal-provider-error-recovery)."
+    "Do not turn networkRecovery.recoverableErrors into a default-on list, a regular-expression field, or an append-only extension of a fork built-in list: the confirmed contract is an empty default, literal case-insensitive substrings, and the built-in quota/billing denial evaluated first (openspec/specs/goal-lifecycle/spec.md, change configure-goal-provider-error-recovery).",
+    "Never let RPC, headless or automated calls silently authorize verification commands or successor archival. Do not retry interrupted /goal-resume steering."
   ]
 }
