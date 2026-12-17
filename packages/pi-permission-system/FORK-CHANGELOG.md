@@ -54,7 +54,7 @@ Historical entries below were migrated from the repository's existing changelogs
 ### Upstream provenance
 
 - Upstream v40.1.2: [source dcb4cc3d9643](https://github.com/gotgenes/pi-packages/tree/dcb4cc3d96438652e824ff19fae15085cfeec2b0/packages/pi-permission-system); [recorded sync metadata](https://github.com/xzzpig/pi-extensions/blob/7ecf2299f09844d1730e6b86af8d791a6453e899/subtrees/pi-permission-system.json).
-- Upstream v42.0.0: [source 112afd03558d](https://github.com/gotgenes/pi-packages/tree/2b8b8be4a0b6e63c7c68e36074b5a7a8d1d2e167/packages/pi-permission-system); [recorded sync metadata](https://github.com/xzzpig/pi-extensions/blob/0d42c7f516b6b773c900c79ec964761bbe0accb2/subtrees/pi-permission-system.json).
+- Upstream v42.0.0: [source 112afd03558d](https://github.com/gotgenes/pi-packages/tree/112afd03558d89b55c12f92af90bce7fd21b96ce/packages/pi-permission-system); [recorded sync metadata](https://github.com/xzzpig/pi-extensions/blob/0d42c7f516b6b773c900c79ec964761bbe0accb2/subtrees/pi-permission-system.json).
 
 ## [1.7.0] — 2026-10-10
 

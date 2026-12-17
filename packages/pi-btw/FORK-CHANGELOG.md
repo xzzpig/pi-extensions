@@ -28,7 +28,7 @@ Historical entries below were migrated from the repository's existing changelogs
 ### Upstream provenance
 
 - Upstream v0.8.0: [source 2bf85893c375](https://github.com/dbachelder/pi-btw/tree/2bf85893c3755a09e987ce23468757d82bc20e16); [recorded sync metadata](https://github.com/xzzpig/pi-extensions/blob/a35b18d44c4a1f574a001c9777e97913432c4af8/subtrees/pi-btw.json).
-- Upstream v0.8.1: [source 374465f0a2bd](https://github.com/dbachelder/pi-btw/tree/fc34d9222aaf2c1dbd2c198ba6566024e72448d2); [recorded sync metadata](https://github.com/xzzpig/pi-extensions/blob/0d42c7f516b6b773c900c79ec964761bbe0accb2/subtrees/pi-btw.json).
+- Upstream v0.8.1: [source 374465f0a2bd](https://github.com/dbachelder/pi-btw/tree/374465f0a2bd3df502c4f981405e61567d92046b); [recorded sync metadata](https://github.com/xzzpig/pi-extensions/blob/0d42c7f516b6b773c900c79ec964761bbe0accb2/subtrees/pi-btw.json).
 
 ## 0.11.1 — 2026-11-01
 

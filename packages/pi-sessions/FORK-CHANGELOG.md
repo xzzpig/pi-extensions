@@ -24,7 +24,7 @@ Initial `@xzzpig` fork of `Sion10032/pi-sessions` at upstream `0.2.0`.
 
 ### Upstream sync
 
-- Imported `packages/pi-sessions` from [Sion10032/pi-extensions@8e81d7560748](https://github.com/Sion10032/pi-extensions/tree/8e81d75607488466c6c4362f21f8e809ae122a6c) as a squashed subtree.
+- Imported `packages/pi-sessions` from [Sion10032/pi-extensions@5f49f02df6aa](https://github.com/Sion10032/pi-extensions/tree/5f49f02df6aa4fc99d3828e9adea6429b11b3251) as a squashed subtree.
 
 ### Fork changes
 

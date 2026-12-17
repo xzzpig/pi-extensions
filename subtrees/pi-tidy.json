@@ -6,7 +6,7 @@
   "remote": "upstream-pi-tidy",
   "ref": "v0.14.2",
   "version": "0.14.2",
-  "upstreamCommit": "c8b4ca39d7400fdaa18b01e674278e2ada72cfd1",
+  "upstreamCommit": "011e5a5e30fe9618511753ac50e3243f222e9cc8",
   "squash": true,
   "lastSyncedAt": "2026-12-17T11:37:02+08:00",
   "notes": "Fork of Andy8647/pi-tidy. Rendering ownership and coexistence behavior are specified in openspec/changes/import-pi-tidy-fork; performance adaptations are specified in openspec/specs/tidy-transcript-rendering; fork-only logic belongs under fork/.",

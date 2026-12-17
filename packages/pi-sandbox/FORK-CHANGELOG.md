@@ -86,7 +86,7 @@ Historical entries below were migrated from the repository's existing changelogs
 ### Upstream provenance
 
 - Upstream v0.7.3: [source 6a0681e8dba4](https://github.com/carderne/pi-sandbox/tree/6a0681e8dba42e259607e146ff585178348931da); [recorded sync metadata](https://github.com/xzzpig/pi-extensions/blob/b04ba8d370c850531221fd5aca968a0e8a8410c8/subtrees/pi-sandbox.json).
-- Upstream v0.8.1: [source f22dcd672ee3](https://github.com/carderne/pi-sandbox/tree/feba36f26efe10f8a8d5817572d79ccc206c3320); [recorded sync metadata](https://github.com/xzzpig/pi-extensions/blob/a7b9800188ef709e12217342336cf01ed585a08b/subtrees/pi-sandbox.json).
+- Upstream v0.8.1: [source f22dcd672ee3](https://github.com/carderne/pi-sandbox/tree/f22dcd672ee3ce16dc56999d0868ef6f76f49565); [recorded sync metadata](https://github.com/xzzpig/pi-extensions/blob/a7b9800188ef709e12217342336cf01ed585a08b/subtrees/pi-sandbox.json).
 - sandbox-runtime upstream v0.0.79: [source b280dd6f47c6](https://github.com/carderne/sandbox-runtime/tree/b280dd6f47c65e906369d3e39b08e64bcc9eaaf8); [recorded sync metadata](https://github.com/xzzpig/pi-extensions/blob/a7b9800188ef709e12217342336cf01ed585a08b/subtrees/sandbox-runtime.json).
 
 ## 0.8.2

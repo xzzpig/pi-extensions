@@ -2,7 +2,7 @@
 
 Release history for `@xzzpig/pi-tidy`; version headings refer only to this fork.
 Upstream history: [CHANGELOG.md](./CHANGELOG.md).
-Current upstream baseline (not a claim about older releases): [0.14.2 / c8b4ca39d740](https://github.com/Andy8647/pi-tidy/tree/c8b4ca39d7400fdaa18b01e674278e2ada72cfd1).
+Current upstream baseline (not a claim about older releases): [0.14.2 / 011e5a5e30fe](https://github.com/Andy8647/pi-tidy/tree/011e5a5e30fe9618511753ac50e3243f222e9cc8).
 
 Historical entries below were migrated from the repository's existing changelogs; missing dates and historical baselines have not been invented.
 
@@ -10,7 +10,7 @@ Historical entries below were migrated from the repository's existing changelogs
 
 ### Upstream sync
 
-- Adopt [pi-tidy 0.14.2](https://github.com/Andy8647/pi-tidy/tree/c8b4ca39d7400fdaa18b01e674278e2ada72cfd1): nested calls, interactive settings, copy controls and optional folded reply spacing.
+- Adopt [pi-tidy 0.14.2](https://github.com/Andy8647/pi-tidy/tree/011e5a5e30fe9618511753ac50e3243f222e9cc8): nested calls, interactive settings, copy controls and optional folded reply spacing.
 - User messages and final replies now follow the rail default unless explicitly configured. `/tidy settings` includes `nativeThinking`, `frameTools` and `writePreview`; the latter two require reload.
 - Keep host status and native thinking. Only suppress duplicate work reports when tidy owns the tool frames.
 
@@ -83,4 +83,4 @@ Forked from Andy8647/pi-tidy v0.9.6.
 
 ### Upstream provenance
 
-- Upstream v0.9.6: [source ea4ca7c36d25](https://github.com/Andy8647/pi-tidy/tree/c8b4ca39d7400fdaa18b01e674278e2ada72cfd1); [recorded sync metadata](https://github.com/xzzpig/pi-extensions/blob/49ccf05e5135153bb7c3cb4e47e408b84cd38374/subtrees/pi-tidy.json).
+- Upstream v0.9.6: [source ea4ca7c36d25](https://github.com/Andy8647/pi-tidy/tree/ea4ca7c36d2501e630a7e84b41b9f6dd75c50827); [recorded sync metadata](https://github.com/xzzpig/pi-extensions/blob/49ccf05e5135153bb7c3cb4e47e408b84cd38374/subtrees/pi-tidy.json).
