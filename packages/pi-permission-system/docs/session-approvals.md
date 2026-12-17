@@ -12,6 +12,13 @@ Subsequent requests that match the pattern skip the prompt for the remainder of 
 A file-access ask adds a fifth option — see [Grant direction](#grant-direction).
 
 Session approvals are ephemeral — they are never persisted to disk and are cleared on `session_shutdown`.
+To keep a ruling past the session, save it as a rule from the same prompt instead ([Saving a rule from the prompt](configuration.md#saving-a-rule-from-the-prompt)).
+
+The suggested pattern is editable before you choose: `e` (or **Edit pattern** outside the TUI) opens each of the ask's patterns in turn, and the session option then grants the patterns as you left them, under a label naming them ([Editing the pattern](configuration.md#editing-the-pattern)).
+Widening one is safe against your config: a config `deny` still outranks it.
+
+A session approval never overrides a config `deny`.
+When the config denies a value, that `deny` is final, whatever session rule also matches it ([ADR 0016](decisions/0016-policy-channels.md) §7).
 
 ## Grant Direction
 
@@ -68,6 +75,71 @@ A path that does not exist yet, or a bash token whose base directory is unknown,
 
 When a path ask proves no read/write direction (an extension tool, or `edit`), the session option names its scope as `Yes, allow access to "<pattern>" for this session`.
 
+### Chained commands
+
+Each command of a chain (`&&`, `||`, `;`, `|`, a substitution) is checked on its own, and a deny on any one blocks the call before anything is asked.
+When several commands still ask, one prompt names them all: the first as `command`, and each other as an `also asks` line.
+Its session option records one pattern per asking command, so the same chain runs without a prompt next time:
+
+```text
+command      : cd sub
+also asks    : npm test
+full command : cd sub && npm test
+(s) Yes, allow bash "cd sub*", "npm test*" for this session
+```
+
+Commands that suggest the same pattern record it once, and a command the policy or an earlier grant already allows is not asked about or granted again.
+A forwarded chain's whole-session scope names the same patterns.
+
+An [authorizer link](configuration.md#authorizer-chain--case-by-case-decision-links) can settle some commands of a chain itself (`allow_units`).
+The prompt then names only the commands still undecided, and its session option grants only their patterns.
+Each keeps the pattern the original prompt offered for it, including the exact command where [its pattern would cover a deny](#when-a-suggestion-would-cover-a-deny).
+The requesting session sends the denies with each command, so this holds when the link runs on a serving node that does not hold the requesting session's rules.
+The narrowed prompt only ever grants patterns the original offered.
+A command that arrives without the denies its original grant reflected, as from a requesting session on an older version, falls back to its arity pattern; when the original never offered that pattern, the narrowed prompt offers no session option, and approving once still works.
+When another command of the chain was offered that same pattern, the narrowed prompt can still grant it; the deny holds either way.
+
+### When a suggestion would cover a deny
+
+Before a bash session option is offered, its arity pattern is checked against the config `deny` rules on the `bash` surface.
+When the pattern would cover one, the option grants the exact command instead, and its label names the deny:
+
+```text
+// config: "bash": { "*": "ask", "systemctl restart trader": "deny" }
+(s) Yes, allow bash "systemctl restart nginx" for this session (config denies "systemctl restart trader")
+```
+
+In a chain, only the command whose pattern would cover a deny falls back to its exact text.
+The deny holds either way; the check only keeps the option from claiming a reach it does not have.
+
+A path ask (`path`, `external_directory`, and a path-bearing tool's own surface) is checked the same way, against the config `deny` rules on the surface its grant is recorded on.
+When the directory scope would cover one, the option grants the exact path instead, and its label names the deny:
+
+```text
+// config: "path_write": { "*": "ask", "src/secrets/*": "deny" }
+(s) Yes, allow writes to "/proj/src/a.ts" for this session (config denies "src/secrets/*")
+(b) Yes, allow reads and writes to "/proj/src/a.ts" for this session (config denies "src/secrets/*")
+```
+
+The scope is checked under its absolute spelling and, inside the working directory, its relative one, so a relative deny such as `src/secrets/*` is seen.
+A directory ask (`ls src`) that would cover a deny falls back to the directory itself, without its contents.
+In a command that names several outside paths, only the path whose scope would cover a deny falls back.
+
+The both-directions row names the denies its own grant reaches, which can include a deny on the other direction.
+It grants the same paths as the default row, only on both directions:
+
+```text
+// config: "path_read": { "*": "ask" }, "path_write": { "*": "ask", "src/secrets/*": "deny" }; a read under src/
+(s) Yes, allow reads to "/proj/src/*" for this session
+(b) Yes, allow reads and writes to "/proj/src/*" for this session (config denies "src/secrets/*")
+```
+
+The check takes each deny's pattern as a value, so a deny that starts with a wildcard (`* --force *`, `*.env`) is not seen, except under a grant on the working directory itself.
+For a forwarded ask, it reads the requesting session's denies, not the serving session's, and the serving session's dialog does not name them.
+A deny that a later rule shadows only under the path's other spelling (a relative `"src/*": "ask"` rule written after an absolute `"/proj/src/secrets/*": "deny"`) is still named, and the option still falls back to the exact path, though the deny never applies there.
+The exact command or path is still a pattern: a `*` or `?` in it matches as a wildcard.
+`mcp` and skill suggestions are not checked yet.
+
 ## Bash Arity Table
 
 Bash pattern suggestions use a curated arity dictionary (`src/access-intent/bash/bash-arity.ts`) to determine how many tokens define the "human-understandable subcommand."
@@ -81,6 +153,7 @@ Unknown commands default to arity 1 (first word only).
 | `npm install lodash`  | `npm` → 2            | `npm install *`       |
 | `docker compose up`   | `docker compose` → 3 | `docker compose up *` |
 | `rm -rf node_modules` | `rm` → 1             | `rm *`                |
+| `cd sub`              | `cd` → 2             | `cd sub*`             |
 | `mytool --verbose`    | (unknown) → 1        | `mytool *`            |
 
 The arity table covers common CLI tools including git, npm/pnpm/yarn/bun, docker, cargo, go, kubectl, gh, and others.

@@ -292,12 +292,13 @@ export function classifyWrapperCommand(
 	// It is never gated on its own — the wrapper floor still applies per
 	// `payloadUnresolved` / `wrapperFloors`. Absent when no inner command can
 	// be established (unresolved payload) or when nothing executes (inert).
-	const executedUnit =
+	const peeled =
 		classification.unresolved || classification.empty
 			? null
 			: executedUnitOf(text, commandName === "sudo" ? sudoGrammarWords(words) : words);
+	const executedUnit = peeled?.text ?? null;
 	const named = executedUnit === null ? classification : { ...classification, executedUnit };
-	if (named.kind !== "indirection") return named;
+	if (named.kind !== "indirection" || peeled?.runsInAnotherDirectory || peeled?.runsOpaqueCommandLine) return named;
 	const spell = makeWrapperFragmentSpeller(node, text, words, reader, speller);
 	const inner = named.inner.map((unit) => {
 		const spellings = spell(unit.text);
@@ -332,17 +333,21 @@ function classifySudo(text: string, words: readonly CommandWord[]): WrapperClass
 	};
 }
 
+function grammarText(word: CommandWord): string {
+	return word.computed ? word.text : word.value;
+}
+
 /** Quote removal is per word: a literal containing spaces remains one argument. */
 function sudoGrammarWords(words: readonly CommandWord[]): CommandWord[] {
 	return words.map((word, index) => ({
 		...word,
-		text: index === 0 ? "sudo" : word.computed ? word.text : word.value,
+		text: index === 0 ? "sudo" : grammarText(word),
 	}));
 }
 
 /** Use upstream's shared getopt grammar to locate the command the wrapper runs. */
 function classifyGetoptWrapper(name: string, text: string, words: readonly CommandWord[]): WrapperClassification {
-	const grammarWords = words.map((word) => ({ ...word, text: word.computed ? word.text : word.value }));
+	const grammarWords = words.map((word) => ({ ...word, text: grammarText(word) }));
 	const index = innerCommandIndex(grammarWords, true);
 	if (index < 0 || words.slice(1, index + 1).some((word) => word.computed)) {
 		return { kind: "indirection", inner: [], unresolved: true };
@@ -387,7 +392,7 @@ function applyWrapperChainSafety(
 
 		const grammarWords = current.map((word, index) => ({
 			...word,
-			text: name === "sudo" && index === 0 ? "sudo" : word.computed ? word.text : word.value,
+			text: name === "sudo" && index === 0 ? "sudo" : grammarText(word),
 		}));
 		const index = innerCommandIndex(grammarWords, true);
 		if (GETOPT_WRAPPERS.has(name) && index < 0) return unresolved();

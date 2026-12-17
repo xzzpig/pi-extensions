@@ -1,3 +1,4 @@
+import { ConfigFileReader } from "#src/config/config-file-reader";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -79,13 +80,11 @@ describe("loadAndMergeConfigs profiles gating", () => {
   let tempDir: string;
   let agentDir: string;
   let cwd: string;
-  let extensionRoot: string;
 
   beforeEach(() => {
     tempDir = mkdtempSync(join(tmpdir(), "config-profiles-merge-test-"));
     agentDir = join(tempDir, "agent");
     cwd = join(tempDir, "project");
-    extensionRoot = join(tempDir, "ext");
   });
 
   afterEach(() => {
@@ -103,7 +102,7 @@ describe("loadAndMergeConfigs profiles gating", () => {
       }),
     );
 
-    const result = loadAndMergeConfigs(agentDir, cwd, extensionRoot);
+    const result = loadAndMergeConfigs(new ConfigFileReader(), agentDir, cwd);
     expect(result.issues).toEqual([]);
     expect(result.merged.profiles).toEqual({
       reviewer: { permission: { read: "allow" } },
@@ -127,11 +126,11 @@ describe("loadAndMergeConfigs profiles gating", () => {
       }),
     );
 
-    const result = loadAndMergeConfigs(agentDir, cwd, extensionRoot);
+    const result = loadAndMergeConfigs(new ConfigFileReader(), agentDir, cwd);
     expect(result.issues).toEqual([]);
     // Project config is read whole: its permission merges normally and its
     // profiles registry rides the project scope for resolution.
-    expect(result.project.profiles).toEqual({
+    expect(result.merged.profiles).toEqual({
       "project-dev": { permission: { read: "allow" } },
     });
   });

@@ -2,17 +2,20 @@
 
 ## Config File Locations
 
-One unified config file per scope:
+One unified config file per scope, each with an optional machine-local file beside it:
 
-| Scope   | Path                                                                                       |
-| ------- | ------------------------------------------------------------------------------------------ |
-| Global  | `~/.pi/agent/extensions/pi-permission-system/config.json` (respects `PI_CODING_AGENT_DIR`) |
-| Project | `<cwd>/.pi/extensions/pi-permission-system/config.json`                                    |
+| Scope         | Path                                                                                             |
+| ------------- | ------------------------------------------------------------------------------------------------ |
+| Global        | `~/.pi/agent/extensions/pi-permission-system/config.json` (respects `PI_CODING_AGENT_DIR`)       |
+| Global local  | `~/.pi/agent/extensions/pi-permission-system/config.local.json` (respects `PI_CODING_AGENT_DIR`) |
+| Project       | `<cwd>/.pi/extensions/pi-permission-system/config.json`                                          |
+| Project local | `<cwd>/.pi/extensions/pi-permission-system/config.local.json`                                    |
 
-Project config overrides global config; per-agent frontmatter overrides both.
+Each file overrides the ones above it; per-agent frontmatter overrides all four.
+The two local files are described under [Machine-local files](#machine-local-files).
 
 **Project config requires project trust.**
-Project and project-agent scopes (both permission policy and runtime config such as `yoloMode`) are loaded only when Pi reports the project as trusted (`ctx.isProjectTrusted()`).
+The project files and the project-agent scope (both permission policy and runtime config such as `authorizerChain`) are loaded only when Pi reports the project as trusted (`ctx.isProjectTrusted()`).
 In an untrusted directory, only global (and global-agent) config applies, so an untrusted repository cannot loosen your global policy; the extension surfaces a loud warning plus a `project_trust.skipped` review-log entry when it skips a project scope.
 Grant project trust (or configure `defaultProjectTrust`) to load the project's config; a trust grant reloads project policy on the next `resources_discover` reload.
 See [migration/0644-project-trust-gating.md](migration/0644-project-trust-gating.md).
@@ -26,18 +29,55 @@ See [migration/0644-project-trust-gating.md](migration/0644-project-trust-gating
 > **Tip:** All `~/.pi/agent` paths shown in this document are defaults.
 > If the `PI_CODING_AGENT_DIR` environment variable is set, Pi uses that directory instead.
 
+### Machine-local files
+
+A `config.local.json` takes the same keys as a `config.json` and is validated the same way.
+It is for policy and settings that belong to you and this machine rather than to everyone who shares the `config.json`: a personal `allow` for one project, or a debug switch.
+The `/permission-system` settings modal saves its settings to the global `config.local.json`, and a rule you [save from the permission prompt](#saving-a-rule-from-the-prompt) goes to the global or the project `config.local.json`; no `config.json` is ever written by the extension, and you can write either local file by hand.
+
+The project `config.local.json` sits inside the repository, so add it to the repository's `.gitignore`:
+
+```text
+.pi/extensions/pi-permission-system/config.local.json
+```
+
+To share a rule from it, move the rule into the project `config.json`.
+
+Each local file is its own scope: a rule from one is reported with a rule origin naming the scope `global-local` or `project-local` and the file itself, and a `commandEffects` declaration in it is attributed `declared-global-local` or `declared-project-local`.
+
 ## Merge Precedence
 
 **Precedence order (later wins):**
 
 1. Global config file
-2. Project config file
-3. Profile (a named ruleset from the global `profiles` registry, plus a trusted project's same-named merge)
-4. Global agent frontmatter
-5. Project agent frontmatter
+2. Global local config file
+3. Project config file
+4. Project local config file
+5. Global agent frontmatter
+6. Project agent frontmatter
 
-The `permission` object uses deep-shallow merge: string-vs-string replaces; both-object shallow-merges pattern maps; string-vs-object the override wins entirely.
-Scalar fields (`debugLog`, `permissionReviewLog`, `yoloMode`, `doublePressToConfirm`, `forwardingTimeoutMs`, `promptTimeoutMs`, `promptMaxRows`, `promptFieldMaxWidth`) use simple replacement.
+Each scope's `permission` rules are placed after every earlier scope's, and the last matching rule wins.
+So a later scope's catch-all overrides an earlier scope's specific patterns on the same surface, and a pattern both scopes define takes the later scope's action.
+A string value is shorthand for `{ "*": action }` here too: a global `bash: "allow"` still covers `ls` under a project `bash: { "rm *": "deny" }`.
+Within one scope the file's own order decides, so write a catch-all before its exceptions.
+
+The universal `permission["*"]` is the exception: it is not a rule but the fallback for a check no rule matches, and the last scope that sets it decides.
+An agent's `"*": "deny"` therefore does not override a global `bash: { "git *": "allow" }`.
+To lock an agent out of a surface the global config grants, give the agent that surface's catch-all:
+
+```yaml
+---
+name: locked
+permission:
+  "*": deny # any check no rule matches
+  bash:
+    "*": deny # overrides the global bash patterns too
+---
+```
+
+A surface whose every pattern resolves to `deny` is withheld from the agent entirely.
+
+Scalar fields (`debugLog`, `permissionReviewLog`, `doublePressToConfirm`, `projectSaveSummary`, `forwardingTimeoutMs`, `promptTimeoutMs`, `promptMaxRows`, `promptFieldMaxWidth`) use simple replacement.
 `permissionDialogKeys` replaces the whole map rather than merging entry by entry, so the map that was validated is the map that applies.
 `promptNotifications` likewise replaces the whole list, so a project `[]` turns off a global list.
 
@@ -47,7 +87,7 @@ A **named permission profile** is a reusable ruleset stored under the `profiles`
 
 ### Registry locations
 
-`profiles` may be defined in the global config file (`<agentDir>/extensions/pi-permission-system/config.json`), the operator-owned baseline, and — when the project is trusted — in the project config file (`<cwd>/.pi/extensions/pi-permission-system/config.json`). A project's profile definitions participate only after Pi has marked that project trusted; an untrusted project's definitions are ignored and a warning is recorded (see [Trust gate](#trust-gate)), they never fail the project scope.
+Define `profiles` in global `config.json`, global `config.local.json`, trusted project `config.json`, or trusted project `config.local.json`, in increasing precedence. Neither project file is read before trust.
 
 ```jsonc
 // global config
@@ -98,27 +138,21 @@ Selection precedence, highest first: **env variable > project agent file > globa
 
 ### Same-name project profiles (merge)
 
-When both the global and a trusted project config define a profile with the same name, the two rulesets **merge per pattern** rather than shadowing each other:
-
-- A pattern the project profile mentions is overridden by the project entry (surface-shallow, just like two config layers);
-- A pattern only the global profile mentions keeps the global entry, so a global denial cannot be silently dropped by a project profile that does not mention it;
-- The two layers keep their own origins `profile-global` / `profile-project`, so the review log can tell which profile layer produced a decision.
-
-A trust-gated project-only profile name resolves directly when the project is trusted; on an untrusted project it is treated as unknown on the definition side (see next section).
+Profiles compose in file order, with origins `profile-global`, `profile-global-local`, `profile-project` and `profile-project-local`. A later definition replaces the same surface and pattern. Other patterns remain ordered: the last match wins, so a later broad allow can override an earlier specific deny.
 
 ### Merge position
 
-The selected profile's rules merge **between the project config and the agent frontmatter**: patterns it does not mention keep the lower scopes' rules (including global denies — a profile cannot silently drop an inherited denial), and the agent's own `permission:` block overrides the profile per pattern. Each rule keeps its own origin, so the review log can say whether a decision came from `profile-global`, `profile-project`, or another scope.
+The selected profile follows the ordinary config scopes and precedes agent frontmatter. A project-only profile is unknown until the project is trusted.
 
 ### Fail-closed on selection problems
 
-Selecting a profile that does not exist in either registry (global or, when trusted, project), or one whose merged ruleset is empty, fails this scope closed: `allow` rules (including ones inherited from lower scopes) are clamped to `ask` until the definition or the selection is corrected. The configuration issues list reports both the generic fail-closed notice and a specific `Permission profile '<name>' could not be resolved (unknown name or empty ruleset); this agent's 'allow' rules are clamped to 'ask'.` message — an unknown profile never silently degrades to the unselected baseline.
+Selecting a profile that does not exist in any active registry, or one whose merged ruleset is empty, fails this scope closed: `allow` rules (including ones inherited from lower scopes) are clamped to `ask` until the definition or the selection is corrected. The configuration issues list reports both the generic fail-closed notice and a specific `Permission profile '<name>' could not be resolved (unknown name or empty ruleset); this agent's 'allow' rules are clamped to 'ask'.` message — an unknown profile never silently degrades to the unselected baseline.
 
 ### Trust gate
 
 Two trust decisions apply at the definition side:
 
-- **Project profile definitions** participate only after Pi has marked that project trusted. On an untrusted project, a `profiles` registry in the project config is ignored and a warning is recorded (`N project profile(s) not applied`) — it never fails the project scope, and the global registry alone governs selection.
+- **Project profile definitions** are neither loaded nor counted for untrusted projects.
 - A profile selection made by a **project** agent file (or a project-scoped override) participates only when the host marks that project trusted (existing behavior unchanged). On an untrusted project the selection is ignored and recorded (the existing project-trust skip notice), so an untrusted repository cannot route a subagent into a different policy profile than the operator chose.
 
 Both decisions inherit from the platform's ancestor walk, so launching from any subdirectory of a trusted project applies the project profiles without a separate decision.
@@ -128,12 +162,14 @@ Both decisions inherit from the platform's ancestor walk, so launching from any 
 `yoloMode` rewrites would-be `ask` outcomes to `allow`, including profile `ask` rules, but it is deny-preserving: a profile `deny` stays a hard deny, and display surfaces (`getComposedConfigRules`, `getToolPermission`) keep reporting the profile's un-rewritten rules.
 
 **Invalid higher-precedence scope fails closed.**
-If a non-global scope (project config, global agent frontmatter, or project agent frontmatter) is present but fails to load or validate, it no longer contributes an empty scope that silently inherits the lower scope's rules.
+If a scope above the global config file (either local file, the project config, global agent frontmatter, or project agent frontmatter) is present but fails to load or validate, it no longer contributes an empty scope that silently inherits the lower scope's rules.
 Instead the effective policy is floored so nothing resolves more permissively than `ask`: every `allow` (including one inherited from a lower scope) is clamped to `ask`, while `deny` and `ask` are unchanged.
 So a global `bash: allow` cannot remain effective behind a project scope that was meant to deny bash but contains a typo — bash prompts until the invalid config is fixed.
 A validation warning plus a distinct fail-closed notice are emitted, and a fix + reload restores the intended policy.
-An invalid **global** scope does not trigger the clamp — it is the lowest precedence, so nothing more permissive is inherited when it fails.
-This clamp is deny-preserving and, like `yoloMode`, applied at composition; when `yoloMode` is on it re-permits the floored `ask` back to `allow`, since yolo is an explicit full-permissive opt-in.
+An invalid **global** `config.json` does not trigger the clamp — it is the lowest precedence, so nothing more permissive is inherited when it fails.
+An invalid global `config.local.json` does, since the global `config.json` sits beneath it.
+Each validation warning leads with the path of the file it was found in.
+This clamp is deny-preserving and applied at composition; a floored `ask` escalates like any other, so [auto-approve](#auto-approve) still answers it when it covers the ask.
 
 ## Full Example
 
@@ -144,8 +180,8 @@ This clamp is deny-preserving and, like `yoloMode`, applied at composition; when
   // Runtime knobs
   "debugLog": false,
   "permissionReviewLog": true,
-  "yoloMode": false,
   "doublePressToConfirm": true,
+  "projectSaveSummary": true,
   "forwardingTimeoutMs": 600000,
   // "promptTimeoutMs": 60000, // opt-in: deny a prompt nobody answers (unset = no timer)
   "piInfrastructureReadPaths": [],
@@ -204,29 +240,41 @@ This clamp is deny-preserving and, like `yoloMode`, applied at composition; when
 
 ## Runtime Knobs
 
-| Key                         | Default  | Description                                                                                                                                                                                                                                  |
-| --------------------------- | -------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `debugLog`                  | `false`  | Enables verbose diagnostic logging to `logs/pi-permission-system-debug.jsonl`                                                                                                                                                                |
-| `permissionReviewLog`       | `true`   | Enables the permission request/denial review log at `logs/pi-permission-system-permission-review.jsonl`. Records bash command strings, masked only where a name binds the secret — see [Log file sensitivity](#log-file-sensitivity)         |
-| `yoloMode`                  | `false`  | Auto-approves `ask` results instead of prompting when yolo mode is enabled                                                                                                                                                                   |
-| `doublePressToConfirm`      | `true`   | Requires a confirming second press of a decision hotkey in the inline TUI dialog (see below). TUI sessions only; set to `false` for single-press.                                                                                            |
-| `permissionDialogKeys`      | —        | Remaps the inline TUI dialog's decision hotkeys (see below). One printable character per decision; omitted decisions keep `y` / `s` / `b` / `n` / `r`.                                                                                       |
-| `promptNotifications`       | `[]`     | Terminal notifications to emit when the inline TUI dialog opens: `"bell"`, `"osc9"`, `"osc777"` (see below). Empty for none.                                                                                                                 |
-| `forwardingTimeoutMs`       | `600000` | How long a subagent waits for the parent session to answer a forwarded permission request, in milliseconds. A child whose parent is not draining its inbox gives up in ~2 s regardless, whether that parent runs in this process or its own. |
-| `promptTimeoutMs`           | —        | How long a permission prompt, once shown, waits for an answer before it is dismissed and the request denied, in milliseconds. Unset (the default) means no timer. See [Unanswered prompts](#unanswered-prompts).                             |
-| `promptMaxRows`             | `24`     | Max rows a permission prompt renders before eliding its evidence. The request's own facts are never elided by this budget; `Ctrl+O` expands the prompt to the complete request.                                                              |
-| `promptFieldMaxWidth`       | `400`    | Max characters of any one field shown in a permission prompt. This is what bounds a single long field (a here-string command, say) that would otherwise fill the prompt through wrapping.                                                    |
-| `reviewLogFieldMaxWidth`    | `1000`   | Max characters of any one value written to the review log. A longer value is stored shortened, marked with an ellipsis. Raise it to keep longer values; this is a length bound, not redaction.                                               |
-| `toolInputPreviewMaxLength` | —        | **Deprecated and ignored.** Superseded by `promptMaxRows` / `promptFieldMaxWidth`. Still accepted so an existing config is not rejected, but the value no longer applies; setting it logs a warning.                                         |
-| `toolTextSummaryMaxLength`  | —        | **Deprecated and ignored.** Superseded by `promptMaxRows` / `promptFieldMaxWidth`. Still accepted so an existing config is not rejected, but the value no longer applies; setting it logs a warning.                                         |
-| `piInfrastructureReadPaths` | `[]`     | Extra directories to auto-allow for reads, bypassing the `external_directory` gate. Supports `~`/`$HOME`/`${HOME}` expansion and wildcard patterns (`*`, `?`).                                                                               |
-| `authorizerChain`           | `[]`     | Ordered names of registered live-authority chain links to consult before the terminal authorizer (see [Authorizer chain](#authorizer-chain--case-by-case-decision-links)).                                                                   |
+| Key                         | Default  | Description                                                                                                                                                                                                                                           |
+| --------------------------- | -------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `debugLog`                  | `false`  | Enables verbose diagnostic logging to `logs/pi-permission-system-debug.jsonl`                                                                                                                                                                         |
+| `permissionReviewLog`       | `true`   | Enables the permission request/denial review log at `logs/pi-permission-system-permission-review.jsonl`. Records bash command strings, masked only where a name binds the secret — see [Log file sensitivity](#log-file-sensitivity)                  |
+| `doublePressToConfirm`      | `true`   | Requires a confirming second press of a decision hotkey in the inline TUI dialog (see below). TUI sessions only; set to `false` for single-press.                                                                                                     |
+| `permissionDialogKeys`      | —        | Remaps the inline TUI dialog's decision hotkeys (see below). One printable character per decision; omitted decisions keep `y` / `s` / `b` / `n` / `r`, and the edit and save rows keep `e` / `p`.                                                     |
+| `projectSaveSummary`        | `true`   | Shows the summary before a rule saved from the prompt is written into this project's `config.local.json` (see [Saving a rule from the prompt](#saving-a-rule-from-the-prompt)). A global save always shows it.                                        |
+| `promptNotifications`       | `[]`     | Terminal notifications to emit when the inline TUI dialog opens: `"bell"`, `"osc9"`, `"osc777"` (see below). Empty for none.                                                                                                                          |
+| `forwardingTimeoutMs`       | `600000` | How long a subagent waits for the parent session to answer a forwarded permission request, in milliseconds. A child whose parent is not draining its inbox gives up in ~2 s regardless, whether that parent runs in this process or its own.          |
+| `promptTimeoutMs`           | —        | How long a permission prompt, once shown, waits for an answer before it is dismissed and the request denied, in milliseconds. Unset (the default) means no timer. See [Unanswered prompts](#unanswered-prompts).                                      |
+| `promptMaxRows`             | `24`     | Max rows a permission prompt renders before eliding its evidence. The request's own facts are never elided by this budget; `Ctrl+O` expands the prompt to the complete request.                                                                       |
+| `promptFieldMaxWidth`       | `400`    | Max characters of any one field shown in a permission prompt. This is what bounds a single long field (a here-string command, say) that would otherwise fill the prompt through wrapping.                                                             |
+| `reviewLogFieldMaxWidth`    | `1000`   | Max characters of any one value written to the review log. A longer value is stored shortened, marked with an ellipsis. Raise it to keep longer values; this is a length bound, not redaction.                                                        |
+| `toolInputPreviewMaxLength` | —        | **Deprecated and ignored.** Superseded by `promptMaxRows` / `promptFieldMaxWidth`. Still accepted so an existing config is not rejected, but the value no longer applies; setting it logs a warning.                                                  |
+| `toolTextSummaryMaxLength`  | —        | **Deprecated and ignored.** Superseded by `promptMaxRows` / `promptFieldMaxWidth`. Still accepted so an existing config is not rejected, but the value no longer applies; setting it logs a warning.                                                  |
+| `yoloMode`                  | —        | **No longer read.** Replaced by [auto-approve](#auto-approve), which is set per session with `--auto-approve` or `/permission-system:auto-approve`, never in a file. Still accepted so an existing config is not rejected; setting it logs a warning. |
+| `piInfrastructureReadPaths` | `[]`     | Extra directories to auto-allow for reads, bypassing the `external_directory` gate. Supports `~`/`$HOME`/`${HOME}` expansion and wildcard patterns (`*`, `?`).                                                                                        |
+| `authorizerChain`           | `[]`     | Ordered names of registered live-authority chain links to consult before the terminal authorizer (see [Authorizer chain](#authorizer-chain--case-by-case-decision-links)).                                                                            |
 
 Every array field (`promptNotifications`, `piInfrastructureReadPaths`, `authorizerChain`, and a `commandEffects` entry's `effects` and `unlessOption` lists) accepts at most 1,000 entries.
 A longer list makes the file invalid, so it is rejected like any other invalid value (see [Merge Precedence](#merge-precedence) for how an invalid scope fails closed).
 
 Both logs write to `~/.pi/agent/extensions/pi-permission-system/logs/`.
 No debug output is printed to the terminal.
+
+The `/permission-system` settings modal and `/permission-system reset` save `permissionReviewLog`, `debugLog`, `doublePressToConfirm`, and `projectSaveSummary` to the global [`config.local.json`](#machine-local-files), never to a `config.json`; `/permission-system path` names both global files.
+A toggle saves only the setting it changed, and `reset` saves all four defaults.
+The project files are read after the global local file, so a setting a trusted project also sets keeps the project's value after a toggle.
+The modal's first row, "Auto-approve (this session)", is not a knob: it turns [auto-approve](#auto-approve) on or off for this session and writes nothing.
+The save edits the file in place: your rules, comments, and every other key are kept, and a knob the file does not yet set is added at the top.
+Adding a knob can re-indent a file written on a single line, or an entry that shares a line with the opening `{`; a comment on the `{` line ends up after the last added knob.
+When the existing file fails to parse or validate, the save is refused with a notice naming the file and each problem, and the file is left untouched; fix it by hand, then toggle again.
+The saved file is written atomically and is readable by its owner only (mode `0600`).
+A symbolic link at the file's path is refused rather than replaced, since the write would swap the link for a regular file and leave the file it points to unchanged.
+After the write the file is read back, and if it does not read back clean the original is restored and the save reported as failed.
 
 ### Inline permission dialog (TUI)
 
@@ -239,14 +287,54 @@ In an interactive **TUI** session, an `ask` decision opens an inline keybind dia
 | `b` | Approve for this session in **both** directions (see below)       |
 | `n` | Deny                                                              |
 | `r` | Deny with a reason (opens an inline editor; a reason is required) |
+| `e` | Edit the proposed pattern before choosing (see below)             |
+| `p` | Save as a rule… (see below)                                       |
 
 `b` appears only for an ask whose paths all prove the same direction — a read or a write, but not both.
-Every other ask shows the four options above without it.
+`e` and `p` appear only for an ask with a session suggestion, and `p` never for an ask forwarded from a subagent.
 See [session-approvals.md](session-approvals.md#grant-direction) for what the two widths grant.
 
 Arrow keys / `j`/`k` move the highlight, `enter` confirms the highlighted option, and `esc` denies.
 With `doublePressToConfirm` enabled (the default), a hotkey **arms** its action and shows a `Press y again to approve.` hint; press the same key again to commit.
 Set `doublePressToConfirm` to `false` to commit on the first press.
+`e` and `p` open a step rather than decide, so they act on the first press either way.
+
+#### Editing the pattern
+
+`e` opens the proposed pattern in Pi's line editor, one grant at a time: `Pattern 1 of 2 (path_read):` above the pattern, with the cursor at its end.
+A directory approval is two grants (the directory and its contents), and a bash chain is one per command.
+`enter` keeps the text and moves to the next grant; emptying a pattern drops its grant, though at least one must remain; `esc` goes back with the proposal unchanged.
+The surface is shown and cannot be changed.
+The session option (`s`, and `b` where offered) then grants the patterns as you left them, and its label names them; so does a save.
+A config `deny` still outranks a widened session pattern ([session-approvals.md](session-approvals.md)).
+
+#### Saving a rule from the prompt
+
+`p` opens **Save as a rule…**, which lists where the proposed pattern (as edited) can be saved:
+
+```text
+Save "git push *" as:
+▶ Allow in this project
+  Allow everywhere
+  Deny in this project
+  Deny everywhere
+```
+
+The project rows appear only in a trusted project.
+A project rule goes to `<cwd>/.pi/extensions/pi-permission-system/config.local.json` and a global one to `~/.pi/agent/extensions/pi-permission-system/config.local.json` ([Machine-local files](#machine-local-files)); a `config.json` is never written.
+Only the human at this session's own prompt can save: an ask forwarded from a subagent, a judge's verdict, and an auto-approval are never saved.
+
+Before writing, a summary shows each exact rule, the scope, and the file, and marks a pattern the file already holds with another action as a replacement (`allow  bash  git push *  (replaces deny)`); `enter` saves and `esc` goes back to the prompt.
+A global save always shows it; set `projectSaveSummary` to `false` to save a project rule as soon as you choose it.
+The rule is written as the last entry of its surface in that file, so it has the final say there, and it decides the next matching call.
+The current call is then allowed once (an allow rule) or denied (a deny rule), and a notice names the file and how to share the rule: move it into that scope's `config.json`, by hand or by asking the agent.
+
+The write follows the same rules as the settings modal's: an invalid file or a symbolic link is refused, the edit keeps your comments and other keys, and a file that does not read back is restored.
+A save that does not land shows the prompt again with the reason at its top, so you can choose again.
+After a failed **deny** save, the prompt shown again offers only the choices that deny (`n`, `r`, and saving again), so a call you chose to deny cannot be approved by mistake.
+Each save writes a `permission_rule.saved` or `permission_rule.save_failed` entry to the review log, naming the request, the scope, each rule, the file, and the outcome.
+
+In a non-TUI session the same choices appear in the `select` prompt: **Edit pattern** asks about each grant (keep it, type a new pattern with the current one shown as the placeholder, or drop it), **Save as a rule…** lists the rows plus **Back**, and the summary offers **Save to `<file>`** or **Back**.
 
 #### Remapping the hotkeys
 
@@ -264,7 +352,8 @@ Set `permissionDialogKeys` to bind any decision to a different key:
 }
 ```
 
-The five decision names above are the only keys the map accepts, and each is optional — a decision you do not name keeps its default letter.
+The map also accepts `editPattern` and `saveRule`; those seven names are the only keys it accepts, and each is optional — a decision you do not name keeps its default letter.
+`e` and `p` give way to a remap: when one of the five decisions, or the other of these two rows, takes either letter, that row keeps no hotkey and is reached with the arrow keys, and your remap stands.
 
 This exists for input method editors.
 While an IME is composing — Chinese Pinyin or Wubi, Japanese, Korean — a letter keypress is consumed by the candidate buffer and never reaches the terminal, so `y` and `n` do nothing and the dialog looks frozen.
@@ -333,6 +422,13 @@ The signal fires once per prompt, when the prompt is actually shown.
 A second ask that waits behind an open dialog signals when its own turn comes, and a forwarded subagent ask signals in the parent session that shows it.
 An ask decided without a dialog (by a rule, a session approval, or an authorizer link) emits nothing.
 Only interactive TUI sessions signal; outside interactive mode Pi routes stdout away from the terminal, so there is nothing to ring.
+
+Independently of `promptNotifications`, the dialog declares itself a wait on a permission decision.
+On Pi 1.5.0 or later, Pi then reports the session as blocked through OSC 7501 program status while the dialog is shown, and restores the previous status when it closes.
+A terminal or multiplexer that displays program status (cmux, for one) shows the session as waiting on you rather than working, with nothing to configure.
+The status message is the dialog title (`Permission Required`, or `Permission Required (Subagent)` for a forwarded ask), so it names no request value either.
+Pi writes the status only to a terminal that answers its OSC 7501 support query (or when `PI_PROGRAM_STATUS=1` forces it on).
+Pi 1.1 through 1.4 keep reporting `working` while the dialog waits, and Pi 1.0 reports no program status at all.
 
 Inside tmux, prefer `"bell"`: tmux passes a BEL through to its own bell handling, but drops OSC notifications unless passthrough is enabled.
 
@@ -477,12 +573,52 @@ These review-log records make the chain observable, all keyed by the ask's `requ
 | `authorizer_chain_unregistered_link` | a configured name had no registered link — a real misconfiguration; the ask still reaches the terminal, and the first skip of that name also warns you |
 | `authorizer_allow_licensed`          | a link's `allow` on an `external_directory` ask was honored because the ask carried the nothing-on-disk license; names the `link` and the `license`    |
 | `authorizer_link_vacant`             | a link was registered on a relaying node, which runs no chain — accepted and recorded, never consulted                                                 |
+| `authorizer_units_allowed`           | a link allowed part of a bash chain (`allow_units`); names the `link`, the `allowedUnits`, and the `remainingUnits` the ask continued with             |
 
 Extension authors: register a link from a `permissions:ready` handler via `getPermissionsService(sessionId).registerAuthorizer(name, authorize)`, taking `sessionId` from that event's payload; the callback receives the ask details and a narrow, session-scoped `PermissionQuery` (`checkPermission` / `getToolPermission`) so it can consult the deterministic engine at gate parity.
 The details' `accessIntent` carries the gate surface the rule fired on and, on a licensed bash `external_directory` ask, `delegationLicense: "nothing-on-disk"`; a link that allows only what the checkpoint will honor can read it before calling a model.
+The callback returns `{ kind: "allow" }`, `{ kind: "deny", reason? }`, `{ kind: "defer" }`, or, for a bash chain, `{ kind: "allow_units", units }`: it names the asking units it accepts by their `accessIntent.askingUnits[].command` text, and the ask continues to the next link and the prompt with only the rest, so the prompt and its session option name what is still undecided.
+Naming every asking unit allows the call; naming none defers.
 Registration returns a disposer, and only one link may hold a given name.
 Register in every session without branching: a session that relays its asks accepts the link and records `authorizer_link_vacant` rather than refusing it.
 For a complete working example, see [`@gotgenes/pi-permission-model-judge`](https://github.com/gotgenes/pi-packages/tree/main/packages/pi-permission-model-judge): it registers a `model-judge` link on `permissions:ready` that reviews `external_directory` asks and auto-denies mistyped paths with a corrective reason.
+
+### Auto-approve
+
+Auto-approve allows an `ask` instead of prompting for it, after every configured [authorizer link](#authorizer-chain--case-by-case-decision-links) has deferred.
+A `deny` still denies: a rule's `deny` decides before anything is asked, and a link's `deny` stands because the links run first.
+It is set for one session, in memory, and never read from or written to a file.
+
+Two things turn it on:
+
+- the `--auto-approve` launch flag, which covers this session's own asks and every ask its subagents forward to it;
+- the `/permission-system:auto-approve` command, or the "Auto-approve (this session)" row of the `/permission-system` modal.
+
+Pi reads the word after a flag as the flag's value when it does not start with `-`, so `pi --auto-approve "fix the bug"` swallows the prompt.
+Write the flag alone, after the prompt (`pi "fix the bug" --auto-approve`), or before another option (`pi --auto-approve -p "fix the bug"`).
+
+The command takes a scope:
+
+| Command                                                              | Effect                                              |
+| -------------------------------------------------------------------- | --------------------------------------------------- |
+| `/permission-system:auto-approve on`                                 | this session's own asks and every forwarded ask     |
+| `/permission-system:auto-approve on own`                             | only asks this session's own tools raise            |
+| `/permission-system:auto-approve on forwarded`                       | only asks a subagent forwards here                  |
+| `/permission-system:auto-approve on agent <name>`                    | only asks the named subagent forwards here          |
+| `/permission-system:auto-approve off [own\|forwarded\|agent <name>]` | turn one scope off, or every scope (the flag's too) |
+| `/permission-system:auto-approve status`                             | say which scopes are on and what set each           |
+
+So "this reviewer agent runs unattended, my own session prompts" is `on agent reviewer`, and "I am unattended, but my subagents' asks still reach me" is `on own`.
+The status bar shows `auto-approve` while any scope is on.
+
+A subagent's asks are answered by the session serving it, so set auto-approve there; a subagent's own setting does not apply while it relays its asks, and the command warns when you set it in such a session.
+A session without a UI (`pi -p`, RPC) serves its subagents while auto-approve covers forwarded asks, so `pi -p --auto-approve` answers them.
+
+The review log records an auto-approved ask as `permission_request.waiting` then `permission_request.approved`, with `decidedBy: { "kind": "auto_approve", "setter": "flag" | "command", "scope": "own" | "forwarded" | "agent" }`; the `permissions:decision` event reports `resolution: "auto_approved"`, the same `setter`, and the origin of the rule that asked.
+A served ask appears in the serving session's log as `forwarded_permission.prompted` then `forwarded_permission.approved` with the same `decidedBy`.
+
+Auto-approve replaced `yoloMode`, which rewrote every `ask` to `allow` before the links ran, so no link ever saw an ask under it, and which the modal saved to the global file, where it reached every running session.
+A config that still sets `yoloMode` is warned that it is no longer read.
 
 ---
 
@@ -537,7 +673,7 @@ Ordering follows the same last-match-wins rule as every other lookup: an excepti
 For path-bearing tools (`read`, `write`, `edit`, `find`, `grep`, `ls`), an object value maps file-path patterns to actions.
 Patterns are matched against `input.path` using the same last-match-wins wildcard semantics as bash command patterns.
 When Pi's current working directory is known, a relative path input is matched with both its original relative form and its cwd-normalized absolute form, so an absolute allowlist rule and a legacy relative rule can both apply to the same file.
-Per-tool path patterns also match the canonical (symlink-resolved) form, at parity with the `path` surface, so a per-tool deny on a sensitive spelling cannot be evaded through a symlink alias (see Symlinked paths below).
+Per-tool path patterns also match the canonical (symlink-resolved and, on POSIX, on-disk-spelled) form, at parity with the `path` surface, so a per-tool deny on a sensitive spelling cannot be evaded through a symlink alias (see Symlinked paths below).
 `*` matches zero or more of any character **including** path separators — `src/*` matches both `src/foo.ts` and `src/deep/nested/foo.ts`.
 There is no single-segment vs. multi-segment distinction; `**` is not a supported token and behaves identically to `*`.
 
@@ -629,6 +765,16 @@ Whether an argument is a path is decided by its shape, so a slash-bearing word t
 When the spelling is what a rule matched, the prompt shows it on a `matched as` line beside the rule, and the review log records it as `matchedSpelling`.
 A session approval still records the command as typed, so approving `rm agent-builds/x` does not cover a later `rm /tmp/agent-builds/x`.
 
+The command a wrapper runs is matched in the same spellings, so `time rm agent-builds/x` is decided by these rules as `rm agent-builds/x` is, and a `deny` reaches `sudo rm agent-builds/x` (see [Fail-closed behavior](#fail-closed-behavior)).
+These exceptions are matched as typed:
+
+- an inline shell's payload (`bash -c 'rm agent-builds/x'`), whose arguments are not resolved;
+- a command run in another directory: one `find -execdir` or `-okdir` runs in each match's directory, and one `fd -C <dir>` (`--base-directory`) runs in `<dir>`;
+- a command line `parallel`, `rush`, `rust-parallel`, or `watch` hands to a shell or a template, whose words are not run as written;
+- the command's name, as for the bare command.
+
+One difference remains: behind a wrapper, the pattern argument of `grep`, `rg`, `sed`, `awk`, and the like is spelled as a path too, which the bare command's is not ([issue #1186](https://github.com/gotgenes/pi-packages/issues/1186)).
+
 A leading environment-variable assignment prefix is stripped before matching, so the rule gates the underlying command rather than the prefix.
 So `AWS_PROFILE=prod aws ec2 …` is matched as `aws ec2 …` — a `aws *` rule applies even though the invocation begins with `AWS_PROFILE=`.
 Prefixes like `PGPASSWORD=` and `KUBECONFIG=` are handled the same way.
@@ -717,14 +863,19 @@ The bash gate fails closed: when in doubt it blocks or prompts, never silently a
   The [two upstream exemptions](#wrapper-transparency) apply in both modes: a proven pure-reader command records `floorExemption: "core-reader"`, and a wrapper that only modifies how the command runs (`time`, `timeout`, `nice`, `stdbuf`, `setsid`) records `floorExemption: "execution-modifier"`. The inner command's own rules decide; an explicit `deny` or `ask` on the wrapper still takes precedence. A timed subshell is descended once, so each command inside it is gated.
 
 
-Every synthetic `ask` above — the two parse sentinels and both wrapper floors — is auto-approved under `yoloMode: true`, which is an explicit full-permissive opt-in rather than a rule that could ride through.
-An explicit `deny` still denies under yolo, and with yolo off the floors are unaffected.
+Every synthetic `ask` above — the two parse sentinels and both wrapper floors — reaches the authorizer chain and the prompt like any other ask, so [auto-approve](#auto-approve) answers it when it covers the ask.
+An explicit `deny` still denies under auto-approve, including one on the command a wrapper runs, and with auto-approve off the floors are unaffected.
 Approving one for the session works normally: the floors clamp the decision and leave the grant's provenance intact, so a command you have already approved does not prompt again.
 
-A subagent's floored ask keeps its floor when it is forwarded to the parent session.
-The parent's `allow` rule does not answer it, so `sudo rm x` from a subagent prompts in the parent even under a parent `bash: *` allow.
-The parent's `deny` still denies, and a grant for the whole parent session or the parent's `yoloMode` still approves.
-A subagent's chained command (`ls && rm -rf /tmp/x`) is judged by the parent command by command: every command the subagent's own policy left asking is forwarded with its floor, and the parent's `deny` or `ask` on any one of them decides, not only on the first.
+A subagent's wrapper or partly parsed command keeps its floor when it is forwarded to the parent session, whatever rule the subagent's own policy asked on.
+The parent's `allow` rule does not answer it, so `sudo rm x` from a subagent prompts in the parent even under a parent `bash: *` allow, whether the subagent's policy allowed `sudo rm x` (and floored it) or asked about it by rule.
+A wrapper whose floor does not hold (a pure reader such as `xargs grep -l foo`, or a bare `env`) carries none, as on the parent's own gate.
+The parent's `deny` still denies, a grant for the whole parent session still approves, and so does the parent's auto-approve when it covers forwarded asks.
+A subagent's chained command (`ls && rm -rf /tmp/x`) is judged by the parent command by command: every command the subagent's own policy left asking is forwarded with the floor its `allow` takes, and the parent's `deny` or `ask` on any one of them decides, not only on the first.
+The parent's rules and session grants match each forwarded command in the same spellings the subagent's own rules do: the [home-expanded form](#home-directory-expansion-in-patterns) and the form with every path argument made absolute against the subagent's working directory.
+So a parent `"~/bin/tool *": "deny"` denies a subagent's `$HOME/bin/tool --now`, and a parent `"rm /tmp/builds/*": "deny"` denies `rm builds/x` from a subagent working in `/tmp`.
+A forwarded wrapper command carries the commands it runs, so a parent `deny` on the command a wrapper runs denies it too: a parent `"rm *": "deny"` denies a subagent's `sudo rm x` or `bash -c 'cd /tmp && rm x'` even when the subagent's own policy only asked about it.
+As on the subagent, only a `deny` is read from those commands.
 
 Because of this, set an explicit `bash` policy rather than relying on a permissive top-level `*`.
 A config whose top-level `*` is `"allow"` with no `bash` `*` policy lets every bash command silently inherit `allow`; the extension emits a startup warning in that case.
@@ -875,7 +1026,7 @@ Extension and MCP path tools are gated by default — no registration needed —
 The path gate runs before the external-directory and tool gates.
 If it denies, the command is blocked without reaching subsequent gates — no wasted prompts.
 
-Path patterns match both the path **as the agent references it** and its canonical (symlink-resolved) form, so a deny on a sensitive spelling cannot be evaded through a symlink alias (see Symlinked paths below).
+Path patterns match both the path **as the agent references it** and its canonical (symlink-resolved and, on POSIX, on-disk-spelled) form, so a deny on a sensitive spelling cannot be evaded through a symlink alias (see Symlinked paths below).
 
 For Pi's built-in file tools (`read`, `write`, `edit`, `ls`, `find`, `grep`), the path the agent references is the file the tool opens, not the literal argument.
 Pi resolves that argument itself before touching the disk: it decodes a `file://` URL, turns Unicode spaces into ordinary spaces, translates a Git Bash, Cygwin, or WSL drive path (`/c/…`, `/cygdrive/c/…`, `/mnt/c/…`) on Windows, and for `read` alone falls back to the macOS screenshot (`\u202FPM`), NFD, and curly-quote (`’`) spellings of a name that does not exist.
@@ -1041,6 +1192,10 @@ This matters on macOS, where `/tmp` is a symlink to `/private/tmp`: a rule keyed
 The same dual-form matching protects the `path` surface and the per-tool file patterns: a `path` (or `read`/`write`/`edit`/`grep`/`find`/`ls`) deny on `~/.ssh/*` or `*.env` also catches a symlink whose resolved target matches the pattern, so a sensitive file cannot be reached through an aliasing symlink.
 For `external_directory`, the decision of whether a path is outside the working directory always uses the resolved form, so the gate still fires for every outside-CWD access; only which allow/deny/ask pattern matches considers both forms.
 
+On macOS and Linux the resolved form is also the spelling the filesystem stores.
+On a case-insensitive, normalization-insensitive volume (APFS, the macOS default), `secret.md` opens `Secret.md` and an NFC-spelled `café.txt` opens an NFD-stored name, so a rule keyed on the on-disk spelling (`~/notes/Secret.md`) matches each such variant, and a case variant of a path inside the working directory counts as inside it.
+Key a path rule on the spelling `ls` shows: a rule in any other spelling matches only that spelling, typed exactly, so a deny on `~/notes/secret.md` misses `SECRET.MD`.
+
 #### Pi Infrastructure Read Auto-Allow
 
 Read-only tools (`read`, `find`, `grep`, `ls`) targeting Pi infrastructure paths are automatically allowed without triggering the gate, even when `external_directory` is `ask` or a catch-all `deny`.
@@ -1065,7 +1220,7 @@ Write tools (`write`, `edit`) to infrastructure paths are **not** auto-allowed a
 On Windows, path matching for `external_directory`, `path`, and the path-bearing tools is case-insensitive and tolerant of either separator (`\` or `/`), matching the case-insensitive filesystem.
 The separator folding applies to the rule pattern **and** to the value it is matched against, so either side may be written with either separator.
 A mixed-case allow override such as `~/AppData/Roaming/npm/node_modules/@earendil-works/pi-coding-agent/*` therefore matches a lowercased, backslash-normalized path value, and a forward-slash rule such as `"/dev/null"` matches a value that is also spelled with forward slashes.
-POSIX matching remains case-sensitive and does not fold separators.
+POSIX matching remains case-sensitive and does not fold separators; a case variant of an existing file is matched through its on-disk spelling instead (see Symlinked paths above).
 
 #### Git Bash / MSYS paths on Windows
 
@@ -1327,8 +1482,8 @@ Three things this does **not** change:
 
 - An explicit `deny` or `ask` on the wrapper is never weakened.
   Only a unit whose own text already resolved to `allow` is affected, so `bash: {"xargs *": "ask"}` still asks.
-- A `deny` on the inner command now reaches the wrapper.
-  Under `bash: {"*": "allow", "grep *": "deny"}`, `xargs grep foo` is denied rather than merely prompted.
+- A `deny` on the inner command reaches the wrapper.
+  Under `bash: {"*": "allow", "grep *": "deny"}`, `xargs grep foo` is denied rather than merely prompted; that holds for every wrapper, exempt or not (see [Fail-closed behavior](#fail-closed-behavior)).
 - Path gating is untouched.
   The exemption decides the `bash` surface only, and every path token the command projects still goes through `path` and `external_directory` with the direction its command proved.
   Clause 5 is what keeps that from being a weaker promise than it sounds: a redirect destination the parse cannot resolve (`> $OUT`, `> $(mktemp)`) is not projected onto those surfaces either, so the wrapper keeps its floor rather than relying on a gate that would not see the write.
@@ -1403,7 +1558,7 @@ That rule matches the wrapper's own text, so it is decided before the exemption 
 
 `sudo`'s own options are read the way `sudo` reads them, so `sudo -nu cat rm x` runs `rm x`, not a pure reader named `cat`.
 A `sudo` mode in which the command it names is not what runs as named keeps the floor whatever that command is: `-e`/`--edit` (sudoedit edits its operands as files, as root), `-s`/`--shell` and `-i`/`--login` (a shell runs the operand), and `-D`/`--chdir` and `-R`/`--chroot` (relative operands resolve somewhere the path surfaces do not look).
-So does `-h`, whose meaning depends on what follows it, and any option `sudo`'s manual does not list; a mode that keeps the floor is approved at the prompt or under `yoloMode`.
+So does `-h`, whose meaning depends on what follows it, and any option `sudo`'s manual does not list; a mode that keeps the floor is approved at the prompt or by auto-approve.
 
 `env`, `xargs`, and `doas` are read the same way, from the BSD and GNU manuals for the first two and `opendoas` for the third, and any option those do not list keeps the floor too.
 So `xargs -n 1 cat` and `env -u FOO cat x` still resolve by `cat`'s rule, while these keep the floor whatever command they name:

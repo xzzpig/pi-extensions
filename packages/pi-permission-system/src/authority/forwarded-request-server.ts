@@ -1,4 +1,4 @@
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import type { DecisionBroadcaster } from "#src/logging/decision-reporter";
 import type { DebugReviewLogger } from "#src/logging/session-logger";
 import { buildForwardedAskPayload } from "#src/presentation/forwarded-ask-payload";
@@ -12,8 +12,8 @@ import { SessionApproval } from "#src/session/session-approval";
 import type { SessionApprovalRecorder } from "#src/session/session-approval-recorder";
 import type { PermissionCheckResult } from "#src/types";
 import type { AskEscalator } from "./authorizer-selection";
-import { resolutionFor } from "./decision-resolution";
-import type { DecisionSource } from "./decision-source";
+import type { Decider } from "./decider";
+import { resolutionFor, setterOf } from "./decision-resolution";
 import { type ForwarderContext, getSessionId } from "./forwarder-context";
 import {
   cleanupPermissionForwardingLocationIfEmpty,
@@ -61,10 +61,12 @@ export interface InboxProcessor {
  * (`principal.agentName`, ADR 0008 §3) — the child-fixed `matchValues` are
  * used as-is, never re-derived through this session's `PathNormalizer`/cwd.
  *
- * The answer honors the floor the child raised (`intent.floor`): a serving
- * `allow` rule does not answer an ask the child's own gate floored. A bash
- * chain is judged on every unit the child left asking (`intent.askingUnits`),
- * each with its own floor, since this answer approves the whole tool call.
+ * The answer honors the child's floor: a serving `allow` rule does not answer
+ * a command this node's own gate would floor. A bash chain is judged on every
+ * unit the child left asking (`intent.askingUnits`), each with the floor its
+ * `allow` takes and in the spellings the child fixed for it, and denied when a
+ * serving rule denies a command a wrapper unit runs, since this answer
+ * approves the whole tool call.
  *
  * Narrow by design (ISP): the server needs one decision, not the whole
  * resolver. The composition root satisfies it with `ResolverServingPolicy`
@@ -219,6 +221,8 @@ function buildServedDecisionEvent(
     }),
     origin: null,
     matchedPattern: null,
+    setter: setterOf(decision.decidedBy),
+    ruleFloor: null,
     forwarding: details.forwarding ?? null,
   };
 }
@@ -382,12 +386,14 @@ export class ForwardedRequestServer implements InboxProcessor {
     if (decision.state !== "approved_for_serving_session") {
       return decision;
     }
-    if (request.sessionApproval) {
-      const { grants } = request.sessionApproval;
+    // An answer to an ask a link narrowed names its own grants: the human was
+    // shown those, not the child's suggestion for the whole ask.
+    const grants = decision.narrowedGrants ?? request.sessionApproval?.grants;
+    if (grants !== undefined && grants.length > 0) {
       const approval = SessionApproval.forGrants(grants).atWidth(
         decision.sessionGrantWidth ?? "proven",
       );
-      this.recorder.recordSessionApproval(approval);
+      this.recorder.recordSessionApproval(approval, "serving");
       this.logger.review("forwarded_permission.session_recorded", {
         ...logDetails,
         grants: approval.grants,
@@ -401,9 +407,10 @@ export class ForwardedRequestServer implements InboxProcessor {
   }
 
   /**
-   * Persist the served decision: write the response file the child polls for,
-   * log the outcome, and delete the drained request. The symmetric "respond"
-   * half to {@link resolveDecision}'s "decide" half.
+   * Persist the served decision: write the response file the child polls for
+   * (named after the request file it answers), log the outcome, and delete the
+   * drained request. The symmetric "respond" half to {@link resolveDecision}'s
+   * "decide" half.
    */
   private recordForwardedDecision(
     request: ForwardedPermissionRequest,
@@ -413,7 +420,10 @@ export class ForwardedRequestServer implements InboxProcessor {
     decision: PermissionPromptDecision,
     resolution: PermissionForwardedDecisionResolution,
   ): void {
-    const responsePath = join(location.responsesDir, `${request.id}.json`);
+    // Named after the drained request file, a single directory entry, so no
+    // value read off the wire chooses where this session writes. A requester
+    // names its request file after the id it polls for, so the two agree.
+    const responsePath = join(location.responsesDir, basename(requestPath));
     this.logger.review(
       decision.approved
         ? "forwarded_permission.approved"
@@ -442,6 +452,7 @@ export class ForwardedRequestServer implements InboxProcessor {
       // The child records a subagent-scoped grant itself, so the width the
       // human chose has to reach it (#813).
       sessionGrantWidth: decision.sessionGrantWidth,
+      ...(decision.narrowedGrants === undefined ? {} : { narrowedGrants: decision.narrowedGrants }),
     } satisfies ForwardedPermissionResponse;
     try {
       this.writeResponse(this.logger, responsePath, response);
@@ -498,10 +509,9 @@ export class ForwardedRequestServer implements InboxProcessor {
    * Resolve the request the same way the session resolves a local action:
    * recorded authority first (a request carrying an `accessIntent` — the
    * child-fixed facts, ADR 0008 §2 — resolves against the serving node's
-   * composed ruleset — `allow`, including yolo-rewritten, auto-approves;
-   * `deny` auto-denies), then escalate `ask` (or a request missing
-   * `accessIntent`, the version-skew floor, ADR 0008 §4) to the selected
-   * `Authorizer`.
+   * composed ruleset — `allow` auto-approves, `deny` auto-denies), then
+   * escalate `ask` (or a request missing `accessIntent`, the version-skew
+   * floor, ADR 0008 §4) to the selected `Authorizer`.
    */
   private async resolveDecision(
     request: ForwardedPermissionRequest,
@@ -515,7 +525,7 @@ export class ForwardedRequestServer implements InboxProcessor {
       // The rule is carried in full rather than left to the event name: the
       // response file has no surface, pattern, or origin column for the
       // requester's record to lean on.
-      const decidedBy: DecisionSource = {
+      const decidedBy: Decider = {
         kind: "rule",
         surface: request.accessIntent?.surface ?? check.toolName,
         pattern: check.matchedPattern ?? null,
@@ -545,9 +555,10 @@ export class ForwardedRequestServer implements InboxProcessor {
           };
     }
 
-    // The child's floor is why an ask this node's `allow` would once have
-    // answered reached a human instead, so the entry says so.
-    const floor = request.accessIntent?.floor;
+    // A floor that clamped this node's `allow` is why an ask that rule would
+    // once have answered reached a human instead, so the entry says so; an ask
+    // this node's own rule raised names none, whatever floor the child sent.
+    const floor = check?.floor;
     this.logger.review(
       "forwarded_permission.prompted",
       floor === undefined ? logDetails : { ...logDetails, floor },

@@ -167,7 +167,7 @@ export function makeCheckResult(
     state: "allow",
     toolName: "read",
     source: "tool",
-    origin: "builtin",
+    origin: { layer: "default" },
     ...overrides,
   };
 }
@@ -260,7 +260,7 @@ export function makeSurfaceCheck(
       return {
         toolName: surface,
         source: "tool",
-        origin: "builtin",
+        origin: { layer: "default" },
         ...base,
       };
     });
@@ -436,13 +436,7 @@ export function makeHandler(overrides?: {
       decidedBy: DECIDED_BY_HUMAN,
     }),
   };
-  const runner = new GateRunner(
-    resolver,
-    recorder,
-    prompter,
-    reporter,
-    () => overrides?.yolo ?? false,
-  );
+  const runner = new GateRunner(resolver, recorder, prompter, reporter);
   const handler = new PermissionGateHandler(
     session,
     toolRegistry,

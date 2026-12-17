@@ -1,7 +1,7 @@
 {
   "name": "@xzzpig/pi-permission-system",
   "version": "1.8.2",
-  "description": "Permission enforcement extension for the Pi coding agent. Fork of @gotgenes/pi-permission-system (v42.0.0) with configurable wrapper-floor behavior.",
+  "description": "Permission enforcement extension for the Pi coding agent. Fork of @gotgenes/pi-permission-system (v52.1.0) with configurable wrapper-floor behavior.",
   "type": "module",
   "exports": {
     ".": {
@@ -36,6 +36,8 @@
     "verify:public-types": "bash scripts/verify-public-types.sh",
     "test": "env -u PI_SUBAGENT_PARENT_SESSION vitest run",
     "test:watch": "env -u PI_SUBAGENT_PARENT_SESSION vitest",
+    "measure:ask-outcomes": "node scripts/measure-ask-outcomes.mjs",
+    "measure:bash-corpus": "node scripts/measure-bash-corpus.mjs",
     "measure:core-coverage": "node scripts/measure-core-coverage.mjs",
     "measure:path-false-positives": "node scripts/measure-path-false-positives.mjs",
     "measure:statement-descent": "node scripts/measure-statement-descent.mjs",
@@ -92,6 +94,7 @@
     "vitest": "catalog:"
   },
   "dependencies": {
+    "jsonc-parser": "^3.3.1",
     "tree-sitter-bash": "^0.25.1",
     "web-tree-sitter": "^0.26.9",
     "zod": "^4.6.7"

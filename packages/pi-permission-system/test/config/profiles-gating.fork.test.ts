@@ -1,3 +1,4 @@
+import { scopeConfig } from "#test/helpers/fork-profile-harness";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -57,7 +58,7 @@ describe("FilePolicyLoader.loadGlobalConfig profiles", () => {
           },
         },
       });
-      const config = loader.loadGlobalConfig();
+      const config = scopeConfig(loader, "global");
       expect(config.profiles).toEqual({
         reviewer: { permission: { "*": "ask", read: "allow" } },
       });
@@ -72,7 +73,7 @@ describe("FilePolicyLoader.loadGlobalConfig profiles", () => {
       const loader = makeLoader(baseDir, {
         globalConfig: { permission: { "*": "ask" } },
       });
-      const config = loader.loadGlobalConfig();
+      const config = scopeConfig(loader, "global");
       expect(config.profiles).toBeUndefined();
     } finally {
       rmSync(baseDir, { recursive: true, force: true });
@@ -104,7 +105,7 @@ describe("FilePolicyLoader.loadProjectConfig profiles", () => {
         agentsDir: "/nonexistent/agents",
         projectGlobalConfigPath: projectConfigPath,
       });
-      const config = loader.loadProjectConfig();
+      const config = scopeConfig(loader, "project");
       expect(config.invalid).toBeUndefined();
       expect(config.permission).toEqual({ read: "allow" });
       expect(config.profiles).toEqual({
@@ -135,7 +136,7 @@ describe("FilePolicyLoader.loadAgentConfig profiles", () => {
         agentsDir,
       });
       writeFileSync(join(baseDir, "config.json"), "{}");
-      const config = loader.loadAgentConfig("reviewer");
+      const config = scopeConfig(loader, "agent", "reviewer");
       expect(config.profileName).toBe("reviewer-strict");
       expect(config.permission).toEqual({ read: "allow" });
       expect(config.invalid).toBeUndefined();
@@ -158,7 +159,7 @@ describe("FilePolicyLoader.loadAgentConfig profiles", () => {
         agentsDir,
       });
       writeFileSync(join(baseDir, "config.json"), "{}");
-      const config = loader.loadAgentConfig("plain");
+      const config = scopeConfig(loader, "agent", "plain");
       expect(config.profileName).toBeUndefined();
     } finally {
       rmSync(baseDir, { recursive: true, force: true });
@@ -185,7 +186,7 @@ describe("FilePolicyLoader.loadAgentConfig profiles", () => {
           agentsDir,
         });
         writeFileSync(join(baseDir, "config.json"), "{}");
-        const config = loader.loadAgentConfig("broken");
+        const config = scopeConfig(loader, "agent", "broken");
         expect(config.invalid).toBe(true);
       }
     } finally {
@@ -213,7 +214,7 @@ describe("FilePolicyLoader.loadProjectAgentConfig profiles", () => {
         agentsDir: join(baseDir, "agents"),
         projectAgentsDir,
       });
-      const config = loader.loadProjectAgentConfig("coder");
+      const config = scopeConfig(loader, "project-agent", "coder");
       expect(config.profileName).toBe("project-reviewer");
     } finally {
       rmSync(baseDir, { recursive: true, force: true });

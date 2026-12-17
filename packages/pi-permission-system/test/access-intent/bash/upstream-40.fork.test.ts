@@ -87,7 +87,7 @@ describe("safe sudo parsing in fallback mode", () => {
 		"sudo FOO=bar git push origin main",
 	])("gates the actual inner command in %s", async (command) => {
 		expect(await decide(command, "fallback")).toMatchObject({
-			state: "deny", matchedPattern: "git push *", command: "git push origin main",
+			state: "deny", matchedPattern: "git push *", command,
 		});
 	});
 
@@ -133,7 +133,7 @@ describe("sudo safety through recognized wrapper chains", () => {
 		"sudo timeout 5 sudo --user root git push origin main",
 	])("gates the correctly located sudo command in %s", async (command) => {
 		expect(await decide(command, "fallback")).toMatchObject({
-			state: "deny", command: "git push origin main", matchedPattern: "git push *",
+			state: "deny", command: command.startsWith("rtk ") ? "git push origin main" : command, matchedPattern: "git push *",
 		});
 	});
 

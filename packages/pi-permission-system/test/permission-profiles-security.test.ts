@@ -3,7 +3,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
-import { createAgentDirHarness, createInMemoryPolicyLoader } from "#test/helpers/manager-harness";
+import { createAgentDirHarness } from "#test/helpers/manager-harness";
+import { createInMemoryPolicyLoader, scopeConfig } from "#test/helpers/fork-profile-harness";
 import { getGlobalConfigPath, getProjectAgentsDir } from "#src/config/config-paths";
 import { PermissionManager } from "#src/policy/permission-manager";
 import { FilePolicyLoader } from "#src/config/policy-loader";
@@ -62,14 +63,14 @@ describe("profile selection trust gate", () => {
       untrusted.configureForCwd(undefined);
       const untrustedResult = untrusted.check(readCheck("worker"));
       expect(untrustedResult.state).toBe("allow");
-      expect(untrustedResult.origin).toBe("global");
+      expect(untrustedResult.origin).toMatchObject({scope: "global"});
 
       // Trusted: the project cwd is supplied and the selection applies.
       const trusted = new PermissionManager({ agentDir: harness.agentDir });
       trusted.configureForCwd(harness.cwd);
       const trustedResult = trusted.check(readCheck("worker"));
       expect(trustedResult.state).toBe("deny");
-      expect(trustedResult.origin).toBe("profile-global");
+      expect(trustedResult.origin).toMatchObject({scope: "profile-global"});
     } finally {
       harness.cleanup();
     }
@@ -150,8 +151,8 @@ describe("profile cache invalidation", () => {
   });
 });
 
-describe("profile rules under yoloMode", () => {
-  function makeYoloManager(): PermissionManager {
+describe("profile rules before session auto-approve", () => {
+  function makeProfileManager(): PermissionManager {
     return new PermissionManager({
       policyLoader: createInMemoryPolicyLoader({
         global: {
@@ -164,19 +165,18 @@ describe("profile rules under yoloMode", () => {
         },
         agent: { worker: { profileName: "reviewer" } },
       }),
-      isYoloEnabled: () => true,
     });
   }
 
-  it("rewrites a profile ask to allow with origin 'yolo' but keeps a profile deny", () => {
-    const manager = makeYoloManager();
+  it("leaves a profile ask for the session authorizer and keeps a profile deny", () => {
+    const manager = makeProfileManager();
     const ask = manager.check({
       ...readCheck("worker"),
       surface: "bash",
       input: { command: "git status" },
     });
-    expect(ask.state).toBe("allow");
-    expect(ask.origin).toBe("yolo");
+    expect(ask.state).toBe("ask");
+    expect(ask.origin).toMatchObject({scope: "profile-global"});
 
     const deny = manager.check({
       kind: "tool",
@@ -185,15 +185,15 @@ describe("profile rules under yoloMode", () => {
       agentName: "worker",
     });
     expect(deny.state).toBe("deny");
-    expect(deny.origin).toBe("profile-global");
+    expect(deny.origin).toMatchObject({scope: "profile-global"});
   });
 
   it("keeps profile rules yolo-free on display surfaces", () => {
-    const manager = makeYoloManager();
+    const manager = makeProfileManager();
     const rules = manager.getComposedConfigRules("worker");
     const readRule = rules.find((rule) => rule.surface === "read" && rule.pattern === "*");
     expect(readRule?.action).toBe("ask");
-    expect(readRule?.origin).toBe("profile-global");
+    expect(readRule?.origin).toMatchObject({scope: "profile-global"});
   });
 });
 
@@ -212,7 +212,7 @@ describe("legacy frontmatter compatibility (pure increment)", () => {
         agentsDir,
       });
       writeFileSync(join(baseDir, "config.json"), "{}");
-      const config = loader.loadAgentConfig("worker");
+      const config = scopeConfig(loader, "agent", "worker");
       // The scope shape is byte-identical to the pre-profile feature: only
       // `permission`, no profileName, no profiles, no invalid flag.
       expect(config).toEqual({ permission: { bash: "allow" } });
@@ -233,6 +233,6 @@ describe("legacy frontmatter compatibility (pure increment)", () => {
     });
     const result = manager.check(readCheck("worker"));
     expect(result.state).toBe("allow");
-    expect(result.origin).toBe("global");
+    expect(result.origin).toMatchObject({scope: "global"});
   });
 });

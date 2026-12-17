@@ -3,8 +3,8 @@
 
   "debugLog": false,
   "permissionReviewLog": true,
-  "yoloMode": false,
   "doublePressToConfirm": true,
+  "projectSaveSummary": true,
   "permissionDialogKeys": {
     "approve": "y",
     "approveSession": "s",

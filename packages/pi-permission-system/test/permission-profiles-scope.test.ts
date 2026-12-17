@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest";
 
-import { createInMemoryManager } from "#test/helpers/manager-harness";
+import { createInMemoryManager } from "#test/helpers/fork-profile-harness";
 import { PERMISSION_PROFILE_ENV } from "#src/permission-profile";
 
 /**
@@ -59,23 +59,23 @@ describe("profile scope merge position", () => {
   it("applies profile rules with origin 'profile-global'", () => {
     const read = manager.check({ ...readCheck(), agentName: "worker" });
     expect(read.state).toBe("allow");
-    expect(read.origin).toBe("profile-global");
+    expect(read.origin).toMatchObject({scope: "profile-global"});
 
     // The profile does not mention `write`: the global deny survives with its
     // own origin (a profile cannot silently drop an inherited deny).
     const write = manager.check({ ...writeCheck(), agentName: "worker" });
     expect(write.state).toBe("deny");
-    expect(write.origin).toBe("global");
+    expect(write.origin).toMatchObject({scope: "global"});
   });
 
   it("lets the agent frontmatter override the profile per pattern", () => {
     const status = manager.check({ ...bashCheck("git status"), agentName: "worker" });
     expect(status.state).toBe("allow");
-    expect(status.origin).toBe("agent");
+    expect(status.origin).toMatchObject({scope: "agent"});
 
     const fetch = manager.check({ ...bashCheck("git fetch"), agentName: "worker" });
     expect(fetch.state).toBe("ask");
-    expect(fetch.origin).toBe("profile-global");
+    expect(fetch.origin).toMatchObject({scope: "profile-global"});
   });
 
   it("keeps a global deny the profile does not mention", () => {
@@ -83,7 +83,7 @@ describe("profile scope merge position", () => {
     // pattern is untouched and keeps its origin.
     const write = manager.check({ ...writeCheck(), agentName: "worker" });
     expect(write.state).toBe("deny");
-    expect(write.origin).toBe("global");
+    expect(write.origin).toMatchObject({scope: "global"});
   });
 
   it("lets the profile's universal fallback govern unmatched surfaces", () => {
@@ -96,7 +96,7 @@ describe("profile scope merge position", () => {
       agentName: "worker",
     });
     expect(skill.state).toBe("deny");
-    expect(skill.origin).toBe("profile-global");
+    expect(skill.origin).toMatchObject({scope: "profile-global"});
   });
 });
 
@@ -114,7 +114,7 @@ describe("profile selection precedence", () => {
     });
     const read = manager.check({ ...readCheck(), agentName: "worker" });
     expect(read.state).toBe("allow");
-    expect(read.origin).toBe("profile-global");
+    expect(read.origin).toMatchObject({scope: "profile-global"});
   });
 
   it("prefers the launcher env over both agent files", () => {
@@ -132,7 +132,7 @@ describe("profile selection precedence", () => {
     });
     const read = manager.check({ ...readCheck(), agentName: "worker" });
     expect(read.state).toBe("deny");
-    expect(read.origin).toBe("profile-global");
+    expect(read.origin).toMatchObject({scope: "profile-global"});
   });
 
   it("applies the profile to the requester's agent name (cross-session 0008)", () => {
@@ -149,7 +149,7 @@ describe("profile selection precedence", () => {
     // requester's agent name — the requester's profile rules apply.
     const read = manager.check({ ...readCheck(), agentName: "child" });
     expect(read.state).toBe("deny");
-    expect(read.origin).toBe("profile-global");
+    expect(read.origin).toMatchObject({scope: "profile-global"});
   });
 });
 
@@ -181,22 +181,22 @@ describe("project-scoped profile two-layer merge", () => {
       rules.find((rule) => rule.surface === surface && rule.pattern === pattern)
         ?.origin;
     // The same-named project profile overrides this pattern.
-    expect(originOf("read")).toBe("profile-project");
+    expect(originOf("read")).toMatchObject({ scope: "profile-project" });
     // Patterns the project profile does not mention keep the global layer.
-    expect(originOf("write")).toBe("profile-global");
-    expect(originOf("bash", "git *")).toBe("profile-global");
+    expect(originOf("write")).toMatchObject({ scope: "profile-global" });
+    expect(originOf("bash", "git *")).toMatchObject({ scope: "profile-global" });
   });
 
   it("applies the project pattern override at runtime", () => {
     const read = manager.check({ ...readCheck(), agentName: "worker" });
     expect(read.state).toBe("ask");
-    expect(read.origin).toBe("profile-project");
+    expect(read.origin).toMatchObject({scope: "profile-project"});
   });
 
   it("keeps the global same-named profile deny the project does not mention", () => {
     const write = manager.check({ ...writeCheck(), agentName: "worker" });
     expect(write.state).toBe("deny");
-    expect(write.origin).toBe("profile-global");
+    expect(write.origin).toMatchObject({scope: "profile-global"});
   });
 });
 
@@ -209,7 +209,7 @@ describe("profile fail-closed", () => {
 
     const read = manager.check({ ...readCheck(), agentName: "worker" });
     expect(read.state).toBe("ask");
-    expect(read.origin).toBe("fail-closed");
+    expect(read.ruleFloor).toBe("fail-closed");
 
     const issues = manager.getPolicyIssues("worker");
     expect(
@@ -233,7 +233,7 @@ describe("profile fail-closed", () => {
 
     const read = manager.check({ ...readCheck(), agentName: "worker" });
     expect(read.state).toBe("ask");
-    expect(read.origin).toBe("fail-closed");
+    expect(read.ruleFloor).toBe("fail-closed");
 
     const issues = manager.getPolicyIssues("worker");
     expect(
@@ -248,7 +248,7 @@ describe("profile fail-closed", () => {
     });
     const read = manager.check(readCheck());
     expect(read.state).toBe("allow");
-    expect(read.origin).toBe("global");
+    expect(read.origin).toMatchObject({scope: "global"});
   });
 });
 
@@ -264,7 +264,7 @@ describe("project-scoped profile selection end-to-end (trusted / untrusted)", ()
     // Trusted by default (no configureForCwd): the project-only name resolves.
     const read = manager.check({ ...readCheck(), agentName: "worker" });
     expect(read.state).toBe("ask");
-    expect(read.origin).toBe("profile-project");
+    expect(read.origin).toMatchObject({scope: "profile-project"});
     expect(manager.getPolicyIssues("worker")).toEqual([]);
   });
 
@@ -286,7 +286,7 @@ describe("project-scoped profile selection end-to-end (trusted / untrusted)", ()
     const read = manager.check({ ...readCheck(), agentName: "worker" });
     // The project layer is withheld: global dev profile governs read=allow.
     expect(read.state).toBe("allow");
-    expect(read.origin).toBe("profile-global");
+    expect(read.origin).toMatchObject({scope: "profile-global"});
 
     const issues = manager.getPolicyIssues("worker");
     expect(
@@ -311,7 +311,7 @@ describe("project-scoped profile selection end-to-end (trusted / untrusted)", ()
     const read = manager.check({ ...readCheck(), agentName: "worker" });
     // Unknown name (project layer withheld) ⇒ allow is floored to ask.
     expect(read.state).toBe("ask");
-    expect(read.origin).toBe("fail-closed");
+    expect(read.ruleFloor).toBe("fail-closed");
 
     const issues = manager.getPolicyIssues("worker");
     expect(
@@ -461,7 +461,7 @@ describe("launcher env selection lifetime", () => {
 
     const read = manager.check(readCheck());
     expect(read.state).toBe("ask");
-    expect(read.origin).toBe("profile-global");
+    expect(read.origin).toMatchObject({scope: "profile-global"});
   });
 
   it("keeps a child that declared no profile unselected", () => {
@@ -473,7 +473,7 @@ describe("launcher env selection lifetime", () => {
 
     const read = manager.check(readCheck());
     expect(read.state).toBe("allow");
-    expect(read.origin).toBe("global");
+    expect(read.origin).toMatchObject({scope: "global"});
   });
 
   it("drops the frozen selection when a new session takes over", () => {

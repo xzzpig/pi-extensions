@@ -1,4 +1,5 @@
 import { normalizeFlatPermissionValue } from "#src/config/config-loader";
+import type { PolicyScope } from "#src/config/policy-loader";
 import type { FlatPermissionConfig } from "#src/types";
 import type { ProfilePermissionConfig, ScopeConfig } from "#src/types";
 import { mergeFlatPermissions } from "./permission-merge";
@@ -24,7 +25,9 @@ export interface ProfileScopeSelection {
   /** The global agent file's `permission-profile:` selection, if any. */
   readonly agentProfileName: string | undefined;
   /** The global scope's named-profiles registry, if any. */
-  readonly profiles: Record<string, ProfilePermissionConfig> | undefined;
+  readonly profiles: ScopeConfig["profiles"];
+  readonly globalLocalProfiles?: ScopeConfig["profiles"];
+  readonly projectLocalProfiles?: ScopeConfig["profiles"];
   /**
    * The project scope's named-profiles registry, if any.
    *
@@ -34,7 +37,7 @@ export interface ProfileScopeSelection {
    * `projectTrusted` is an explicit second gate for callers that hold both
    * values independently.
    */
-  readonly projectProfiles?: Record<string, ProfilePermissionConfig> | undefined;
+  readonly projectProfiles?: ScopeConfig["profiles"];
   /**
    * Explicit project-trust assertion. `false` forces `projectProfiles` to
    * behave as empty regardless of its value; `true`/omitted trusts the passed
@@ -101,7 +104,7 @@ export function resolveProfileScope(
 }
 
 /** Merge-order label for each profile scope layer, lowest precedence first. */
-export type ProfileScopeOrigin = "profile-global" | "profile-project";
+export type ProfileScopeOrigin = "profile-global" | "profile-global-local" | "profile-project" | "profile-project-local";
 
 /** The two-layer profile resolution the permission-manager merge consumes. */
 export interface ProfileScopesResolution {
@@ -173,7 +176,11 @@ export function resolveProfileScopes(
 
   const scopes: (readonly [ProfileScopeOrigin, ScopeConfig])[] = [];
   if (globalScope) scopes.push(["profile-global", globalScope]);
+  const globalLocal = scopeFromProfile(selection.globalLocalProfiles?.[profileName]);
+  if (globalLocal) scopes.push(["profile-global-local", globalLocal]);
   if (projectScope) scopes.push(["profile-project", projectScope]);
+  const projectLocal = selection.projectTrusted === false ? undefined : scopeFromProfile(selection.projectLocalProfiles?.[profileName]);
+  if (projectLocal) scopes.push(["profile-project-local", projectLocal]);
 
   if (scopes.length === 0) {
     return { scopes, invalidProfileName: profileName, warnings };
@@ -189,4 +196,28 @@ function scopeFromProfile(
   return permission !== undefined && Object.keys(permission).length > 0
     ? { permission }
     : undefined;
+}
+
+/** Insert profile layers after file policy and before agent frontmatter. */
+export function insertProfileScopes(input: readonly PolicyScope[], envProfileName: string | undefined, projectTrusted: boolean) {
+  const files = new Map(input.map(scope => [scope.name, scope]));
+  const config = (name: PolicyScope["name"]): ScopeConfig => files.get(name)?.config ?? {};
+  const resolved = resolveProfileScopes({
+    envProfileName, projectTrusted,
+    agentProfileName: config("agent").profileName,
+    projectAgentProfileName: projectTrusted ? config("project-agent").profileName : undefined,
+    profiles: config("global").profiles,
+    globalLocalProfiles: config("global-local").profiles,
+    projectProfiles: config("project").profiles,
+    projectLocalProfiles: config("project-local").profiles,
+  });
+  const layers: PolicyScope[] = [];
+  for (const [name, profile] of resolved.scopes) {
+    const source = input.find(scope => `profile-${scope.name}` === name);
+    if (source?.file) layers.push({ name, config: profile, file: source.file, floorsWhenInvalid: true });
+  }
+  const scopes = [...input];
+  const index = scopes.findIndex(scope => scope.name === "agent" || scope.name === "project-agent");
+  scopes.splice(index < 0 ? scopes.length : index, 0, ...layers);
+  return { ...resolved, scopes };
 }

@@ -36,7 +36,7 @@ export function makeWrapperFragmentSpeller(
 			const word = words[index];
 			const relative = word.offset - offset;
 			spelled += fragment.slice(previousEnd, relative);
-			spelled += (!word.computed ? speller?.absoluteSpellingOf(nodes[index]) : undefined) ?? word.text;
+			spelled += (index !== start && !word.computed ? speller?.absoluteSpellingOf(nodes[index]) : undefined) ?? word.text;
 			previousEnd = relative + word.text.length;
 		}
 		const spellings = [...new Set([reader.spellHomeAtStart(fragment), spelled])]
