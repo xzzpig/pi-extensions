@@ -7,6 +7,12 @@ export function needsRuntimeChecks(files) {
  return files.length === 0 || files.some(file => !/^(README\.md|CHANGELOG\.md|LICENSE|(?:docs|specs|assets)\/.*|pi-goal-x\.png)$/.test(file));
 }
 
+// The walkthrough in the Pi CLI is the slow check. It runs on every push to main,
+// not on pull requests. A diff we cannot read runs it too.
+export function runsHeavyChecks(event, files) {
+ return event!=='pull_request' || files===undefined;
+}
+
 export function changedFiles(base, cwd=process.cwd()) {
  if(!/^[a-f0-9]{40}$/.test(base??'') || /^0+$/.test(base)) return undefined;
  try {
@@ -19,6 +25,8 @@ export function changedFiles(base, cwd=process.cwd()) {
 if(process.argv[1]===fileURLToPath(import.meta.url)) {
  const files=changedFiles(process.env.CI_BASE_SHA);
  const runtime=files===undefined || needsRuntimeChecks(files);
- if(process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT,`runtime=${runtime}\n`);
+ const controls=runsHeavyChecks(process.env.GITHUB_EVENT_NAME,files);
+ if(process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT,`runtime=${runtime}\ncontrols=${controls}\n`);
  console.log(runtime?'Runtime checks required.':'Prose/assets only; runtime checks are unchanged.');
+ if(runtime&&!controls) console.log('Pull request: the walkthrough runs on main.');
 }

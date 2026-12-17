@@ -2,14 +2,10 @@ import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-a
 import { GOAL_AUDIT_ENTRY, goalEventMessageId } from "./goal-format.ts";
 
 export function isStaleExtensionContextError(error: unknown): boolean {
- return error instanceof Error && error.message.startsWith("This extension ctx is stale after session replacement or reload.");
+	return error instanceof Error && error.message.startsWith("This extension ctx is stale after session replacement or reload.");
 }
 
-/** pi-subagents marks fresh, forked, resumed and nested worker processes. */
-export function isDelegatedGoalSession(env: Record<string, string | undefined> = process.env): boolean {
-	const depth = Number(env.PI_SUBAGENT_DEPTH);
-	return env.PI_SUBAGENT_CHILD === "1" || (Number.isFinite(depth) && depth > 0);
-}
+export { isDelegatedGoalSession } from "./goal-startup.ts";
 
 /** Display-only audits must never become user messages between a tool and its result. */
 export function filterGoalSessionContext<T>(messages: readonly T[], child = false): T[] | null {
@@ -45,7 +41,7 @@ export class GoalAuditMessages {
 	}
 
 	/** False means the entire settlement callback belongs to an invalidated host. */
-	flush(ctx: ExtensionContext, pi: ExtensionAPI): boolean {
+	flush(ctx: ExtensionContext, pi: Pick<ExtensionAPI, "sendMessage">): boolean {
 		try {
 			// Check both getters before changing the queue: a late callback from
 			// an old runner must not discard the replacement session's messages.

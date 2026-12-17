@@ -1,88 +1,54 @@
+import { createExtensionHarness } from "./support/extension-harness.ts";
 import { goalStorageContext } from "../extensions/storage/goal-root.ts";
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import test from "node:test";
 
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
-import goalExtension from "../extensions/goal.ts";
 import { createGoal, goalFocusDetails, type GoalRecord } from "../extensions/goal-record.ts";
 import { writeActiveGoalFile } from "../extensions/storage/goal-files.ts";
-import { invalidateGoalSettingsCache } from "../extensions/goal-settings.ts";
+import { invalidateGoalSettingsCache } from "../extensions/settings/files.ts";
+import { tempDir } from "./support/fs.ts";
 
 interface HarnessOptions {
 	cwd: string;
 	sessionEntries: unknown[];
 	hasUI?: boolean;
+	mode?: "tui" | "rpc";
 	idle?: boolean;
 	custom?: () => Promise<unknown>;
 	runCompletionAuditor?: (...args: any[]) => Promise<any>;
 }
 
 function createHarness(options: HarnessOptions) {
-	const appendedEntries: Array<{ customType: string; data: unknown }> = [];
-	const notifications: string[] = [];
-	const commands = new Map<string, { handler: (args: string, ctx: ExtensionContext) => Promise<void> | void }>();
-	const handlers = new Map<string, Function>();
-	const tools = new Map<string, any>();
-	let activeTools = ["read", "bash", "edit", "write"];
-	let abortCount = 0;
 	let selectCount = 0;
-
-	const pi = {
-		registerTool: (definition: any) => { tools.set(definition.name, definition); },
-		registerCommand: (name: string, definition: { handler: (args: string, ctx: ExtensionContext) => Promise<void> | void }) => {
-			commands.set(name, definition);
-		},
-		on: (event: string, handler: Function) => { handlers.set(event, handler); },
-		appendEntry: (customType: string, data: unknown) => { appendedEntries.push({ customType, data }); },
-		registerMessageRenderer: () => {},
-		sendMessage: () => {},
-		getActiveTools: () => [...activeTools],
-		setActiveTools: (names: string[]) => { activeTools = [...names]; },
-		hasUI: options.hasUI ?? false,
-	};
-
-	const ctx = {
+	let confirmCount = 0;
+	const h = createExtensionHarness({
 		cwd: options.cwd,
-		hasUI: options.hasUI ?? false,
-		sessionManager: {
-			getBranch: () => options.sessionEntries,
-			getCwd: () => options.cwd,
-			getSessionId: () => "unfocus-test-session",
-			getRoot: () => options.cwd,
-		},
-		ui: {
-			notify: (message: string) => { notifications.push(message); },
-			setStatus: () => {},
-			setWidget: () => {},
-			onTerminalInput: () => () => {},
-			select: async () => { selectCount += 1; return undefined; },
-			confirm: async () => false,
-			custom: async () => options.custom ? options.custom() : undefined,
-		},
-		getSystemPrompt: () => "base prompt",
+		sessionEntries: options.sessionEntries,
+		hasUI: options.hasUI,
+		mode: options.mode ?? (options.hasUI ? "tui" : undefined),
+		sessionId: "unfocus-test-session",
+		systemPrompt: "base prompt",
 		isIdle: () => options.idle ?? true,
-		hasPendingMessages: () => false,
-		abort: () => { abortCount += 1; },
-	} as unknown as ExtensionContext;
-
-	goalExtension(pi as any, { runCompletionAuditor: options.runCompletionAuditor });
-	return {
-		ctx,
-		commands,
-		handlers,
-		tools,
-		appendedEntries,
-		notifications,
-		get abortCount() { return abortCount; },
-		get selectCount() { return selectCount; },
-	};
+		runCompletionAuditor: options.runCompletionAuditor,
+		ui: {
+			select: async () => { selectCount += 1; return undefined; },
+			confirm: async () => { confirmCount += 1; return false; },
+			...(options.custom ? { custom: options.custom } : {}),
+		},
+	});
+	// Object.assign would copy the getters' current values, so define them instead.
+	return Object.defineProperties(h as typeof h & { appendedEntries: typeof h.entries; selectCount: number; confirmCount: number }, {
+		appendedEntries: { value: h.entries },
+		selectCount: { get: () => selectCount },
+		confirmCount: { get: () => confirmCount },
+	});
 }
 
 function createFixture(overrides: Partial<GoalRecord> = {}, settings: Record<string, unknown> = { autoSelectSingleGoal: false, disabled: true }) {
-	const cwd = mkdtempSync(path.join(tmpdir(), "goal-unfocus-"));
+	const cwd = tempDir("goal-unfocus-");
 	mkdirSync(path.join(cwd, ".pi", "goals", "archived"), { recursive: true });
 	writeFileSync(path.join(cwd, ".pi", "pi-goal-x-settings.json"), JSON.stringify(settings));
 	const goal = createGoal({ objective: "Keep this shared goal open", autoContinue: true, sisyphus: false });
@@ -181,12 +147,15 @@ test("hideUnfocusedPrompt takes effect on the next request after a settings chan
 
 		writeFileSync(settingsPath, JSON.stringify({ autoSelectSingleGoal: false, disabled: true, hideUnfocusedPrompt: true }));
 		invalidateGoalSettingsCache();
-		assert.equal(hasUnfocusedReminder(await harness.handlers.get("context_with_system")?.({ messages: [] }, harness.ctx)), false, "true hides it");
+		// The reminder already sent stays in history so the cache holds; a hold block says to set it aside.
+		const hidden = await harness.handlers.get("context_with_system")?.({ messages: [] }, harness.ctx);
+		assert.match(JSON.stringify(hidden), /\[PI GOAL ON HOLD\]/, "true sets it aside");
 
 		writeFileSync(settingsPath, JSON.stringify({ autoSelectSingleGoal: false, disabled: true, hideUnfocusedPrompt: false }));
 		invalidateGoalSettingsCache();
 		const restored = await harness.handlers.get("context_with_system")?.({ messages: [] }, harness.ctx);
-		assert.match(restored?.messages?.at(-1)?.content ?? "", /\[PI GOAL UNFOCUSED\]/, "false restores it");
+		// The reminder is still in history, so a pointer brings it back instead of repeating it.
+		assert.match(JSON.stringify(restored), /\[PI GOAL RESTORED\].*\[PI GOAL UNFOCUSED\]/, "false restores it");
 	} finally {
 		invalidateGoalSettingsCache();
 		fixture.cleanup();
@@ -525,4 +494,38 @@ test("restoring default-pool focus cannot select a same-ID goal in an external p
 		assert.equal(hasUnfocusedReminder(result), true);
 		assert.doesNotMatch(JSON.stringify(result), /PI GOAL ACTIVE/);
 	} finally { fixture.cleanup(); invalidateGoalSettingsCache(); }
+});
+
+test("on resume, only the terminal asks which open goal to focus", async () => {
+	const fixture = createFixture();
+	writeActiveGoalFile({ cwd: fixture.cwd } as ExtensionContext, createGoal({ objective: "Second shared goal", autoContinue: true, sisyphus: false }));
+	try {
+		const tui = createHarness({ cwd: fixture.cwd, hasUI: true, mode: "tui", sessionEntries: [] });
+		await tui.emit("session_start", { reason: "resume" });
+		assert.equal(tui.selectCount, 1, "the terminal asks which goal to focus");
+
+		const rpc = createHarness({ cwd: fixture.cwd, hasUI: true, mode: "rpc", sessionEntries: [] });
+		await rpc.emit("session_start", { reason: "resume" });
+		assert.equal(rpc.selectCount, 0, "RPC does not wait on a dialog during session_start");
+		assert.equal(latestFocusEntry(rpc.appendedEntries), undefined, "no focus is recorded");
+	} finally {
+		fixture.cleanup();
+	}
+});
+
+test("on resume, only the terminal asks whether to resume a paused goal", async () => {
+	const fixture = createFixture({ status: "paused", pauseReason: "waiting on access" });
+	const sessionEntries = [{ type: "custom", customType: "pi-goal-focus", data: goalFocusDetails(fixture.goal.id, "created") }];
+	try {
+		const tui = createHarness({ cwd: fixture.cwd, hasUI: true, mode: "tui", sessionEntries });
+		await tui.emit("session_start", { reason: "resume" });
+		assert.equal(tui.confirmCount, 1, "the terminal asks whether to resume");
+
+		const rpc = createHarness({ cwd: fixture.cwd, hasUI: true, mode: "rpc", sessionEntries });
+		await rpc.emit("session_start", { reason: "resume" });
+		assert.equal(rpc.confirmCount, 0, "RPC does not wait on a dialog during session_start");
+		assert.match(readFileSync(fixture.activePath, "utf8"), /"status": "paused"/, "the goal stays paused");
+	} finally {
+		fixture.cleanup();
+	}
 });

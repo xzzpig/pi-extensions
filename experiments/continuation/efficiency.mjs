@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
+import {draftInProgress} from '../draft-phase.mjs';
 import http from 'node:http';
 import os from 'node:os';
 import {createHash} from 'node:crypto';
@@ -9,9 +10,10 @@ import {execFileSync} from 'node:child_process';
 import {pathToFileURL} from 'node:url';
 import {setTimeout as delay} from 'node:timers/promises';
 import {createAgentSession,DefaultResourceLoader,ModelRuntime,SessionManager,SettingsManager,defineTool} from '@earendil-works/pi-coding-agent';
-import {Type} from '@earendil-works/pi-ai';
+import {Type} from 'typebox';
 import {output,roots,repository,prepare} from './prepare.mjs';
 import {piVersion} from '../../scripts/pi-host.mjs';
+const shellOf=root=>{const shell=path.join(root,'extensions/goal-shell.ts');return fs.existsSync(shell)?shell:path.join(root,'extensions/goal.ts')};
 
 prepare();
 const production=process.argv.includes('--production');
@@ -51,8 +53,8 @@ async function run(policy,scenario,{optIn=false,guard,cap}={}){
  const server=http.createServer(async(req,res)=>{
   let body='';for await(const chunk of req)body+=chunk;
   const payload=JSON.parse(body);const audit=/read-only completion auditor/i.test(JSON.stringify(payload.messages?.[0]));
-  const draft=(payload.tools??[]).some(t=>t.function?.name==='propose_goal_draft');
-  const action=audit?text('The result.txt fixture contains exactly the expected result.\n<approved/>'):draft?tool('propose_goal_draft',{objective:'Produce result.txt containing exactly verified result followed by a newline. Verify it and complete the goal.',sisyphus:false}):(plan[step++]??text('Standing by.'));
+  const draft=!audit&&draftInProgress(payload.messages);
+  const action=audit?text('The result.txt fixture contains exactly the expected result.\n<approved/>'):draft?tool('propose_goal_draft',{objective:'Produce result.txt containing exactly verified result followed by a newline. Verify it and complete the goal.'}):(plan[step++]??text('Standing by.'));
   const at=performance.now();if(!audit&&!draft&&lastSettled!==undefined){dispatchMs.push(at-lastSettled);lastSettled=undefined;}
   // Pi can append a system-role prompt delta inside history. Its role does
   // not make it part of the leading static prefix: preserve its actual position.
@@ -75,7 +77,7 @@ async function run(policy,scenario,{optIn=false,guard,cap}={}){
  try{
   const runtime=await ModelRuntime.create({authPath:path.join(cwd,'auth.json'),modelsPath:null,allowModelNetwork:false,refreshOnCreate:false});
   runtime.registerProvider('fixture',{baseUrl:`http://127.0.0.1:${server.address().port}/v1`,api:'openai-completions',apiKey:'fixture',models:[{id:'fixture',name:'Fixture',reasoning:false,input:['text'],cost:{input:0,output:0,cacheRead:0,cacheWrite:0},contextWindow:200000,maxTokens:512}]});
-  const {default:extension}=await import(pathToFileURL(path.join(roots[policy],'extensions/goal.ts')));
+  const {default:extension}=await import(pathToFileURL(shellOf(roots[policy])));
   const loader=new DefaultResourceLoader({cwd,agentDir:path.join(cwd,'agent'),noExtensions:true,noSkills:true,noThemes:true,noPromptTemplates:true,noContextFiles:true,extensionFactories:[pi=>{
    pi.registerTool(defineTool({name:'publish_report',label:'Publish report',description:'Save a completed report section.',parameters:Type.Object({stage:Type.Number()}),async execute(_id,args){fs.appendFileSync(path.join(cwd,'report.txt'),`section ${args.stage}\n`);return{content:[{type:'text',text:'Saved.'}],details:{saved:true}};}}));
    extension(pi);core=pi._goalCore;piApi=pi;

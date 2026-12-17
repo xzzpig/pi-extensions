@@ -6,28 +6,20 @@
  * conflict-safe scoped mutation, and fault behavior.
  */
 
+import { skipWhenRoot } from "./support/permissions.ts";
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import * as fs from "node:fs";
-import * as os from "node:os";
 import * as path from "node:path";
 
-import {
-	resolveAgentDir,
-	goalGlobalSettingsPath,
-	goalSettingsPath,
-	loadGoalSettings,
-	saveGoalSettingsFileConfig,
-	loadSettingsSnapshot,
-	readSettingsLayer,
-	mutateSettingsLayer,
-	SettingsMutationError,
-	invalidateGoalSettingsCache,
-	type SettingsScope,
-} from "../extensions/goal-settings.ts";
+import { type SettingsScope } from "../extensions/settings/schema.ts";
+import { resolveAgentDir, goalGlobalSettingsPath, goalSettingsPath, readSettingsLayer, invalidateGoalSettingsCache } from "../extensions/settings/files.ts";
+import { loadGoalSettings, loadSettingsSnapshot } from "../extensions/settings/resolve.ts";
+import { mutateSettingsLayer, SettingsMutationError } from "../extensions/settings/mutate.ts";
+import { tempDir } from "./support/fs.ts";
 
 function withTempDir(fn: (dir: string) => void): void {
-	const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "goal-layered-")));
+	const dir = fs.realpathSync(tempDir("goal-layered-"));
 	try {
 		fn(dir);
 	} finally {
@@ -83,8 +75,6 @@ describe("layering matrix", () => {
 			}
 			change("global", "unset");
 			assert.equal(loadGoalSettings(dir, env).showContextUsage, false);
-			saveGoalSettingsFileConfig(dir, {showContextUsage: false});
-			assert.equal(JSON.parse(fs.readFileSync(goalSettingsPath(dir, env), "utf8")).showContextUsage, false, "sparse legacy saves retain explicit false too");
 		});
 	});
 	it("idle backoff defaults off and preserves explicit project false, inheritance and reopen", () => {
@@ -271,7 +261,7 @@ describe("scoped mutation", () => {
 		});
 	});
 
-	it("failed write preserves the original file (fault injection)", () => {
+	it("failed write preserves the original file (fault injection)", skipWhenRoot, () => {
 		withTempDir((dir) => {
 			const env = { PI_GOAL_GLOBAL_SETTINGS_FILE: path.join(dir, "g.json") };
 			const target = scopeTarget(dir, "global");
