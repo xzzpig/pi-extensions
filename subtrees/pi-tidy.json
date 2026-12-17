@@ -4,11 +4,11 @@
   "prefix": "packages/pi-tidy",
   "source": "https://github.com/Andy8647/pi-tidy.git",
   "remote": "upstream-pi-tidy",
-  "ref": "v0.9.6",
-  "version": "0.9.6",
-  "upstreamCommit": "ea4ca7c36d2501e630a7e84b41b9f6dd75c50827",
+  "ref": "v0.14.2",
+  "version": "0.14.2",
+  "upstreamCommit": "c8b4ca39d7400fdaa18b01e674278e2ada72cfd1",
   "squash": true,
-  "lastSyncedAt": "2026-11-14T02:19:23+08:00",
+  "lastSyncedAt": "2026-12-17T11:37:02+08:00",
   "notes": "Fork of Andy8647/pi-tidy. Rendering ownership and coexistence behavior are specified in openspec/changes/import-pi-tidy-fork; performance adaptations are specified in openspec/specs/tidy-transcript-rendering; fork-only logic belongs under fork/.",
   "reapplyOnSync": [
     "In src/index.ts, load through fork/loadForkConfig and replace patchToolBoxFrames(options) with installForkToolFrames(config). Gate registerWritePreview and its unavailable-API warning with config.writePreview; keep the upstream test harness opted into writePreview.",
@@ -24,7 +24,8 @@
     "Keep groupedRows cache admission in src/tools/tool-group-view.ts based on the tool's own volatility; global agentRunning state must not bypass cache for settled history.",
     "packaging identity (repository.url, files allowlist, per-package lockfile policy) is enforced by scripts/check-fork-identity.mjs — run `node scripts/check-fork-identity.mjs` after every subtree pull/sync",
     "Keep hover-dispatch.test.ts waiting for the first rendered layout through fork/wait-for-frame.ts before sending mouse input; fixed sleeps race the TUI render timer under parallel load.",
-    "Keep pi.changelogPath pointing to ./FORK-CHANGELOG.md, ship the fork log and any upstream changelog, and retain README release-history navigation. Never append fork releases to the upstream log; follow docs/fork-changelogs.md."
+    "Keep pi.changelogPath pointing to ./FORK-CHANGELOG.md, ship the fork log and any upstream changelog, and retain README release-history navigation. Never append fork releases to the upstream log; follow docs/fork-changelogs.md.",
+    "Keep rail surface inheritance, the three ownership flags in the settings popup, and delayed renderer ownership changes on reload. Gate duplicate reports on active tool frames. Agent run state must not invalidate settled rows."
   ],
   "doNotReintroduce": [
     "Do not unconditionally install the write call preview: tidy.writePreview defaults to false so Pi or pi-tool-display keeps both write renderers; writeLines alone must not enable it.",
@@ -32,7 +33,8 @@
     "Do not make pi-tidy draw its own thinking row by default. The fork ships nativeThinking=true so Pi and pi-thinking-collapse own the thinking affordance; tidy's row is the opt-in `tidy.nativeThinking=false` path.",
     "Do not restore the package-local pnpm-lock.yaml or pnpm-workspace.yaml: this fork consumes only the root pnpm workspace lock, and a local workspace root makes CI resolve pi-tidy as a standalone project.",
     "Do not restore the global agentRunning cache bypass for grouped tool rows: settled history remains cacheable while only its own partial output, jobs, reveal timer or other volatile state requires recomputation.",
-    "Do not mix fork release headings into the upstream changelog or use upstream history as the Pi startup changelog."
+    "Do not mix fork release headings into the upstream changelog or use upstream history as the Pi startup changelog.",
+    "Do not add waiting widgets, hidden thinking clocks or duplicate notification suppression when another renderer owns tool frames."
   ],
   "knownDebt": [
     {
@@ -92,6 +94,138 @@
       "kind": "other",
       "path": "packages/pi-tidy/README.md",
       "reason": "[policy] Explicit fork changelog routing/packaging and dual-history navigation distinguish independent release sequences. Retain until upstream offers an equivalent fork-aware packaging contract."
+    },
+    {
+      "kind": "other",
+      "path": "packages/pi-tidy/src/index.ts",
+      "reason": "[policy] Keep host-owned status, fork popup and tool ownership gates.",
+      "recordedAt": "2026-12-17T11:37:02+08:00"
+    },
+    {
+      "kind": "other",
+      "path": "packages/pi-tidy/src/live.ts",
+      "reason": "[policy] Agent activity is not a configuration revision.",
+      "recordedAt": "2026-12-17T11:37:02+08:00"
+    },
+    {
+      "kind": "other",
+      "path": "packages/pi-tidy/src/tools/tool-frame.ts",
+      "reason": "[policy] Previously installed frames must bypass rendering and input after opt-out.",
+      "recordedAt": "2026-12-17T11:37:02+08:00"
+    },
+    {
+      "kind": "other",
+      "path": "packages/pi-tidy/src/settings-popup.ts",
+      "reason": "[policy] Read and save omission-aware fork settings with explicit ownership controls.",
+      "recordedAt": "2026-12-17T11:37:02+08:00"
+    },
+    {
+      "kind": "other",
+      "path": "packages/pi-tidy/test/turn-lifecycle.test.ts",
+      "reason": "[policy] Assert absence of upstream waiting widgets and hidden clocks.",
+      "recordedAt": "2026-12-17T11:37:02+08:00"
+    },
+    {
+      "kind": "lint",
+      "path": "packages/pi-tidy/src/messages/message-frame.ts",
+      "reason": "[baseline] Pi Lens flags upstream 0.14.2 renderer typing, casts or style. Keep upstream lines until upstream changes them.",
+      "recordedAt": "2026-12-17T11:37:02+08:00"
+    },
+    {
+      "kind": "lint",
+      "path": "packages/pi-tidy/src/hover.ts",
+      "reason": "[baseline] Pi Lens flags upstream 0.14.2 renderer typing, casts or style. Keep upstream lines until upstream changes them.",
+      "recordedAt": "2026-12-17T11:37:02+08:00"
+    },
+    {
+      "kind": "lint",
+      "path": "packages/pi-tidy/src/tools/tool-groups.ts",
+      "reason": "[baseline] Pi Lens flags upstream 0.14.2 renderer typing, casts or style. Keep upstream lines until upstream changes them.",
+      "recordedAt": "2026-12-17T11:37:02+08:00"
+    },
+    {
+      "kind": "lint",
+      "path": "packages/pi-tidy/src/messages/skill-prompt.ts",
+      "reason": "[baseline] Pi Lens flags upstream 0.14.2 renderer typing, casts or style. Keep upstream lines until upstream changes them.",
+      "recordedAt": "2026-12-17T11:37:02+08:00"
+    },
+    {
+      "kind": "lint",
+      "path": "packages/pi-tidy/src/tools/launched-work.ts",
+      "reason": "[baseline] Pi Lens flags upstream 0.14.2 renderer typing, casts or style. Keep upstream lines until upstream changes them.",
+      "recordedAt": "2026-12-17T11:37:02+08:00"
+    },
+    {
+      "kind": "lint",
+      "path": "packages/pi-tidy/src/clean-copy.ts",
+      "reason": "[baseline] Pi Lens flags upstream 0.14.2 renderer typing, casts or style. Keep upstream lines until upstream changes them.",
+      "recordedAt": "2026-12-17T11:37:02+08:00"
+    },
+    {
+      "kind": "lint",
+      "path": "packages/pi-tidy/src/tools/nested-body.ts",
+      "reason": "[baseline] Pi Lens flags upstream 0.14.2 renderer typing, casts or style. Keep upstream lines until upstream changes them.",
+      "recordedAt": "2026-12-17T11:37:02+08:00"
+    },
+    {
+      "kind": "lint",
+      "path": "packages/pi-tidy/test/copy-chips.test.ts",
+      "reason": "[baseline] Pi Lens flags upstream 0.14.2 test checks (terminal control regex, fixture variables or style). Keep upstream lines until upstream changes them.",
+      "recordedAt": "2026-12-17T11:37:02+08:00"
+    },
+    {
+      "kind": "lint",
+      "path": "packages/pi-tidy/src/messages/error-lines.ts",
+      "reason": "[baseline] Pi Lens flags upstream 0.14.2 renderer typing, casts or style. Keep upstream lines until upstream changes them.",
+      "recordedAt": "2026-12-17T11:37:02+08:00"
+    },
+    {
+      "kind": "lint",
+      "path": "packages/pi-tidy/test/bash-highlight.test.ts",
+      "reason": "[baseline] Pi Lens flags upstream 0.14.2 test checks (terminal control regex, fixture variables or style). Keep upstream lines until upstream changes them.",
+      "recordedAt": "2026-12-17T11:37:02+08:00"
+    },
+    {
+      "kind": "lint",
+      "path": "packages/pi-tidy/src/draw/copy-chip.ts",
+      "reason": "[baseline] Pi Lens flags upstream 0.14.2 renderer typing, casts or style. Keep upstream lines until upstream changes them.",
+      "recordedAt": "2026-12-17T11:37:02+08:00"
+    },
+    {
+      "kind": "lint",
+      "path": "packages/pi-tidy/src/tools/work-rows.ts",
+      "reason": "[baseline] Pi Lens flags upstream 0.14.2 renderer typing, casts or style. Keep upstream lines until upstream changes them.",
+      "recordedAt": "2026-12-17T11:37:02+08:00"
+    },
+    {
+      "kind": "lint",
+      "path": "packages/pi-tidy/test/hex-swatches.test.ts",
+      "reason": "[baseline] Pi Lens flags upstream 0.14.2 test checks (terminal control regex, fixture variables or style). Keep upstream lines until upstream changes them.",
+      "recordedAt": "2026-12-17T11:37:02+08:00"
+    },
+    {
+      "kind": "lint",
+      "path": "packages/pi-tidy/test/message-frame.test.ts",
+      "reason": "[baseline] Pi Lens flags upstream 0.14.2 test checks (terminal control regex, fixture variables or style). Keep upstream lines until upstream changes them.",
+      "recordedAt": "2026-12-17T11:37:02+08:00"
+    },
+    {
+      "kind": "lint",
+      "path": "packages/pi-tidy/src/settings-popup.ts",
+      "reason": "[baseline] Pi Lens flags upstream 0.14.2 theme adapter assertion. Keep upstream lines until upstream changes them.",
+      "recordedAt": "2026-12-17T11:37:02+08:00"
+    },
+    {
+      "kind": "lint",
+      "path": "packages/pi-tidy/test/quote-copy.test.ts",
+      "reason": "[baseline] Pi Lens flags upstream 0.14.2 test checks (terminal control regex, fixture variables or style). Keep upstream lines until upstream changes them.",
+      "recordedAt": "2026-12-17T11:37:02+08:00"
+    },
+    {
+      "kind": "lint",
+      "path": "packages/pi-tidy/src/live.ts",
+      "reason": "[baseline] Pi Lens flags upstream 0.14.2 shared global slot assertion. Keep upstream lines until upstream changes them.",
+      "recordedAt": "2026-12-17T11:37:02+08:00"
     }
   ]
 }
