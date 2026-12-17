@@ -4,11 +4,11 @@
   "prefix": "packages/pi-btw",
   "source": "https://github.com/dbachelder/pi-btw.git",
   "remote": "upstream-pi-btw",
-  "ref": "v0.8.1",
-  "version": "v0.8.1",
-  "upstreamCommit": "374465f0a2bd3df502c4f981405e61567d92046b",
+  "ref": "v0.10.1",
+  "version": "v0.10.1",
+  "upstreamCommit": "fc34d9222aaf2c1dbd2c198ba6566024e72448d2",
   "squash": true,
-  "lastSyncedAt": "2026-11-13T17:01:56+08:00",
+  "lastSyncedAt": "2026-12-17T09:51:15+08:00",
   "notes": "Forked from the pi-btw upstream. The transcript-builder contract lives in openspec (spec transcript-builder-api).",
   "knownDebt": [
     {
@@ -38,6 +38,12 @@
       "kind": "other",
       "path": "packages/pi-btw/README.md",
       "reason": "[policy] Explicit fork changelog routing/packaging and dual-history navigation distinguish independent release sequences. Retain until upstream offers an equivalent fork-aware packaging contract."
+    },
+    {
+      "kind": "noise",
+      "path": "packages/pi-btw/extensions/btw.ts",
+      "reason": "[policy] Shared presenter replaces upstream renderer and Container mouse handlers. Git -w pairs eight additional lines across replaced blocks; whitespace-normalized matching blocks have no whitespace-only edits. Keep fork overlay seams until the renderer converges.",
+      "recordedAt": "2026-12-17T09:51:15+08:00"
     }
   ],
   "reapplyOnSync": [
@@ -54,7 +60,8 @@
     "re-apply the README transcript-display compatibility section/link that points at docs/transcript-display.md so the fork-only matrix remains discoverable",
     "保留 fork 独立发布版本、FORK-CHANGELOG 发布条目与仓库 versions.json 的一致性；不要用 upstream 版本替换 fork 版本。",
     "packaging identity (repository.url, files allowlist, per-package lockfile policy) is enforced by scripts/check-fork-identity.mjs — run `node scripts/check-fork-identity.mjs` after every subtree pull/sync",
-    "Keep pi.changelogPath pointing to ./FORK-CHANGELOG.md, ship the fork log and any upstream changelog, and retain README release-history navigation. Never append fork releases to the upstream log; follow docs/fork-changelogs.md."
+    "Keep pi.changelogPath pointing to ./FORK-CHANGELOG.md, ship the fork log and any upstream changelog, and retain README release-history navigation. Never append fork releases to the upstream log; follow docs/fork-changelogs.md.",
+    "Keep native thinking regions and thread-local visibility initialized once, focused normalized wheels, explicit key unbinding, and plain-only caps and five wrapped rows in the fork registry. Exercise the shared presenter in upstream folding fixtures."
   ],
   "doNotReintroduce": [
     "Do not restore upstream repository.url as the fork publishing source; npm provenance must identify the actual build repository.",
@@ -67,6 +74,7 @@
     "keep the dead removeTranscriptTurn import removed, and keep 'skills' dropped from package.json files (the directory stays to avoid subtree delete conflicts)",
     "do not derive display localWorkspace from activeBtwSession presence or upgrade it on a local child while remote tool slots remain; keep remote permission conservative until reset/restore",
     "不要把子会话公开 renderer 解析链的基线改为空值、父 provider 或父工具定义；保留 () => childDefinition，使 next() 取得同一子会话注册定义，避免重新引入同名 renderer 被覆盖或包装失效。",
-    "Do not mix fork release headings into the upstream changelog or use upstream history as the Pi startup changelog."
+    "Do not mix fork release headings into the upstream changelog or use upstream history as the Pi startup changelog.",
+    "Do not flatten structured provider outputs, multiply normalized wheel deltas or resubscribe to main thinking preferences on repaint."
   ]
 }
