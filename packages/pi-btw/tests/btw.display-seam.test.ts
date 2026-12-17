@@ -28,6 +28,7 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock("../extensions/btw-extension-tools", () => ({
+  readBtwProviderExtensionSources: async () => [],
   readBtwExtensionSources: mocks.readBtwExtensionSources,
   readBtwWorkspaceMode: mocks.readBtwWorkspaceMode,
   loadBtwExtensionResources: mocks.loadBtwExtensionResources,

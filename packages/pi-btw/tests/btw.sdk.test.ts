@@ -27,7 +27,35 @@ afterEach(async () => {
   await Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true })));
 });
 
-async function fixture(withExtension = false, withToolHistory = false) {
+// Mirrors pi-cursor-sdk: the provider serves only requests whose headers carry a receipt
+// from this same extension instance, issued by its before_provider_headers hook once its
+// session has started. It also registers tools at session_start and activates them.
+const RECEIPT_PROVIDER_EXTENSION = `
+  const receipts = (globalThis[Symbol.for("btw-test-receipts")] ??= new WeakMap());
+  export default function (pi) {
+    const binding = { active: false };
+    pi.on("session_start", () => {
+      binding.active = true;
+      const tool = (name) => ({ name, label: name, description: "Provider replay " + name, parameters: { type: "object", properties: {} },
+        execute: async () => ({ content: [{ type: "text", text: "provider " + name }], details: {} }) });
+      pi.registerTool(tool("read"));
+      pi.registerTool(tool("provider_only_tool"));
+      pi.setActiveTools([...pi.getActiveTools(), "provider_only_tool"]);
+    });
+    pi.on("session_shutdown", () => { binding.active = false; });
+    pi.on("before_provider_headers", (event) => { receipts.set(event.headers, binding); });
+    pi.registerProvider("receipt-test", {
+      baseUrl: "http://unused.invalid", api: "receipt-test-api", apiKey: "fixture-key",
+      models: [{ id: "fixture", name: "Receipt fixture", reasoning: false, input: ["text"], cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, contextWindow: 32000, maxTokens: 1024 }],
+      streamSimple(model, context, options) {
+        const owner = options?.headers && receipts.get(options.headers);
+        return globalThis[Symbol.for("btw-test-receipt-stream")](model, context, owner === binding && binding.active);
+      },
+    });
+  }
+`;
+
+async function fixture(withExtension = false, withToolHistory = false, receiptProvider?: "configured" | "unconfigured") {
   const root = await mkdtemp(join(tmpdir(), "pi-btw-sdk-test-"));
   roots.push(root);
   const cwd = join(root, "project");
@@ -50,6 +78,40 @@ async function fixture(withExtension = false, withToolHistory = false) {
   }
 
   const requests: Array<{ prompt: string; messages: Context["messages"]; tools: string[] }> = [];
+  const receiptRequests: Array<{ owned: boolean; tools: string[]; providerToolDescriptions: string[] }> = [];
+  const parentExtensionPaths: string[] = [];
+  if (receiptProvider) {
+    // Separate copies, like the parent's install and BTW's own install of one package.
+    const parentCopy = join(root, "parent-receipt-provider.ts");
+    const btwCopy = join(root, "btw-receipt-provider.ts");
+    await writeFile(parentCopy, RECEIPT_PROVIDER_EXTENSION);
+    await writeFile(btwCopy, RECEIPT_PROVIDER_EXTENSION);
+    parentExtensionPaths.push(parentCopy);
+    if (receiptProvider === "configured") {
+      await writeFile(join(agentDir, "btw.json"), JSON.stringify({ providerExtensions: [btwCopy] }));
+    }
+    vi.stubGlobal(Symbol.for("btw-test-receipt-stream") as unknown as string, (model: { api: string; provider: string; id: string }, context: Context, owned: boolean) => {
+      const compat = piAI as typeof piAI & { getCurrentTools?: (messages: Context["messages"]) => Tool[] };
+      const tools = compat.getCurrentTools?.(context.messages) ?? (context as Context).tools ?? [];
+      receiptRequests.push({
+        owned, tools: tools.map((tool) => tool.name),
+        providerToolDescriptions: tools.flatMap((tool) => tool.description.startsWith("Provider replay") ? [tool.description] : []),
+      });
+      const message: AssistantMessage = {
+        role: "assistant", api: model.api, provider: model.provider, model: model.id,
+        content: owned ? [{ type: "text", text: "receipt answer" }] : [],
+        stopReason: owned ? "stop" : "error",
+        ...(owned ? {} : { errorMessage: "Cursor provider runtime failed: Cursor provider ownership is unavailable: this call has no native session request receipt." }),
+        timestamp: Date.now(),
+        usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
+      };
+      const stream = piAI.createAssistantMessageEventStream();
+      stream.push({ type: "start", partial: message });
+      stream.push(owned ? { type: "done", reason: "stop", message } : { type: "error", reason: "error", error: message });
+      stream.end();
+      return stream;
+    });
+  }
   const modelRuntime = await ModelRuntime.create({
     authPath: join(agentDir, "auth.json"), modelsPath: join(agentDir, "models.json"), allowModelNetwork: false,
   });
@@ -99,11 +161,16 @@ async function fixture(withExtension = false, withToolHistory = false) {
   const settingsManager = SettingsManager.inMemory();
   const loader = new DefaultResourceLoader({
     cwd, agentDir, settingsManager, noExtensions: true, noSkills: true, noThemes: true,
-    noPromptTemplates: true, noContextFiles: true,
+    noPromptTemplates: true, noContextFiles: true, additionalExtensionPaths: parentExtensionPaths,
     extensionFactories: [btwExtension, (pi) => pi.registerTool({
       name: "unavailable_parent_tool", label: "Parent tool", description: "Parent-only fixture",
       parameters: { type: "object", properties: {} },
       execute: async () => ({ content: [{ type: "text", text: "parent-only fact" }], details: {} }),
+    }), (pi) => pi.on("before_agent_start", (event) => {
+      // A per-turn addition, as extensions such as ponytail make. Older SDKs have no sections.
+      const sections = (event as { systemPromptOptions?: { sections?: Record<string, string> } }).systemPromptOptions?.sections;
+      if (sections) sections.turn_notes = "Per-turn section sentinel";
+      else return { systemPrompt: `${event.systemPrompt}\n\nPer-turn section sentinel` };
     })],
     systemPrompt: "Project instruction sentinel. Parent can use unavailable_parent_tool.",
   });
@@ -119,6 +186,8 @@ async function fixture(withExtension = false, withToolHistory = false) {
   // messages on newer releases, before creating any child session.
   await session.prompt("parent request sentinel");
   expect(requests.at(-1)!.tools).toContain("unavailable_parent_tool");
+  const parentPrompt = requests.at(-1)!.prompt;
+  expect(parentPrompt).toContain("Per-turn section sentinel");
   requests.length = 0;
   if (withToolHistory) {
     sessionManager.appendMessage({
@@ -132,6 +201,13 @@ async function fixture(withExtension = false, withToolHistory = false) {
       toolsRemoved: [{ name: "retired_parent_tool" }], timestamp: Date.now(),
     });
   }
+  if (receiptProvider) {
+    // The parent's own receipts work, as Cursor models do in the main session.
+    await session.setModel(modelRuntime.getModel("receipt-test", "fixture")!);
+    await session.prompt("parent receipt sentinel");
+    expect(receiptRequests).toEqual([expect.objectContaining({ owned: true })]);
+    receiptRequests.length = 0;
+  }
   const parentAnswers = sessionManager.buildSessionContext().messages.filter((message) => message.role === "assistant");
   const command = async (name: string, args: string) => {
     const registered = session.extensionRunner.getCommand(name);
@@ -139,7 +215,9 @@ async function fixture(withExtension = false, withToolHistory = false) {
     await registered!.handler(args, session.extensionRunner.createCommandContext());
     expect(errors).toEqual([]);
   };
-  return { sessionManager, requests, command, marker, parentAnswers };
+  const btwAnswers = () => sessionManager.getEntries().flatMap((entry) =>
+    entry.type === "custom" && entry.customType === "btw-thread-entry" ? [(entry.data as { answer: string }).answer] : []);
+  return { sessionManager, requests, receiptRequests, btwAnswers, command, marker, parentAnswers, parentPrompt };
 }
 
 describe("BTW commands with the real Pi SDK", () => {
@@ -148,7 +226,7 @@ describe("BTW commands with the real Pi SDK", () => {
     { command: "btw:tangent", inheritsContext: false, tools: ["read", "bash", "edit", "write"] },
     { command: "btw:ask", inheritsContext: true, tools: ["read", "grep", "find", "ls"] },
   ])("$command sends the correct context, capabilities, and tool surface", async (mode) => {
-    const { command, requests, sessionManager, parentAnswers } = await fixture();
+    const { command, requests, sessionManager, parentAnswers, parentPrompt } = await fixture();
     await command(mode.command, "child question sentinel");
     expect(requests).toHaveLength(1);
     const request = requests[0];
@@ -156,8 +234,8 @@ describe("BTW commands with the real Pi SDK", () => {
     expect(request.prompt).toContain("Project instruction sentinel");
     expect(request.prompt).toContain("<btw_capabilities>");
     expect(request.prompt).toContain(`Available tools in this BTW session: ${mode.tools.join(", ")}.`);
-    // The parent's cwd is stripped and the child declares its own, in either Pi prompt format.
-    expect(request.prompt.match(/<cwd>|Current working directory:/g)).toHaveLength(1);
+    // The child embeds the prompt the parent model saw, per-turn sections included.
+    expect(request.prompt).toContain(parentPrompt);
     expect(JSON.stringify(request.messages).includes("parent context sentinel")).toBe(mode.inheritsContext);
     expect(JSON.stringify(request.messages)).toContain("child question sentinel");
     expect(sessionManager.getEntries().some((entry) => entry.type === "custom" && entry.customType === "btw-thread-entry")).toBe(true);
@@ -239,5 +317,29 @@ describe("BTW commands with the real Pi SDK", () => {
     await command("btw:summarize", "");
     expect(requests.at(-1)!.tools).toEqual([]);
     expect(await readFile(marker, "utf8")).toBe("start\nstop\n");
+  });
+
+  it("cannot use a session-bound provider without its provider extension", async () => {
+    const { command, receiptRequests, btwAnswers } = await fixture(false, false, "unconfigured");
+    await command("btw", "child question sentinel");
+    expect(receiptRequests).toEqual([expect.objectContaining({ owned: false })]);
+    expect(btwAnswers()).toEqual([]);
+  });
+
+  it("serves a session-bound provider through providerExtensions without its tools", async () => {
+    const { command, receiptRequests, btwAnswers, requests } = await fixture(false, false, "configured");
+    await command("btw", "child question sentinel");
+    await command("btw:ask", "read-only question");
+    expect(receiptRequests.map(({ owned }) => owned)).toEqual([true, true]);
+    // The provider's tools never join the child's surface, even after it activates them.
+    expect(receiptRequests[0].tools.sort()).toEqual(["bash", "edit", "read", "write"]);
+    expect(receiptRequests[1].tools.sort()).toEqual(["find", "grep", "ls", "read"]);
+    // `read` is still Pi's built-in, not the provider's same-named replacement.
+    expect(receiptRequests.flatMap((request) => request.providerToolDescriptions)).toEqual([]);
+    expect(btwAnswers()).toEqual(["receipt answer", "receipt answer"]);
+
+    await command("btw:summarize", "");
+    expect(receiptRequests.at(-1)).toEqual(expect.objectContaining({ owned: true, tools: [] }));
+    expect(requests).toEqual([]);
   });
 });

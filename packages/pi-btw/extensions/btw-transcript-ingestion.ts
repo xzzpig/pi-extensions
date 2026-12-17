@@ -1,3 +1,5 @@
+import { BtwToolComponents } from "./btw-tool-components";
+import { capToolResult } from "./btw-plain-result";
 import type { AgentSessionEvent } from "@earendil-works/pi-coding-agent";
 import {
   appendEntry,
@@ -139,6 +141,7 @@ export function applyBtwTranscriptEvent(
         : stopReason === "error"
           ? "failed"
           : "completed";
+    if (state.toolComponents instanceof BtwToolComponents) state.toolComponents.finishPending();
     finishTurn(state, undefined, outcome);
     onMutation();
     return;
@@ -161,6 +164,24 @@ export function applyBtwTranscriptEvent(
     endActiveAssistantSegment(state);
   }
 
+  if ((event.type === "tool_execution_update" || event.type === "tool_execution_end") &&
+      state.toolComponents instanceof BtwToolComponents &&
+      state.toolComponents.usesPlainResult(event.toolCallId, event.toolName)) {
+    const raw = event.type === "tool_execution_update" ? event.partialResult : event.result;
+    const parts = raw?.content;
+    if (typeof raw === "string" || (Array.isArray(parts) && parts.length &&
+        parts.every((part: {type?: string}) => part?.type === "text"))) {
+      const capped = capToolResult(raw);
+      const result = {
+        ...(typeof raw === "string" ? {} : raw),
+        content: [{ type: "text", text: capped.content }],
+        truncated: capped.truncated,
+      };
+      event = event.type === "tool_execution_update"
+        ? { ...event, partialResult: result }
+        : { ...event, result };
+    }
+  }
   applyAgentSessionEvent(state, event);
   onMutation();
 }

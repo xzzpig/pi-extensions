@@ -1,9 +1,12 @@
 import {
   ToolExecutionComponent,
   type ToolDefinition,
+  type ExtensionContext,
 } from "@earendil-works/pi-coding-agent";
 import {
   MouseRegion,
+  wrapTextWithAnsi,
+  truncateToWidth,
   type Component,
   type TUI,
   type TuiMouseEvent,
@@ -11,11 +14,32 @@ import {
 } from "@earendil-works/pi-tui";
 import {
   TranscriptToolComponents,
+  safeTerminalText,
   type NativeToolRenderOptions,
   type TranscriptToolResultPayload,
   type TranscriptTui,
 } from "@xzzpig/pi-components/transcript";
 import { isBtwProviderToolName } from "./btw-transcript-display";
+
+import { formatToolPreview } from "./btw-plain-result";
+
+type PlainStyle = { key?: string; theme?: ExtensionContext["ui"]["theme"] };
+
+// Preserve only SGR resets and foreground/background palette colours.
+function safeOutput(text: string): string {
+  const sgr = /\x1b\[(?:0|3[0-79]|4[0-79]|9[0-7]|10[0-7]|[34]8;5;(?:\d{1,2}|1\d\d|2[0-4]\d|25[0-5]))m/g;
+  let result = "";
+  let offset = 0;
+  for (const match of text.matchAll(sgr)) {
+    result += safeTerminalText(text.slice(offset, match.index)) + match[0];
+    offset = match.index + match[0].length;
+  }
+  return result + safeTerminalText(text.slice(offset));
+}
+
+function plainDefinition(definition?: ToolDefinition): boolean {
+  return !definition?.renderResult && !definition?.renderCall && definition?.renderShell !== "self";
+}
 
 function toComponentResult(
   value: unknown,
@@ -64,9 +88,12 @@ class BtwToolComponentSlot implements Component {
   hasResult = false;
   isError = false;
   streaming = false;
+  private wrapped?: { text: string; width: number; rows: string[] };
   private started = false;
+  finished = false;
   expanded: boolean;
   private component: ToolExecutionComponent;
+  private readonly style: PlainStyle;
   private readonly create: (
     slot: BtwToolComponentSlot,
   ) => ToolExecutionComponent;
@@ -76,18 +103,51 @@ class BtwToolComponentSlot implements Component {
     toolCallId: string,
     definition: ToolDefinition | undefined,
     expanded: boolean,
+    style: PlainStyle,
     create: (slot: BtwToolComponentSlot) => ToolExecutionComponent,
   ) {
     this.toolName = toolName;
     this.toolCallId = toolCallId;
     this.definition = definition;
     this.expanded = expanded;
+    this.style = style;
     this.create = create;
     this.component = create(this);
   }
 
   render(width: number): string[] {
-    return this.component.render(width);
+    if (!this.isPlain()) return this.component.render(width);
+    const args = formatToolPreview(this.args);
+    const lines = wrapTextWithAnsi(safeTerminalText(` Tool  ${this.toolName}${args ? ` · ${args}` : ""}`), width);
+    const color = this.isError ? "error" : this.streaming || !this.hasResult ? "warning" : "dim";
+    const paint = (line: string) => this.style.theme?.fg(color, line) ?? line;
+    const payload = this.result as (TranscriptToolResultPayload & { truncated?: boolean }) | undefined;
+    const status = [!this.finished && (!this.hasResult || this.streaming) ? "running…" : "", this.isError ? "error" : "", payload?.truncated ? "truncated" : ""].filter(Boolean);
+    if (status.length) lines.push(paint(truncateToWidth(`↳ ${status.join(" · ")}`, width)));
+    const text = payload?.content?.map(part => part.text).join("\n");
+    if (text) {
+      if (this.wrapped?.text !== text || this.wrapped.width !== width) {
+        const rows = wrapTextWithAnsi(safeOutput(text), Math.max(1, width - 4));
+        if (text.includes("\x1b[")) {
+          for (let i = 0; i < rows.length; i++) rows[i] += "\x1b[0m";
+        }
+        this.wrapped = { text, width, rows };
+      }
+      const { rows } = this.wrapped;
+      for (const row of this.expanded ? rows : rows.slice(0, 5)) lines.push(`    ${color === "dim" ? row : paint(row)}`);
+      if (!this.expanded && rows.length > 5) lines.push(truncateToWidth(`    ... (${this.style.key ?? "click"} to expand)`, width));
+    }
+    return lines;
+  }
+
+  private isPlain(): boolean {
+    const payload = this.result as TranscriptToolResultPayload | undefined;
+    return plainDefinition(this.definition) && (!this.hasResult || payload?.content?.every(part => part.type === "text") === true);
+  }
+
+  setExpanded(expanded: boolean): void {
+    this.expanded = expanded;
+    this.component.setExpanded(expanded);
   }
 
   invalidate(): void {
@@ -95,6 +155,11 @@ class BtwToolComponentSlot implements Component {
   }
 
   handleMouse(event: TuiMouseEvent): TuiMouseEventResult | undefined {
+    if (this.isPlain()) {
+      if (!this.hasResult || event.type !== "click" || event.button !== "left" || (event.clickCount ?? 1) !== 1) return undefined;
+      this.setExpanded(!this.expanded);
+      return { handled: true };
+    }
     const result = this.component.handleMouse(event);
     if (
       result?.handled === true &&
@@ -206,6 +271,26 @@ export class BtwToolComponents extends TranscriptToolComponents {
     this.requestRenderCallback = callback;
   }
 
+  readonly plainStyle: PlainStyle = {};
+
+  finishPending(): void {
+    for (const slot of this.slots.values()) slot.finished = true;
+    this.requestToolRender();
+  }
+
+  usesPlainResult(id: string, name: string): boolean {
+    const slot = this.slots.get(id);
+    const definition = slot ? slot.definition : this.toolOptions.resolveToolDefinition?.(name);
+    return plainDefinition(definition);
+  }
+
+  toggleExpanded(): void {
+    const expanded = this.toolOptions.expanded !== true;
+    this.toolOptions.expanded = expanded;
+    for (const slot of this.slots.values()) slot.setExpanded(expanded);
+    this.requestToolRender();
+  }
+
   override get size(): number {
     return this.slots.size;
   }
@@ -266,6 +351,7 @@ export class BtwToolComponents extends TranscriptToolComponents {
   }
 
   override clear(): void {
+    this.toolOptions.expanded = false;
     for (const slot of this.slots.values()) slot.stopTransientState();
     this.slots.clear();
   }
@@ -295,6 +381,7 @@ export class BtwToolComponents extends TranscriptToolComponents {
       toolCallId,
       this.toolOptions.resolveToolDefinition?.(toolName),
       this.toolOptions.expanded === true,
+      this.plainStyle,
       (next) => this.createComponent(next),
     );
     this.slots.set(toolCallId, slot);

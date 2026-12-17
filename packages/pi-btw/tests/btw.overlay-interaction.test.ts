@@ -415,7 +415,7 @@ describe("BTW overlay mouse mapping", () => {
     overlay.focused = true;
     expect(
       overlay.handleMouse(mouse("wheel", 1, 5, { wheelDelta: -1 })),
-    ).toEqual({ handled: true });
+    ).toMatchObject({ handled: true, target: { component: overlay } });
     expect(overlay.render(80).join("\n")).not.toBe(initial.join("\n"));
   });
 });

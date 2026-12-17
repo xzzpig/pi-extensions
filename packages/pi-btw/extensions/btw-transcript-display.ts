@@ -1259,6 +1259,7 @@ export interface BtwTranscriptDisplayProvider {
 }
 
 export interface BtwTranscriptDisplayOptions {
+  hideThinkingBlock?: boolean;
   theme: TranscriptTheme;
   /** Live registry so tool renderer state survives frames. */
   toolComponents?: ToolComponentLookup;
@@ -1307,6 +1308,7 @@ export class BtwTranscriptDisplay {
     };
     this.presenter = new TranscriptPresenter({
       theme: this.themeProxy,
+      hideThinkingBlock: sanitized.hideThinkingBlock,
       ...(sanitized.toolComponents
         ? { toolComponents: sanitized.toolComponents }
         : {}),
@@ -1394,7 +1396,18 @@ export class BtwTranscriptDisplay {
     width: number,
   ): TranscriptPresenterFrame {
     this.refreshProvider();
-    this.presenter.sync(entries);
+    // A retained result can outlive the call when the transcript is trimmed.
+    const calls = new Set(entries.flatMap(entry => entry.type === "tool-call" ? [entry.toolCallId] : []));
+    const blocks: TranscriptEntry[] = [];
+    for (const entry of entries) {
+      if (entry.type === "tool-result" && !calls.has(entry.toolCallId)) {
+        blocks.push({ type: "tool-call", id: entry.id, turnId: entry.turnId,
+          toolCallId: entry.toolCallId, toolName: entry.toolName, args: {} });
+        calls.add(entry.toolCallId);
+      }
+      blocks.push(entry);
+    }
+    this.presenter.sync(blocks);
     return this.presenter.render(width);
   }
 

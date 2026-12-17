@@ -8,6 +8,7 @@ import {
 } from "@xzzpig/pi-components/transcript";
 import {
   buildSessionContext,
+  copyToClipboard,
   createAgentSession,
   createExtensionRuntime,
   getAgentDir,
@@ -48,7 +49,7 @@ import {
   type TuiMouseEvent,
   type TuiMouseEventResult,
 } from "@earendil-works/pi-tui";
-import { loadBtwExtensionResources, readBtwExtensionSources, readBtwWorkspaceMode } from "./btw-extension-tools";
+import { loadBtwExtensionResources, readBtwExtensionSources, readBtwProviderExtensionSources, readBtwWorkspaceMode } from "./btw-extension-tools";
 import { createBtwSshWorkspace, type BtwSshWorkspace } from "./btw-ssh-workspace";
 import {
   BtwToolDisplayAdapter,
@@ -63,6 +64,8 @@ import {
 } from "./btw-overlay-interaction";
 import { applyBtwTranscriptEvent, createBtwTranscriptMutationTracker } from "./btw-transcript-ingestion";
 
+export { formatToolPreview } from "./btw-plain-result";
+
 export const BTW_COMMANDS = [
   { name: "btw", description: "Continue a side conversation in a focused BTW modal. Add --save to also persist a visible note." },
   { name: "side", description: "Alias for /btw: continue a side conversation in a focused BTW modal." },
@@ -70,6 +73,8 @@ export const BTW_COMMANDS = [
   { name: "btw:ask", description: "Ask a read-only side question: inherits main-session context but exposes only read/grep/find/ls tools." },
   { name: "btw:new", description: "Start a fresh BTW thread with main-session context. Optionally ask the first question immediately." },
   { name: "btw:clear", description: "Dismiss the BTW modal/widget and clear the current thread." },
+  { name: "btw:copy", description: "Copy the last BTW answer to the clipboard. Add --all to copy the whole thread." },
+  { name: "btw:compact", description: "Compact the BTW sub-session context. Optionally pass instructions for the summary." },
   { name: "btw:inject", description: "Inject the full BTW thread into the main agent as a user message." },
   { name: "btw:summarize", description: "Summarize the BTW thread, then inject the summary into the main agent." },
   { name: "btw:model", description: "Show, set, or clear the BTW-only model override." },
@@ -309,7 +314,13 @@ type BtwSessionRuntime = {
   sideThreadStartIndex: number;
   abortPromise?: Promise<void>;
   promptQueue: Promise<void>;
+  // Set while a manual /btw:compact runs: pi rejects prompt() for the whole duration of
+  // compact(), so new turns queue behind this instead of failing.
+  compactionPromise?: Promise<void>;
   hasExtensions: boolean;
+  // Compaction rewrites the child's message list, so the seeded offset no longer maps
+  // onto the hidden thread. Handoff then falls back to the recorded exchanges.
+  compacted?: boolean;
   workspace?: BtwSshWorkspace;
   workspaceIdentity: string;
 };
@@ -334,25 +345,17 @@ function isCustomEntry(entry: unknown, customType: string): entry is { type: "cu
   return !!entry && typeof entry === "object" && (entry as { type?: string }).type === "custom" && (entry as { customType?: string }).customType === customType;
 }
 
-function stripDynamicSystemPromptFooter(systemPrompt: string): string {
-  return systemPrompt
-    // Older Pi ends a custom prompt's footer with a newline, so allow trailing whitespace.
-    .replace(/\nCurrent date and time:[^\n]*(?:\nCurrent working directory:[^\n]*)?\s*$/u, "")
-    .replace(/\nCurrent working directory:[^\n]*\s*$/u, "")
-    // Pi 0.99+ renders the cwd as a `<cwd>` section, which the child adds again itself.
-    .replace(/(?:^|\n\n)<cwd>\n[^\n]*\n<\/cwd>(?=\n\n|$)/gu, "")
-    .trim();
-}
-
 function createBtwResourceLoader(
   ctx: ExtensionCommandContext,
+  parentSystemPrompt: string,
   tools: readonly string[] | (() => readonly string[]),
   appendSystemPrompt: string[] = [BTW_SYSTEM_PROMPT],
   extensionResources?: ResourceLoader,
   workspaceLabel = `local ${ctx.cwd}`,
 ): ResourceLoader {
   const extensionsResult = extensionResources?.getExtensions() ?? { extensions: [], errors: [], runtime: createExtensionRuntime() };
-  const systemPrompt = stripDynamicSystemPromptFooter(ctx.getSystemPrompt());
+  // Keep the parent prompt verbatim: providers such as pi-claude-bridge resolve the
+  // child by finding it unchanged inside the child's prompt.
   // Preserve the parent's project/custom instructions, but override capability
   // claims in its rendered prompt and in the history seeded into this child.
   const capabilities = () => {
@@ -377,7 +380,7 @@ function createBtwResourceLoader(
     getPrompts: () => ({ prompts: [], diagnostics: [] }),
     getThemes: () => ({ themes: [], diagnostics: [] }),
     getAgentsFiles: () => ({ agentsFiles: [] }),
-    getSystemPrompt: () => systemPrompt,
+    getSystemPrompt: () => parentSystemPrompt,
     getSystemPromptSource: () => undefined,
     getAppendSystemPrompt: () => [...appendSystemPrompt, capabilities()],
     getAppendSystemPromptSources: () => [],
@@ -417,6 +420,15 @@ async function createBtwModelRuntimeOptions(
   }
 
   return { modelRuntime };
+}
+
+// Providers such as pi-cursor-sdk serve only sessions where their own extension is bound.
+const PROVIDER_OWNERSHIP_ERROR = /native session request receipt|provider ownership is unavailable|provider binding is not active/i;
+
+export function explainProviderOwnershipError(message: string): string {
+  return PROVIDER_OWNERSHIP_ERROR.test(message)
+    ? `${message}\nBTW needs this model's provider extension loaded in its own session. Add it to "providerExtensions" in btw.json (for example {"providerExtensions": ["npm:pi-cursor-sdk"]}), then run /btw:clear.`
+    : message;
 }
 
 function hasResolvedAuthValues(values?: Record<string, string | null | undefined>): boolean {
@@ -692,6 +704,7 @@ function appendPersistedTranscriptTurn(state: BtwTranscriptState, details: BtwDe
 function setTranscriptFailure(state: BtwTranscriptState, message: string): void {
   const turnId = state.currentTurnId ?? state.lastTurnId ?? transcriptMutations.ensureTurn(state);
   transcriptMutations.upsertText(state, turnId, "assistant-text", `❌ ${message}`, false);
+  if (state.toolComponents instanceof BtwToolComponents) state.toolComponents.finishPending();
   transcriptMutations.finishTurn(state, turnId, "failed");
 }
 
@@ -890,6 +903,8 @@ export class BtwOverlayComponent implements Component, Focusable {
   private statusTextValue = "";
   private hintsTextValue = "";
   private readonly keybindings: KeybindingsManager;
+  /** Resolved once: the tool cut marker names it, and bindings cannot change while open. */
+  private readonly toolExpandKeys: readonly KeyId[];
   private completionQuery = "";
   private completionDismissedFor: string | null = null;
   private completionItems: typeof BTW_COMMANDS[number][] = [];
@@ -920,8 +935,9 @@ export class BtwOverlayComponent implements Component, Focusable {
     onToggleWidth: () => void,
     getWorkspaceLabel: () => string = () => "local",
     resolveToolDefinition?: (toolName: string) => ToolDefinition | undefined,
-    getThinkingShortcuts: () => readonly KeyId[] = () => BTW_THINKING_SHORTCUTS,
+    getThinkingShortcuts?: () => readonly KeyId[],
     transcriptDisplay?: BtwTranscriptDisplay,
+    hideThinkingBlock = false,
   ) {
     this.tui = tui;
     this.theme = theme;
@@ -937,7 +953,17 @@ export class BtwOverlayComponent implements Component, Focusable {
     this.onDismissCallback = onDismiss;
     this.onUnfocusCallback = onUnfocus;
     this.onToggleWidthCallback = onToggleWidth;
-    this.getThinkingShortcuts = getThinkingShortcuts;
+    const thinkingKeys = keybindings.getKeys?.("app.thinking.toggle");
+    const toolKeys = keybindings.getKeys?.("app.tools.expand");
+    this.toolExpandKeys = toolKeys && (toolKeys.length || keybindings.getDefinition?.("app.tools.expand")) ? toolKeys : [Key.ctrl("o")];
+    const registry = readToolComponents();
+    if (registry instanceof BtwToolComponents) {
+      registry.plainStyle.key = this.toolExpandKeys[0];
+      registry.plainStyle.theme = theme;
+    }
+    this.getThinkingShortcuts = getThinkingShortcuts ?? (() => resolveBtwShortcutList(
+      process.env[BTW_THINKING_KEYS_ENV], thinkingKeys && (thinkingKeys.length || keybindings.getDefinition?.("app.thinking.toggle")) ? thinkingKeys : BTW_THINKING_SHORTCUTS,
+    ));
 
     if (transcriptDisplay) {
       // Thread-owned display: closing this window only detaches the TUI, so
@@ -949,6 +975,7 @@ export class BtwOverlayComponent implements Component, Focusable {
     } else {
       this.transcriptDisplay = new BtwTranscriptDisplay({
         theme,
+        hideThinkingBlock,
         // Re-read the registry on every lookup so a replaced transcript state
         // is visible to the same overlay.
         toolComponents: { get: (toolCallId) => this.readToolComponents().get(toolCallId) },
@@ -1168,16 +1195,25 @@ export class BtwOverlayComponent implements Component, Focusable {
    */
   handleMouse(
     event: TuiMouseEvent,
-  ): TuiMouseEventResult | undefined {
+  ): (TuiMouseEventResult & { target?: { component: BtwOverlayComponent; originX: number; originY: number; width: number; height: number } }) | undefined {
     if (event.type === "wheel") {
       if (!this.focused) return undefined;
       const delta = event.wheelDelta ?? 0;
-      if (delta === 0) return undefined;
-      this.scrollTranscript(delta * 3);
-      return { handled: true };
+      if (delta) this.scrollTranscript(delta);
+      return {
+        handled: true,
+        target: {
+          component: this,
+          originX: event.screenX - event.x,
+          originY: event.screenY - event.y,
+          width: event.width,
+          height: event.height,
+        },
+      };
     }
 
     if (event.type !== "press" && event.type !== "click") return undefined;
+    if (event.type === "click" && (event.clickCount ?? 1) !== 1) return undefined;
     // Leave Shift+drag to the host's text selection path.
     if (event.shift) return undefined;
 
@@ -1200,7 +1236,7 @@ export class BtwOverlayComponent implements Component, Focusable {
 
     if (this.transcriptDisplay.handleMouse(mapped)) {
       this.invalidateTranscriptRenderCache();
-    }
+    } else return undefined;
     return { handled: true };
   }
 
@@ -1241,6 +1277,13 @@ export class BtwOverlayComponent implements Component, Focusable {
       return;
     }
 
+    if (this.toolExpandKeys.some((key) => matchesKey(data, key))) {
+      const tools = this.readToolComponents();
+      if (tools instanceof BtwToolComponents) tools.toggleExpanded();
+      this.invalidateTranscriptRenderCache();
+      return;
+    }
+
     const mouseScrollDelta = this.getMouseScrollDelta(data);
     if (mouseScrollDelta !== null) {
       this.scrollTranscript(mouseScrollDelta);
@@ -1271,23 +1314,16 @@ export class BtwOverlayComponent implements Component, Focusable {
   private inputFrameLine(dialogWidth: number): string {
     const borderColumns = this.borderless ? 0 : 2;
     const targetWidth = Math.max(1, dialogWidth - borderColumns);
-    const previousFocused = this.input.focused;
-    // Input.render() emits CURSOR_MARKER when focused. In overlay mode that APC marker
-    // can skew width/composition on this one row before the TUI strips it, producing a
-    // right-edge notch and shifted border. Render the embedded input unfocused here so
-    // the row stays geometrically stable while the overlay still owns keyboard input.
-    this.input.focused = false;
-    try {
-      const renderedInputLine = this.input.render(targetWidth)[0] ?? "";
-      const inputLine = truncateToWidth(renderedInputLine, targetWidth, "");
-      const padding = Math.max(0, targetWidth - visibleWidth(inputLine));
-      if (this.borderless) {
-        return `${inputLine}${" ".repeat(padding)}`;
-      }
-      return `${this.theme.fg("border", "│")}${inputLine}${" ".repeat(padding)}${this.theme.fg("border", "│")}`;
-    } finally {
-      this.input.focused = previousFocused;
+    // Preserve Input's focused CURSOR_MARKER so Pi can position the real
+    // terminal cursor (and IME candidates) at the BTW composer. Pi's width
+    // helpers treat the marker as zero-width, including inside the frame.
+    const renderedInputLine = this.input.render(targetWidth)[0] ?? "";
+    const inputLine = truncateToWidth(renderedInputLine, targetWidth, "");
+    const padding = Math.max(0, targetWidth - visibleWidth(inputLine));
+    if (this.borderless) {
+      return `${inputLine}${" ".repeat(padding)}`;
     }
+    return `${this.theme.fg("border", "│")}${inputLine}${" ".repeat(padding)}${this.theme.fg("border", "│")}`;
   }
 
   private fitRenderedLine(line: string, width: number): string {
@@ -1405,16 +1441,34 @@ export class BtwOverlayComponent implements Component, Focusable {
     const exchanges = getCompletedExchangeCount(entries);
     const active = hasStreamingTranscriptEntry(entries) ? " · streaming" : " · idle";
     this.summaryTextValue = `${exchanges} exchange${exchanges === 1 ? "" : "s"}${active}`;
-    this.summaryText.setText(this.summaryTextValue);
 
+    this.summaryText.setText(this.summaryTextValue);
     const status = this.getStatus() ?? "Ready. Enter submits; Escape dismisses without clearing.";
     this.statusTextValue = status;
     this.statusText.setText(this.statusTextValue);
     const thinkingShortcutLabel = describeFocusShortcuts(this.getThinkingShortcuts());
-    this.hintsTextValue = `↑↓ select/scroll · Tab complete · Enter · ${thinkingShortcutLabel} thinking · ${BTW_FOCUS_SHORTCUTS_LABEL} focus · Alt+w width · Esc`;
+    this.hintsTextValue = `↑↓ select/scroll · Tab complete · Enter · ${thinkingShortcutLabel ? `${thinkingShortcutLabel} thinking · ` : ""} ${BTW_FOCUS_SHORTCUTS_LABEL} focus · Alt+w width · Esc`;
     this.hintsText.setText(this.hintsTextValue);
     this.tui.requestRender();
   }
+}
+
+/**
+ * Whether the main thread hides thinking blocks.
+ *
+ * `ExtensionAPI.getSettings` and `Settings.hideThinkingBlock` only exist from pi
+ * 0.99.0, while this package supports pi >= 0.85.1, where neither is declared nor
+ * present - a direct call is a typecheck error at the minimum supported version
+ * and a TypeError at runtime. Read it structurally, and treat settings this Pi
+ * cannot give us as "not hidden": thinking stays visible, which is what the
+ * overlay did before it followed the main thread's setting.
+ */
+function readMainHideThinkingBlock(pi: ExtensionAPI): boolean {
+  const settings = pi as { getSettings?: () => { hideThinkingBlock?: boolean } };
+  if (typeof settings.getSettings !== "function") {
+    return false;
+  }
+  return settings.getSettings().hideThinkingBlock === true;
 }
 
 export default function (pi: ExtensionAPI) {
@@ -1480,6 +1534,9 @@ export default function (pi: ExtensionAPI) {
   let transcriptState = createEmptyTranscriptState(btwToolDisplay.resolveToolDefinition);
   let btwLifecycleGeneration = 0;
   let btwSubmissionQueue = Promise.resolve();
+  // Idle getSystemPrompt() lacks sections extensions add per turn; reuse the prompt the main model last saw.
+  let lastTurnSystemPrompt: string | undefined;
+  const parentSystemPrompt = (ctx: ExtensionCommandContext) => lastTurnSystemPrompt ?? ctx.getSystemPrompt();
   let btwSessionCreationQueue = Promise.resolve();
 
   function invalidateBtwLifecycle(): void {
@@ -1508,6 +1565,7 @@ export default function (pi: ExtensionAPI) {
     if (!transcriptDisplay) {
       transcriptDisplay = new BtwTranscriptDisplay({
         theme,
+        hideThinkingBlock: readMainHideThinkingBlock(pi),
         toolComponents: transcriptState.toolComponents,
         resolveToolDefinition: (toolName) => btwToolDisplay.resolveToolDefinition(toolName),
         emptyText: "No BTW thread yet. Ask a side question to start one.",
@@ -1626,11 +1684,24 @@ export default function (pi: ExtensionAPI) {
     event: AgentSessionEvent,
     ctx?: ExtensionContext | ExtensionCommandContext,
   ): void {
+    // Automatic compaction rewrites the child's messages too, so handoff falls back to the
+    // recorded exchanges. This handler only runs while the session subscription exists, which
+    // is the TUI overlay lifecycle, so non-TUI hosts never observe the flag.
+    if (event.type === "compaction_end" && event.result && !event.aborted) {
+      sessionRuntime.compacted = true;
+    }
+
     if (activeBtwSession?.session !== sessionRuntime.session || !overlayRuntime) {
       return;
     }
 
     applyTranscriptEvent(transcriptState, event);
+
+    // The only event a streaming tool sends before it ends.
+    if (event.type === "tool_execution_update") {
+      syncUi(ctx);
+      return;
+    }
 
     if (event.type === "tool_execution_start") {
       setOverlayStatus(`⏳ running tool: ${event.toolName}`, ctx);
@@ -1688,6 +1759,28 @@ export default function (pi: ExtensionAPI) {
     clearBtwSessionSubscriptions(current);
     await requestBtwSessionAbort(current);
     await disposeChildSession(current.session, current.hasExtensions, current.workspace);
+  }
+
+  function parentExtensionPaths(): string[] {
+    return [
+      ...pi.getAllTools().map((tool) => tool.sourceInfo.path),
+      ...pi.getCommands().flatMap((command) => command.sourceInfo ? [command.sourceInfo.path] : []),
+    ];
+  }
+
+  /** Runs the child's extension lifecycle headlessly; startup errors stop child creation. */
+  async function bindChildExtensions(ctx: ExtensionCommandContext, session: AgentSession): Promise<void> {
+    const startupErrors: string[] = [];
+    let starting = true;
+    await session.bindExtensions({
+      onError: (error) => {
+        const message = `${error.extensionPath}: ${error.error}`;
+        if (starting) startupErrors.push(message);
+        else notify(ctx, `BTW extension error: ${message}`, "error");
+      },
+    });
+    starting = false;
+    if (startupErrors.length > 0) throw new Error(startupErrors.join("\n"));
   }
 
   async function disposeChildSession(session: AgentSession, hasExtensions: boolean, workspace?: BtwSshWorkspace): Promise<void> {
@@ -1878,15 +1971,18 @@ export default function (pi: ExtensionAPI) {
       agentDir,
       projectTrusted: ctx.isProjectTrusted(),
     });
+    const providerSources = await readBtwProviderExtensionSources({
+      cwd: ctx.cwd,
+      agentDir,
+      projectTrusted: ctx.isProjectTrusted(),
+    });
     const modelRuntimeOptions = await createBtwModelRuntimeOptions(ctx, settings.model);
-    const extensionResources = sources.length > 0 ? await loadBtwExtensionResources({
+    const extensionResources = sources.length > 0 || providerSources.length > 0 ? await loadBtwExtensionResources({
       cwd: ctx.cwd,
       agentDir,
       sources,
-      parentExtensionPaths: [
-        ...pi.getAllTools().map((tool) => tool.sourceInfo.path),
-        ...pi.getCommands().flatMap((command) => command.sourceInfo ? [command.sourceInfo.path] : []),
-      ],
+      providerSources,
+      parentExtensionPaths: parentExtensionPaths(),
     }) : undefined;
     const sessionManager = SessionManager.inMemory(ctx.cwd);
     const { messages: seedMessages, sideThreadStartIndex } = buildBtwSeedState(ctx, pendingThread, mode, settings.model);
@@ -1913,11 +2009,11 @@ export default function (pi: ExtensionAPI) {
       ...modelRuntimeOptions,
       thinkingLevel: settings.thinkingLevel,
       ...(workspace ? { customTools: workspace.tools } : {}),
-      // Extension sessions need a live registry for tools registered at startup
-      // or later. Read-only sessions keep the structural built-in allowlist.
-      ...(extensionResources ? { noTools: "builtin" as const } : { tools: [...builtinTools] }),
+      // Extension tool sessions need a live registry for tools registered at startup
+      // or later. Read-only and provider-only sessions keep the structural built-in allowlist.
+      ...(sources.length > 0 ? { noTools: "builtin" as const } : { tools: [...builtinTools] }),
       resourceLoader: createBtwResourceLoader(
-        ctx, () => childSession?.getActiveToolNames() ?? builtinTools, [BTW_SYSTEM_PROMPT], extensionResources, workspace?.label,
+        ctx, parentSystemPrompt(ctx), () => childSession?.getActiveToolNames() ?? builtinTools, [BTW_SYSTEM_PROMPT], extensionResources, workspace?.label,
       ),
     };
     let created: Awaited<ReturnType<typeof createAgentSession>>;
@@ -1949,17 +2045,7 @@ export default function (pi: ExtensionAPI) {
           return [...extensionNames];
         };
         session.setActiveToolsByName([...builtinTools, ...collectToolNames()]);
-        const startupErrors: string[] = [];
-        let starting = true;
-        await session.bindExtensions({
-          onError: (error) => {
-            const message = `${error.extensionPath}: ${error.error}`;
-            if (starting) startupErrors.push(message);
-            else notify(ctx, `BTW extension error: ${message}`, "error");
-          },
-        });
-        starting = false;
-        if (startupErrors.length > 0) throw new Error(startupErrors.join("\n"));
+        await bindChildExtensions(ctx, session);
         collectToolNames();
       } catch (error) {
         try {
@@ -2238,6 +2324,99 @@ export default function (pi: ExtensionAPI) {
       await resetThread(ctx);
       dismissOverlay();
       notify(ctx, "Cleared BTW thread.", "info");
+      return true;
+    }
+
+    if (name === "btw:copy") {
+      // Wait for an in-flight turn so the copied answer is the one the user just saw.
+      await btwSubmissionQueue;
+      const copyAll = /(?:^|\s)--all(?=\s|$)/.test(trimmedArgs);
+      const thread = getPendingThreadForHandoff();
+      const text = copyAll ? formatThread(thread) : (pendingThread.at(-1)?.answer.trim() ?? "");
+
+      if (!text) {
+        notify(ctx, copyAll ? "No BTW thread to copy." : "No BTW answer to copy yet.", "warning");
+        return true;
+      }
+
+      try {
+        await copyToClipboard(text);
+        const message = copyAll
+          ? `Copied the BTW thread (${thread.length} exchange${thread.length === 1 ? "" : "s"}) to the clipboard.`
+          : "Copied the last BTW answer to the clipboard.";
+        setOverlayStatus(message, ctx);
+        notify(ctx, message, "info");
+      } catch (error) {
+        const message = `Could not copy to the clipboard: ${error instanceof Error ? error.message : String(error)}`;
+        setOverlayStatus(message, ctx);
+        notify(ctx, message, "error");
+      }
+      return true;
+    }
+
+    if (name === "btw:compact") {
+      await btwSubmissionQueue;
+      if (pendingThread.length === 0 && !activeBtwSession) {
+        notify(ctx, "No BTW thread to compact.", "warning");
+        return true;
+      }
+
+      if (activeBtwSession?.compactionPromise) {
+        notify(ctx, "A compaction is already running.", "warning");
+        return true;
+      }
+
+      setOverlayStatus("⏳ compacting the BTW context...", ctx);
+      await ensureOverlay(ctx);
+
+      try {
+        const sessionRuntime = activeBtwSession ?? (await ensureBtwSession(ctx, pendingMode));
+        if (!sessionRuntime) {
+          const message = "Compaction failed. Thread preserved.";
+          setOverlayStatus(message, ctx);
+          notify(ctx, message, "error");
+          return true;
+        }
+        await sessionRuntime.promptQueue;
+        await sessionRuntime.abortPromise;
+        if (activeBtwSession !== sessionRuntime) {
+          throw new Error("BTW session closed before compaction completed.");
+        }
+
+        const compaction = sessionRuntime.session.compact(trimmedArgs || undefined);
+        // Publish the in-flight compaction before awaiting it so a turn submitted now
+        // queues behind it instead of hitting pi's "compaction in progress" rejection.
+        sessionRuntime.compactionPromise = compaction.then(
+          () => {},
+          () => {},
+        );
+        try {
+          await compaction;
+        } finally {
+          sessionRuntime.compactionPromise = undefined;
+        }
+
+        // The hidden thread is the source of truth for handoff from now on: compaction
+        // replaces the child's messages, so the seeded offset no longer lines up.
+        sessionRuntime.compacted = true;
+        const message = "Compacted the BTW session context. Hidden thread preserved.";
+        setOverlayStatus(message, ctx);
+        notify(ctx, message, "info");
+      } catch (error) {
+        const errorMessage = error instanceof Error ? error.message : String(error);
+        if (/Nothing to compact/i.test(errorMessage)) {
+          const message = "The BTW thread is too small to compact. Thread preserved.";
+          setOverlayStatus(message, ctx);
+          notify(ctx, message, "warning");
+        } else if (/Already compacted/i.test(errorMessage)) {
+          const message = "This BTW thread is already compacted.";
+          setOverlayStatus(message, ctx);
+          notify(ctx, message, "warning");
+        } else {
+          setOverlayStatus("Compaction failed. Thread preserved.", ctx);
+          notify(ctx, errorMessage, "error");
+        }
+      }
       return true;
     }
 
@@ -2603,6 +2782,13 @@ export default function (pi: ExtensionAPI) {
       }
     }
 
+    // pi rejects prompt() while a manual compaction is in progress.
+    await sessionRuntime.compactionPromise;
+    if (activeBtwSession !== sessionRuntime) {
+      releasePromptTurn();
+      return;
+    }
+
     if (!isCurrentGeneration()) {
       releasePromptTurn();
       return;
@@ -2625,12 +2811,13 @@ export default function (pi: ExtensionAPI) {
       }
       if (response.stopReason === "aborted") {
         const abortedTurnId = transcriptState.currentTurnId ?? transcriptState.lastTurnId;
+        btwToolComponents?.finishPending();
         if (abortedTurnId !== null) transcriptMutations.finishTurn(transcriptState, abortedTurnId, "aborted");
         setOverlayStatus("⏹ Aborted. Press Esc again to dismiss the BTW overlay.", ctx);
         return;
       }
       if (response.stopReason === "error") {
-        throw new Error(response.errorMessage || "BTW request failed.");
+        throw new Error(explainProviderOwnershipError(response.errorMessage || "BTW request failed."));
       }
 
       const completedTurnId = transcriptState.lastTurnId ?? transcriptState.currentTurnId;
@@ -2701,14 +2888,16 @@ export default function (pi: ExtensionAPI) {
     if (sessionRuntime) {
       const pendingPromptTurns = sessionRuntime.promptQueue;
       const pendingAbort = sessionRuntime.abortPromise;
+      const pendingCompaction = sessionRuntime.compactionPromise;
       await pendingPromptTurns;
       await pendingAbort;
+      await pendingCompaction;
       if (activeBtwSession !== sessionRuntime) {
         throw new Error("BTW session closed before handoff completed.");
       }
     }
 
-    const thread = sessionRuntime ? extractBtwHandoffThread(sessionRuntime) : [];
+    const thread = sessionRuntime && !sessionRuntime.compacted ? extractBtwHandoffThread(sessionRuntime) : [];
     const resolvedThread = thread.length > 0 ? thread : getPendingThreadForHandoff();
 
     if (resolvedThread.length === 0) {
@@ -2731,6 +2920,20 @@ export default function (pi: ExtensionAPI) {
     }
 
     const modelRuntimeOptions = await createBtwModelRuntimeOptions(ctx, model);
+    const agentDir = getAgentDir();
+    const providerSources = await readBtwProviderExtensionSources({
+      cwd: ctx.cwd,
+      agentDir,
+      projectTrusted: ctx.isProjectTrusted(),
+    });
+    // Summaries stay tool-free: provider extensions contribute only their model provider.
+    const providerResources = providerSources.length > 0 ? await loadBtwExtensionResources({
+      cwd: ctx.cwd,
+      agentDir,
+      sources: [],
+      providerSources,
+      parentExtensionPaths: parentExtensionPaths(),
+    }) : undefined;
 
     const sessionOptions: CreateAgentSessionOptions = {
       sessionManager: SessionManager.inMemory(),
@@ -2738,11 +2941,17 @@ export default function (pi: ExtensionAPI) {
       ...modelRuntimeOptions,
       thinkingLevel: "off",
       tools: [],
-      resourceLoader: createBtwResourceLoader(ctx, [], [BTW_SUMMARIZE_SYSTEM_PROMPT]),
+      resourceLoader: createBtwResourceLoader(ctx, parentSystemPrompt(ctx), [], [BTW_SUMMARIZE_SYSTEM_PROMPT], providerResources),
     };
-    const { session } = await createAgentSession(sessionOptions);
+    const { session, extensionsResult } = await createAgentSession(sessionOptions);
 
     try {
+      if (providerResources) {
+        if (extensionsResult.errors.length > 0) {
+          throw new Error(extensionsResult.errors.map((error) => `${error.path}: ${error.error}`).join("\n"));
+        }
+        await bindChildExtensions(ctx, session);
+      }
       await session.prompt(formatThread(thread), { source: "extension" });
 
       const response = getLastAssistantMessage(session);
@@ -2750,7 +2959,7 @@ export default function (pi: ExtensionAPI) {
         throw new Error("BTW summarize finished without a response.");
       }
       if (response.stopReason === "error") {
-        throw new Error(response.errorMessage || "Failed to summarize BTW thread.");
+        throw new Error(explainProviderOwnershipError(response.errorMessage || "Failed to summarize BTW thread."));
       }
       if (response.stopReason === "aborted") {
         throw new Error("BTW summarize aborted.");
@@ -2763,7 +2972,7 @@ export default function (pi: ExtensionAPI) {
       } catch {
         // Ignore abort errors during summarize session shutdown.
       }
-      session.dispose();
+      await disposeChildSession(session, !!providerResources);
     }
   }
 
@@ -2826,7 +3035,12 @@ export default function (pi: ExtensionAPI) {
     };
   });
 
+  pi.on("turn_start", (_event, ctx) => {
+    lastTurnSystemPrompt = ctx.getSystemPrompt();
+  });
+
   pi.on("session_start", async (_event, ctx) => {
+    lastTurnSystemPrompt = undefined;
     await restoreThread(ctx);
   });
 

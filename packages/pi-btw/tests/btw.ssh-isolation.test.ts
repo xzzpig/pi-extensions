@@ -25,6 +25,7 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock("../extensions/btw-extension-tools", () => ({
+  readBtwProviderExtensionSources: async () => [],
   readBtwExtensionSources: mocks.readBtwExtensionSources,
   readBtwWorkspaceMode: mocks.readBtwWorkspaceMode,
   loadBtwExtensionResources: mocks.loadBtwExtensionResources,
@@ -460,7 +461,7 @@ describe("BTW SSH display isolation", () => {
       },
       customToolOverrides: {},
     };
-    const provider = installRealProvider(config);
+    installRealProvider(config);
     const harness = createHarness();
     const extensionsResult = {
       extensions: [
@@ -608,7 +609,7 @@ describe("BTW SSH display isolation", () => {
       },
       customToolOverrides: {},
     };
-    const provider = installRealProvider(config);
+    installRealProvider(config);
     const harness = createHarness();
     let options: any;
     mocks.createAgentSession.mockImplementation(async (sessionOptions: any) => {

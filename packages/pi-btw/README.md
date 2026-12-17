@@ -57,6 +57,9 @@ pi install /absolute/path/to/pi-btw
 /btw:thinking low
 /btw:inject implement the plan we just discussed
 /btw:summarize turn that side thread into a short handoff
+/btw:copy
+/btw:copy --all
+/btw:compact keep the decisions and open questions
 /btw:clear
 ```
 
@@ -78,6 +81,10 @@ pi install /absolute/path/to/pi-btw
 ## Overlay controls
 
 - `Ctrl+T` 切换当前 BTW 线程的思考可见性，不修改主会话；如果终端或 Pi 核心占用了默认键，可用 `PI_BTW_THINKING_KEYS` 改键（页脚显示解析后的实际键）
+- the focused composer keeps the terminal cursor at the BTW input for IME candidate positioning, including during background main-session redraws
+- mouse-wheel input over focused BTW scrolls its transcript without scrolling the main session, including at the top/bottom boundaries; recent Pi fullscreen versions route wheel input outside BTW to the main session (on Pi 0.85.x, switch focus to the main editor first)
+- `Up` / `Down` and `PageUp` / `PageDown` scroll the focused BTW transcript (Up/Down navigate suggestions while slash completion is open)
+- Pi’s configured expand shortcut (default `Ctrl+O`) toggles tools. Explicitly unbound actions stay unbound. Native and provider renderers keep their own previews and click targets.
 - `Alt+w` toggles the overlay between the framed window layout (inset from the terminal edges) and a full-width layout
 - full-width mode makes terminal Shift+drag selection capture only the dialog's own text, which is handy for copying without pulling in surrounding main-screen content
 - window mode keeps the full box frame; full-width mode drops the side borders and corner glyphs (keeping only horizontal rules) so those border columns never land inside a drag selection
@@ -112,6 +119,22 @@ pi install /absolute/path/to/pi-btw
 
 - dismisses the BTW modal/widget
 - clears the current BTW thread
+
+### `/btw:copy [--all]`
+
+- copies the last BTW answer to the system clipboard
+- with `--all`, copies the whole hidden thread as `User:`/`Assistant:` blocks separated by `---`
+- waits for an in-flight turn first, so it copies the answer you just saw
+- never clears or disposes the thread; clipboard failures are reported without losing it
+
+### `/btw:compact [instructions]`
+
+- compacts the BTW sub-session context with the current effective BTW model, keeping the hidden thread
+- optional `instructions` are passed to the summarizer, like pi's own `/compact`
+- waits for the current BTW turn to finish before compacting
+- after compaction the hidden thread becomes the handoff source, because the child's rewritten message list no longer lines up with the seeded offset; `/btw:inject` and `/btw:summarize` still send every exchange
+- pi keeps roughly the last 20k tokens when compacting, so a short BTW thread reports that it is too small to compact, and re-running right after a compaction reports that the thread is already compacted; both leave the thread untouched
+- a failed compaction is reported and leaves the thread untouched
 
 ### `/btw:inject [instructions]`
 
@@ -156,7 +179,7 @@ BTW is implemented as an actual pi sub-session with its own in-memory session st
 - `/btw:summarize` uses the current effective BTW model but keeps thinking off
 - the overlay transcript/status line is driven from sub-session events, so tool activity, streaming deltas, failures, and recovery are all visible without scraping rendered output
 - child prompts preserve the main session's instructions and append an authoritative list of their own tools; inherited tool/skill instructions and historical tool calls do not grant additional capabilities
-- handoff commands (`/btw:inject` and `/btw:summarize`) read from the BTW sub-session thread rather than maintaining a separate manual transcript model
+- handoff commands (`/btw:inject` and `/btw:summarize`) read from the BTW sub-session thread rather than maintaining a separate manual transcript model, except after `/btw:compact`, where the child's rewritten messages no longer map onto the hidden thread and handoff falls back to the recorded exchanges
 
 ### Opt-in extension tools
 
@@ -201,6 +224,34 @@ parent is rejected; use an `npm:` or `git:` source for a separate install.
 It reads only the workspace selection and retains its read-only tool set. `/btw:summarize` remains tool-free. Extension
 configuration is machine/project configuration, not persisted in hidden
 conversation-history entries.
+
+### Provider extensions
+
+Some providers serve only sessions where their own extension is loaded and
+bound. [pi-cursor-sdk](https://github.com/fitchmultz/pi-cursor-sdk) is one:
+without it, a Cursor model that works in the main session fails in BTW with
+`no native session request receipt`. List those packages under
+`providerExtensions`:
+
+```json
+{
+  "providerExtensions": ["npm:pi-cursor-sdk"]
+}
+```
+
+BTW installs and loads each provider extension in every child session,
+including `/btw:ask` and `/btw:summarize`, so the child gets its own provider
+registration. Provider extensions contribute their model provider and lifecycle
+only: tools they register are discarded, so every mode keeps its usual Pi tool
+set. The list follows the same rules as `extensions`: a trusted project's list
+replaces the global one, sources use the same formats, and a local source the
+parent already loaded is rejected. Run `/btw:clear` to apply changes to an
+existing thread.
+
+Pi's tool list does not limit what a provider runs itself. Cursor runs its own
+native tools even when Pi offers none, so `/btw:ask` and `/btw:summarize` are
+read-only and tool-free only for Pi tools. See pi-cursor-sdk's
+`PI_CURSOR_NATIVE_TOOLS` setting to restrict Cursor.
 
 ### SSH workspaces
 
@@ -247,7 +298,7 @@ shares space with the transcript rather than growing the modal.
 
 Inside the BTW modal composer, slash handling is split at the BTW/session boundary:
 
-- `/btw`, `/side`, `/btw:new`, `/btw:tangent`, `/btw:ask`, `/btw:clear`, `/btw:model`, `/btw:thinking`, `/btw:inject`, and `/btw:summarize` stay owned by BTW because they control BTW lifecycle, configuration, or handoff behavior
+- `/btw`, `/side`, `/btw:new`, `/btw:tangent`, `/btw:ask`, `/btw:clear`, `/btw:copy`, `/btw:compact`, `/btw:model`, `/btw:thinking`, `/btw:inject`, and `/btw:summarize` stay owned by BTW because they control BTW lifecycle, configuration, or handoff behavior
 - any other slash-prefixed input is routed through the BTW sub-session's normal `prompt()` path
 - this means ordinary pi slash commands like `/help` are handled by the sub-session instead of being rejected by a modal-only fallback
 - if the sub-session cannot handle a slash command, BTW surfaces the real sub-session failure through the transcript/status state instead of inventing an "unsupported slash input" warning
