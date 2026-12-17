@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 
-import { loadConfig, type TidyConfig } from "../src/config.ts";
+import { loadConfig, parseConfig, saveTidySettings, type TidyConfig } from "../src/config.ts";
 
 export interface ForkTidyConfig extends TidyConfig {
   /** Draw pi-tidy's own tool frames. The fork leaves them to pi-tool-display by default. */
@@ -75,13 +75,7 @@ export function applyForkDefaults(
     nativeThinking: readBoolean(userOptions.nativeThinking) ?? true,
     highlightBash: configuredOr("highlightBash", false),
     frameMessages: configuredOr("frameMessages", true),
-    userMessageStyle: configuredOr("userMessageStyle", "frame"),
     collapseTurns: configuredOr("collapseTurns", "off"),
-    finalReplyStyle:
-      Object.hasOwn(userOptions, "finalReplyStyle") ||
-      Object.hasOwn(userOptions, "frameFinalReply")
-        ? config.finalReplyStyle
-        : "frame",
     groupTools: configuredOr("groupTools", false),
     backgroundJobs: configuredOr("backgroundJobs", false),
     dedupeErrors: configuredOr("dedupeErrors", true),
@@ -96,4 +90,12 @@ export function applyForkDefaults(
 /** Load the upstream configuration and apply the fork's omission-only defaults. */
 export function loadForkConfig(): ForkTidyConfig {
   return applyForkDefaults(loadConfig());
+}
+
+export function parseForkConfig(raw: Record<string, unknown>): ForkTidyConfig {
+  return applyForkDefaults(parseConfig(raw), { tidy: raw });
+}
+
+export function saveForkSettings(patch: Record<string, unknown>): ForkTidyConfig {
+  return applyForkDefaults(saveTidySettings(patch));
 }

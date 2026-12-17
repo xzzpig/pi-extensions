@@ -1,7 +1,7 @@
 /**
  * Rounded transparent frames for the message boxes pi draws outside tool
- * calls: compaction / branch / skill summaries, extension custom messages and
- * user messages in the "frame" style.
+ * calls: compaction / branch summaries, extension custom messages and your
+ * messages. In the "rail" style the same boxes lose their sides and corners.
  *
  * Options live in global slots (see live.ts): every call updates them, and only
  * the first one installs the prototype patches, so a `/reload` with different
@@ -13,7 +13,6 @@ import {
   CompactionSummaryMessageComponent,
   CustomMessageComponent,
   getMarkdownTheme,
-  SkillInvocationMessageComponent,
   UserMessageComponent,
 } from "@earendil-works/pi-coding-agent";
 import { Markdown, visibleWidth } from "@earendil-works/pi-tui";
@@ -36,6 +35,9 @@ import { liveSlot, optionsRevision, tidyEnabled } from "../live.ts";
 import { noticeBodyText, noticeLabel, noticeText, type NoticeLabel } from "./extension-notice.ts";
 import { getTheme, type ThemeLike } from "../theme-access.ts";
 import { installUserMessageTimes, USER_MESSAGE_TIME } from "./user-message.ts";
+import { canCopyText } from "../clipboard.ts";
+import { chipMouse, measureChip, paintChip, type ChipState } from "../draw/copy-chip.ts";
+import { chipLabels, chipWord } from "../turns/code-blocks.ts";
 
 // ═══════════════════════════════════════════════════════════════════════════
 // Message boxes (compaction / branch summary)
@@ -50,14 +52,14 @@ interface MessageBoxInternals {
 
 interface MessageBoxOptions {
   enabled: boolean;
-  borderColors: { compaction: string; branch: string; skill: string };
+  borderColors: { compaction: string; branch: string };
   icons: boolean;
 }
 
 const messageOptions = liveSlot<MessageBoxOptions | undefined>("message-box-options", undefined);
 
 /**
- * Compaction, branch-summary, and skill-invocation boxes are plain `Box`es
+ * Compaction and branch-summary boxes are plain `Box`es
  * with a filled `customMessageBg` background — ToolExecutionComponent never
  * sees them, so the tool frame patch leaves them in pi's default style. They
  * get the same rounded, transparent frame here, each drawn in its own color
@@ -70,7 +72,7 @@ const messageOptions = liveSlot<MessageBoxOptions | undefined>("message-box-opti
  * nothing new.
  */
 export function patchMessageBoxes(
-  borderColors: { compaction: string; branch: string; skill: string },
+  borderColors: { compaction: string; branch: string },
   icons = false,
   enabled = true,
 ): void {
@@ -79,7 +81,6 @@ export function patchMessageBoxes(
   for (const [cls, kind] of [
     [CompactionSummaryMessageComponent, "compaction"],
     [BranchSummaryMessageComponent, "branch"],
-    [SkillInvocationMessageComponent, "skill"],
   ] as const) {
     const proto = cls.prototype as unknown as MessageBoxInternals & { __toolboxFramed?: boolean };
     if (proto.__toolboxFramed) continue;
@@ -119,10 +120,9 @@ export function patchMessageBoxes(
         )
           return cache.out;
         // pi draws the kind label on a row of its own above the body
-        // (`[branch]`, `[compaction]`, `[skill]`). That row is a title, not
+        // (`[branch]`, `[compaction]`). That row is a title, not
         // content, so it goes into the top border and the `Spacer(1)` under it
-        // goes with it — the border is the separation now. A collapsed skill
-        // box keeps its label inline: it shares the row with the skill's name.
+        // goes with it — the border is the separation now.
         const lifted = content[0] !== undefined && visibleText(content[0]).trim() === `[${kind}]`
           ? trimTrailingSpaces(content[0]).trim()
           : "";
@@ -130,7 +130,7 @@ export function patchMessageBoxes(
         const label = lifted && icons ? `${theme.fg(borderColor, icon)} ${lifted}` : lifted;
         const padded = body.map((line, i) => (icons && i === 0 && !label ? ` ${icon} ${line}` : ` ${line}`));
         // No blank row above the frame: pi puts a `Spacer(1)` in front of a
-        // compaction, branch and skill box already (interactive-mode), and the
+        // compaction and branch box already (interactive-mode), and the
         // border is a separation in itself. A second row read as a stray gap
         // (issue #29).
         const out = drawFrame(padded, w, theme, borderColor);
@@ -167,6 +167,21 @@ interface ContainerBoxInternals {
   /** A notice Tidy drew itself: the rows a click on it may land on. */
   __noticeFrame?: { rows: number };
   __msgFrameCache?: { width: number; sample: string; revision: number; labelMinute: number; labelTime: number | undefined; lines: string[]; out: string[] };
+  /** Your message's copy chip, in its top edge. */
+  __userChip?: ChipState;
+  /** What you typed: UserMessageComponent's own field. */
+  text?: string;
+}
+
+/**
+ * Your message's chip, found on the rows it displays and lit for the pointer or a copy.
+ * The cache keeps the edge at rest; this runs on every frame, cached or not.
+ */
+function finishUserChip(box: ContainerBoxInternals, rows: string[], icons: boolean, theme: ThemeLike): string[] {
+  if (!canCopyText()) return rows;
+  const state = (box.__userChip ??= {});
+  measureChip(state, rows, 0, icons, box.text ?? "");
+  return paintChip(box, state, rows, theme, icons) as string[];
 }
 
 interface CustomRender {
@@ -184,22 +199,28 @@ interface CustomRender {
 export interface ContainerBoxOptions {
   icons?: boolean;
   /**
-   * Frame user messages too (`userMessageStyle: "frame"`). The default
-   * "rail" style is drawn by user-message.ts. While false, this patch leaves
-   * UserMessageComponent alone (and is not installed if it never was).
+   * Draw your messages too (`userMessageStyle` is not "off"). While false, this
+   * patch leaves UserMessageComponent alone (and is not installed if it never was).
    */
   includeUser?: boolean;
+  /** Your messages are a rail (`userMessageStyle: "rail"`), whatever `tidy.style` is. */
+  userOpen?: boolean;
   /** Align the framed user message and its label; other message kinds stay left. */
   userAlign?: "left" | "right";
   /** The widest a framed user message's text gets: `"auto"`, a fraction of the width, or columns. */
   userMaxWidth?: number | "auto";
+  /** The user message's edges take the whole width instead of hugging its text (#92). */
+  userFill?: boolean;
   /** The framed user message's time next to its icon. */
   userTime?: boolean;
   /** `tidy.messageTimeFormat`. */
   timeFormat?: string;
   /** `tidy.messageHeaderStyle`. */
   headerStyle?: HeaderStyle;
-  /** False turns installed patches into pass-throughs and installs nothing new. */
+  /**
+   * `frameMessages`: false turns the installed patches into pass-throughs for every
+   * kind but the user message, which `includeUser` decides alone.
+   */
   enabled?: boolean;
 }
 
@@ -208,8 +229,10 @@ interface ResolvedContainerOptions {
   borderColors: { user: string; custom: string };
   icons: boolean;
   includeUser: boolean;
+  userOpen: boolean;
   userAlign: "left" | "right";
   userMaxWidth: number | "auto";
+  userFill: boolean;
   userTime: boolean;
   timeFormat: string;
   headerStyle: HeaderStyle;
@@ -250,10 +273,10 @@ const NOTICE_LINES = 1;
 /** Open state per message object: pi keeps the message across rebuilds. */
 const noticeOpen = new WeakMap<object, boolean>();
 /** Markdown costs more than the frame around it, so its rows are kept per message. */
-const noticeBodies = new WeakMap<object, { key: string; lines: string[] }>();
+const noticeBodies = new WeakMap<object, { key: string; lines: readonly string[] }>();
 
 /** The notice's own text as rows: one row while closed, everything once open. */
-function noticeBody(message: object & { content?: unknown }, width: number, open: boolean, theme: ThemeLike, label: NoticeLabel): string[] {
+function noticeBody(message: object & { content?: unknown }, width: number, open: boolean, theme: ThemeLike, label: NoticeLabel): readonly string[] {
   const text = noticeBodyText(message, label).trim();
   if (!text) return [];
   const key = `${width}:${open}:${label.name ?? ""}:${label.status ?? ""}`;
@@ -282,7 +305,9 @@ function frameNotice(
   const { icons } = live;
   const tone = notice.tone ?? live.borderColors.custom;
   const w = Math.max(4, width);
-  const contentWidth = Math.max(1, icons ? w - 4 : w - 2);
+  // The border and a one-cell inset on each side. The icon is in the border, not
+  // in a body row, so the width does not depend on it (#105).
+  const contentWidth = Math.max(1, w - 4);
   const message = component.message ?? {};
   const open = noticeOpen.get(message) ?? (component as unknown as { _expanded?: boolean })._expanded === true;
   const body = noticeBody(message, contentWidth, open, theme, notice);
@@ -295,9 +320,9 @@ function frameNotice(
     .join(" ");
   const clipped = clipToWidth(label, Math.max(1, w - 6));
   const out = drawFrame(body.map((line) => ` ${line}`), w, theme, tone);
-  // The glyph fills the cell the width table gives it, so the label is one cell
-  // wider than measured whenever it leads with one.
-  out[0] = labeledTopBorder(w, theme, tone, clipped, "left", 1, visibleWidth(clipped) + (icons ? 1 : 0));
+  // The terminal gives the glyph the cells the width table does, as in every
+  // other labelled border: one more here left the top border a cell short (#106).
+  out[0] = labeledTopBorder(w, theme, tone, clipped);
   component.__noticeFrame = { rows: out.length };
   return out;
 }
@@ -308,6 +333,11 @@ function customKindIcon(component: ContainerBoxInternals, icons: boolean): strin
   // pi-subagents names its fourteen notice types `subagent-…`/`subagent_…`; the
   // rest are extensions with no glyph of their own, and get the custom one.
   return typeof type === "string" && type.startsWith("subagent") ? TOOL_ICONS.subagent! : MESSAGE_ICONS.custom;
+}
+
+/** A row carrying a kitty or iTerm2 image, as pi-tui's `isImageLine` (not exported) tells them. */
+function isImageRow(row: string): boolean {
+  return row.includes("\x1b_G") || row.includes("\x1b]1337;File=");
 }
 
 /**
@@ -329,14 +359,19 @@ function frameCustom(
   const { icons } = live;
   const borderColor = live.borderColors.custom;
   const w = Math.max(4, width);
-  // Border, then the one-cell inset every body row gets (and two more when the
-  // icon is drawn into the border, which no row of the body has to make room for).
-  const contentWidth = Math.max(1, icons ? w - 4 : w - 2);
+  // The border and a one-cell inset on each side. The icon is in the border, so
+  // no row of the body makes room for it (#105).
+  const contentWidth = Math.max(1, w - 4);
   const raw = custom.render(contentWidth);
   let start = 0;
   let end = raw.length;
-  while (start < end && visibleText(raw[start]!).trim() === "") start++;
-  while (end > start && visibleText(raw[end - 1]!).trim() === "") end--;
+  // An image's blank rows are the room it is drawn into, below its row in kitty
+  // and above it in iTerm2: trimmed, the image spills over the rows around the
+  // frame (#91). A body with an image keeps every row it drew.
+  if (!raw.some(isImageRow)) {
+    while (start < end && visibleText(raw[start]!).trim() === "") start++;
+    while (end > start && visibleText(raw[end - 1]!).trim() === "") end--;
+  }
   const content = raw.slice(start, end);
   component.__customFrame = content.length
     ? { target: custom, top: 1, trimTop: start, inset: 2, width: contentWidth, height: raw.length, rows: content.length }
@@ -352,9 +387,9 @@ export function patchContainerBoxes(
   borderColors: { user: string; custom: string },
   options: ContainerBoxOptions = {},
 ): void {
-  const { icons = false, includeUser = false, enabled = true, userAlign = "left", userMaxWidth = "auto", userTime = true, timeFormat = "auto", headerStyle = "inline" } = options;
-  containerOptions.set({ enabled, borderColors, icons, includeUser, userAlign, userMaxWidth, userTime, timeFormat, headerStyle });
-  if (!enabled) return;
+  const { icons = false, includeUser = false, userOpen = false, enabled = true, userAlign = "left", userMaxWidth = "auto", userFill = false, userTime = true, timeFormat = "auto", headerStyle = "inline" } = options;
+  containerOptions.set({ enabled, borderColors, icons, includeUser, userOpen, userAlign, userMaxWidth, userFill, userTime, timeFormat, headerStyle });
+  if (!enabled && !includeUser) return;
   if (includeUser) installUserMessageTimes();
 
   const patch = (cls: { prototype: unknown }, kind: "user" | "custom") => {
@@ -369,7 +404,7 @@ export function patchContainerBoxes(
     proto.render = function (this: ContainerBoxInternals, width: number): string[] {
       const live = containerOptions.get();
       const theme = getTheme();
-      if (!theme || !live?.enabled || !tidyEnabled.get() || (isUserMessage && !live.includeUser)) {
+      if (!theme || !framing(live, isUserMessage) || !tidyEnabled.get()) {
         return originalRender.call(this, width);
       }
       try {
@@ -434,9 +469,9 @@ export function patchContainerBoxes(
           cache.labelTime === userTime &&
           sameLines(cache.lines, content)
         )
-          return cache.out;
+          return isUserMessage ? finishUserChip(this, cache.out, icons, theme) : cache.out;
 
-        const header = isUserMessage && icons
+        let header = isUserMessage && icons
           ? messageHeader(
               theme,
               borderColor,
@@ -447,6 +482,11 @@ export function patchContainerBoxes(
             )
           : undefined;
 
+        // A chip at the end of your message's label copies what you typed. With
+        // icons off there is no label but the chip, which reads `copy`.
+        const chip = isUserMessage && canCopyText() ? chipWord(theme, chipLabels(icons).copy, false) : "";
+        if (chip) header = header ? { ...header, label: `${header.label} ${chip}` } : { label: chip, lead: 1 };
+
         // A leading blank row separates the box from the transcript above it.
         // Custom messages need it: pi adds no spacer of its own there. A user
         // message gets a `Spacer(1)` from pi already, and its top border is a
@@ -456,9 +496,10 @@ export function patchContainerBoxes(
           // `╭─  ─╮`: the icon is the frame's, so the text starts on its own
           // row and copies without it. No icons, no label: a plain top border.
           const framed = hugContent(content, w, visibleWidth(header?.label ?? ""));
-          const frame = drawFrame(framed.lines, framed.width, theme, borderColor);
-          if (header) frame[0] = labeledTopBorder(framed.width, theme, borderColor, header.label, align, header.lead);
-          const indent = align === "right" ? " ".repeat(w - framed.width) : "";
+          const frameWidth = live.userFill ? w : framed.width;
+          const frame = drawFrame(framed.lines, frameWidth, theme, borderColor, undefined, live.userOpen);
+          if (header) frame[0] = labeledTopBorder(frameWidth, theme, borderColor, header.label, align, header.lead, undefined, live.userOpen);
+          const indent = align === "right" ? " ".repeat(w - frameWidth) : "";
           out = indent ? frame.map((line) => indent + line) : frame;
         } else {
           const framed = drawFrame(content, w, theme, borderColor);
@@ -470,7 +511,7 @@ export function patchContainerBoxes(
           out[out.length - 1] = OSC133_ZONE_END + OSC133_ZONE_FINAL + out[out.length - 1];
         }
         this.__msgFrameCache = { width: w, sample, revision, labelMinute, labelTime: userTime, lines: content, out };
-        return out;
+        return isUserMessage ? finishUserChip(this, out, icons, theme) : out;
       } catch {
         this.__customFrame = undefined;
         return originalRender.call(this, width);
@@ -484,7 +525,11 @@ export function patchContainerBoxes(
     const inheritedMouse = (proto as unknown as { handleMouse?: (event: any) => unknown }).handleMouse;
     (proto as unknown as Record<string, unknown>).handleMouse = function (this: ContainerBoxInternals, event: any) {
       const live = containerOptions.get();
-      if (!live?.enabled || !tidyEnabled.get()) return inheritedMouse?.call(this, event);
+      if (!framing(live, isUserMessage) || !tidyEnabled.get()) return inheritedMouse?.call(this, event);
+      if (isUserMessage && this.__userChip) {
+        const chip = chipMouse(this, this.__userChip, event);
+        if (chip) return chip;
+      }
       // A notice Tidy drew has no component under the pointer: the whole frame
       // is the switch, and the rows are its own.
       const notice = this.__noticeFrame;
@@ -511,5 +556,13 @@ export function patchContainerBoxes(
   };
 
   if (includeUser) patch(UserMessageComponent, "user");
-  patch(CustomMessageComponent, "custom");
+  if (enabled) patch(CustomMessageComponent, "custom");
+}
+
+/**
+ * Whether this kind is drawn now. Your message follows its own style
+ * (`userMessageStyle`); `frameMessages` decides for everything else.
+ */
+function framing(live: ResolvedContainerOptions | undefined, user: boolean): live is ResolvedContainerOptions {
+  return !!live && (user ? live.includeUser : live.enabled);
 }

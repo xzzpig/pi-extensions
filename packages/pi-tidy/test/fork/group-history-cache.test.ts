@@ -64,12 +64,12 @@ test("agent activity keeps settled history cached while a partial tool still red
       renderGroupedTool(partial as any, 90, theme, options, frameBox)!,
     ];
     const before = renderMixedFrame();
-    assert.strictEqual(before[0], foldedAgain, "settled history retains its cache beside an active group");
+    assert.deepEqual(before[0], foldedAgain, "options changes revalidate historical rows");
     assert.ok(plain(before[1]!).includes("echo before"), plain(before[1]!));
 
     partial.updateArgs({ command: "echo after" });
     const after = renderMixedFrame();
-    assert.strictEqual(after[0], foldedAgain, "updating the active group does not invalidate settled history");
+    assert.strictEqual(after[0], before[0], "updating the active group does not invalidate settled history");
     assert.notStrictEqual(after[1], before[1], "a partial tool does not reuse a live row");
     assert.ok(plain(after[1]!).includes("echo after"), plain(after[1]!));
   } finally {

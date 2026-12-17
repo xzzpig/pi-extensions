@@ -197,7 +197,7 @@ export function installForkThinkingRows(): void {
   const wrapped = function (
     this: AssistantMessageComponent,
     width: number,
-  ): string[] {
+  ): readonly string[] {
     const rendered = previous.call(this, width);
     const rows = buildThinkingRows(this, width);
     if (!rows || rendered.length === 0) {

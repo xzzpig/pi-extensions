@@ -10,8 +10,28 @@ import { clipToWidth, visibleText } from "../draw/frame-draw.ts";
 import { toolKindIcon } from "../draw/icons.ts";
 import { paint } from "../draw/paint.ts";
 import type { ThemeLike } from "../theme-access.ts";
-import type { JobState } from "./background-jobs.ts";
-import type { GroupSummary } from "./tool-groups.ts";
+import { nestedBreakdown, type GroupSummary } from "./tool-groups.ts";
+import { nestedCallFailed, nestedCallsOf } from "./nested-calls.ts";
+
+/**
+ * `tidy.toolColors`: what a tool's box wears when it succeeded. The tool wears it
+ * wherever it is named — its icon on a summary or group line, its icon and name on a
+ * row — so one tool is one colour on every line. The tool box patch keeps it current.
+ */
+let toolColorFor: (name: string) => string = () => "accent";
+
+export function setToolColors(color: (name: string) => string): void {
+  toolColorFor = color;
+}
+
+export function toolColor(name: string): string {
+  return toolColorFor(name);
+}
+
+/** `text` in the colour of the tool named `name`. */
+function inToolColor(theme: ThemeLike, name: string, text: string): string {
+  return paint(theme, toolColor(name), text);
+}
 
 export interface LineOptions {
   /** Prepend each tool's Nerd Font kind icon. */
@@ -24,11 +44,9 @@ export interface LineOptions {
   thinkingColor?: string;
   /** The pointer is on this row: the glyph turns solid, a tool row gains a `›`. */
   hovered?: boolean;
-  /** Group line: the glyph for running background jobs. Tool line: this job's.
+  /** Group line: the glyph for running background work.
    *  Thought line: replaces the brain while the run is still arriving. */
   spinner?: string;
-  /** Tool line only: the background job this call started. */
-  job?: JobState;
   /**
    * Tool line only: pad the metrics into columns so a group's rows line up
    * (`1 line` under `12 lines`, both durations ending at the same cell) and
@@ -64,13 +82,22 @@ function formatDuration(ms: number): string {
 export function formatGroupLine(summary: GroupSummary, theme: ThemeLike, options: LineOptions = {}): string {
   const { icons = true, open = false, hovered = false } = options;
   const glyph = open ? "▾" : hovered ? "▶" : "▸";
+  // Folded, the process is the quiet layer: grey words, and each tool's icon in the
+  // colour of its box. Open, the header is what you are reading, and its marker and
+  // count take their colours back.
+  const calls = `${summary.count} ${summary.count === 1 ? "call" : "calls"}`;
   const parts: string[] = [
-    `${theme.fg("accent", glyph)} ${theme.fg("toolTitle", `${summary.count} ${summary.count === 1 ? "call" : "calls"}`)}`,
+    open ? `${theme.fg("accent", glyph)} ${theme.fg("toolTitle", calls)}` : theme.fg("muted", `${glyph} ${calls}`),
   ];
 
   const breakdown = summary.breakdown.map(({ name, count }) => {
-    const icon = icons ? `${toolKindIcon(name)} ` : "";
-    return theme.fg("muted", `${icon}${name}×${count}`);
+    const icon = icons ? `${paint(theme, toolColor(name), toolKindIcon(name))} ` : "";
+    // What the programs here ran hangs on the entry that ran them, so `12 calls`
+    // still counts rows and this still says what those rows did. Open, each row
+    // below already names its own calls, and the header stops repeating them.
+    const own = open ? undefined : summary.nested?.get(name);
+    const nested = own ? ` (${own.map((entry) => `${entry.name}×${entry.count}`).join(" ")})` : "";
+    return `${icon}${theme.fg("muted", `${name}×${count}${nested}`)}`;
   });
   if (breakdown.length > 0) parts.push(breakdown.join(theme.fg("muted", "  ")));
 
@@ -79,6 +106,9 @@ export function formatGroupLine(summary: GroupSummary, theme: ThemeLike, options
   // `✗` and the count goes quiet. No glyph of its own either way: `32 calls`
   // needs no cross beside it, the colour is the signal.
   if (summary.failed > 0) parts.push(theme.fg(open ? "muted" : "error", `${summary.failed} failed`));
+  // A program that caught a failure inside it still succeeds, so nothing else on a
+  // folded line says it happened. Same colour rule as the members' own failures.
+  if (summary.nestedFailed > 0) parts.push(theme.fg(open ? "muted" : "error", `${summary.nestedFailed} nested failed`));
   if (summary.thinking || summary.thoughts > 0) {
     // Folded, this is the only sign the reply did any thinking at all: the
     // carrier messages that hold it draw nothing until the group opens. While a
@@ -270,36 +300,26 @@ function splitAtCells(text: string, cells: number): { first: string; second: str
     : { first: plain, second: text.slice(plain.length), gap: 0 };
 }
 
-/** A `codemode` script's nested calls, counted by tool. */
+/** A call's nested calls, counted by tool. */
 export interface NestedCallSummary {
-  /** `bash×3 read×1` — empty when the script called no tools. */
+  /** `bash×3 read×1` — empty when the program called no tools. */
   kinds: string;
   failed: number;
   total: number;
 }
 
 /**
- * The nested tool calls of a `codemode` script, from `result.details.calls`.
+ * The nested calls a call recorded on its result (see nested-calls.ts).
  *
- * A script's calls are not tool rows: they never reach the model as calls, so
- * pi keeps them as `{ name, status, durationMs, error }` records on the parent
- * result instead of components. Nothing else in the transcript counts them, so
- * the folded row is the only place a glance can see what a script ran.
+ * Those calls are not tool rows: they never reach the model as calls, so there
+ * is no component for them. Nothing else in the transcript counts them, so the
+ * folded row is the only place a glance can see what a program ran.
  */
 export function summarizeNestedCalls(details: unknown): NestedCallSummary {
-  const calls = (details as { calls?: unknown } | undefined)?.calls;
-  if (!Array.isArray(calls) || calls.length === 0) return { kinds: "", failed: 0, total: 0 };
-  const counts = new Map<string, number>();
-  let failed = 0;
-  for (const call of calls as Array<{ name?: unknown; status?: unknown }>) {
-    const name = typeof call?.name === "string" && call.name ? call.name : "call";
-    // `mcp__chrome_devtools__take_screenshot` says less than its server does and
-    // eats the row; one server with three tools is one entry.
-    const key = name.startsWith("mcp__") ? (name.split("__")[1] ?? name) : name;
-    counts.set(key, (counts.get(key) ?? 0) + 1);
-    if (call?.status === "error" || call?.status === "cancelled") failed++;
-  }
-  const kinds = [...counts].map(([name, count]) => `${name}×${count}`).join(" ");
+  const calls = nestedCallsOf(details);
+  if (calls.length === 0) return { kinds: "", failed: 0, total: 0 };
+  const kinds = nestedBreakdown(details).map(({ name, count }) => `${name}×${count}`).join(" ");
+  const failed = calls.filter(nestedCallFailed).length;
   return { kinds, failed, total: calls.length };
 }
 
@@ -312,34 +332,8 @@ export function summarizeArgs(toolName: string, args: unknown, maxWidth = DEFAUL
   return text ? `${clipToWidth(text, maxWidth, "…")}${suffix}` : "";
 }
 
-/** `running 12s · READY matched` / `exited 0 · 20s` / `killed SIGTERM · 3s` */
-export function describeJob(job: JobState, now = Date.now()): string {
-  const end = job.status === "running" ? now : job.endTime;
-  const took = job.startTime !== undefined && end !== undefined ? formatElapsed(end - job.startTime) : "";
-  const parts: string[] = [];
-  switch (job.status) {
-    case "running":
-      parts.push(took ? `running ${took}` : "running");
-      break;
-    case "done":
-      parts.push(`exited ${job.exitCode ?? 0}`);
-      break;
-    case "failed":
-      parts.push(typeof job.exitCode === "number" ? `exit ${job.exitCode}` : "failed");
-      break;
-    case "killed":
-      parts.push(job.signal ? `killed ${job.signal}` : "killed");
-      break;
-    case "gone":
-      return "not running";
-  }
-  if (job.status !== "running" && took) parts.push(took);
-  if (job.note) parts.push(job.note);
-  return parts.join(" · ");
-}
-
 /** Whole seconds, then minutes: `12s`, `3m05s`, `1h02m`. */
-function formatElapsed(ms: number): string {
+export function formatElapsed(ms: number): string {
   if (!Number.isFinite(ms) || ms < 0) return "";
   const seconds = Math.round(ms / 1000);
   if (seconds < 60) return `${seconds}s`;
@@ -363,10 +357,23 @@ export function formatToolLine(tool: ToolLike, theme: ThemeLike, options: LineOp
   return formatToolRows(tool, theme, { ...options, rowLines: 1 })[0]!;
 }
 
+/**
+ * Cells between a row's left edge and its arguments: the outcome glyph, the
+ * kind icon and the name, then the space in front of the command. A grouped row
+ * that opens a body hangs the command's own lines on this column, so the row
+ * above and the body under it agree.
+ *
+ * Any status glyph will do: `⋯`, `✗` and `✓` are all one cell, so the column
+ * does not depend on how the call ended.
+ */
+export function commandColumn(tool: ToolLike, options: LineOptions = {}): number {
+  const icon = (options.icons ?? true) ? `${toolKindIcon(tool.toolName)} ` : "";
+  return visibleWidth(rowHead("·", `${icon}${tool.toolName}`, tool.toolName, options.align)) + 1;
+}
+
 /** The call's row, and a second one under it when it is allowed one and has more to say. */
 export function formatToolRows(tool: ToolLike, theme: ThemeLike, options: LineOptions = {}): string[] {
-  const { icons = true, job, width } = options;
-  if (job) return [formatJobLine(tool, job, theme, icons, options.spinner, options.align)];
+  const { icons = true, width } = options;
   const { isPartial } = tool;
   const isError = !isPartial && tool.result?.isError === true;
   // A silent failure keeps its red glyph and drops the rest to `dim`: it is
@@ -384,11 +391,12 @@ export function formatToolRows(tool: ToolLike, theme: ThemeLike, options: LineOp
   // One column for the names in a group: the arguments start on the same cell
   // on every row, whatever the name's length (see groupAlign). The kind icon is
   // the same width on every row, so only the word is padded.
-  const head = rowHead(status, theme.fg(body ?? "toolTitle", `${icon}${tool.toolName}`), tool.toolName, options.align);
-  // A codemode script's “arguments” are its source, which the open box already
-  // shows. What a folded row is missing is what the script ran: the nested
-  // calls take the arguments' place instead of the script's first line.
-  const nested = tool.toolName === "codemode" ? summarizeNestedCalls(tool.result?.details) : undefined;
+  const named = `${icon}${tool.toolName}`;
+  const head = rowHead(status, body ? theme.fg(body, named) : inToolColor(theme, tool.toolName, named), tool.toolName, options.align);
+  // A program's “arguments” are its source, which the open box already shows.
+  // What a folded row is missing is what the program ran: the nested calls take
+  // the arguments' place instead of the script's first line.
+  const nested = summarizeNestedCalls(tool.result?.details);
   const { text, suffix, rest } = nested?.kinds ? { text: nested.kinds, suffix: "", rest: [] } : argParts(tool.args);
 
   // `  12 lines · 0.3s` — what it produced, then how long it took.
@@ -532,15 +540,30 @@ export function formatThoughtLine(text: string, theme: ThemeLike, options: LineO
   const labelText = `${icon}thinking`;
   const label = paint(theme, color, labelText);
   const body = theme.fg(options.quiet ? "dim" : "thinkingText", text);
-  // Inside a group the label sits in the same column as the tool names, so the
-  // thought's text starts where the arguments do (see formatToolLine).
-  const name = options.align?.name;
-  const gap =
-    name === undefined
-      ? 2
-      : Math.max(2, (options.icons === false ? 0 : 2) + name + 4 - visibleWidth(labelText));
-  const row = ` ${label}${" ".repeat(gap)}${body}`;
+  const row = ` ${label}${" ".repeat(thoughtGap(labelText, options))}${body}`;
   return theme.italic ? theme.italic(row) : row;
+}
+
+/**
+ * Cells between the `thinking` label and the thought. Inside a group the label
+ * sits in the same column as the tool names, so the thought's text starts where
+ * the arguments do (see formatToolLine).
+ */
+function thoughtGap(labelText: string, options: LineOptions): number {
+  const name = options.align?.name;
+  if (name === undefined) return 2;
+  return Math.max(2, (options.icons === false ? 0 : 2) + name + 4 - visibleWidth(labelText));
+}
+
+/**
+ * Cells between a thought row's left edge and its text: what an opened run's
+ * body hangs on, so the reasoning under the row starts where the row's own
+ * text does — the column a call's body hangs on too (see commandColumn).
+ */
+export function thoughtColumn(options: LineOptions = {}): number {
+  const glyph = options.spinner ?? (options.icons === false ? "" : THOUGHT_ICON);
+  const labelText = `${glyph ? `${glyph} ` : ""}thinking`;
+  return 1 + visibleWidth(labelText) + thoughtGap(labelText, options);
 }
 
 /**
@@ -601,21 +624,5 @@ export function previewText(text: string, maxWidth: number, tail = false): strin
 
 /** Cells `groupGutter` takes. */
 export const GUTTER_CELLS = 2;
-
-/** A call that started a background job: the row tracks the job, not the call. */
-export function formatJobLine(tool: ToolLike, job: JobState, theme: ThemeLike, icons: boolean, spinner = "◐", align?: LineOptions["align"]): string {
-  const status =
-    job.status === "running"
-      ? theme.fg("accent", spinner)
-      : job.status === "done"
-        ? theme.fg("success", "✓")
-        : job.status === "failed"
-          ? theme.fg("error", "✗")
-          : theme.fg("muted", "⊘");
-  const icon = icons ? `${toolKindIcon(tool.toolName)} ` : "";
-  const name = theme.fg("toolTitle", `${icon}${tool.toolName}`);
-  const color = job.status === "failed" ? "error" : job.status === "running" ? "warning" : "muted";
-  return `${rowHead(status, name, tool.toolName, align)}${theme.fg("toolOutput", ` ${job.name.replace(/\s+/g, " ")}`)}  ${theme.fg(color, describeJob(job).replace(/\s+/g, " "))}`;
-}
 
 export { formatDuration };

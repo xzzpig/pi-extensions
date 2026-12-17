@@ -77,19 +77,19 @@ test("stable code layout is reused and invalidated by content, width, and render
   assert.equal(hook.ruleRowsMemo, firstMemo, "stable redraw reuses the derived rule/chip row scan");
 
   const rendered = chat.render(100).map(visibleText);
-  assert.equal(rendered.filter((line) => line.includes(CHIP)).length, 2, "both blocks retain their copy chips");
+  assert.equal(rendered.filter((line) => line.includes(CHIP)).length, 3, "the reply and both blocks retain their copy chips");
   const written: string[] = [];
   setClipboardWriter(async (value) => { written.push(value); });
   enableHoverForTests();
   resetHover();
   try {
-    const y = rendered.findIndex((line) => line.includes(CHIP));
+    const y = rendered.map((line, index) => line.includes(CHIP) ? index : -1).filter(index => index >= 0)[1]!;
     const x = rendered[y]!.indexOf(CHIP);
     chat.handleMouse({
       type: "move", button: "none", x, y, screenX: x, screenY: y,
       width: 100, height: rendered.length, shift: false, alt: false, ctrl: false,
     });
-    const hovered = chat.render(100).find((line) => line.includes(CHIP))!;
+    const hovered = chat.render(100)[y]!;
     assert.ok(hovered.includes("\x1b[48;"), "the cached chip span still drives hover paint");
     click(chat, x, y, rendered.length);
     await new Promise((resolve) => setImmediate(resolve));
@@ -181,7 +181,7 @@ test("streaming code blocks prune superseded token versions and copy the current
   const written: string[] = [];
   setClipboardWriter(async (value) => { written.push(value); });
   try {
-    const chips = rows.map((line, y) => ({ line, y })).filter(({ line }) => line.includes(CHIP));
+    const chips = rows.map((line, y) => ({ line, y })).filter(({ line }) => line.includes(CHIP)).slice(1);
     assert.equal(chips.length, 2, rows.join("\n"));
     for (const { line, y } of chips) {
       const x = line.indexOf(CHIP);

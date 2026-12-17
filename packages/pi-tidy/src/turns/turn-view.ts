@@ -1,14 +1,19 @@
 import { Box, Container, Markdown, MouseRegion, Text, sliceByColumn, visibleWidth, type TuiMouseEvent } from "@earendil-works/pi-tui";
-import { clipToWidth, formatMessageTime, italicDim, labeledRule, labeledTopBorder, messageHeader, sameLines, visibleText } from "../draw/frame-draw.ts";
+import { clipToWidth, formatMessageTime, italicDim, labeledTopBorder, messageHeader, sameLines, visibleText } from "../draw/frame-draw.ts";
 import { toolKindIcon } from "../draw/icons.ts";
+import { chipMouse, measureChip, paintChip, type ChipState } from "../draw/copy-chip.ts";
 import { canCopyText, copyText } from "../clipboard.ts";
-import { COPIED_MS, chipLabels, repaintChip, ruleCodeToken, ruleRows, RULE_GLYPH, type ChipSpan, type CodeBlock, type CodeBlockOptions, type CodeBlocks } from "./code-blocks.ts";
+import { COPIED_MS, chipLabels, chipWord, quoteChip, repaintChip, ruleCodeToken, ruleRows, RULE_GLYPH, spliceQuoteChips, type ChipSpan, type CodeBlock, type CodeBlockOptions, type CodeBlocks, type QuoteChip } from "./code-blocks.ts";
 import { paint } from "../draw/paint.ts";
+import { FRAME_PADDING_Y, GAP_PART, GAP_RUN } from "../draw/rhythm.ts";
 import { optionsRevision, tidyEnabled } from "../live.ts";
 import { claimHover, hoverBand, isRowHovered, requestHoverRender } from "../hover.ts";
 import { getTheme, type ThemeLike } from "../theme-access.ts";
-import { jobNoteCount } from "../tools/background-jobs.ts";
-import { folded, messageKey, turnFor, turnOptions, turnStore, type Turn } from "./turn-state.ts";
+import { workIn, workStamp, type LaunchedWork } from "../tools/launched-work.ts";
+import { toolKindName } from "../tools/tool-groups.ts";
+import { folded, messageKey, turnFor, turnOptions, turnStore, type Turn, type TurnLlmMetrics } from "./turn-state.ts";
+import { closeThinking } from "../tools/tool-group-view.ts";
+import { toolColor } from "../tools/tool-lines.ts";
 
 const NATIVE_VIEW = Symbol.for("pi-toolbox:message-view");
 export const TURN_LAYOUT = Symbol.for("pi-tidy:turn-layout");
@@ -17,12 +22,16 @@ const MOUSE = Symbol.for("pi-tidy:turn-mouse");
 const BASE_MOUSE = Symbol.for("pi-tidy:turn-base-mouse");
 const HOVER = Symbol.for("pi-tidy:turn-hover");
 const CACHE = Symbol.for("pi-tidy:turn-cache");
+/** The final reply's copy chip, in its top edge. */
+const REPLY_CHIP = Symbol.for("pi-tidy:reply-chip");
 // Nerd Fonts glyphnames.json: cod-openai, cod-claude, md-google; deepseek has no brand
-// glyph in Nerd Fonts, so it uses the whale emoji; all others use md-robot.
+// glyph in Nerd Fonts, so it gets md-dolphin, the nearest to its whale. Not the whale
+// emoji: a colour picture two cells wide was the loudest thing on a quiet screen. All
+// others use md-robot.
 const PROVIDER_ICONS: Record<string, string> = {
   openai: "\uec81", "openai-codex": "\uec81", anthropic: "\uec82",
-  deepseek: "\u{1f433}",
-  google: "\u{f02ad}", "google-gemini-cli": "\u{f02ad}", "google-vertex": "\u{f02ad}",
+  deepseek: "\u{f18b4}",
+  google: "\u{f02ad}", "google-ai-ultra": "\u{f02ad}", "google-gemini-cli": "\u{f02ad}", "google-vertex": "\u{f02ad}",
 };
 const ROBOT_ICON = "\u{f06a9}"; // md-robot
 /** The provider that answered, as one glyph: the reply header and the summary share it. */
@@ -38,6 +47,37 @@ function duration(ms: number | undefined): string {
   if (ms === undefined) return "—";
   const seconds = Math.max(0, Math.round(ms / 1000));
   return seconds < 60 ? `${seconds}s` : `${Math.floor(seconds / 60)}m${String(seconds % 60).padStart(2, "0")}s`;
+}
+function formatTtft(ms: number): string {
+  if (ms < 1000) return `${Math.round(ms)}ms`;
+  if (ms < 60_000) return `${(ms / 1000).toFixed(1)}s`;
+  const minutes = Math.floor(ms / 60_000);
+  const seconds = Math.round((ms % 60_000) / 1000);
+  return `${minutes}m${String(seconds).padStart(2, "0")}s`;
+}
+function formatTps(tps: number): string {
+  return `${tps >= 100 ? Math.round(tps) : tps.toFixed(1)} tok/s`;
+}
+/** `TTFT 1.2s · 48.5 tok/s`, or the empty string when the turn has no live metrics. */
+export function formatTurnMetrics(metrics: TurnLlmMetrics): string {
+  const parts: string[] = [];
+  if (typeof metrics.ttftMs === "number" && Number.isFinite(metrics.ttftMs) && metrics.ttftMs >= 0) {
+    parts.push(`TTFT ${formatTtft(metrics.ttftMs)}`);
+  }
+  if (typeof metrics.tps === "number" && Number.isFinite(metrics.tps) && metrics.tps > 0) {
+    parts.push(formatTps(metrics.tps));
+  }
+  return parts.join(" · ");
+}
+/**
+ * What follows the model's name on the reply's top edge: the time, then the run's
+ * metrics when `replyMetrics` is on. Only a framed reply has an edge to put it on,
+ * and every other step of a turn passes here on every frame, so it is built there.
+ */
+function replyTail(message: any, turn: Turn, theme: ThemeLike, options: { timeFormat: string; replyMetrics: boolean }): string {
+  const time = typeof message.timestamp === "number" ? italicDim(theme, formatMessageTime(message.timestamp, options.timeFormat)) : "";
+  const metrics = options.replyMetrics ? formatTurnMetrics(turnStore.get().llmMetrics(turn)) : "";
+  return metrics ? [time, theme.fg("muted", metrics)].filter(Boolean).join(theme.fg("muted", " · ")) : time;
 }
 export function hasProcess(turn: Turn): boolean {
   const cached = processCache.get(turn);
@@ -66,27 +106,27 @@ export function summaryLine(turn: Turn, theme: ThemeLike, width: number, hovered
   const tick = turn.outcome === "running" ? Math.floor(now / 500) : 0;
   const isFolded = folded(turn);
   const color = turnOptions.get().assistantColor;
-  // A job's notifications hang on rows inside its group. Folded, those rows are
-  // not drawn at all, so the count is the only sign they arrived.
-  const notes = isFolded ? noteTotal(turn) : 0;
+  // The work this turn's calls launched reports long after the turn settled,
+  // without touching it: its records' versions, summed, say when it moved.
+  const delegates = workStamp(turn.tools.keys());
   const cached = summaryCache.get(turn);
-  if (cached && cached.version === turn.version && cached.tick === tick && cached.width === width && cached.hovered === hovered && cached.folded === isFolded && cached.color === color && cached.notes === notes) {
+  // The tool colours the icons wear arrive with a reload, and every reload bumps this.
+  const revision = optionsRevision();
+  if (cached && cached.version === turn.version && cached.tick === tick && cached.width === width && cached.hovered === hovered && cached.folded === isFolded && cached.color === color && cached.delegates === delegates && cached.revision === revision) {
     return cached.line;
   }
-  const line = buildSummaryLine(turn, theme, width, hovered, now, notes);
-  summaryCache.set(turn, { version: turn.version, tick, width, hovered, folded: isFolded, color, notes, line });
+  const line = buildSummaryLine(turn, theme, width, hovered, now);
+  summaryCache.set(turn, { version: turn.version, tick, width, hovered, folded: isFolded, color, delegates, revision, line });
   return line;
 }
-const summaryCache = new WeakMap<Turn, { version: number | undefined; tick: number; width: number; hovered: boolean; folded: boolean; color: string; notes: number; line: string }>();
+const summaryCache = new WeakMap<Turn, { version: number | undefined; tick: number; width: number; hovered: boolean; folded: boolean; color: string; delegates: number; revision: number; line: string }>();
 
-/** Everything the turn's own calls' jobs have reported, as one number. */
-function noteTotal(turn: Turn): number {
-  let total = 0;
-  for (const id of turn.tools.keys()) total += jobNoteCount(id);
-  return total;
+/** `1 job`, `2 sub-agents`. */
+function plural(count: number, kind: LaunchedWork["kind"]): string {
+  return `${count} ${kind}${count === 1 ? "" : "s"}`;
 }
 
-function buildSummaryLine(turn: Turn, theme: ThemeLike, width: number, hovered: boolean, now = Date.now(), notes = 0): string {
+function buildSummaryLine(turn: Turn, theme: ThemeLike, width: number, hovered: boolean, now = Date.now()): string {
   const store = turnStore.get();
   const total = turn.startedAt === undefined ? undefined : (turn.endedAt ?? now) - turn.startedAt;
   const state = turn.outcome;
@@ -97,28 +137,63 @@ function buildSummaryLine(turn: Turn, theme: ThemeLike, width: number, hovered: 
   const parts: string[] = [];
   const glyphed: string[] = [];
   const add = (plain: string, icon = plain) => { parts.push(plain); glyphed.push(icon); };
-  add(paint(theme, turnOptions.get().assistantColor, `${marker} ${state === "running" ? "running" : "took"} ${duration(total)}`));
+  // Grey like the rest of the process; a run still going is the one thing here
+  // that wants the eye, so it keeps the accent.
+  add(theme.fg(state === "running" ? "accent" : "muted", `${marker} ${state === "running" ? "running" : "took"} ${duration(total)}`));
   if (!["completed", "running", "unknown"].includes(state)) add(theme.fg("error", state));
   const llmFailures = [...turn.messages.values()].filter((message) => message.role === "assistant" && message.stopReason === "error").length;
   if (llmFailures) add(theme.fg("error", `${llmFailures} LLM failed`));
-  const failed = [...turn.tools.values()].filter((tool) => tool.failed).length;
-  if (failed) add(theme.fg("error", `${failed} failed`));
-  const nestedFailed = [...turn.tools.values()].reduce((sum, tool) => sum + (tool.nestedFailed ?? 0), 0);
-  if (nestedFailed) add(theme.fg("error", `${nestedFailed} nested failed`));
+  // Open, the group a failed call sits in says so on its own line, and a failed box is
+  // red: the count here would be the same news twice. Folded, it is the only report.
+  if (folded(turn)) {
+    const failed = [...turn.tools.values()].filter((tool) => tool.failed).length;
+    if (failed) add(theme.fg("error", `${failed} failed`));
+    const nestedFailed = [...turn.tools.values()].reduce((sum, tool) => sum + (tool.nestedFailed ?? 0), 0);
+    if (nestedFailed) add(theme.fg("error", `${nestedFailed} nested failed`));
+  }
+  // Work this turn's calls launched (launched-work.ts), as it reported back.
+  // A failure goes with the other failures, open or folded: it may arrive long
+  // after the call's group settled, and early on the line a narrow row clips the
+  // counts after it first.
+  const work = workIn(turn.tools.keys());
+  for (const kind of ["job", "sub-agent"] as const) {
+    const failed = work.filter((each) => each.kind === kind && each.status === "failed").length;
+    if (failed) add(theme.fg("error", `${plural(failed, kind)} failed`));
+  }
   // The glyph is the one the reply's border uses, so both lines name the same vendor.
   const answer = turn.messages.get(turn.final ?? turn.lastAssistant ?? "");
   const llm = `LLM ${duration(store.llmTime(turn, now))}`;
   add(theme.fg("muted", llm), theme.fg("muted", `${providerIcon(answer?.provider)} ${llm}`));
   add(theme.fg("muted", `tools ${duration(store.toolTime(turn, now))}`));
+  const agents = work.filter((each) => each.kind === "sub-agent");
+  const completed = agents.filter((each) => each.status === "done").length;
+  const other = agents.filter((each) => each.status === "stopped" || each.status === "gone").length;
+  const ended = [completed ? `${completed} completed` : "", other ? `${other} cancelled` : ""].filter(Boolean);
+  if (ended.length) add(theme.fg("muted", `sub-agents ${ended.join(", ")}`));
   // Open, the group headers below already count the calls.
   if (folded(turn)) {
-    add(theme.fg("toolTitle", `${turn.tools.size} calls`));
+    add(theme.fg("muted", `${turn.tools.size} calls`));
     const counts = new Map<string, number>();
-    for (const { name } of turn.tools.values()) {
-      const kind = name.startsWith("mcp__") ? "mcp" : name;
+    const nested = new Map<string, Map<string, number>>();
+    for (const tool of turn.tools.values()) {
+      const kind = toolKindName(tool.name);
       counts.set(kind, (counts.get(kind) ?? 0) + 1);
+      if (!tool.nested?.length) continue;
+      const own = nested.get(kind) ?? new Map<string, number>();
+      for (const entry of tool.nested) own.set(entry.name, (own.get(entry.name) ?? 0) + entry.count);
+      nested.set(kind, own);
     }
-    for (const [name, count] of counts) add(theme.fg("muted", `${name}×${count}`), theme.fg("muted", `${toolKindIcon(name)} ${name}×${count}`));
+    for (const [name, count] of counts) {
+      // A program's own calls hang on the entry that ran them: the count still
+      // says how many calls the run made, this says what those calls did.
+      const own = nested.get(name);
+      const inside = own ? ` (${[...own].map(([kind, times]) => `${kind}×${times}`).join(" ")})` : "";
+      // Grey words; the icon wears its tool's colour, as the tool's own box does.
+      const words = theme.fg("muted", `${name}×${count}${inside}`);
+      add(words, `${paint(theme, toolColor(name), toolKindIcon(name))} ${words}`);
+    }
+    // A job's matched lines hang on its row, which a folded turn does not draw.
+    const notes = work.reduce((sum, each) => sum + (each.kind === "job" ? each.lines?.length ?? 0 : 0), 0);
     if (notes) add(theme.fg("muted", `${notes} matched`));
   }
   const separator = theme.fg("muted", " · ");
@@ -175,6 +250,12 @@ export function railRows(rows: readonly string[], theme: ThemeLike, pad = ""): s
   return out;
 }
 
+/** `count` rows of `row` (blank by default), as a child a Container can lay out and hit-test. */
+function blankRows(count: number, row = ""): { render(width: number): string[]; invalidate(): void } {
+  const rows = Array.from({ length: count }, () => row);
+  return { render: () => rows, invalidate() {} };
+}
+
 /** Box owns the horizontal mouse transform; its padding cells become border glyphs. */
 const ZONE_A = "\x1b]133;A\x07";
 const ZONE_MARKERS = /\x1b\]133;[ABC]\x07/g;
@@ -182,20 +263,32 @@ class ReplyBody extends Box {
   private theme: ThemeLike;
   private color: string;
   private closed: boolean;
+  /** What stands in the left cell: the frame's side, the run's line through a rail, or nothing. */
+  private side: string;
   /** Rows of the child that are a code block's rule, by index. */
   private rules: ReadonlySet<number>;
-  /** `closed` draws the right border too; a rail has only the left one. */
-  constructor(theme: ThemeLike, color: string, closed: boolean, rules: ReadonlySet<number> = new Set()) {
-    super(1, 0);
+  /** Blank rows inside the top and bottom edges: the child's rows start this far down. */
+  private padY: number;
+  /**
+   * `closed` is a frame: both sides, and its code blocks' rules joined to them. A rail
+   * has no sides, so its rules join nothing and keep to the text's column; its left cell
+   * holds the open run's line, or is blank. A frame keeps a row clear inside each edge:
+   * text pressed against a border is the cramped look, and a rail, with no border beside
+   * the text, never has it.
+   */
+  constructor(theme: ThemeLike, color: string, closed: boolean, side: string, rules: ReadonlySet<number> = new Set()) {
+    super(1, closed ? FRAME_PADDING_Y : 0);
+    this.padY = closed ? FRAME_PADDING_Y : 0;
     this.theme = theme;
     this.color = color;
     this.closed = closed;
+    this.side = side;
     this.rules = rules;
   }
   override render(width: number): string[] {
     const border = paint(this.theme, this.color, "│");
-    const joint = paint(this.theme, this.color, this.closed ? "┤" : "");
-    const rule = this.theme.fg("muted", RULE_GLYPH);
+    const joint = paint(this.theme, this.color, "┤");
+    const rule = paint(this.theme, this.color, RULE_GLYPH);
     return super.render(width).map((line, row) => {
       // pi's OSC 133 zones belong at the row's edges. The frame used to leave
       // them inside: zone A landed after the left border, and B/C before the
@@ -207,10 +300,11 @@ class ReplyBody extends Box {
       const end = markers.filter((marker) => marker !== ZONE_A).join("");
       // A rule joins the frame: the border cell becomes a corner and the padding
       // cell beside it turns into rule, so the line is unbroken edge to edge.
-      if (this.rules.has(row)) {
+      if (this.rules.has(row - this.padY)) {
+        if (!this.closed) return start + this.side + leadRule(sliceByColumn(clean, 1, width - 2), 1, rule) + end;
         return start + paint(this.theme, this.color, "├") + rule + sliceByColumn(clean, 2, Math.max(0, width - 4)) + rule + joint + end;
       }
-      return start + border + sliceByColumn(clean, 1, width - 2) + (this.closed ? border : "") + end;
+      return start + this.side + sliceByColumn(clean, 1, width - 2) + (this.closed ? border : "") + end;
     });
   }
 }
@@ -222,13 +316,18 @@ function installMouse(component: any): void {
   const wrapped = function (this: any, event: TuiMouseEvent) {
     const layout = this[LAYOUT];
     if (!layout || !tidyEnabled.get()) return previous?.call(this, event);
+    const replyChip: ChipState | undefined = this[REPLY_CHIP];
+    if (layout.replyChip !== undefined && replyChip) {
+      const chip = chipMouse(this, replyChip, event);
+      if (chip) return chip;
+    }
     // The chip is the one place a click means something narrower than a row, so the
     // pointer gets the hand and the light for it while it is over those four cells.
     const code: CodeBlocks | undefined = this[CODE];
     // `spans` are body rows; the component's own rows start with the frame's top edge.
     const shift = layout.chipShift ?? 0;
     const chip = event.type === "move" ? (layout.spans as ChipSpan[] | undefined)?.find((span: ChipSpan) => span.row + layout.bodyTop === event.y && event.x - shift >= span.x && event.x - shift < span.end) : undefined;
-    const hot = event.type === "move" && !chip && layout.header && event.y === 0;
+    const hot = event.type === "move" && !chip && layout.header && event.y === layout.headerRow;
     const moved = event.type === "move" && ((code?.hover ?? -1) !== (chip?.index ?? -1) || !!this[HOVER] !== !!hot);
     if (event.type === "move") {
       this[HOVER] = !!hot;
@@ -300,6 +399,10 @@ interface CodeHook extends CodeBlocks {
   built: Map<string, CodeBlock>;
   /** The rows `blocks` describes, so a render pi answered from its own cache is recognised. */
   rows?: readonly string[];
+  /** The same rows with the quotes' chips on them, which is what the caller draws. */
+  out?: string[];
+  /** The quotes this pass drew, waiting for `render` to say which rows they took. */
+  quotes: QuoteChip[];
   /** The blocks this pass drew, in row order: the fallback when the tokens cannot be read. */
   drawn: CodeBlock[];
   /** Rule rows are a function of content/layout identity, not the new array Container.render allocates per frame. */
@@ -331,27 +434,37 @@ function codeBlocksFor(component: any, options: CodeBlockOptions): CodeBlocks | 
     installed.options = options;
     return installed;
   }
-  const hook: CodeHook = { blocks: [], built: new Map(), drawn: [], markdown, options };
+  const hook: CodeHook = { blocks: [], quoteSpans: [], quotes: [], built: new Map(), drawn: [], markdown, options };
   const renderToken = markdown.renderToken;
   const render = markdown.render;
   markdown.renderToken = function (this: unknown, token: any, width: number, next: unknown, context: unknown) {
     const lines = renderToken.call(this, token, width, next, context);
-    if (token?.type !== "code" || !Array.isArray(lines)) return lines;
-    const railed = ruleCodeToken(lines, token, width, hook.options);
-    if (!railed) return lines;
-    hook.built.set(tokenKey(token), railed.block);
-    hook.drawn.push(railed.block);
-    return railed.lines;
+    if (!Array.isArray(lines)) return lines;
+    if (token?.type === "code") {
+      const railed = ruleCodeToken(lines, token, width, hook.options);
+      if (!railed) return lines;
+      hook.built.set(tokenKey(token), railed.block);
+      hook.drawn.push(railed.block);
+      return railed.lines;
+    }
+    // A quote is left as pi drew it; its chip goes in the cell in front of the border,
+    // which only `render` can see, since Markdown adds that cell itself.
+    if (token?.type === "blockquote") {
+      const quote = quoteChip(lines, token, hook.options);
+      if (quote) hook.quotes.push(quote);
+    }
+    return lines;
   };
   markdown.render = function (this: any, width: number) {
     const before = hook.blocks;
     hook.drawn = [];
+    hook.quotes = [];
     const rows = render.call(this, width);
     // pi answers from its own cache once text and width settle: the same array comes
-    // back and the blocks from the pass that filled it still describe those rows.
+    // back, and the pass that filled it already put the chips on the rows.
     if (rows === hook.rows) {
       hook.blocks = before;
-      return rows;
+      return hook.out ?? rows;
     }
     hook.rows = rows;
     // pi-tui 1.5 reuses a block it has already drawn, so `renderToken` may not run for
@@ -366,15 +479,32 @@ function codeBlocksFor(component: any, options: CodeBlockOptions): CodeBlocks | 
       if (block) walked.push({ ...block, nested });
     }
     hook.blocks = walked.length === tokens.length && tokens.length ? walked : hook.drawn.length ? hook.drawn : before;
-    return rows;
+    const spliced = spliceQuoteChips(rows, hook.quotes, hook.options.theme);
+    hook.quoteSpans = spliced.spans;
+    hook.out = spliced.rows;
+    return hook.out;
   };
   component[CODE] = hook;
   return hook;
 }
 
 /**
- * A rule in a railed reply joins the rail on its left and runs on to the row's end:
- * `├─ fish ─── copy ──────`. The rows come back in place, so indexes still match.
+ * A code block's rule where nothing meets it. A frame's joint is the lead in front of the
+ * language; without one, the label would start where the closing rule does (` fish ───`
+ * over `──────`). A rule cell goes in at `at` and the row gives up its last rule cell, so
+ * the block opens in the column it closes in: `─ fish ───`. Everything after `at` moves
+ * one cell right, the chip with it (`RAIL_CHIP_SHIFT`).
+ */
+function leadRule(row: string, at: number, rule: string): string {
+  const width = visibleWidth(row);
+  return sliceByColumn(row, 0, at) + rule + sliceByColumn(row, at, Math.max(0, width - at - 2)) + sliceByColumn(row, width - 1, 1);
+}
+const RAIL_CHIP_SHIFT = 1;
+
+/**
+ * A rule in a message hanging on an open run joins the run's line on its left and runs
+ * on to the row's end: `├─ fish ─── copy ──────`. Frames only: on a rail it keeps to
+ * the text's column. The rows come back in place, so indexes still match.
  */
 function sameRuleRowsKey(a: RuleRowsMemoKey, b: RuleRowsMemoKey): boolean {
   return a.message === b.message && a.contentChildren === b.contentChildren && a.turnVersion === b.turnVersion &&
@@ -398,7 +528,7 @@ function memoizedRuleRows(
 
 function railRules(body: readonly string[], rules: ReadonlySet<number>, theme: ThemeLike, color: string): string[] {
   const out = [...body];
-  const glyph = theme.fg("muted", RULE_GLYPH);
+  const glyph = paint(theme, color, RULE_GLYPH);
   for (const row of rules) {
     const line = out[row];
     if (line === undefined) continue;
@@ -414,8 +544,34 @@ function railRules(body: readonly string[], rules: ReadonlySet<number>, theme: T
   return out;
 }
 
+/** Whether a message has text to show: what cuts a group, and so starts a step of its own. */
+function saysSomething(message: any): boolean {
+  return Array.isArray(message?.content) && message.content.some((block: any) => block?.type === "text" && typeof block.text === "string" && block.text.trim() !== "");
+}
+
+/** The reply as the model wrote it: its text blocks, Markdown and all. */
+function replyMarkdown(message: any): string {
+  if (!Array.isArray(message?.content)) return "";
+  return message.content
+    .filter((block: any) => block?.type === "text" && typeof block.text === "string")
+    .map((block: any) => block.text)
+    .join("\n\n")
+    .trim();
+}
+
+/** The reply's chip, found on the rows this frame shows and lit for the pointer or a copy. */
+function finishReplyChip(component: any, rows: readonly string[], layout: { replyChip?: number }, text: string, icons: boolean, theme: ThemeLike): readonly string[] {
+  if (layout.replyChip === undefined) {
+    component[REPLY_CHIP] = undefined;
+    return rows;
+  }
+  const state: ChipState = (component[REPLY_CHIP] ??= {});
+  measureChip(state, rows, layout.replyChip, icons, text);
+  return paintChip(component, state, rows, theme, icons);
+}
+
 /** Decorate the existing message view, never a second markdown renderer. */
-export function presentTurn(component: any, width: number, draw: (width: number, hideThinking?: boolean) => string[]): string[] {
+export function presentTurn(component: any, width: number, draw: (width: number, hideThinking?: boolean) => readonly string[]): readonly string[] {
   component[LAYOUT] = undefined;
   const options = turnOptions.get();
   if (!tidyEnabled.get() || (options.collapseTurns === "off" && !options.frameFinalReply)) return draw(width);
@@ -424,6 +580,9 @@ export function presentTurn(component: any, width: number, draw: (width: number,
   if (!turn || !theme) return draw(width);
   const key = messageKey(component.lastMessage);
   const closed = options.collapseTurns !== "off" && folded(turn);
+  // A folded turn forgets what was open inside it: the calls (see the tool frame)
+  // and the thinking runs, so reopening it starts from the rows it opened with.
+  if (closed) closeThinking(component);
   const visible = turn.outcome === "running" ? turn.latestText : turn.final ?? failedLast(turn);
   const header = options.collapseTurns !== "off" && key === turn.firstAssistant && hasProcess(turn);
   if (closed && key !== visible && !header) return [];
@@ -438,14 +597,14 @@ export function presentTurn(component: any, width: number, draw: (width: number,
     splitDiff: options.splitDiff,
     splitDiffMinWidth: options.splitDiffMinWidth,
     canCopy: canCopyText(),
+    ruleColor: options.assistantColor,
   });
-  let drawWidth = width;
-  if (railed) drawWidth = Math.max(1, width - TURN_RAIL_CELLS);
-  else if (framed && options.replyStyle !== "rules") drawWidth = width - 2;
-  let drawn: string[];
-  if (closed && key !== visible) drawn = [];
-  else if (railed) drawn = draw(drawWidth);
-  else drawn = draw(drawWidth, framed);
+  const drawn = closed && key !== visible
+    ? []
+    : railed
+      ? draw(Math.max(1, width - TURN_RAIL_CELLS))
+      : draw(framed ? width - 2 : width, framed);
+  const frame = options.replyStyle === "frame";
   // Measured before a rail goes on: once it is there, its `│` and a quote's border read alike.
   // Container.render allocates a new outer array every pass even when all Markdown
   // children return cached rows. Key the scan by those content/layout identities,
@@ -456,7 +615,7 @@ export function presentTurn(component: any, width: number, draw: (width: number,
     contentChildren: component.contentContainer?.children,
     turnVersion: turn.version,
     width,
-    drawWidth,
+    drawWidth: railed ? Math.max(1, width - TURN_RAIL_CELLS) : framed ? width - 2 : width,
     revision,
     framed,
     railed,
@@ -466,10 +625,29 @@ export function presentTurn(component: any, width: number, draw: (width: number,
     ? memoizedRuleRows(code as CodeHook, ruleKey, drawn, code.blocks)
     : { rules: [], spans: [], opens: new Map<number, number>() };
   const rules = new Set(ruled.rules);
-  const spans = railed ? ruled.spans.map((span) => ({ ...span, x: span.x + TURN_RAIL_CELLS, end: span.end + TURN_RAIL_CELLS })) : ruled.spans;
+  // On the run's line the chip moves past the line, and on a rail one cell more (`leadRule`).
+  const shift = TURN_RAIL_CELLS + (frame ? 0 : RAIL_CHIP_SHIFT);
+  const ruleSpans = railed ? ruled.spans.map((span) => ({ ...span, x: span.x + shift, end: span.end + shift })) : ruled.spans;
+  // A quote's chip sits in the cell in front of its border, which no rule put anything
+  // in front of: on a rail it lands one cell left of where a rule's chip does, so the
+  // cell the pointer gives up for that (`RAIL_CHIP_SHIFT`) is handed back here.
+  const quoteShift = (railed ? TURN_RAIL_CELLS : 0) - (framed && !frame ? RAIL_CHIP_SHIFT : 0);
+  const quoteSpans = (code?.quoteSpans ?? []).map((span) => ({ ...span, x: span.x + quoteShift, end: span.end + quoteShift }));
+  const spans = [...ruleSpans, ...quoteSpans];
   let body = railed ? railRows(drawn, theme) : drawn;
-  // A railed reply has no box to turn into corners, so the joints are drawn here.
-  if (railed && rules.size) body = railRules(body, rules, theme, options.assistantColor);
+  // A message on the run's line has no box to turn into corners, so the joints are drawn here.
+  if (railed && rules.size) {
+    if (frame) body = railRules(body, rules, theme, options.assistantColor);
+    else {
+      const rule = paint(theme, options.assistantColor, RULE_GLYPH);
+      body = body.map((row, index) => {
+        if (!rules.has(index)) return row;
+        const lead = row.startsWith(ZONE_A) ? ZONE_A : "";
+        // The run's line, the text's inset, then the cell the lead goes in.
+        return lead + leadRule(lead ? row.slice(ZONE_A.length) : row, TURN_RAIL_CELLS + 1, rule);
+      });
+    }
+  }
   const flash = code?.flash;
   const labels = chipLabels(options.icons);
   // A chip is repainted where it is, so the rule around it keeps its cells.
@@ -479,9 +657,19 @@ export function presentTurn(component: any, width: number, draw: (width: number,
     if (!copied && hotIndex !== span.index) continue;
     body = repaintChip(body, span, theme, copied ? labels.copied : labels.copy, hotIndex === span.index);
   }
+  // A run's first rows stand clear of your message, or, when nothing of yours started
+  // it (a job's notification did), of the run before.
+  const runGap = key === turn.firstAssistant ? (turn.root ? GAP_PART : GAP_RUN) : 0;
+  // Inside the process, a step that says something — its thinking, its text, then the
+  // calls it makes — stands one row clear of the step before it. A step with no text
+  // has its thought inside the group of its calls, so it adds no gap of its own. The
+  // reply is the last step and stands clear the same way; folded, there is no process
+  // above it, and it sits right under the summary, unless `foldedReplyGap` asks for a row.
+  const foldedGap = closed && options.foldedReplyGap && key === visible && body.length > 0 && hasProcess(turn);
+  const stepGap = (!closed && key !== turn.firstAssistant && body.length > 0 && (framed ? hasProcess(turn) : saysSomething(component.lastMessage))) || foldedGap ? GAP_PART : 0;
   // A chip needs the layout and the handler below it; a message without one keeps the
   // fast path, since most rows in a transcript carry neither.
-  if (!header && !framed && !spans.length) return body;
+  if (!header && !framed && !spans.length && !runGap && !stepGap) return body;
   const hovered = header && isRowHovered(component, "turn-header");
   const line = header ? (hovered ? hoverBand(summaryLine(turn, theme, width, true), width, theme) : summaryLine(turn, theme, width)) : "";
   const color = options.assistantColor;
@@ -489,29 +677,42 @@ export function presentTurn(component: any, width: number, draw: (width: number,
     ? messageHeader(
         theme,
         color,
-        paint(theme, color, replyLabel(component.lastMessage.provider, component.lastMessage.model, options.icons)),
-        typeof component.lastMessage.timestamp === "number" ? italicDim(theme, formatMessageTime(component.lastMessage.timestamp, options.timeFormat)) : "",
+        // The one accent on a settled screen: whose answer this is, where the eye should land.
+        theme.fg("accent", replyLabel(component.lastMessage.provider, component.lastMessage.model, options.icons)),
+        replyTail(component.lastMessage, turn, theme, options),
         options.headerStyle,
         width,
       )
     : undefined;
   // The border needs `╭─ ` and ` ─╮` around the label; a longer model id
   // (one with its release date in it) has to lose cells, not the whole row.
-  const label = replyHeader ? clipToWidth(replyHeader.label, Math.max(1, width - 6), "…") : "";
+  // The reply's own chip ends its label: one click for the whole answer as Markdown.
+  // The model's name comes first: on an edge too narrow for both, the chip goes.
+  const replyText = framed ? replyMarkdown(component.lastMessage) : "";
+  const chipLabel = chipLabels(options.icons).copy;
+  const chip = replyHeader && replyText && canCopyText() && visibleWidth(replyHeader.label) + 1 + visibleWidth(chipLabel) <= width - 6
+    ? chipWord(theme, chipLabel, false)
+    : "";
+  const label = replyHeader ? `${clipToWidth(replyHeader.label, Math.max(1, width - 6), "…")}${chip ? ` ${chip}` : ""}` : "";
   const lead = replyHeader?.lead ?? 1;
   const cache = component[CACHE];
-  if (cache && cache.turn === turn && cache.width === width && cache.line === line && cache.label === label && cache.lead === lead && cache.color === color && cache.revision === revision && cache.framed === framed && cache.railOpen === railOpen && sameLines(cache.body, body)) {
+  if (cache && cache.turn === turn && cache.width === width && cache.line === line && cache.label === label && cache.lead === lead && cache.color === color && cache.revision === revision && cache.framed === framed && cache.railOpen === railOpen && cache.runGap === runGap && cache.stepGap === stepGap && sameLines(cache.body, body)) {
     component[LAYOUT] = cache.layout;
     installMouse(component);
-    return cache.out;
+    return finishReplyChip(component, cache.out, cache.layout, replyText, options.icons, theme);
   }
   // A click on the chip copies the block it labels; every other click keeps going
   // to pi's own selection, because the chip is chrome the block's text never had.
   const copyClick = (event: TuiMouseEvent): boolean => {
     if (!code || event.type !== "click" || event.button !== "left") return false;
-    const span = spans.find((entry) => entry.row === event.y && event.x >= entry.x && event.x < entry.end);
+    // The click comes through `ReplyBody`'s padding already, but not through the cell a
+    // rail's rule put in front of the chip (`leadRule`).
+    const x = framed && !frame ? event.x - RAIL_CHIP_SHIFT : event.x;
+    const span = spans.find((entry) => entry.row === event.y && x >= entry.x && x < entry.end);
     if (!span) return false;
-    const text = code.blocks[span.index]!.text;
+    // A quote carries its own text; a code block is read back by its index.
+    const text = span.text ?? code.blocks[span.index]?.text;
+    if (text === undefined) return false;
     // Mark it now, not when the write settles: the click's own repaint is the one
     // that has to show `copied`, and a hover renderer may not exist in this mode.
     code.flash = { index: span.index, until: Date.now() + COPIED_MS };
@@ -526,11 +727,14 @@ export function presentTurn(component: any, width: number, draw: (width: number,
     return true;
   };
   const view = new Container();
+  if (runGap) view.addChild(blankRows(runGap));
   if (header) view.addChild(new MouseRegion(new Text(line, 0, 0), (event) => {
     if (event.type !== "click" || event.button !== "left") return undefined;
     turn.open = folded(turn);
     return { handled: true, render: true };
   }));
+  // On the run's line the gap carries the line, as every row of the process does.
+  if (stepGap) view.addChild(blankRows(stepGap, railed || railOpen ? paint(theme, color, "│") : ""));
   const source = { render: () => body, invalidate() {}, handleMouse: (event: TuiMouseEvent) => {
     if (copyClick(event)) return { handled: true, render: true };
     if (component[NATIVE_VIEW]) return component[NATIVE_VIEW].handleMouse(event);
@@ -540,27 +744,28 @@ export function presentTurn(component: any, width: number, draw: (width: number,
     finally { component[LAYOUT] = layout; }
   } };
   if (framed) {
-    // The rail comes down into the reply's corner and carries on as its left border.
-    const flat = options.replyStyle !== "frame";
-    const top = flat
-      ? labeledRule(width, theme, color, label, "left", lead).replace("─", railOpen ? "├" : "─")
-      : labeledTopBorder(width, theme, color, label, "left", lead).replace("╭", railOpen ? "├" : "╭");
-    view.addChild(new Text(top, 0, 0));
-    if (options.replyStyle === "rules") view.addChild(source);
-    else {
-      const box = new ReplyBody(theme, color, !flat, rules);
-      box.addChild(source);
-      view.addChild(box);
-    }
-    view.addChild(new Text(paint(theme, color, flat ? "─".repeat(width) : `╰${"─".repeat(width - 2)}╯`), 0, 0));
+    // An open run's line comes down into the reply's corner and carries on down its
+    // left edge to the bottom one: a frame's side, or the only vertical a rail has.
+    const top = labeledTopBorder(width, theme, color, label, "left", lead, undefined, !frame);
+    view.addChild(new Text(railOpen ? top.replace(frame ? "╭" : RULE_GLYPH, "├") : top, 0, 0));
+    const box = new ReplyBody(theme, color, frame, frame || railOpen ? paint(theme, color, "│") : " ", rules);
+    box.addChild(source);
+    view.addChild(box);
+    const bottom = frame ? `╰${"─".repeat(width - 2)}╯` : `${railOpen ? "╰" : RULE_GLYPH}${RULE_GLYPH.repeat(width - 1)}`;
+    view.addChild(new Text(paint(theme, color, bottom), 0, 0));
   } else view.addChild(source);
   const out = view.render(width);
   // A body inside `ReplyBody` sits one cell right of the row: the pointer's column has
-  // to come back through that padding before it is compared with a chip's.
-  const chipShift = framed && options.replyStyle !== "rules" ? 1 : 0;
-  const layout = { view, header, spans, bodyTop: (header ? 1 : 0) + (framed ? 1 : 0), chipShift };
+  // to come back through that padding before it is compared with a chip's. A rail's rule
+  // moved its chip one cell more (`leadRule`).
+  const chipShift = framed ? 1 + (frame ? 0 : RAIL_CHIP_SHIFT) : 0;
+  const padding = framed && frame ? FRAME_PADDING_Y : 0;
+  const bodyTop = runGap + (header ? 1 : 0) + stepGap + (framed ? 1 : 0) + padding;
+  // The reply's top edge: the row under the gaps and the summary above it.
+  const replyChip = chip ? runGap + (header ? 1 : 0) + stepGap : undefined;
+  const layout = { view, header, headerRow: runGap, spans, bodyTop, chipShift, replyChip };
   component[LAYOUT] = layout;
-  component[CACHE] = { turn, width, line, label, lead, color, revision, framed, railOpen, body, out, layout };
+  component[CACHE] = { turn, width, line, label, lead, color, revision, framed, railOpen, runGap, stepGap, body, out, layout };
   installMouse(component);
-  return out;
+  return finishReplyChip(component, out, layout, replyText, options.icons, theme);
 }

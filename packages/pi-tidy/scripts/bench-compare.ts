@@ -65,10 +65,10 @@ export function headOnlyRow(head: Scenario): string {
 /** Workers per revision. Two let one report show +28% between identical revisions. */
 const ROUNDS = 4;
 /** What a state needs turn folding for, and the sizes it is measured at. 100 components says little about these. */
-const TURN_STATES = ["turns", "opened", "opened-2", "opened-large"];
+const TURN_STATES = ["turns", "opened", "opened-2", "opened-large", "running"];
 const STATES: [mode: string, counts: number[]][] = [
   ["folded", [100, 500, 1500]], ["turns", [100, 500, 1500]], ["expanded", [100, 500, 1500]],
-  ["opened", [500, 1500]], ["opened-2", [500, 1500]], ["opened-large", [500, 1500]],
+  ["opened", [500, 1500]], ["opened-2", [500, 1500]], ["opened-large", [500, 1500]], ["running", [500, 1500]],
 ];
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
@@ -120,7 +120,7 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
     "Identical code can differ by a third between processes, so a change whose worker ranges overlap is not evidence of anything.",
     "Measures warm transcript render() only, not terminal drawing or scroll latency.",
     "Folded means every tool output closed, turns means each run folded to its summary, expanded means all tool outputs open.",
-    "Opened means each run and its group open with a row per call, on the rail; opened-2 adds toolRowLines: 2; opened-large has 23 calls per group.",
+    "Opened means each run and its group open with a row per call, on the rail; opened-2 adds toolRowLines: 2; opened-large has 23 calls per group; running is opened-large while a run is in flight.",
     "Positive changes mean slower. Small differences may be runner noise; timing changes do not fail CI.", "",
   ].join("\n");
   console.log(report);

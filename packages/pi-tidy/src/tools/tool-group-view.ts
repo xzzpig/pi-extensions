@@ -10,14 +10,10 @@
  * the groups get cut.
  */
 
-import { stripVTControlCharacters } from "node:util";
-import { MouseRegion, visibleWidth, Container, type TuiMouseEvent } from "@earendil-works/pi-tui";
-import { AssistantMessageComponent, CustomMessageComponent, UserMessageComponent } from "@earendil-works/pi-coding-agent";
-import {
-  ANIMATE_MS, closeJobDetails, jobDetails, jobForTool, jobNotes, jobsForTool, noteJobMessage,
-  spinnerFrame, toggleJobDetails, type JobDetails, type JobState,
-} from "./background-jobs.ts";
-import { tidyEnabled } from "../live.ts";
+import { MouseRegion, Spacer, visibleWidth, Container, type TuiMouseEvent } from "@earendil-works/pi-tui";
+import { AssistantMessageComponent, UserMessageComponent } from "@earendil-works/pi-coding-agent";
+import { ANIMATE_MS, closeWork, spinnerFrame, workFor, type LaunchedWork } from "./launched-work.ts";
+import { optionsRevision, tidyEnabled } from "../live.ts";
 import {
   hoverBand,
   hoverIsTracked,
@@ -30,16 +26,17 @@ import {
   type HoverRow,
 } from "../hover.ts";
 import { messageOnRail, presentTurn, TURN_LAYOUT, TURN_RAIL_CELLS } from "../turns/turn-view.ts";
-import { folded, turnFor, turnOptions } from "../turns/turn-state.ts";
-import { toggleCodemodeSection, type CodemodeSection } from "./codemode-body.ts";
+import { folded, messageKey, turnFor, turnOptions } from "../turns/turn-state.ts";
+import { toggleNestedSection, type NestedSection } from "./nested-body.ts";
 import { getTheme, type ThemeLike } from "../theme-access.ts";
-import { clipToWidth, drawFrame, labeledTopBorder, trimBlankEdges } from "../draw/frame-draw.ts";
+import { clipToWidth, drawFrame, labeledTopBorder, rawIndexOfVisible, trimBlankEdges, visibleText } from "../draw/frame-draw.ts";
 import {
+  commandColumn,
+  thoughtColumn,
   formatGroupLine,
   formatThoughtLabel,
   formatThoughtLine,
   formatToolRows,
-  formatJobLine,
   GUTTER_CELLS,
   groupGutter,
   formatDuration,
@@ -55,9 +52,8 @@ import {
   closeGroup,
   currentGroupHasMembers,
   groupMembers,
-  groupIsOpen,
-  RUNNING_ROW_DELAY_MS,
   noteBoundary,
+  noteRunStart,
   noteThinking,
   releaseCarrier,
   thinkingState,
@@ -80,6 +76,8 @@ export interface GroupedTool {
   result?: { isError?: boolean; durationMs?: number; content?: unknown; details?: unknown };
   imageComponents?: unknown[];
   ui?: { requestRender?(): void };
+  /** pi's per-call renderer state, shared with the call's own renderer. */
+  rendererState?: { tidyCommandIndent?: number };
   setExpanded(expanded: boolean): void;
 }
 
@@ -106,16 +104,13 @@ export function renderGroupedTool(
   // Another extension may have patched a boundary render on top of ours
   // since; re-wrap so the boundaries keep being seen.
   installGroupBoundaries();
-  const job = options.pinned ? undefined : jobForTool(tool);
-  const jobs = options.pinned ? [] : jobsForTool(tool);
   if (tool.ui) rememberRenderer(tool.ui);
   const now = Date.now();
-  const plan = planFor(tool, options.pinned, runningJob(jobs) ?? job, now);
+  const plan = planFor(tool, options.pinned, now);
   if (takeLateJoin()) tool.ui?.requestRender?.();
   if (plan.revealIn !== undefined) scheduleReveal(tool, plan.revealIn);
   if (!plan.header && !plan.gutter) {
-    nestedRowSpans.delete(tool);
-    codemodeSpans.delete(tool);
+    nestedFoldSpans.delete(tool);
     return undefined;
   }
 
@@ -127,13 +122,26 @@ export function renderGroupedTool(
   const headerLine = plan.header
     ? groupHeaderLine(tool, plan.header, theme, width, icons, hovered === "header", now)
     : undefined;
-  // Only this tool's volatile state disables the cache. The global agent flag
-  // spans every turn, so using it here needlessly rebuilds all settled history.
-  const live =
-    tool.isPartial === true || job !== undefined || jobs.length > 0 || plan.revealIn !== undefined;
+  // Only a settled call is cached: a partial tool puts a clock and a growing
+  // body on these rows. A run in flight elsewhere does not: what it moves here
+  // (the group's live summary, a member joining or landing) arrives through the
+  // header and the column alignment, both compared below. The work a call
+  // launched hangs under these rows, drawn apart (see tool-frame.ts).
+  const live = tool.isPartial === true || plan.revealIn !== undefined;
   // The body is drawn through the tool's own frame cache, so an unchanged box
   // hands back the same array: its identity says "nothing under this row moved".
-  const body = plan.full ? frameBox(Math.max(4, width - BODY_INDENT), true) : undefined;
+  //
+  // An opened call puts its whole body on its arguments' column: the pad is the
+  // head's width, so the call's own lines and the output under it share one
+  // left edge instead of starting under the rail. That makes the column the
+  // group's business, not the call row's, so the row itself is told to hang
+  // nothing (a box of its own still hangs its lines on `$ `, see frameBox).
+  // Everything else hung under the row (the work a call launched) takes the
+  // same column: one left edge per row.
+  const bodyPadCells = commandColumn(tool, { icons, align });
+  if (plan.full && tool.rendererState) tool.rendererState.tidyCommandIndent = 0;
+  const bodyPad = " ".repeat(bodyPadCells);
+  const body = plan.full ? frameBox(Math.max(4, width - GUTTER_CELLS - bodyPadCells), true) : undefined;
   // Compared field by field against the last frame rather than through a built
   // key: on a folded row the check has to cost less than the row it skips.
   const cached = live ? undefined : groupedRows.get(tool);
@@ -141,18 +149,18 @@ export function renderGroupedTool(
     cached && cached.width === width && cached.icons === icons && cached.highlight === highlight && cached.rowLines === rowLines && cached.line === plan.line &&
     cached.full === plan.full && cached.hovered === hovered && cached.align === align &&
     cached.header === headerLine && cached.body === body && cached.theme === theme &&
-    cached.result === tool.result && cached.args === tool.args
+    cached.result === tool.result && cached.args === tool.args &&
+    // A reload can bring new tool colours with nothing else changed.
+    cached.revision === optionsRevision()
   ) return cached.lines;
-  nestedRowSpans.delete(tool);
-  codemodeSpans.delete(tool);
+  nestedFoldSpans.delete(tool);
 
   const lines: string[] = [];
   if (headerLine !== undefined) lines.push(headerLine);
   const gutter = groupGutter(theme);
   if (plan.line || plan.full) {
-    const spinner = job ? spinnerFrame(job) : undefined;
     const rowWidth = width - GUTTER_CELLS;
-    const [row, below] = formatToolRows(tool, theme, { icons, job, spinner, hovered: hovered === "row", width: rowWidth, align, highlight, rowLines });
+    const [row, below] = formatToolRows(tool, theme, { icons, hovered: hovered === "row", width: rowWidth, align, highlight, rowLines });
     // An opened call keeps its row — it does not turn into something else — and
     // takes a tick off the rail to show what hangs below it.
     const line = plan.full ? `${tickGutter(theme)}${withoutLead(row!)}` : gutter + row;
@@ -165,59 +173,22 @@ export function renderGroupedTool(
     // would be a frame inside a frame. Only the body is drawn, hanging under
     // the row that opened it.
     const base = lines.length;
-    const toggles = (tool as { __codemodeToggles?: Array<{ row: number; section: string }> }).__codemodeToggles ?? [];
+    const toggles = (tool as { __nestedToggles?: Array<{ row: number; section: string }> }).__nestedToggles ?? [];
     for (const [index, line] of body.entries()) {
-      const out = `${gutter}${BODY_PAD}${line.trimEnd()}`;
+      const out = `${gutter}${bodyPad}${line.trimEnd()}`;
       const section = toggles.find((toggle) => toggle.row === index)?.section;
-      lines.push(section !== undefined && hovered === `codemode:${section}` ? hoverBand(out, width, theme) : out);
+      lines.push(section !== undefined && hovered === `fold:${section}` ? hoverBand(out, width, theme) : out);
     }
-    // A codemode body folds its script and output to one row each; those rows
+    // A call list folds its script and output to one row each; those rows
     // answer their own clicks (see routeGroupedMouse).
-    codemodeSpans.set(
+    nestedFoldSpans.set(
       tool,
-      toggles.map((toggle) => ({ row: base + toggle.row, section: toggle.section as CodemodeSection })),
+      toggles.map((toggle) => ({ row: base + toggle.row, section: toggle.section as NestedSection })),
     );
   }
-  const spans: NestedRowSpan[] = [];
-  const open = groupIsOpen(tool);
-  // What the job reported since it started. A folded group knows one row for a
-  // running job, and its pattern is already on it: the matched lines wait until
-  // the group is opened, so a watcher that ticks every second costs nothing here.
-  // Below the body too, so the body's click geometry stays put.
-  if (job && open && !plan.full) {
-    for (const note of jobNoteRows(job, theme, `${gutter}${BODY_PAD}`)) lines.push(clipToWidth(note, width, "…"));
-  }
-  // Nested starts belong to the wrapper, but do not replace its result/error.
-  // Keep them below its body so the body's existing click geometry is unchanged.
-  // An opened box hangs them inside the body instead: they are what the script
-  // produced, on the same rail as its call rows and its output.
-  const inBody = plan.full;
-  const rowPad = inBody ? `${gutter}${BODY_PAD}${theme.fg("borderMuted", "│")} ` : `${gutter}  `;
-  const detailPad = inBody ? `${gutter}${BODY_PAD}${theme.fg("borderMuted", "│")}     ` : `${gutter}      `;
-  for (const nested of jobs) {
-    if (nested === job) continue;
-    const details = jobDetails(nested.id);
-    if (!open && !details && (nested.status !== "running" || now - (nested.startTime ?? now) < RUNNING_ROW_DELAY_MS)) continue;
-    const from = lines.length;
-    const hot = hovered === `job:${nested.id}`;
-    const arrow = details ? "▾" : hot ? "▶" : "▸";
-    const row = formatJobLine({ toolName: "process", isPartial: false }, nested, theme, icons, spinnerFrame(nested, now));
-    const line = `${rowPad}${theme.fg("muted", arrow)}${row}`;
-    lines.push(hot ? hoverBand(line, width, theme) : clipToWidth(line, width, "…"));
-    if (details) {
-      for (const body of renderJobDetails(nested, details, theme)) {
-        lines.push(clipToWidth(`${detailPad}${body}`, width, "…"));
-      }
-    }
-    spans.push({ id: nested.id, from, to: lines.length - 1 });
-    // Open, the job's own log already carries what it reported; folded, its
-    // pattern is on the row and the matched lines stay out of the summary.
-    if (!details && open) for (const note of jobNoteRows(nested, theme, `${rowPad}  `)) lines.push(clipToWidth(note, width, "…"));
-  }
-  nestedRowSpans.set(tool, spans);
   if (!live) groupedRows.set(tool, {
     width, icons, highlight, rowLines, line: plan.line, full: plan.full, hovered, align,
-    header: headerLine, body, theme, result: tool.result, args: tool.args, lines,
+    header: headerLine, body, theme, result: tool.result, args: tool.args, revision: optionsRevision(), lines,
   });
   return lines;
 }
@@ -229,6 +200,7 @@ export function renderGroupedTool(
  * pointer and the box under it can change them.
  */
 const groupedRows = new WeakMap<object, {
+  revision: number;
   width: number;
   icons: boolean;
   highlight: boolean | undefined;
@@ -245,81 +217,50 @@ const groupedRows = new WeakMap<object, {
   lines: string[];
 }>();
 
-interface NestedRowSpan { id: string; from: number; to: number }
-const nestedRowSpans = new WeakMap<object, NestedRowSpan[]>();
 
-/** A codemode body's fold labels: one clickable row each. */
-export interface CodemodeRowSpan {
+/** A call list's fold labels: one clickable row each. */
+export interface NestedFoldSpan {
   row: number;
-  section: CodemodeSection;
+  section: NestedSection;
 }
-const codemodeSpans = new WeakMap<object, CodemodeRowSpan[]>();
+const nestedFoldSpans = new WeakMap<object, NestedFoldSpan[]>();
 
 /** The fold row at `y`, if there is one. */
-export function codemodeFoldAt(rows: readonly CodemodeRowSpan[] | undefined, y: unknown): CodemodeRowSpan | undefined {
+export function nestedFoldAt(rows: readonly NestedFoldSpan[] | undefined, y: unknown): NestedFoldSpan | undefined {
   return typeof y === "number" ? rows?.find((span) => span.row === y) : undefined;
 }
 
 /**
- * A packet on a codemode fold row, grouped or framed: a click opens or shuts
+ * A packet on a call list's fold row, grouped or framed: a click opens or shuts
  * that section, motion lights the row. Presses and drags stay pi's: the row is
  * text like any other.
  */
-export function routeCodemodeFold(tool: GroupedTool, event: any, section: CodemodeSection): unknown {
+export function routeNestedFold(tool: GroupedTool, event: any, section: NestedSection): unknown {
   const click = event?.type === "click" && (event.button === "left" || event.button === 0);
   if (click) {
-    toggleCodemodeSection(tool, section);
+    toggleNestedSection(tool, section);
     (tool as { invalidate?(): void }).invalidate?.();
     tool.ui?.requestRender?.();
     return { handled: true };
   }
   if (event?.type === "move" && hoverIsTracked()) {
     markHoverClaimed();
-    if (setHover(tool, `codemode:${section}`, tool.ui)) tool.ui?.requestRender?.();
+    if (setHover(tool, `fold:${section}`, tool.ui)) tool.ui?.requestRender?.();
   }
   return undefined;
 }
 
-/** Logs are plain text here: no cursor moves, OSC payloads, tabs or embedded rows. */
-function jobText(text: string): string {
-  return stripVTControlCharacters(text).replace(/[\x00-\x1f\x7f-\x9f]/g, " ");
+/** Folding a group shuts the rows its calls' work had open. */
+function closeGroupJobDetails(component: object): void {
+  for (const member of groupMembers(component)) closeWork(workFor(member.toolCallId).map((work) => work.key));
 }
-
-/** At most a few rows: a watcher that ticks every second must not grow the group. */
-const NOTE_ROWS = 3;
 
 /**
- * What a job reported since it started, one dim row each. The pattern is on the
- * job's own row (`READY matched`); the matched line itself has nowhere else to go.
+ * Where rows hung under a grouped call start: the call's arguments' column, the
+ * edge its opened body hangs on too (see renderGroupedTool).
  */
-function jobNoteRows(job: JobState, theme: ThemeLike, pad: string): string[] {
-  const notes = jobNotes(job);
-  if (notes.length === 0) return [];
-  const shown = notes.slice(-NOTE_ROWS);
-  const earlier = notes.length - shown.length;
-  const rows = shown.map((note) => `${pad}${theme.fg("muted", `· ${note.text}`)}`);
-  if (earlier > 0) rows.unshift(`${pad}${theme.fg("muted", `· +${earlier} earlier`)}`);
-  return rows;
-}
-
-function renderJobDetails(job: JobState, details: JobDetails, theme: ThemeLike): string[] {
-  const lines = [theme.fg("muted", `id: ${jobText(job.id)}`)];
-  if (details.command) lines.push(theme.fg("toolOutput", `$ ${jobText(details.command)}`));
-  if (details.cwd) lines.push(theme.fg("muted", `cwd: ${jobText(details.cwd)}`));
-  if (!details.logs) lines.push(theme.fg("muted", "Logs unavailable."));
-  else if (details.logs.length === 0) lines.push(theme.fg("muted", "No output yet."));
-  else for (const entry of details.logs) {
-    lines.push(theme.fg(entry.type === "stderr" ? "error" : "toolOutput", `${entry.type}: ${jobText(entry.text)}`));
-  }
-  return lines;
-}
-
-function closeGroupJobDetails(component: object): void {
-  for (const member of groupMembers(component)) closeJobDetails(jobsForTool(member as GroupedTool).map((job) => job.id));
-}
-
-function runningJob(jobs: JobState[]): JobState | undefined {
-  return jobs.filter((job) => job.status === "running").sort((a, b) => (a.startTime ?? Infinity) - (b.startTime ?? Infinity))[0];
+export function hangColumn(tool: GroupedTool, icons: boolean): number {
+  return commandColumn(tool, { icons, align: groupAlign(tool) });
 }
 
 /**
@@ -379,10 +320,6 @@ function withoutLead(row: string): string {
   return row.replace(/^((?:\x1b\[[0-9;]*m)*) /, "$1");
 }
 
-/** Cells an opened call's body is pushed in by, under its row: the rail plus three. */
-const BODY_INDENT = GUTTER_CELLS + 3;
-const BODY_PAD = "   ";
-
 /**
  * The group's summary line. Carried by the first member — or by a leading
  * carrier, which renders before that member does (see `carrierPlan`).
@@ -396,11 +333,11 @@ function groupHeaderLine(
   hovered: boolean,
   now: number,
 ): string | undefined {
-  const jobs: JobState[] = [];
+  const jobs: LaunchedWork[] = [];
   const summary = summaryFor(
     anchor,
     (member) => {
-      const owned = jobsForTool(member as GroupedTool);
+      const owned = workFor(member.toolCallId);
       jobs.push(...owned);
       return owned;
     },
@@ -416,11 +353,15 @@ function groupHeaderLine(
   const key = [
     summary.count,
     summary.breakdown.map(({ name, count }) => `${name}×${count}`).join(" "),
+    // The programs' own counts are on the line too: a result arriving late has
+    // to rebuild it.
+    [...(summary.nested ?? [])].map(([owner, own]) => `${owner}(${own.map(({ name, count }) => `${name}×${count}`).join(" ")})`).join(" "),
     summary.thoughts,
     summary.thinking,
     summary.durationMs,
     summary.running ?? "",
     summary.failed,
+    summary.nestedFailed,
     summary.jobsRunning,
     header,
     spinner,
@@ -429,6 +370,8 @@ function groupHeaderLine(
     icons,
     thinkingColor,
     theme.fg("accent", "·"),
+    // The tool colours the icons wear arrive with a reload, and every reload bumps it.
+    optionsRevision(),
   ].join("\u0000");
   const cached = headerLines.get(anchor);
   if (cached?.key === key) return cached.line;
@@ -449,7 +392,7 @@ const headerLines = new WeakMap<object, { key: string; line: string }>();
 
 /** A quarter-turn frame that follows the wall clock, so any repaint advances it. */
 function thinkingSpinner(now: number): string {
-  return spinnerFrame({ id: "", name: "", status: "running", startTime: now }, now);
+  return spinnerFrame({ startTime: now }, now);
 }
 
 const revealScheduled = new WeakSet<object>();
@@ -485,11 +428,11 @@ function scheduleSettle(component: object, ms: number): void {
 }
 
 /** The header's glyph: spinning while any running job is young, then still. */
-function groupSpinner(jobs: JobState[]): string {
+function groupSpinner(jobs: LaunchedWork[]): string {
   const now = Date.now();
   const running = jobs.filter((job) => job.status === "running");
   const young = running.some((job) => job.startTime === undefined || now - job.startTime < ANIMATE_MS);
-  return young ? spinnerFrame({ id: "", name: "", status: "running", startTime: now }, now) : "●";
+  return young ? spinnerFrame({ startTime: now }, now) : "●";
 }
 
 /** The rows a call's own row runs on to under it: its second row, when it drew one. */
@@ -519,33 +462,15 @@ export interface MouseRouting {
  * presses and drags fall through so text selection keeps working.
  */
 export function routeGroupedMouse(tool: GroupedTool, event: any, routing: MouseRouting): unknown {
-  const job = routing.pinned ? undefined : jobForTool(tool);
-  const jobs = routing.pinned ? [] : jobsForTool(tool);
-  const plan = planFor(tool, routing.pinned, runningJob(jobs) ?? job);
+  const plan = planFor(tool, routing.pinned);
   if (!plan.header && !plan.gutter) return NOT_GROUPED;
 
   // pi-tui names buttons ("left"); accept the raw SGR code too.
   const click = event?.type === "click" && (event.button === "left" || event.button === 0);
   let y = event?.y;
-  // A codemode body's fold labels: the script and the output open in place.
-  const fold = codemodeFoldAt(codemodeSpans.get(tool), y);
-  if (fold) return routeCodemodeFold(tool, event, fold.section);
-  const nested = typeof y === "number" ? nestedRowSpans.get(tool)?.find((span) => y >= span.from && y <= span.to) : undefined;
-  if (nested) {
-    if (event?.type === "move" && hoverIsTracked()) {
-      const row: HoverRow | null = y === nested.from ? `job:${nested.id}` : null;
-      if (row) markHoverClaimed();
-      if (setHover(row ? tool : null, row, tool.ui)) tool.ui?.requestRender?.();
-    }
-    if (click && y === nested.from) {
-      toggleJobDetails(nested.id);
-      setHover(null, null);
-      tool.ui?.requestRender?.();
-      return { handled: true };
-    }
-    // The log body is selectable text, not the enclosing script's expand switch.
-    return undefined;
-  }
+  // A call list's fold labels: the script and the output open in place.
+  const fold = nestedFoldAt(nestedFoldSpans.get(tool), y);
+  if (fold) return routeNestedFold(tool, event, fold.section);
 
   // Pointer motion: light up the row under it, but never consume the packet —
   // pi still needs it for drag-selection. Repaint only when the row changes.
@@ -610,6 +535,26 @@ const CARRIER_CLICK = Symbol.for("pi-toolbox:carrier-click");
 type CarrierClickMap = { header: number | null; from: number; to: number };
 
 /**
+ * Fold an expanded thinking run back to its row.
+ *
+ * pi draws the reasoning itself, from `thinkingVisibilityOverrides` (`false` =
+ * shown), so the switch is flipped there instead of the rows being hidden, and
+ * the message's content is rebuilt: the same two moves pi's own click makes,
+ * which is what keeps its click and ours from disagreeing. Returns whether
+ * anything was open.
+ */
+export function closeThinking(component: any): boolean {
+  if (component?.[THOUGHT_OPEN] !== true) return false;
+  const overrides = component.thinkingVisibilityOverrides;
+  const runs = Math.max(1, thinkingRuns(component.lastMessage).length);
+  for (let i = 0; i < runs; i++) overrides?.set?.(i, true);
+  component[THOUGHT_OPEN] = false;
+  component.updateContent?.(component.lastMessage);
+  component.invalidate?.();
+  return true;
+}
+
+/**
  * A carrier message inside an open group: one `🧠` row per thinking run. The
  * collapsed row is the whole point — the group header counts the runs, and the
  * rows are where the model's reasoning actually shows up in the transcript.
@@ -629,7 +574,7 @@ function renderCarrier(component: any, width: number): BoundaryDraw {
   // A live run goes quiet on its own after its last token. By then pi may be
   // painting nothing at all, so the frame that drops the row is ours.
   if (plan.settlesIn !== undefined) scheduleSettle(component, plan.settlesIn);
-  if (plan.plain) return "plain";
+  if (plan.plain || (plan.live && !runs.length)) return "plain";
   const theme = getTheme();
   if (!theme || width <= GUTTER_CELLS + 8) return "plain";
   const icons = iconsEnabled();
@@ -675,7 +620,7 @@ function renderCarrier(component: any, width: number): BoundaryDraw {
   // stops short of the metrics the rows around it carry on the right.
   const metrics = 2 + (align.note > 0 ? align.note + 3 : 0) + align.duration;
   const context = GUTTER_CELLS + 1 + (icons ? 2 : 0) + align.name + 4 + metrics;
-  const liveTexts = plan.live && !open ? liveRowText(component, runs, runs.map(() => width - context), now) : undefined;
+  const liveTexts = plan.live && !open ? liveRowText(component, runs, runs.map(() => width - context), now, plan.elapsedMs) : undefined;
   const firstRow = lines.length;
   // Settled rows are the same every frame, and a transcript holds hundreds. Handing
   // back the same array also lets the rail's own cache hit, which keys on it.
@@ -690,18 +635,27 @@ function renderCarrier(component: any, width: number): BoundaryDraw {
     clickMap.to = cached.lines.length - 1;
     return { lines: cached.lines };
   }
-  for (const index of runs.keys()) {
-    const text = liveTexts?.[index] ?? settledRowText(runs, width - context)[index];
-    // One still arriving or opened is what the reader is looking at, so it keeps its label and colour.
-    const row = formatThoughtLine(text, theme, { icons, thinkingColor, align, quiet: !plan.live && !open });
-    // Open: the row keeps its place and takes a tick, exactly like an opened
-    // call — the reasoning hangs under it instead of replacing it.
-    const line = open ? `${tickGutter(theme)}${withoutLead(row)}` : gutter + row;
-    lines.push(hovered ? hoverBand(line, width, theme) : clipToWidth(line, width, "…"));
-  }
   if (open) {
-    const body = trimBlankEdges(renderThinkingBody(component, iconBodyWidth(width)));
-    for (const line of body) lines.push(`${gutter}${BODY_PAD}${theme.fg("thinkingText", line)}`);
+    // Open, the label row takes a tick like an opened call, and the reasoning
+    // starts on it: the row's preview would only repeat the body's first line.
+    // The rest hangs on the row's own text column, the way an opened call's body
+    // hangs on its command (see renderGroupedTool). Every run is in the body, so
+    // one label row stands for all of them.
+    const column = thoughtColumn({ icons, align });
+    const pad = " ".repeat(column);
+    const [first = "", ...rest] = thinkingBody(component, Math.max(8, width - GUTTER_CELLS - column));
+    const label = formatThoughtLine("", theme, { icons, thinkingColor, align, quiet: false });
+    const line = `${tickGutter(theme)}${withoutLead(label)}${theme.fg("thinkingText", first)}`;
+    lines.push(hovered ? hoverBand(line, width, theme) : clipToWidth(line, width, "…"));
+    for (const each of rest) lines.push(clipToWidth(`${gutter}${pad}${theme.fg("thinkingText", each)}`, width, "…"));
+  } else {
+    for (const index of runs.keys()) {
+      const text = liveTexts?.[index] ?? settledRowText(runs, width - context)[index];
+      // One still arriving is what the reader is looking at, so it keeps its label and colour.
+      const row = formatThoughtLine(text, theme, { icons, thinkingColor, align, quiet: !plan.live });
+      const line = gutter + row;
+      lines.push(hovered ? hoverBand(line, width, theme) : clipToWidth(line, width, "…"));
+    }
   }
   clickMap.from = firstRow;
   clickMap.to = lines.length - 1;
@@ -722,9 +676,28 @@ const settledCarriers = new WeakMap<object, {
   lines: string[];
 }>();
 
-/** The width an opened thinking run's text is laid out at, inside its indent. */
-function iconBodyWidth(width: number): number {
-  return Math.max(8, width - BODY_INDENT);
+/**
+ * An opened run's rows at `width` cells, without the padding pi's thinking
+ * component puts on their left: the column they hang on is the group's
+ * business. Rows indented further than the rest (a list, a code block) keep
+ * what they have beyond that.
+ */
+/** Escape sequences only: what a cut keeps of the cells it drops. */
+const ESCAPES_ONLY = /\x1b(?:\[[0-9;:?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\)?)/g;
+
+function thinkingBody(component: any, width: number): string[] {
+  // pi pads the rows by a cell; laid out one wider, the text keeps `width`.
+  const rows = trimBlankEdges(renderThinkingBody(component, width + 1));
+  let lead = Infinity;
+  for (const row of rows) {
+    const plain = visibleText(row);
+    if (plain.trim()) lead = Math.min(lead, plain.length - plain.trimStart().length);
+  }
+  if (!Number.isFinite(lead) || lead === 0) return rows;
+  return rows.map((row) => {
+    const at = rawIndexOfVisible(row, lead);
+    return at < 0 ? row : (row.slice(0, at).match(ESCAPES_ONLY)?.join("") ?? "") + row.slice(at);
+  });
 }
 
 /**
@@ -783,11 +756,7 @@ function installCarrierMouse(component: any): void {
     // (the group stayed open and the reasoning folded instead).
     const expanded = component[THOUGHT_OPEN] && component.thinkingVisibilityOverrides?.get?.(0) === false;
     if (expanded && row === "row") {
-      const overrides = component.thinkingVisibilityOverrides;
-      for (let i = 0; i < Math.max(1, thinkingRuns(component.lastMessage).length); i++) overrides?.set?.(i, true);
-      component[THOUGHT_OPEN] = false;
-      component.updateContent?.(component.lastMessage);
-      component.invalidate?.();
+      closeThinking(component);
       setHover(null, null);
       lastRenderer()?.requestRender?.();
       return { handled: true };
@@ -815,7 +784,7 @@ function installCarrierMouse(component: any): void {
   };
 }
 
-type RenderFn = ((this: any, ...args: any[]) => string[]) & { [BOUNDARY_WRAPPER]?: true };
+type RenderFn = ((this: any, ...args: any[]) => readonly string[]) & { [BOUNDARY_WRAPPER]?: true };
 
 /** Whether grouping is on right now (the tool patch keeps this current). */
 let groupingActive: () => boolean = () => true;
@@ -849,16 +818,21 @@ export function setThinkingColor(color: () => string): void {
  * streaming, and a window recomputed per paint slides one cell per token, which
  * reads as flicker. The row keeps its last string until the tick expires.
  */
-const liveRows = new Map<object, { at: number; texts: string[] }>();
+const liveRows = new WeakMap<object, { at: number; texts: string[] }>();
 
 /**
  * The preview for one live run, held steady between ticks. Text short enough to
  * fit is shown whole and never moves; only an overflowing run slides.
  */
-function liveRowText(component: object, runs: readonly string[], budgets: number[], now: number): string[] {
+function liveRowText(component: object, runs: readonly string[], budgets: number[], now: number, elapsedMs?: number): string[] {
   const cached = liveRows.get(component);
   if (cached && now - cached.at < THOUGHT_TICK_MS && cached.texts.length === runs.length) return cached.texts;
-  const texts = runs.map((run, i) => previewText(run, budgets[i] ?? 0, true));
+  const texts = runs.map((run, i) => {
+    const budget = budgets[i] ?? 0;
+    if (elapsedMs === undefined || i !== runs.length - 1) return previewText(run, budget, true);
+    const prefix = `${Math.floor(elapsedMs / 1000)}s · `;
+    return clipToWidth(prefix + previewText(run, budget - prefix.length, true), budget, "…");
+  });
   liveRows.set(component, { at: now, texts });
   return texts;
 }
@@ -912,7 +886,7 @@ class MessageView extends Container {
   private trimTop = 0;
   private rawHeight = 0;
 
-  override render(width: number): string[] {
+  override render(width: number): readonly string[] {
     const lines = super.render(width);
     const trimmed = trimMessageEdges(lines);
     this.trimTop = trimmed.top;
@@ -936,11 +910,20 @@ function installMessageMouse(component: any): void {
   };
 }
 
-function restyleThinking(component: any, lines: string[] | undefined, width: number, rethink: boolean, hideThinking = false): string[] {
+function restyleThinking(component: any, lines: readonly string[] | undefined, width: number, rethink: boolean, hideThinking = false): readonly string[] {
   const kids = component.contentContainer?.children;
   // If pi's structure changes, keep both its rendering and mouse routing intact.
-  if (!Array.isArray(kids) || kids.length === 0) return lines ?? [];
+  if (!Array.isArray(kids)) return lines ?? [];
   const theme = rethink ? getTheme() : undefined;
+  if (kids.length === 0) {
+    // pi creates no child until there is text. This transient row is neither
+    // clickable nor a run to count, and never goes into the transcript.
+    const now = Date.now();
+    const elapsed = theme && !hideThinking ? thinkingState(component, now).elapsedMs : undefined;
+    if (!theme || elapsed === undefined) return lines ?? [];
+    const row = formatThoughtLine(`${Math.floor(elapsed / 1000)}s`, theme, { thinkingColor: thinkingColorFor(), spinner: thinkingSpinner(now) });
+    return [clipToWidth(row, width, "…")];
+  }
   const runs = thinkingRuns(component.lastMessage);
   const overrides = component.thinkingVisibilityOverrides as Map<number, boolean> | undefined;
   // Native thinking owns both its rows and per-run visibility. Seeding tidy's
@@ -957,12 +940,14 @@ function restyleThinking(component: any, lines: string[] | undefined, width: num
   const thought = theme && runs.length > 0 ? thinkingState(component) : undefined;
   if (thought?.settlesIn !== undefined) scheduleSettle(component, thought.settlesIn);
   const budget = Math.max(1, width - THOUGHT_LABEL_CELLS - 1);
-  const liveTexts = thought?.live ? liveRowText(component, runs, runs.map(() => budget), Date.now()) : undefined;
+  const liveTexts = thought?.live ? liveRowText(component, runs, runs.map(() => budget), Date.now(), thought.elapsedMs) : undefined;
   const spinner = thought?.live ? thinkingSpinner(Date.now()) : undefined;
   const view = new MessageView();
   const hiddenMarkers: string[] | undefined = hideThinking ? [] : undefined;
   let cursor = 0;
   let run = 0;
+  /** The child before this one was a thinking run drawn as our row or box. */
+  let afterThought = false;
   for (const kid of kids) {
     if (hideThinking && kid instanceof MouseRegion && run < runs.length) {
       run++;
@@ -976,6 +961,12 @@ function restyleThinking(component: any, lines: string[] | undefined, width: num
     const own = kid.render(width) as string[];
     const taken = lines?.slice(cursor, cursor + own.length) ?? own;
     cursor += own.length;
+    const thought = afterThought;
+    afterThought = false;
+    // pi puts a blank after a thinking run that has more to follow. A thought and the
+    // text it led to are one step, so they sit together; the gap goes in front of the
+    // step instead (turn-view.ts). A blank carrying a prompt marker stays, as it is.
+    if (thought && kid instanceof Spacer && !taken.join("").match(ZONE_MARKERS)) continue;
     if (!theme || runs.length === 0 || !(kid instanceof MouseRegion)) {
       // Preserve pi's OSC markers without changing the child's geometry.
       // MouseRegion forwards to the actual child, retaining its capture/focus
@@ -1004,6 +995,7 @@ function restyleThinking(component: any, lines: string[] | undefined, width: num
       if (marker === "\x1b]133;A\x07") rows[0] = marker + rows[0];
       else rows[rows.length - 1] += marker;
     }
+    afterThought = true;
     view.addChild(new MouseRegion({ render: () => rows, invalidate() {} }, (event) => {
       if (event.type !== "click" || event.button !== "left") return undefined;
       // The title and its entire box are one native click region.
@@ -1016,7 +1008,8 @@ function restyleThinking(component: any, lines: string[] | undefined, width: num
   }
   const tail = lines?.slice(cursor) ?? [];
   if (tail.length > 0) view.addChild({ render: () => tail, invalidate() {} });
-  const rendered = view.render(width);
+  // A view built for this call alone: its rows are ours to mark, not a cache pi keeps.
+  const rendered = view.render(width) as string[];
   if (!lines && rendered.length) {
     rendered[0] = "\x1b]133;A\x07" + rendered[0];
     rendered[rendered.length - 1] = "\x1b]133;B\x07\x1b]133;C\x07" + rendered[rendered.length - 1];
@@ -1040,7 +1033,7 @@ const ZONE_MARKERS = /\x1b\]133;[ABC]\x07/g;
  * markers that sit on them: the terminal uses those to place prompts, so they
  * move onto the rows that survive.
  */
-function trimMessageEdges(lines: string[]): { lines: string[]; top: number } {
+function trimMessageEdges(lines: readonly string[]): { lines: readonly string[]; top: number } {
   const blank = (line: string | undefined) => (line ?? "").replace(WITHOUT_ESCAPES, "").trim() === "";
   let start = 0;
   let end = lines.length;
@@ -1130,6 +1123,8 @@ function wrapBoundaryRender(
 export function installGroupBoundaries(): void {
   wrapBoundaryRender((AssistantMessageComponent as any)?.prototype, (component, width) => {
     const role = classifyAssistant(component.lastMessage);
+    const turn = turnFor(component.lastMessage);
+    if (role !== "boundary" && turn && !turn.root && turn.firstAssistant === messageKey(component.lastMessage)) noteRunStart(component);
     if (role === "boundary") noteBoundary(component);
     else if (role === "carrier") return renderCarrier(component, width);
     // A step still streaming its thinking mid-segment is, almost always, a
@@ -1156,15 +1151,4 @@ export function installGroupBoundaries(): void {
     noteBoundary(component);
     return "untrimmed";
   });
-  // A background job's notifications (`[process] "ticker" matched stdout:
-  // READY`) say what a row already shows. The model still receives them —
-  // this only skips drawing them, and the row they belong to carries the
-  // matched line itself (see `jobNoteRows`). Turn folding does not change that:
-  // the job's group is one click away, and a folded turn's summary counts them.
-  // Everything else keeps its own edges: a custom message is pi's
-  // `Box(1, 1, customMessageBg)` too, so the same trim that ate the user
-  // message's padding was eating its inset as well.
-  wrapBoundaryRender((CustomMessageComponent as any)?.prototype, (component) =>
-    noteJobMessage(component.message) ? "hidden" : "untrimmed",
-  );
 }

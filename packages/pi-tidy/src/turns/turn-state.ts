@@ -1,9 +1,21 @@
 import type { HeaderStyle } from "../draw/frame-draw.ts";
 import { liveSlot } from "../live.ts";
+import { nestedBreakdown, type BreakdownEntry } from "../tools/tool-groups.ts";
+import { nestedCallFailed, nestedCallIds, nestedCallsOf } from "../tools/nested-calls.ts";
 
 export type CollapseTurns = "off" | "afterRun" | "live";
-export type FinalReplyStyle = "frame" | "rail" | "rules" | "off";
+export type FinalReplyStyle = "frame" | "rail" | "off";
 export type TurnOutcome = "running" | "completed" | "interrupted" | "error" | "incomplete" | "unknown";
+export interface LlmStepMetrics {
+  ttftMs?: number;
+  durationMs?: number;
+  outputTokens?: number;
+  stopReason?: string;
+}
+export interface TurnLlmMetrics {
+  ttftMs?: number;
+  tps?: number;
+}
 export interface TurnMessage {
   role: string;
   timestamp?: number;
@@ -11,16 +23,17 @@ export interface TurnMessage {
   model?: string;
   stopReason?: string;
   durationMs?: number;
+  usage?: { output?: number };
   content?: any;
   toolCallId?: string;
   toolName?: string;
   isError?: boolean;
   details?: any;
-  nestedCalls?: { calls: Array<{ status: string }> };
 }
 export interface Turn {
   messages: Map<string, TurnMessage>;
-  tools: Map<string, { name: string; args: unknown; failed?: boolean; nestedFailed?: number }>;
+  tools: Map<string, { name: string; args: unknown; failed?: boolean; nestedFailed?: number; nested?: BreakdownEntry[] }>;
+  llmMetrics?: Map<string, LlmStepMetrics>;
   root?: string;
   firstAssistant?: string;
   latestText?: string;
@@ -83,13 +96,28 @@ function add(turn: Turn, key: string, message: TurnMessage): void {
     if (hasText(message)) turn.latestText = key;
     for (const block of message.content ?? []) if (block.type === "toolCall") {
       const previous = turn.tools.get(block.id);
-      turn.tools.set(block.id, { name: block.name, args: block.arguments, failed: previous?.failed, nestedFailed: previous?.nestedFailed });
+      turn.tools.set(block.id, {
+        name: block.name,
+        args: block.arguments,
+        failed: previous?.failed,
+        nestedFailed: previous?.nestedFailed,
+        nested: previous?.nested,
+      });
     }
   } else if (message.role === "toolResult" && message.toolCallId) {
     const previous = turn.tools.get(message.toolCallId);
-    const calls = message.nestedCalls?.calls ?? (message.toolName === "codemode" ? message.details?.calls : undefined);
-    const nestedFailed = Array.isArray(calls) ? calls.filter((call) => call.status === "error").length : 0;
-    turn.tools.set(message.toolCallId, { name: message.toolName ?? previous?.name ?? "tool", args: previous?.args, failed: message.isError, nestedFailed });
+    // A program's own calls hang on the call that ran them (see nested-calls.ts):
+    // what they were, and how many of them failed inside a run that may well
+    // have caught the failure and gone on.
+    const calls = nestedCallsOf(message.details, message.toolCallId);
+    const nested = nestedBreakdown(message.details, message.toolCallId);
+    turn.tools.set(message.toolCallId, {
+      name: message.toolName ?? previous?.name ?? "tool",
+      args: previous?.args,
+      failed: message.isError,
+      nestedFailed: calls.filter(nestedCallFailed).length,
+      nested: nested.length > 0 ? nested : previous?.nested,
+    });
   }
 }
 function finishText(turn: Turn): void {
@@ -107,36 +135,135 @@ function finishText(turn: Turn): void {
 export class TurnStore {
   byMessage = new Map<string, Turn>();
   byTool = new Map<string, Turn>();
+  /** A nested call's id → the call that ran it: the call that stands in for it on screen. */
+  parentOf = new Map<string, string>();
   current?: Turn;
   private toolStarts = new Map<string, number>();
   private toolIntervals: [number, number][] = [];
   pendingLlmAt?: number;
+  private pendingRequestAt?: number;
+  private pendingFirstTokenAt?: number;
+  private pendingStepKey?: string;
   settlementOutcome?: "completed" | "aborted" | "error";
 
   begin(now = Date.now()): void {
-    if (this.current) return; // retries, queued steering and automatic continuation stay in this run
+    if (this.current) return; // retries and automatic continuation stay in this run; a user message splits it (see note)
     this.current = newTurn(now);
     this.pendingLlmAt = undefined;
+    this.pendingRequestAt = undefined;
+    this.pendingFirstTokenAt = undefined;
+    this.pendingStepKey = undefined;
     this.settlementOutcome = undefined;
     this.toolStarts.clear();
     this.toolIntervals = [];
   }
-  note(message: TurnMessage, ended = false): void {
+  /**
+   * Record one message. A user message that arrives after this run answered
+   * something is a new instruction: typed while the agent worked (steering) or
+   * queued for when it would stop (a follow-up). The answer above it is finished
+   * and belongs to its own segment, so the turn is settled here and a new one
+   * begins. Returns the segment this message closed.
+   */
+  note(message: TurnMessage, ended = false): SavedTurn | undefined {
     const key = messageKey(message);
-    if (!key || !this.current) return;
-    if (message.role === "user" && !this.current.root && message.timestamp !== undefined) {
-      this.current.startedAt = Math.min(this.current.startedAt!, message.timestamp);
+    if (!key || !this.current) return undefined;
+    // A first answer is what makes a segment, and what a fold can hide. Before
+    // one exists (the run's own prompt, or a steer that beat the first response,
+    // or this message's own `message_end`) the message is part of the segment.
+    let closed: SavedTurn | undefined;
+    if (message.role === "user" && this.current.firstAssistant !== undefined) {
+      // End the segment where the message was typed, not where it was delivered:
+      // the two then meet, and neither one claims the other's time.
+      const saved = this.settle(false, message.timestamp ?? Date.now());
+      if (saved) { this.begin(saved.endedAt); closed = saved; }
     }
-    add(this.current, key, message);
-    this.byMessage.set(key, this.current);
-    if (message.role === "toolResult" && message.toolCallId) this.byTool.set(message.toolCallId, this.current);
+    const turn = this.current;
+    if (message.role === "user" && !turn.root && message.timestamp !== undefined) {
+      turn.startedAt = Math.min(turn.startedAt!, message.timestamp);
+    }
+    add(turn, key, message);
+    this.byMessage.set(key, turn);
+    if (message.role === "toolResult" && message.toolCallId) this.byTool.set(message.toolCallId, turn);
+    this.noteNested(message);
     if (message.role === "assistant") for (const block of message.content ?? []) {
-      if (block.type === "toolCall") this.byTool.set(block.id, this.current);
+      if (block.type === "toolCall") this.byTool.set(block.id, turn);
     }
-    if (message.role === "assistant") this.pendingLlmAt = !ended && message.durationMs === undefined ? message.timestamp : undefined;
+    if (message.role === "assistant") {
+      this.pendingLlmAt = !ended && message.durationMs === undefined ? message.timestamp : undefined;
+      if (!ended) {
+        if (this.pendingStepKey !== key) {
+          this.pendingStepKey = key;
+          this.pendingFirstTokenAt = undefined;
+          if (this.pendingRequestAt === undefined) this.pendingRequestAt = message.timestamp;
+        }
+      } else {
+        const isTrackedStep = this.pendingStepKey === key || this.pendingStepKey === undefined;
+        const firstTokenAt = isTrackedStep ? this.pendingFirstTokenAt : undefined;
+        const requestAt = this.pendingRequestAt ?? message.timestamp;
+        const ttftMs = firstTokenAt !== undefined && requestAt !== undefined && Number.isFinite(requestAt)
+          ? Math.max(0, firstTokenAt - requestAt)
+          : undefined;
+        const durationMs = typeof message.durationMs === "number" && Number.isFinite(message.durationMs) && message.durationMs > 0
+          ? message.durationMs
+          : undefined;
+        const outputTokens = typeof message.usage?.output === "number" && Number.isFinite(message.usage.output) && message.usage.output > 0
+          ? message.usage.output
+          : undefined;
+        if (ttftMs !== undefined || durationMs !== undefined || outputTokens !== undefined) {
+          turn.llmMetrics ??= new Map();
+          turn.llmMetrics.set(key, { ttftMs, durationMs, outputTokens, stopReason: message.stopReason });
+        }
+        this.pendingRequestAt = undefined;
+        this.pendingFirstTokenAt = undefined;
+        this.pendingStepKey = undefined;
+      }
+    }
+    return closed;
   }
   requestStart(now = Date.now()): void {
-    if (this.current && this.toolStarts.size === 0) this.pendingLlmAt = now;
+    if (this.current && this.toolStarts.size === 0) {
+      this.pendingLlmAt = now;
+      this.pendingRequestAt = now;
+      this.pendingFirstTokenAt = undefined;
+      this.pendingStepKey = undefined;
+    }
+  }
+  noteStreamUpdate(message: TurnMessage, event?: { type?: string; delta?: string; content?: string }, now = Date.now()): void {
+    if (!this.current || this.toolStarts.size > 0 || message.role !== "assistant") return;
+    const key = messageKey(message);
+    if (!key || this.pendingStepKey !== key || this.pendingFirstTokenAt !== undefined) return;
+    const type = event?.type;
+    const hasToken =
+      ((type === "text_delta" || type === "thinking_delta" || type === "toolcall_delta") && (event?.delta?.length ?? 0) > 0) ||
+      ((type === "text_end" || type === "thinking_end") && (event?.content?.length ?? 0) > 0) ||
+      type === "toolcall_end";
+    if (hasToken) this.pendingFirstTokenAt = now;
+  }
+  /** Whole-turn metrics: mean TTFT, and output tok/s over the requests' full durations. */
+  llmMetrics(turn: Turn): TurnLlmMetrics {
+    let ttftSum = 0;
+    let ttftCount = 0;
+    let outputSum = 0;
+    let durationSum = 0;
+    for (const step of turn.llmMetrics?.values() ?? []) {
+      if (step.stopReason === "error") continue;
+      if (typeof step.ttftMs === "number" && Number.isFinite(step.ttftMs) && step.ttftMs >= 0) {
+        ttftSum += step.ttftMs;
+        ttftCount++;
+      }
+      // Pair the numerator and the denominator: a step that spent time without
+      // producing tokens (or vice versa) must not drag the rate down or up.
+      if (
+        typeof step.outputTokens === "number" && Number.isFinite(step.outputTokens) && step.outputTokens > 0 &&
+        typeof step.durationMs === "number" && Number.isFinite(step.durationMs) && step.durationMs > 0
+      ) {
+        outputSum += step.outputTokens;
+        durationSum += step.durationMs;
+      }
+    }
+    const ttftMs = ttftCount > 0 ? ttftSum / ttftCount : undefined;
+    const tps = outputSum > 0 && durationSum > 0 ? outputSum / (durationSum / 1000) : undefined;
+    return { ttftMs, tps };
   }
   toolStart(id: string, parent: string | undefined, now = Date.now()): void {
     if (this.current && !parent) this.toolStarts.set(id, now);
@@ -176,11 +303,19 @@ export class TurnStore {
     finishText(turn);
     this.current = undefined;
     this.pendingLlmAt = undefined;
+    this.pendingRequestAt = undefined;
+    this.pendingFirstTokenAt = undefined;
+    this.pendingStepKey = undefined;
     return { keys: [...turn.messages.keys()], startedAt: turn.startedAt!, endedAt: now, outcome: turn.outcome, toolMs: turn.toolMs };
+  }
+  private noteNested(message: TurnMessage): void {
+    if (message.role !== "toolResult" || !message.toolCallId) return;
+    for (const id of nestedCallIds(message)) this.parentOf.set(id, message.toolCallId);
   }
   restore(entries: readonly any[]): void {
     this.byMessage.clear();
     this.byTool.clear();
+    this.parentOf.clear();
     this.current = undefined;
     this.pendingLlmAt = undefined;
     let legacy: Turn | undefined;
@@ -189,6 +324,7 @@ export class TurnStore {
         const message = entry.message as TurnMessage;
         const key = messageKey(message);
         if (!key) continue;
+        this.noteNested(message);
         if (!legacy || message.role === "user") legacy = newTurn();
         legacy.outcome = "unknown";
         add(legacy, key, message);
@@ -200,15 +336,32 @@ export class TurnStore {
         if (!Array.isArray(saved?.keys) || !saved.keys.every((key) => typeof key === "string") ||
           !Number.isFinite(saved.startedAt) || !Number.isFinite(saved.endedAt) || saved.endedAt < saved.startedAt ||
           !["completed", "interrupted", "error", "incomplete", "unknown"].includes(saved.outcome)) continue;
-        const turn = newTurn(saved.startedAt);
+        // An entry an older version wrote covers the whole run, steering and
+        // follow-ups included. The messages are all here, so rebuild the runs a
+        // live session makes now: a user message after the first answer opens
+        // one, at the moment it was typed. Only one run's tool time was saved,
+        // and it cannot be handed to the runs that time was split between.
+        const segments: Turn[] = [newTurn(saved.startedAt)];
         for (const key of saved.keys) {
           const message = this.byMessage.get(key)?.messages.get(key);
-          if (message) { add(turn, key, message); this.byMessage.set(key, turn); }
+          if (!message) continue;
+          const last = segments[segments.length - 1]!;
+          if (message.role === "user" && last.firstAssistant !== undefined) {
+            last.endedAt = message.timestamp ?? last.endedAt;
+            segments.push(newTurn(message.timestamp));
+          }
+          const turn = segments[segments.length - 1]!;
+          add(turn, key, message);
+          this.byMessage.set(key, turn);
         }
-        Object.assign(turn, { endedAt: saved.endedAt, outcome: saved.outcome,
-          toolMs: typeof saved.toolMs === "number" && Number.isFinite(saved.toolMs) && saved.toolMs >= 0 ? saved.toolMs : undefined });
-        finishText(turn);
-        for (const id of turn.tools.keys()) this.byTool.set(id, turn);
+        for (const turn of segments) turn.outcome = "unknown";
+        Object.assign(segments[segments.length - 1]!, { endedAt: saved.endedAt, outcome: saved.outcome,
+          toolMs: segments.length === 1 && typeof saved.toolMs === "number" && Number.isFinite(saved.toolMs) && saved.toolMs >= 0
+            ? saved.toolMs : undefined });
+        for (const turn of segments) {
+          finishText(turn);
+          for (const id of turn.tools.keys()) this.byTool.set(id, turn);
+        }
         legacy = undefined;
       }
     }
@@ -227,9 +380,12 @@ export const turnOptions = liveSlot("turn-presentation-options", {
   /** How a drawn final reply looks; `frameFinalReply` says whether it is drawn. */
   replyStyle: "frame" as Exclude<FinalReplyStyle, "off">,
   icons: true,
-  assistantColor: "accent",
+  assistantColor: "border",
   timeFormat: "auto",
   headerStyle: "inline" as HeaderStyle,
+  replyMetrics: false,
+  /** A folded run's reply stands one row clear of its summary line instead of right under it. */
+  foldedReplyGap: false,
 });
 export function turnFor(message: TurnMessage | undefined): Turn | undefined {
   const key = messageKey(message);

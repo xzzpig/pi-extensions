@@ -188,8 +188,8 @@ test("all five real extensions compose with pi-tidy as the sole active user rend
     groupRuntime.handlePiEvent({ type: "agent_settled", aborted: false });
     const groupLines = receiver.chatContainer.children.flatMap((child: any) => child.render(80));
     const combined = stripTerminalSequences(groupLines.join("\n"));
-    assert.match(combined, /2 次工具调用|2 calls/, "group-collapse folds the completed tool run");
-    assert.match(combined, /段思考|thought/, "the summary carries the folded thinking count");
+    assert.match(combined, /2 次工具调用|2 calls|工具调用×2/, "group-collapse folds the completed tool run");
+    assert.match(combined, /段思考|thought|思考×1/, "the summary carries the folded thinking count");
     assert.match(combined, /e2e-model/, "pi-tidy draws the settled final reply frame");
     assert.match(combined, /The final answer is ready\./);
     assert.match(
@@ -238,12 +238,12 @@ test("all five real extensions compose with pi-tidy as the sole active user rend
     makeError();
     const errorRows = stripTerminalSequences(errorChat.render(80).join("\n"));
     assert.equal(
-      errorRows.split("\n").filter((line) => line.includes("╭─ error ×2")).length,
+      errorRows.split("\n").filter((line) => line.includes("error ×2")).length,
       1,
       "two identical retry errors draw exactly one error ×2 frame in the five-plugin composition",
     );
     assert.equal(
-      errorRows.split("\n").filter((line) => line.includes("│ Error: 429")).length,
+      errorRows.split("\n").filter((line) => line.includes("Error: 429")).length,
       1,
       "the retry frame carries one error body",
     );
@@ -251,7 +251,7 @@ test("all five real extensions compose with pi-tidy as the sole active user rend
     const { tidyEnabled } = await import("../../src/live.ts");
     tidyEnabled.set(false);
     const afterTidyDisabled = receiver.chatContainer.children.flatMap((child: any) => child.render(80));
-    assert.match(stripTerminalSequences(afterTidyDisabled.join("\n")), /2 次工具调用|2 calls/, "group-collapse remains active when tidy is disabled");
+    assert.match(stripTerminalSequences(afterTidyDisabled.join("\n")), /2 次工具调用|2 calls|工具调用×2/, "group-collapse remains active when tidy is disabled");
     assert.equal(groupRuntime.isDisplayInstalled(), true);
 
     // A reload that does not load pi-tidy leaves the four other plugins'
@@ -290,7 +290,7 @@ test("all five real extensions compose with pi-tidy as the sole active user rend
 
     const afterUnloadLines = receiver.chatContainer.children.flatMap((child: any) => child.render(80));
     const afterUnload = stripTerminalSequences(afterUnloadLines.join("\n"));
-    assert.match(afterUnload, /2 次工具调用|2 calls/, "group-collapse folding survives pi-tidy's removal");
+    assert.match(afterUnload, /2 次工具调用|2 calls|工具调用×2/, "group-collapse folding survives pi-tidy's removal");
     assert.match(afterUnload, /The final answer is ready\./, "the settled reply renders through the remaining chain");
 
     await host.fire("session_shutdown", ctx, { reason: "reload" });

@@ -7,9 +7,9 @@ import { COPY_CHIP } from "../src/turns/code-blocks.ts";
 import tidy from "../src/index.ts";
 import { collectWarnings, harness, loadTidy as load } from "./renderer-harness.ts";
 
-/** Tidy's own defaults for the parts these tests do not exercise. */
+/** Tidy's own defaults for the parts these tests do not exercise. The box shapes asserted are a frame's. */
 const loadTidy = (pi: Parameters<typeof load>[1], config: Record<string, unknown> = {}) =>
-  load(tidy, pi, { highlightBash: false, backgroundJobs: false, ...config });
+  load(tidy, pi, { style: "frame", highlightBash: false, backgroundJobs: false, ...config });
 
 initTheme("dark");
 const theme = (globalThis as unknown as Record<symbol, any>)[
@@ -97,7 +97,13 @@ test("write rendering preserves the downstream shell and success/error result re
     );
     assert.match(result.render(80).join("\n"), isError ? /sandbox denial/ : /sandbox success/);
   }
-  assert.strictEqual(h.resolve("read"), original, "unrelated tools pass through unchanged");
+  assert.strictEqual(h.resolve("grep"), original, "unrelated tools pass through unchanged");
+  // `read` is no longer unrelated: an expanded result for a Markdown or LaTeX
+  // file is drawn as a document. Its call renderer and everything else stay.
+  const read = h.resolve("read")!;
+  assert.strictEqual(read.renderCall, original.renderCall);
+  assert.strictEqual(read.renderShell, original.renderShell);
+  assert.notStrictEqual(read.renderResult, original.renderResult, "read's result is wrapped for document previews");
 });
 
 test("the registered write renderer respects preview limits, expansion and streaming updates", () => {

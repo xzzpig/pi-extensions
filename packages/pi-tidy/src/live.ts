@@ -56,7 +56,7 @@ export function liveSlot<T>(name: string, initial: T): LiveSlot<T> {
       // An older build sharing the symbol writes a bare value back into the
       // slot; putting the box back keeps the two on the same object.
       if (store[key] !== box) store[key] = box;
-      if (name !== REVISION) bumpRevision();
+      if (name !== REVISION && name !== "agent-running") bumpRevision();
     },
   };
 }
@@ -72,6 +72,16 @@ function isLiveBox<T>(value: unknown): value is LiveBox<T> {
 
 /** `tidy.enabled`: false turns every installed patch into a pass-through. */
 export const tidyEnabled = liveSlot("enabled", true);
+
+/**
+ * `tidy.style`: how every surface is edged. A `frame` is a rounded box; a `rail` is the
+ * same box with its sides and corners taken away, only the rules above and below left.
+ * The lines an open run or group hangs on are structure, not style: both draw them.
+ */
+export type Style = "frame" | "rail";
+// index.ts sets it from `tidy.style` (default `rail`) before anything draws; until then,
+// and in code that draws boxes on its own, a box is closed.
+export const chromeStyle = liveSlot<Style>("style", "frame");
 
 /**
  * An agent run is in flight: `agent_start` … `agent_end`/`agent_settled`. This

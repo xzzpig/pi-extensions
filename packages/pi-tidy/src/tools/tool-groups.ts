@@ -31,20 +31,23 @@
  * first and get translated into "level 1" / "level 2".
  */
 
-import type { JobStatus } from "./background-jobs.ts";
-import { agentRunning, groupOpen } from "../live.ts";
+import type { WorkStatus } from "./launched-work.ts";
+import { agentRunning, groupOpen, liveSlot } from "../live.ts";
+import { nestedCallFailed, nestedCallsOf } from "./nested-calls.ts";
 
 export interface GroupMember {
   toolName: string;
   durationMs?: number;
   isPartial: boolean;
   isError?: boolean;
-  /** The background job this call started (background-jobs.ts), if any. */
-  job?: JobStatus;
-  /** A wrapper can own several jobs without becoming several tool calls. */
-  jobs?: Array<{ status: JobStatus; fresh: boolean }>;
+  /** The work this call launched (launched-work.ts): a failure counts as the call's, a running one spins. */
+  jobs?: Array<{ status: WorkStatus; fresh: boolean }>;
   /** Running for under RUNNING_ROW_DELAY_MS: not worth announcing yet. */
   fresh?: boolean;
+  /** A program's own calls, which this row counts instead of hiding behind `codemode×N`. */
+  nested?: BreakdownEntry[];
+  /** Of those, the ones that failed: the program may have caught them and gone on. */
+  nestedFailed?: number;
 }
 
 export interface BreakdownEntry {
@@ -52,10 +55,53 @@ export interface BreakdownEntry {
   count: number;
 }
 
+/**
+ * The kind a call is counted as. An MCP tool counts as its server: the tool name
+ * says less than the server does, it eats a summary row, and one server with
+ * three tools is one entry. Nested calls are counted the same way, so a line
+ * that lists both cannot name the same server two different ways.
+ */
+export function toolKindName(name: string): string {
+  return name.startsWith("mcp__") ? (name.split("__")[1] || "mcp") : name;
+}
+
+/** Most frequent first, ties alphabetical: how a summary line reads. */
+function sortedCounts(counts: Map<string, number>): BreakdownEntry[] {
+  return [...counts.entries()]
+    .map(([name, count]) => ({ name, count }))
+    .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
+}
+
+/**
+ * What a call's nested calls were, as counts.
+ *
+ * Those calls never reach the model as calls of their own: the tool keeps them
+ * as a record on its result (see nested-calls.ts). The call's row already shows
+ * them in place of its arguments, but a summary that counted `codemode×2` and
+ * stopped there hid everything those programs ran.
+ */
+export function nestedBreakdown(details: unknown, toolCallId?: string): BreakdownEntry[] {
+  const calls = nestedCallsOf(details, toolCallId);
+  if (calls.length === 0) return [];
+  const counts = new Map<string, number>();
+  for (const call of calls) {
+    const kind = toolKindName(call.name);
+    counts.set(kind, (counts.get(kind) ?? 0) + 1);
+  }
+  return sortedCounts(counts);
+}
+
 export interface GroupSummary {
   count: number;
   /** Per-tool counts, most frequent first, ties alphabetical. */
   breakdown: BreakdownEntry[];
+  /**
+   * What the programs in this group ran, per entry that ran them: the
+   * `codemode×1` count says how many rows, this says what they did. Nested
+   * calls hang on their own entry, `codemode×1 (bash×2) fabric_exec×1 (edit×1)`,
+   * and never join the counts beside it: those count what the model called.
+   */
+  nested?: Map<string, BreakdownEntry[]>;
   /** Thinking runs listed inside this group (`thoughts` only when > 0). */
   thoughts: number;
   /** One of those runs is still arriving: the marker animates. */
@@ -66,6 +112,8 @@ export interface GroupSummary {
   running?: string;
   /** Members that finished with an error, or whose background job failed. */
   failed: number;
+  /** Calls inside programs that failed, apart from the members' own failures. */
+  nestedFailed: number;
   /** Background jobs still running. */
   jobsRunning: number;
 }
@@ -73,25 +121,36 @@ export interface GroupSummary {
 /** Pure: what the summary line says, independent of theme or icons. */
 export function buildGroupSummary(members: GroupMember[], thoughts = 0, thinking = false): GroupSummary {
   const counts = new Map<string, number>();
+  const nested = new Map<string, Map<string, number>>();
   let durationMs = 0;
   let running: string | undefined;
   let failed = 0;
+  let nestedFailed = 0;
   let jobsRunning = 0;
   for (const member of members) {
-    const jobs = member.jobs ?? (member.job ? [{ status: member.job, fresh: !!member.fresh }] : []);
+    const jobs = member.jobs ?? [];
     const failedJobs = jobs.filter((job) => job.status === "failed").length;
     failed += Math.max(!member.isPartial && member.isError ? 1 : 0, failedJobs);
     jobsRunning += jobs.filter((job) => job.status === "running" && !job.fresh).length;
-    counts.set(member.toolName, (counts.get(member.toolName) ?? 0) + 1);
+    const kind = toolKindName(member.toolName);
+    counts.set(kind, (counts.get(kind) ?? 0) + 1);
+    nestedFailed += member.nestedFailed ?? 0;
+    if (member.nested?.length) {
+      const own = nested.get(kind) ?? new Map<string, number>();
+      for (const entry of member.nested) own.set(entry.name, (own.get(entry.name) ?? 0) + entry.count);
+      nested.set(kind, own);
+    }
     if (typeof member.durationMs === "number" && Number.isFinite(member.durationMs)) {
       durationMs += member.durationMs;
     }
     if (member.isPartial && !member.fresh && running === undefined) running = member.toolName;
   }
-  const breakdown = [...counts.entries()]
-    .map(([name, count]) => ({ name, count }))
-    .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
-  return { count: members.length, breakdown, thoughts, thinking, durationMs, running, failed, jobsRunning };
+  const breakdown = sortedCounts(counts);
+  const summary: GroupSummary = { count: members.length, breakdown, thoughts, thinking, durationMs, running, failed, nestedFailed, jobsRunning };
+  // Programs of one kind are summed into one list: two codemode calls that both
+  // ran bash are one `bash×3`, and the parentheses stay one segment of the line.
+  if (nested.size > 0) summary.nested = new Map([...nested].map(([owner, own]) => [owner, sortedCounts(own)]));
+  return summary;
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -211,7 +270,7 @@ export const RUNNING_ROW_DELAY_MS = 1000;
 
 /** The running thing's age, for the delay above. */
 export interface JobTiming {
-  status: JobStatus;
+  status: WorkStatus;
   /** Epoch ms. */
   startTime?: number;
 }
@@ -228,9 +287,10 @@ const PINNED: ViewPlan = { header: null, line: false, full: true, gutter: false 
 export interface CarrierPlan {
   /** The group summary line, drawn above the rows (`▾` once open). */
   header: "closed" | "open" | null;
-  /** This step's thinking is arriving right now: a sliding row, and the
-   * summary spins. False the moment the tokens stop, whatever pi's flag says. */
+  /** The summary spins while the step is thinking. */
   live: boolean;
+  /** Time in an explicitly open thought whose preview is quiet. */
+  elapsedMs?: number;
   /** Ms until `live` times out on its own — the caller schedules a repaint. */
   settlesIn?: number;
   /** This render changed what the summary line says (runs counted): it was
@@ -259,7 +319,7 @@ export interface ToolLike {
   toolCallId?: string;
   isPartial: boolean;
   expanded: boolean;
-  result?: { durationMs?: number; isError?: boolean };
+  result?: { durationMs?: number; isError?: boolean; details?: unknown };
 }
 
 interface Group {
@@ -301,9 +361,8 @@ const newGroup = (): Group => ({
 });
 
 /**
- * How long a thinking run still counts as live after its last token. pi repaints
- * on every delta, so this only has to bridge the gap between two tokens; past it
- * the run has stalled and the row (and the spinner) must stop by itself.
+ * How long to keep sliding the preview after the last token. Without an
+ * explicit open thought, this also bounds the lifetime of the spinner.
  */
 export const THOUGHT_LIVE_MS = 1500;
 
@@ -313,8 +372,12 @@ const groupOfBoundary = new WeakMap<object, Group>();
 const groupOf = new WeakMap<object, Group>();
 const groupOfCarrier = new WeakMap<object, Group>();
 /** Carriers by logical message, so a new component for the same message can
- * still give its runs back when the text arrives. */
-const carrierByKey = new Map<string, { component: object; group: Group }>();
+ * still give its runs back when the text arrives. Held weakly, with the group
+ * looked up from the carrier: a chat rebuilt after compaction drops the old
+ * components, and nothing here may keep them alive. */
+const carrierByKey = new Map<string, WeakRef<object>>();
+/** The one ref each carrier is filed under. */
+const carrierRef = new WeakMap<object, WeakRef<object>>();
 /** The key is built per rendered message; keep it while the message is the same. */
 const MESSAGE_KEY = Symbol.for("pi-tidy:message-key");
 function messageKeyOf(component: any): string | undefined {
@@ -357,9 +420,10 @@ export function releaseCarrier(component: object): void {
   if (!own && carrierByKey.size === 0) return;
   const key = messageKeyOf(component as any);
   if (key) {
-    const prior = carrierByKey.get(key);
+    const prior = carrierByKey.get(key)?.deref();
     carrierByKey.delete(key);
-    if (prior && prior.component !== component) giveBack(prior.group, prior.component);
+    const priorGroup = prior && prior !== component ? groupOfCarrier.get(prior) : undefined;
+    if (prior && priorGroup) giveBack(priorGroup, prior);
   }
   if (own) {
     groupOfCarrier.delete(component);
@@ -389,10 +453,28 @@ export function noteBoundary(component: object): void {
   current = group;
 }
 
+// The UI and the extension receive separate snapshots of the same step.
+// Keep only its key and clock across /reload, never the message or its text.
+export const streamedThought = liveSlot<{ key?: string; startedAt?: number }>("streamed-thought", {});
+
 /**
- * Per-message thinking growth. A run is live when its text grew inside the last
- * `THOUGHT_LIVE_MS`; that is the one signal which cannot lie, because pi's
- * private `isStreaming` flag is not guaranteed to be settled when a step ends.
+ * A run that starts without a message of yours (a job's notice, a scheduled task)
+ * has no boundary in front of its first call, so its calls would join the group of
+ * the run before, which a fold hides. Its first step starts a group of its own;
+ * unlike `noteBoundary`, it releases nothing.
+ */
+export function noteRunStart(component: object): void {
+  let group = groupOfBoundary.get(component);
+  if (!group) {
+    group = newGroup();
+    groupOfBoundary.set(component, group);
+  }
+  current = group;
+}
+
+/**
+ * Per-message thinking growth. Older streams without thinking events still
+ * use this window: pi's private isStreaming flag alone can stay true.
  *
  * Keyed by the message, not by a group: the same run is drawn in two places —
  * a carrier's `🧠` row inside a group, and a message's own label outside one —
@@ -411,16 +493,16 @@ export function noteThinking(component: object, runs: readonly string[], now = D
   thoughtGrowth.set(component, growth);
 }
 
-/**
- * Whether this message's thinking is still arriving: the run is open, the
- * message is still streaming, and its text grew inside the window.
- */
-export function thinkingState(component: object, now = Date.now()): { live: boolean; settlesIn?: number } {
+/** A summary can go quiet long before the provider closes the thought. */
+export function thinkingState(component: object, now = Date.now()): { live: boolean; settlesIn?: number; elapsedMs?: number } {
+  if (!agentRunning.get() || (component as { isStreaming?: boolean }).isStreaming !== true) return { live: false };
+  const stream = streamedThought.get();
+  const tracked = stream.key !== undefined && stream.key === messageKeyOf(component);
+  if (tracked && stream.startedAt === undefined) return { live: false };
   const at = thoughtGrowth.get(component)?.at;
-  if (at == null || !agentRunning.get()) return { live: false };
-  if ((component as { isStreaming?: boolean }).isStreaming !== true) return { live: false };
-  if (now - at >= THOUGHT_LIVE_MS) return { live: false };
-  return { live: true, settlesIn: Math.max(0, THOUGHT_LIVE_MS - (now - at)) };
+  if (at != null && now - at < THOUGHT_LIVE_MS) return { live: true, settlesIn: THOUGHT_LIVE_MS - (now - at) };
+  if (tracked && stream.startedAt !== undefined) return { live: true, elapsedMs: now - stream.startedAt };
+  return { live: false };
 }
 
 export function thinkingLive(component: object, now = Date.now()): boolean {
@@ -452,14 +534,14 @@ export function carrierPlan(component: object, input: CarrierInput = {}): Carrie
     }
   }
   if (runs) noteThinking(component, runs, now);
-  if (runs && runs.length > 0) {
-    const key = messageKeyOf(component as any);
-    // Per frame this runs once per carriage message: re-storing the same
-    // component would allocate a fresh entry for nothing.
-    const prior = key === undefined ? undefined : carrierByKey.get(key);
-    if (key !== undefined && (prior?.component !== component || prior.group !== group)) {
-      carrierByKey.set(key, { component, group });
-    }
+  const key = runs && runs.length > 0 ? messageKeyOf(component as any) : undefined;
+  if (key !== undefined) {
+    // Per frame this runs once per carriage message, so it compares the ref
+    // itself: a fresh ref would re-store the same component for nothing, and
+    // `deref()` on every carrier costs a long transcript more than the check.
+    let ref = carrierRef.get(component);
+    if (!ref) carrierRef.set(component, (ref = new WeakRef(component)));
+    if (carrierByKey.get(key) !== ref) carrierByKey.set(key, ref);
   }
   // With calls already listed the runs stay rows of that list, whether the box
   // under them is open or not: opening it must not throw its thinking out of the group.
@@ -487,6 +569,7 @@ export function carrierPlan(component: object, input: CarrierInput = {}): Carrie
     header: owns ? "open" : null,
     live,
     settlesIn: thought.settlesIn,
+    elapsedMs: thought.elapsedMs,
     // Folded, a step that is still thinking keeps one row: the sliding window
     // under the summary shows what it is working on without opening anything.
     // Once the tokens stop the row goes: a `thinking` line next to nothing is
@@ -535,9 +618,8 @@ export function takeLateJoin(): boolean {
  * `pinned`: the tool is in `alwaysShowTools`. It draws pi's own box and acts as
  * a boundary — whatever follows it starts a new group.
  */
-/** Ms the call (or its job) has been running, or undefined when nothing runs. */
-function runningFor(tool: ToolLike, job: JobTiming | undefined, now: number): number | undefined {
-  if (job?.status === "running") return now - (job.startTime ?? now);
+/** Ms the call has been running, or undefined when it is not. */
+function runningFor(tool: ToolLike, now: number): number | undefined {
   if (tool.isPartial) return now - (firstSeen.get(tool) ?? now);
   return undefined;
 }
@@ -547,7 +629,7 @@ export function currentGroupHasMembers(): boolean {
   return current.members.length > 0;
 }
 
-export function planFor(tool: ToolLike, pinned = false, job?: JobTiming, now = Date.now()): ViewPlan {
+export function planFor(tool: ToolLike, pinned = false, now = Date.now()): ViewPlan {
   if (pinned) {
     if (tool.toolCallId && !pinnedById.has(tool.toolCallId)) {
       pinnedById.set(tool.toolCallId, new WeakRef(tool));
@@ -571,8 +653,8 @@ export function planFor(tool: ToolLike, pinned = false, job?: JobTiming, now = D
     // 运行中的那个露一行 B,否则长命令跑三十秒时 C 行一动不动(跑满一秒才露,
     // 免得几十毫秒的调用闪一下)。失败的不再挂行:一个五十来个调用的折叠组,
     // 每条失败都在下面吊一行红色,折叠就白折了——摘要行带着 `✗ N failed`,
-    // 要看是哪一条就点开。后台任务同理,只有还在跑的才露。
-    const age = runningFor(tool, job, now);
+    // 要看是哪一条就点开。调用启动的后台工作另挂在调用下面(work-rows.ts),同理只有还在跑的才露。
+    const age = runningFor(tool, now);
     if (age === undefined) return { header, line: false, full: false, gutter: true };
     if (age >= RUNNING_ROW_DELAY_MS) return { header, line: true, full: false, gutter: true };
     return { header, line: false, full: false, gutter: true, revealIn: RUNNING_ROW_DELAY_MS - age };
@@ -633,25 +715,26 @@ function livesNow(group: Group, now: number): boolean {
 
 export function summaryFor(
   tool: object,
-  jobOf?: (member: ToolLike) => JobTiming | JobTiming[] | undefined,
+  jobOf?: (member: ToolLike) => readonly JobTiming[] | undefined,
   now = Date.now(),
 ): GroupSummary | undefined {
   const group = groupFor(tool);
   if (!group) return undefined;
   return buildGroupSummary(
     group.members.map((member) => {
-      const found = jobOf?.(member);
-      const jobs = Array.isArray(found) ? found : found ? [found] : [];
-      const job = jobs.find((job) => job.status === "running");
-      const age = runningFor(member, job, now);
+      const jobs = jobOf?.(member) ?? [];
+      const age = runningFor(member, now);
       return {
         toolName: member.toolName,
         isPartial: member.isPartial,
         isError: member.result?.isError === true,
         durationMs: member.isPartial ? undefined : member.result?.durationMs,
+        nested: member.isPartial ? undefined : nestedBreakdown(member.result?.details, member.toolCallId),
+        nestedFailed: member.isPartial ? 0 : nestedCallsOf(member.result?.details).filter(nestedCallFailed).length,
         jobs: jobs.map((job) => ({
           status: job.status,
-          fresh: job.status === "running" && now - (job.startTime ?? now) < RUNNING_ROW_DELAY_MS,
+          // No start time (a sub-agent): nothing to wait out.
+          fresh: job.status === "running" && job.startTime !== undefined && now - job.startTime < RUNNING_ROW_DELAY_MS,
         })),
         fresh: age !== undefined && age < RUNNING_ROW_DELAY_MS,
       };

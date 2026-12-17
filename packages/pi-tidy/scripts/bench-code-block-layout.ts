@@ -24,7 +24,7 @@ function makeTranscript(codeBlocks: boolean) {
     ...turnOptions.get(),
     collapseTurns: "afterRun",
     frameFinalReply: true,
-    replyStyle: "rules",
+    replyStyle: "rail",
     codeBlocks,
     splitDiff: false,
     icons: true,

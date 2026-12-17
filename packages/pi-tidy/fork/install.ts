@@ -21,6 +21,7 @@ const upstreamInstallers: ForkToolFrameInstallers = {
   setThinkingColor,
 };
 let errorHookWarningSent = false;
+const installed = new WeakSet<ExtensionAPI>();
 
 function warnIfErrorHookIsUnavailable(pi: ExtensionAPI, config: ForkTidyConfig): void {
   if (!config.dedupeErrors) return;
@@ -46,6 +47,8 @@ function toolFrameOptions(config: ForkTidyConfig): ToolFrameOptions {
     splitDiff: config.splitDiff,
     splitDiffMinWidth: config.splitDiffMinWidth,
     diffLines: config.diffLines,
+    diffContext: config.diffContext,
+    bashResultLines: config.bashResultLines,
     thinkingColor: config.thinkingColor,
     highlightBash: config.highlightBash,
     toolRowLines: config.toolRowLines,
@@ -58,10 +61,11 @@ export function installForkToolFrames(
   pi: ExtensionAPI,
   installers: ForkToolFrameInstallers = upstreamInstallers,
 ): void {
-  warnIfErrorHookIsUnavailable(pi, config);
+  if (!installed.has(pi)) warnIfErrorHookIsUnavailable(pi, config);
   // This fork leaves thinking rendering to Pi and pi-thinking-collapse.
   setNativeThinking(() => config.nativeThinking);
-  if (config.enabled && config.finalReplyStyle !== "off") {
+  if (!installed.has(pi) && config.enabled && config.finalReplyStyle !== "off") {
+    installed.add(pi);
     // index.ts registers pi-tidy's own boundary installer first, so this runs after it.
     pi.on("before_agent_start", () => installForkThinkingRows());
   }

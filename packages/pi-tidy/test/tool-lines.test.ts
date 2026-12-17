@@ -13,13 +13,61 @@ import {
   formatToolLine,
   previewText,
   formatToolRows,
+  setToolColors,
   summarizeArgs,
   summarizeNestedCalls,
   summarizeResult,
 } from "../src/tools/tool-lines.ts";
-import { buildGroupSummary } from "../src/tools/tool-groups.ts";
+import { buildGroupSummary, nestedBreakdown } from "../src/tools/tool-groups.ts";
 
 const theme = { fg: (_token: string, text: string) => text, bold: (text: string) => text } as any;
+
+test("a script's entry names what the script ran, and only while the group is closed", () => {
+  const summary = buildGroupSummary([
+    { toolName: "bash", isPartial: false, durationMs: 100 },
+    {
+      toolName: "codemode",
+      isPartial: false,
+      durationMs: 100,
+      nested: nestedBreakdown({ calls: [{ name: "bash" }, { name: "read" }, { name: "bash" }] }),
+    },
+  ]);
+  assert.deepEqual(summary.nested, new Map([["codemode", [
+    { name: "bash", count: 2 },
+    { name: "read", count: 1 },
+  ]]]));
+  // `count` still counts rows, so `2 calls` opens to two rows.
+  const closed = formatGroupLine(summary, theme, { icons: false });
+  assert.match(closed, /2 calls/);
+  assert.match(closed, /codemode×1 \(bash×2 read×1\)/);
+  // Open, each row below names its own calls: the header stops repeating them.
+  assert.ok(!formatGroupLine(summary, theme, { icons: false, open: true }).includes("("));
+});
+
+test("two kinds of program in one group each hang their own calls", () => {
+  const summary = buildGroupSummary([
+    { toolName: "codemode", isPartial: false, nested: nestedBreakdown({ calls: [{ name: "bash" }, { name: "read" }] }) },
+    { toolName: "fabric_exec", isPartial: false, nested: nestedBreakdown({ audits: [{ ref: "pi.edit", tool: "edit", success: true }] }) },
+    { toolName: "codemode", isPartial: false, nested: nestedBreakdown({ calls: [{ name: "bash" }] }) },
+  ]);
+  const line = formatGroupLine(summary, theme, { icons: false });
+  // Three rows: `3 calls` counts what the model called, never what ran inside.
+  assert.match(line, /3 calls/, line);
+  assert.match(line, /codemode×2 \(bash×2 read×1\)/, line);
+  assert.match(line, /fabric_exec×1 \(edit×1\)/, line);
+});
+
+test("nested calls count by kind, the way the summaries around them do", () => {
+  assert.deepEqual(
+    nestedBreakdown({ calls: [{ name: "mcp__chrome_devtools__click" }, { name: "bash" }, { name: "bash" }] }),
+    [
+      { name: "bash", count: 2 },
+      { name: "chrome_devtools", count: 1 },
+    ],
+  );
+  assert.deepEqual(nestedBreakdown({ calls: [] }), []);
+  assert.deepEqual(nestedBreakdown(undefined), []);
+});
 
 test("group line names the count, the per-tool breakdown and the duration", () => {
   const line = formatGroupLine(
@@ -157,6 +205,24 @@ test("tool line puts the result note before the duration", () => {
 
 const named = { fg: (token: string, text: string) => `<${token}>${text}</${token}>`, bold: (text: string) => text } as any;
 
+// What the tool box patch installs from `tidy.toolColors`.
+setToolColors((name) => ({ bash: "bashMode", read: "toolTitle" })[name] ?? "accent");
+
+test("a tool is one colour wherever it is named: its icon on the group line, its icon and name on its row", () => {
+  const summary = buildGroupSummary([
+    { toolName: "bash", isPartial: false, durationMs: 100 },
+    { toolName: "read", isPartial: false, durationMs: 100 },
+  ] as any);
+  for (const open of [false, true]) {
+    const line = formatGroupLine(summary!, named, { icons: true, open });
+    assert.match(line, /<bashMode>\S+<\/bashMode> <muted>bash×1<\/muted>/, line);
+    assert.match(line, /<toolTitle>\S+<\/toolTitle> <muted>read×1<\/muted>/, line);
+  }
+  const row = formatToolLine({ toolName: "bash", args: { command: "ls" }, isPartial: false, result: textResult("a") }, named, { icons: true });
+  assert.match(row, /<bashMode>\S+ bash<\/bashMode>/, row);
+  assert.match(formatToolLine({ toolName: "mystery", args: {}, isPartial: false, result: textResult("a") }, named, { icons: false }), /<accent>mystery<\/accent>/, "unlisted, the accent its box wears");
+});
+
 test("a folded group's failed count is the only red left", () => {
   const line = formatGroupLine(
     buildGroupSummary([
@@ -188,7 +254,7 @@ test("a failure's note is data, not an alarm: `exit 1` goes muted", () => {
     { icons: false },
   );
   assert.match(line, /<error>✗<\/error>/);
-  assert.match(line, /<toolTitle>bash<\/toolTitle>/, "an error with output keeps full contrast");
+  assert.match(line, /<bashMode>bash<\/bashMode>/, "an error with output keeps its tool's colour");
   assert.match(line, /<muted>exit 1<\/muted>/);
 });
 
@@ -212,7 +278,7 @@ test("silence is pi's notices only — a timeout or an abort is worth reading", 
     { icons: false },
   );
   assert.doesNotMatch(timeout, /<dim>/);
-  assert.match(timeout, /<toolTitle>bash<\/toolTitle>/);
+  assert.match(timeout, /<bashMode>bash<\/bashMode>/);
 });
 
 test("hover adds a › hint to a tool row and turns ▸ into ▶ on the summary", () => {
@@ -223,7 +289,7 @@ test("hover adds a › hint to a tool row and turns ▸ into ▶ on the summary"
   );
   assert.match(row, /›<\/muted>$/);
   const summary = buildGroupSummary([{ toolName: "bash", isPartial: false, durationMs: 100 }]);
-  assert.match(formatGroupLine(summary, named, { icons: false, hovered: true }), /<accent>▶<\/accent>/);
+  assert.match(formatGroupLine(summary, named, { icons: false, hovered: true }), /<muted>▶ 1 call<\/muted>/);
   assert.doesNotMatch(formatToolLine(
     { toolName: "read", args: { path: "src/app.ts" }, isPartial: false, result: textResult("a\nb") },
     named,
@@ -349,13 +415,6 @@ test("in a group the outcome follows the name, and the kind icon lines up with t
   assert.match(call({ isPartial: true }), /^ \S bash ⋯ /u);
   // A row on its own has no column to keep, and leads with the outcome.
   assert.match(text(formatToolLine({ toolName: "bash", args: { command: "ls" }, isPartial: true }, theme, { icons: false, width: 60 })), /^ ⋯ bash ls/);
-});
-
-test("a background job's row in a group has the same shape", () => {
-  const job = { id: "1", name: "dev server", status: "running" } as any;
-  const align = { name: 6 };
-  const row = text(formatToolLine({ toolName: "bash", args: {}, isPartial: false }, theme, { icons: false, job, spinner: "◐", align }));
-  assert.match(row, /^ bash ◐ {4}dev server/, row);
 });
 
 test("a group row highlights a bash command when asked, and only a bash command", () => {

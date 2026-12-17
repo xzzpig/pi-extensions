@@ -10,6 +10,8 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { setFlagsFromString } from "node:v8";
+import { runInNewContext } from "node:vm";
 import {
   AssistantMessageComponent,
   CustomMessageComponent,
@@ -22,9 +24,9 @@ import {
 import { Container, visibleWidth } from "@earendil-works/pi-tui";
 import { chipLabels } from "../src/turns/code-blocks.ts";
 import { patchToolBoxFrames } from "../src/frame.ts";
-import { resetGroups, summaryFor, THOUGHT_LIVE_MS } from "../src/tools/tool-groups.ts";
+import { resetGroups, streamedThought, summaryFor, THOUGHT_LIVE_MS } from "../src/tools/tool-groups.ts";
 import { tidyEnabled, agentRunning } from "../src/live.ts";
-import { connectJobs, resetJobs, type EventBusLike } from "../src/tools/background-jobs.ts";
+import { connectWork, resetWork, type EventBusLike } from "../src/tools/launched-work.ts";
 
 initTheme("dark");
 const renderUserUnpatched = UserMessageComponent.prototype.render;
@@ -107,8 +109,8 @@ const thinkStep = (id: string, thinking: string) =>
 const strip = (s: string) => s.replace(/\x1b(?:\[[0-9;:?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\)?|_[^\x07]*\x07)/g, "").trimEnd();
 
 /** Render until the patch stops asking pi for another frame. */
-function frame(chat: Container): string[] {
-  let lines: string[] = [];
+function frame(chat: Container): readonly string[] {
+  let lines: readonly string[] = [];
   for (let i = 0; i < 5; i++) {
     const before = renders;
     lines = chat.render(W);
@@ -142,7 +144,7 @@ function threeBash() {
   return { chat, a, b, c };
 }
 
-const visible = (lines: string[]) => lines.filter((line) => line.trim());
+const visible = (lines: readonly string[]) => lines.filter((line) => line.trim());
 
 test("three bash calls across three model steps render as one C line", () => {
   const { chat } = threeBash();
@@ -571,7 +573,7 @@ test("the metrics columns follow a result that lands after the first frame", () 
   const long = Array.from({ length: 12 }, () => "x").join("\n");
   (b.component as any).updateResult({ content: [{ type: "text", text: long }], isError: false, durationMs: 2100 }, false);
   // Not `frame`: it collapses the runs of spaces this test is about.
-  let rows: string[] = [];
+  let rows: readonly string[] = [];
   for (let i = 0; i < 3; i++) rows = chat.render(W).map(strip);
   const one = rows.find((row) => row.includes("1 line · "))!;
   const twelve = rows.find((row) => row.includes("12 lines · "))!;
@@ -697,7 +699,7 @@ test("thinking is a row above its own call, and clicking it opens pi's text", ()
   chat.handleMouse({ type: "click", button: "left", x: 4, y, screenX: 4, screenY: y, width: W, height: 10 } as any);
   const opened = frame(chat);
   assert.ok(
-    opened.some((line) => line.includes("结尾标记")),
+    opened.some((line) => line.includes("用来验证预览行真的会截断")),
     `the whole run is shown, not a preview:\n${opened.join("\n")}`,
   );
   assert.ok(
@@ -729,7 +731,7 @@ test("an expanded run does not take the group header's click", () => {
 
   // The step that owns the summary line is also the one whose run is open.
   assert.ok(click(chat, "先确认一下这个目录"));
-  assert.ok(frame(chat).some((line) => line.includes("结尾标记")), "the run is open");
+  assert.ok(frame(chat).some((line) => line.includes("用来验证预览行真的会截断")), "the run is open");
 
   // The header keeps its own click: this closes the group rather than folding
   // the run that happens to sit next to it.
@@ -775,6 +777,37 @@ test("a step that is still thinking spins instead of keeping a still brain", () 
   } finally {
     agentRunning.set(false);
   }
+});
+
+test("a folded group keeps a quiet summary live without counting an empty thought", (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: 10_000 });
+  resetGroups();
+  agentRunning.set(true);
+  streamedThought.set({ key: "assistant:1100:test:example", startedAt: Date.now() });
+  t.after(() => { agentRunning.set(false); streamedThought.set({}); });
+  const chat = new Container();
+  const a = bash("pwd", "/tmp");
+  chat.addChild(textStep("Checking.", a.id));
+  chat.addChild(a.component);
+  const step = new AssistantMessageComponent(undefined, true);
+  chat.addChild(step);
+  const update = (thinking: string) => step.updateContent({
+    role: "assistant", timestamp: 1100, provider: "test", model: "example", content: [{ type: "thinking", thinking }],
+  } as any, true);
+  update("");
+  const empty = frame(chat).join("\n");
+  assert.match(empty, /thinking  0s/);
+  assert.doesNotMatch(empty, /1 thought/);
+  update("Verify the path");
+  frame(chat);
+  t.mock.timers.tick(6000);
+  const quiet = frame(chat).join("\n");
+  assert.match(quiet, /[◐◓◑◒] thinking/);
+  assert.match(quiet, /thinking  6s · Verify the path/);
+  streamedThought.get().startedAt = undefined;
+  const done = frame(chat).join("\n");
+  assert.match(done, /1 thought/);
+  assert.doesNotMatch(done, /thinking|Verify the path/);
 });
 
 test("thinking outside a group is live too: the row slides and spins, then settles", (t) => {
@@ -1042,9 +1075,9 @@ const notice = (processId: string, kind: string, extra: object = {}) =>
   } as any);
 
 test("a running job keeps a spinning row under the folded header", () => {
-  resetJobs();
+  resetWork();
   const b = processesBus({ ticker: procInfo("ticker") });
-  connectJobs(b);
+  connectWork(b);
   const chat = new Container();
   const start = processStart("ticker");
   const ls = bash("ls", "a");
@@ -1054,7 +1087,8 @@ test("a running job keeps a spinning row under the folded header", () => {
   chat.addChild(ls.component);
   const lines = visible(frame(chat));
   assert.match(lines[1], /^ ▸ 2 calls · bash×1 {2}process×1 · 1 thought · [◐◓◑◒] 1 running · /);
-  assert.match(lines[2], /^ │ process [◐◓◑◒] {2}ticker {2}running 1[23]s$/);
+  // The call folds like any other; what it launched hangs under the header.
+  assert.match(lines[2], /^ │ {2}▸ [◐◓◑◒] ticker {2}running 1[23]s$/);
 
   // The job ends: the row changes in place, and the ended job folds away.
   b.emit("processes:ended", procInfo("ticker", { status: "exited", success: true, exitCode: 0, endTime: Date.now() }));
@@ -1062,12 +1096,51 @@ test("a running job keeps a spinning row under the folded header", () => {
   assert.equal(after.length, 2, "nothing left to show while folded");
   assert.doesNotMatch(after[1], /running/);
   click(chat, "2 calls");
-  assert.ok(frame(chat).some((line) => /│ process ✓ {2}ticker {2}exited 0 · 1[23]s/.test(line)));
+  const open = frame(chat);
+  assert.ok(open.some((line) => /│ process ✓ {2}x/.test(line)), open.join("\n"));
+  assert.ok(open.some((line) => /│ {2}▸ ✓ ticker {2}exited 0 · 1[23]s/.test(line)), open.join("\n"));
+});
+
+test("an ended job's row keeps the exit code and time of its own ending", () => {
+  resetWork();
+  const startTime = Date.now() - 12_000;
+  const b = processesBus({ ticker: procInfo("ticker", { startTime }) });
+  connectWork(b);
+  const chat = new Container();
+  const start = processStart("ticker");
+  chat.addChild(textStep("Starting.", start.id, "process"));
+  chat.addChild(start.component);
+  frame(chat);
+  b.emit("processes:ended", procInfo("ticker", { startTime, status: "exited", success: true, exitCode: 0, endTime: startTime + 12_000 }));
+  b.emit("processes:ended", procInfo("ticker", { startTime: startTime + 60_000, status: "exited", success: false, exitCode: 1, endTime: startTime + 90_000 }));
+  click(chat, "1 call");
+  const lines = frame(chat);
+  assert.ok(lines.some((line) => /│ {2}▸ ✓ ticker {2}exited 0 · 12s$/.test(line.trimEnd())), lines.join("\n"));
+});
+
+test("a job started while an old one waits out its minute gets its spinner on time", (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: Date.now() });
+  resetWork();
+  const b = processesBus({ old: procInfo("old", { startTime: Date.now() - 10 * 60_000 }), fresh: procInfo("fresh") });
+  connectWork(b);
+  const chat = new Container();
+  const old = processStart("old");
+  chat.addChild(textStep("Starting.", old.id, "process"));
+  chat.addChild(old.component);
+  frame(chat); // the old job only needs a tick a minute
+  const fresh = processStart("fresh");
+  chat.addChild(step(fresh.id, "process"));
+  chat.addChild(fresh.component);
+  frame(chat);
+  const before = renders;
+  t.mock.timers.tick(1000);
+  assert.ok(renders > before, "the new job's spinner turns within a second");
+  resetWork();
 });
 
 test("a job's notifications are hidden once its row exists; strangers stay", () => {
-  resetJobs();
-  connectJobs(processesBus({ ticker: procInfo("ticker") }));
+  resetWork();
+  connectWork(processesBus({ ticker: procInfo("ticker") }));
   const chat = new Container();
   const start = processStart("ticker");
   chat.addChild(textStep("Starting.", start.id, "process"));
@@ -1078,12 +1151,103 @@ test("a job's notifications are hidden once its row exists; strangers stay", () 
   const lines = frame(chat);
   assert.ok(!lines.some((line) => line.includes('"ticker"')), "ticker's notice is folded into its row");
   assert.ok(lines.some((line) => line.includes('"someone-else"')), "a job with no row keeps its notice");
-  assert.ok(lines.some((line) => /process [◐◓◑◒] {2}ticker {2}running \d+s · READY matched/.test(line)), "the row carries what it said");
+  assert.ok(lines.some((line) => /▸ [◐◓◑◒] ticker {2}running \d+s · READY matched/.test(line)), `the row carries what it said:\n${lines.join("\n")}`);
+});
+
+/** A bash call another extension ran in the background, naming its job in its result. */
+/** When the default fixture job started: nine seconds before `FIXTURE_END`. */
+const FIXTURE_END = Date.now();
+
+function extensionStart(command: string, jobs?: object[] | null) {
+  const id = `call-${++nextId}`;
+  const c = new ToolExecutionComponent("bash", id, { command }, {}, bashDef as any, ui as any, cwd);
+  c.setExpanded(false);
+  c.setArgsComplete();
+  c.markExecutionStarted();
+  c.updateResult(
+    {
+      content: [{ type: "text", text: "Started background job bg1." }],
+      isError: false,
+      durationMs: 5,
+      details: jobs === null ? {} : { backgroundJobs: jobs ?? [{ id: "bg1", name: "fixture build", startTime: FIXTURE_END - 9_000, command, cwd: "/work" }] },
+    } as any,
+    false,
+  );
+  return { id, component: c as unknown as Box };
+}
+
+/** The extension's report: the text the model reads, and how the job ended. */
+const extensionReport = (toolCallId: string, content: string, report: object) =>
+  new CustomMessageComponent({
+    role: "custom",
+    customType: "background-job",
+    content,
+    display: true,
+    details: { backgroundJob: { toolCallId, id: "bg1", ...report } },
+    timestamp: Date.now(),
+  } as any);
+
+test("another extension's job: its report folds into the row that started it and opens from there", () => {
+  resetWork();
+  const chat = new Container();
+  const start = extensionStart("make fixture");
+  const ls = bash("ls", "a");
+  chat.addChild(textStep("Building.", start.id));
+  chat.addChild(start.component);
+  chat.addChild(step(ls.id));
+  chat.addChild(ls.component);
+  chat.addChild(extensionReport(start.id, "Background job bg1 exited with code 3 after 9s.\nComplete output:\nout-alpha", {
+    status: "failed", exitCode: 3, endTime: FIXTURE_END,
+  }));
+  chat.addChild(text("The build failed."));
+  let lines = frame(chat);
+  assert.ok(!lines.some((line) => line.includes("exited with code 3")), `the report is folded:\n${lines.join("\n")}`);
+  click(chat, "2 calls");
+  lines = frame(chat);
+  assert.ok(lines.some((line) => /│ {2}▸ ✗ fixture build {2}exit 3 · 9s/.test(line)), lines.join("\n"));
+  click(chat, "fixture build");
+  lines = frame(chat);
+  assert.ok(lines.some((line) => line.includes("out-alpha")), `the report opens from the row:\n${lines.join("\n")}`);
+});
+
+test("a folded report's long line wraps under the opened call instead of losing its end", () => {
+  resetWork();
+  const chat = new Container();
+  const start = extensionStart("make fixture");
+  chat.addChild(textStep("Building.", start.id));
+  chat.addChild(start.component);
+  chat.addChild(extensionReport(start.id, `Complete output:\n${"x".repeat(150)} END-OF-LINE`, { status: "done", exitCode: 0 }));
+  click(chat, "1 call");
+  click(chat, "fixture build");
+  const lines = frame(chat);
+  assert.ok(lines.some((line) => line.includes("END-OF-LINE")), lines.join("\n"));
+});
+
+test("a call that declared no job still takes in the report on its job", () => {
+  resetWork();
+  const chat = new Container();
+  const start = extensionStart("make fixture", null);
+  chat.addChild(textStep("Building.", start.id));
+  chat.addChild(start.component);
+  chat.addChild(extensionReport(start.id, "Background job bg1 exited with code 3.", { status: "failed", exitCode: 3 }));
+  frame(chat);
+  let lines = frame(chat);
+  assert.ok(!lines.some((line) => line.includes("exited with code 3")), `the report is folded:\n${lines.join("\n")}`);
+  click(chat, "1 call");
+  lines = frame(chat);
+  assert.ok(lines.some((line) => /▸ ✗ bg1 {2}exit 3/.test(line)), lines.join("\n"));
+});
+
+test("another extension's report whose job has no row keeps its own block", () => {
+  resetWork();
+  const chat = new Container();
+  chat.addChild(extensionReport("call-unknown", "Background job bg1 exited with code 0 after 1s.", { status: "done", exitCode: 0 }));
+  assert.ok(frame(chat).some((line) => line.includes("exited with code 0")), frame(chat).join("\n"));
 });
 
 test("a reloaded session: jobs pi-processes doesn't know are rebuilt from their notifications", () => {
-  resetJobs();
-  connectJobs(processesBus({})); // a fresh pi: the manager knows nothing
+  resetWork();
+  connectWork(processesBus({})); // a fresh pi: the manager knows nothing
   const chat = new Container();
   const ticker = processStart("ticker");
   const lost = processStart("lost");
@@ -1094,7 +1258,91 @@ test("a reloaded session: jobs pi-processes doesn't know are rebuilt from their 
   chat.addChild(notice("ticker", "killed", { signal: { name: "SIGTERM" } }));
   click(chat, "2 calls");
   const lines = frame(chat);
-  assert.ok(lines.some((line) => /│ process ⊘ {2}ticker {2}killed SIGTERM/.test(line)), lines.join("\n"));
-  assert.ok(lines.some((line) => line.includes("│ process ⊘  lost  not running")));
+  assert.ok(lines.some((line) => /│ {2}▸ ⊘ ticker {2}killed SIGTERM/.test(line)), lines.join("\n"));
+  assert.ok(lines.some((line) => line.includes("│  ▸ ⊘ lost  not running")), lines.join("\n"));
   assert.ok(!lines.some((line) => /[◐◓◑◒]/.test(line)), "nothing spins");
+});
+
+test("a job's matched lines and its opened body hang on its arguments' column", () => {
+  resetWork();
+  connectWork(processesBus({ ticker: procInfo("ticker") }));
+  const chat = new Container();
+  const start = processStart("ticker");
+  const ls = bash("ls", "a");
+  chat.addChild(textStep("Starting.", start.id, "process"));
+  chat.addChild(start.component);
+  chat.addChild(notice("ticker", "log_match", { logMatch: { pattern: "READY", stream: "stderr", line: "READY on 8000" } }));
+  chat.addChild(step(ls.id));
+  chat.addChild(ls.component);
+  click(chat, "2 calls");
+  // Columns are the point here, so not the frame helper, which squeezes spaces.
+  const raw = () => {
+    frame(chat);
+    return chat.render(W).map(strip);
+  };
+  const workRow = (lines: readonly string[]) => lines.find((line) => /▸ [◐◓◑◒✓] ticker/.test(line))!;
+  let lines = raw();
+  const note = lines.find((line) => line.includes("matched stderr: READY on 8000"));
+  assert.ok(note, lines.join("\n"));
+  // Under the name, as everything an opened row shows.
+  assert.equal(note.indexOf("·"), workRow(lines).indexOf("ticker"), lines.join("\n"));
+  // The work row itself starts where the call's arguments do.
+  const call = lines.find((line) => line.includes("│ process ✓"))!;
+  assert.equal(workRow(lines).indexOf("▸"), call.indexOf(" x ") + 1, lines.join("\n"));
+
+  click(chat, "│ process");
+  lines = raw();
+  const body = lines.find((line) => line.includes("Started process ticker"));
+  assert.ok(body, lines.join("\n"));
+  // The column every opened call's body takes: pi pads a tool's output by one cell.
+  assert.equal(body.indexOf("Started"), workRow(lines).indexOf("▸") + 1, lines.join("\n"));
+
+  // The work row opens on its own: the job's command, and what pi-processes has of its log.
+  click(chat, "ticker  running", 14);
+  lines = raw();
+  assert.ok(lines.some((line) => line.includes("▾") && line.includes("ticker")), lines.join("\n"));
+  assert.ok(lines.some((line) => line.includes("$ x")), lines.join("\n"));
+  assert.ok(lines.some((line) => line.includes("Logs unavailable.")), lines.join("\n"));
+});
+
+test("a chat rebuilt after compaction lets go of the components it dropped", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
+  setFlagsFromString("--expose-gc");
+  const gc = runInNewContext("gc") as () => void;
+  resetGroups();
+  const chat = new Container();
+  // Built in a function of its own, so nothing on this stack keeps them alive.
+  const dropped = (() => {
+    const a = bash("ls", "a");
+    const streaming = new AssistantMessageComponent(undefined, true);
+    chat.addChild(textStep("Checking.", a.id));
+    chat.addChild(a.component);
+    chat.addChild(streaming);
+    agentRunning.set(true);
+    try {
+      // A carrier with live thinking: the two places that kept components by
+      // strong reference are the live row's text and the carrier's message key.
+      const message = { role: "assistant", content: [{ type: "thinking", thinking: "先想一下目录里有什么。" }], timestamp: 7, provider: "p", model: "m" };
+      streaming.updateContent(message as any, true);
+      assert.ok(visible(frame(chat)).some((line) => line.includes("thinking  先想一下")), frame(chat).join("\n"));
+    } finally {
+      agentRunning.set(false);
+    }
+    return { carrier: new WeakRef(streaming), tool: new WeakRef(a.component) };
+  })();
+
+  // pi clears the chat and builds it again from what compaction kept.
+  chat.clear();
+  const b = bash("pwd", "/tmp");
+  chat.addChild(textStep("Again.", b.id));
+  chat.addChild(b.component);
+  frame(chat);
+
+  // The repaint that settles a stalled thinking row holds its component until it fires.
+  t.mock.timers.tick(THOUGHT_LIVE_MS + 100);
+  // A WeakRef keeps its target until the current job ends.
+  await new Promise((resolve) => setImmediate(resolve));
+  gc();
+  assert.equal(dropped.carrier.deref(), undefined, "the dropped carrier can be collected");
+  assert.equal(dropped.tool.deref(), undefined, "so can the group it carried");
 });

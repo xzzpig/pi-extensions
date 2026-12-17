@@ -51,7 +51,7 @@ test("pure transcript render helpers clean chrome and preserve tidy display feat
     assert.deepEqual(cleanFrame.rows.map((row) => row?.text.trimEnd() ?? null), [null, "hello", null]);
     const rail = ["────────────────", "│ hello", "────────────────"];
     const cleanRail = cleanTranscriptRows(rail, 0, rail.length - 1);
-    assert.deepEqual(cleanRail.rows.map((row) => row?.text.trimEnd() ?? null), [null, "hello", null]);
+    assert.deepEqual(cleanRail.rows.map((row) => row?.text.trimEnd() ?? null), rail, "unlabelled rules may be authored text");
     const copiedText = cleanFrame.rows.flatMap((row) => (row ? [row.text] : [])).join("\n");
     assert.doesNotMatch(copiedText, /[╭╮│╰─]/, "cleanCopy omits frame edges and rails");
 
@@ -65,7 +65,7 @@ test("pure transcript render helpers clean chrome and preserve tidy display feat
       ["```fish", "  echo ready", "```"],
       { lang: "fish", text: "echo ready" },
       40,
-      { theme: fakeTheme as never, icons: true, enabled: true, splitDiff: false, splitDiffMinWidth: 72, canCopy: false },
+      { theme: fakeTheme as never, icons: true, enabled: true, splitDiff: false, splitDiffMinWidth: 72, canCopy: false, ruleColor: "accent" },
     );
     assert.ok(codeBlock, "enabled code blocks are transformed");
     const codeRows = codeBlock.lines.map(stripVTControlCharacters);

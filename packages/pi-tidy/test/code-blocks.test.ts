@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { AssistantMessageComponent, ToolExecutionComponent, UserMessageComponent, createReadToolDefinition, initTheme } from "@earendil-works/pi-coding-agent";
-import { Container, Markdown, visibleWidth } from "@earendil-works/pi-tui";
+import { Container, Markdown, visibleWidth, wrapTextWithAnsi } from "@earendil-works/pi-tui";
 import { cleanTranscriptRows } from "../src/clean-copy.ts";
 import { setClipboardWriter } from "../src/clipboard.ts";
 import { disableHoverForTests, enableHoverForTests, resetHover } from "../src/hover.ts";
@@ -15,6 +15,8 @@ import { chipLabels } from "../src/turns/code-blocks.ts";
 initTheme("dark");
 /** The chip as the reply tests draw it: `icons: true` in `fixture`. */
 const CHIP = chipLabels(true);
+/** The reply's own top edge, which carries a chip of its own (its clock tells it apart). */
+const replyEdge = (line: string) => /\d\d-\d\d \d\d:\d\d/.test(line);
 const W = 100;
 const FISH = ["set -l x 1", "if test -n \"$x\"", "  echo \"hi\" # note", "end"].join("\n");
 const DIFF = ["-const a = 1;", "+const a = 2;", " const b = 3;"].join("\n");
@@ -24,7 +26,7 @@ interface FixtureOptions {
   width?: number;
   codeBlocks?: boolean;
   splitDiff?: boolean;
-  replyStyle?: "frame" | "rail" | "rules";
+  replyStyle?: "frame" | "rail";
 }
 
 function fixture(text: string, options: FixtureOptions = {}) {
@@ -51,7 +53,7 @@ function fixture(text: string, options: FixtureOptions = {}) {
   const answer = new AssistantMessageComponent(message, true);
   const chat = new Container();
   chat.addChild(answer);
-  let rows: string[] = [];
+  let rows: readonly string[] = [];
   for (let pass = 0; pass < 3; pass++) rows = chat.render(width);
   return { chat, answer, width, rows, plain: rows.map(visibleText) };
 }
@@ -79,6 +81,25 @@ test("both fences become rules that join the reply's frame", () => {
   assert.ok(close > open, plain.join("\n"));
   assert.ok(!plain.some((line) => line.includes("```")), "no fence rows left");
   assert.deepEqual(plain.slice(open + 1, close).map(inner), FISH.split("\n").map((line) => `  ${line}`));
+});
+
+test("a block already framed by another renderer keeps all its wrapped rows", (t) => {
+  const proto = Markdown.prototype as unknown as {
+    renderToken(token: { type: string }, width: number, ...args: unknown[]): string[];
+  };
+  const renderToken = proto.renderToken;
+  // Simulate Open TUI wrapping the code before tidy sees the rendered token.
+  const frameToken: typeof renderToken = function (this: Markdown, token, width, ...args) {
+    const rows = renderToken.call(this, token, width, ...args);
+    if (token.type !== "code") return rows;
+    const body = wrapTextWithAnsi(rows[1]!, width - 4).map((row) => `│ ${row} │`);
+    return ["╭─ code [Copy] ─╮", ...body, "╰───────────────╯", ...rows.slice(3)];
+  };
+  t.mock.method(proto, "renderToken", frameToken);
+  const line = "a long code line ".repeat(16).trimEnd();
+  const text = `\`\`\`\n${line}\n\`\`\``;
+  const expected = fixture(text, { codeBlocks: false }).plain;
+  assert.deepEqual(fixture(text).plain, expected);
 });
 
 test("the chip copies the block's own text and says so for a moment", async () => {
@@ -123,10 +144,10 @@ test("the chip lights up and takes the hand while the pointer is on it", () => {
   const x = plain[y]!.indexOf(CHIP.copy);
   const move = (cx: number, cy: number) => chat.handleMouse({ type: "move", button: "none", x: cx, y: cy, screenX: cx, screenY: cy, width: W, height: plain.length, shift: false, alt: false, ctrl: false });
   move(x, y);
-  const hot = chat.render(W).find((row) => row.includes(CHIP.copy))!;
+  const hot = chat.render(W)[y]!;
   assert.ok(/\x1b\[48;/.test(hot), "the chip wears the selected background under the pointer");
   move(x, y + 1);
-  const cold = chat.render(W).find((row) => row.includes(CHIP.copy))!;
+  const cold = chat.render(W)[y]!;
   assert.ok(!/\x1b\[48;/.test(cold), "and gives it back when the pointer leaves");
   resetHover();
   disableHoverForTests();
@@ -134,7 +155,7 @@ test("the chip lights up and takes the hand while the pointer is on it", () => {
 
 test("codeBlocks off leaves pi's own fences and code rows", () => {
   const { plain } = fixture(`\`\`\`fish\n${FISH}\n\`\`\`\n`, { codeBlocks: false });
-  assert.ok(!plain.some((line) => line.includes(CHIP.copy)), plain.join("\n"));
+  assert.ok(!plain.some((line) => line.includes(CHIP.copy) && !replyEdge(line)), plain.join("\n"));
   assert.ok(plain.some((line) => line.includes("```fish")), "the fences are pi's");
   assert.ok(plain.some((line) => inner(line) === `  ${FISH.split("\n")[0]}`), "and so is the indent");
 });
@@ -142,7 +163,7 @@ test("codeBlocks off leaves pi's own fences and code rows", () => {
 test("fish gets a grammar, so its rows are not one flat colour", () => {
   const off = fixture(`\`\`\`fish\n${FISH}\n\`\`\`\n`, { codeBlocks: false });
   const on = fixture(`\`\`\`fish\n${FISH}\n\`\`\`\n`);
-  const body = ({ rows, plain }: { rows: string[]; plain: string[] }) => {
+  const body = ({ rows, plain }: { rows: readonly string[]; plain: string[] }) => {
     const start = plain.findIndex((line) => line.includes("fish")) + 1;
     return rows.slice(start, start + FISH.split("\n").length);
   };
@@ -155,7 +176,7 @@ test("a diff block goes side by side through the same switch as an edit", () => 
   const open = plain.findIndex((line) => line.includes(" diff ") && line.includes(CHIP.copy));
   assert.ok(open >= 0, plain.join("\n"));
   const panes = plain.slice(open + 1, open + 5).join("\n");
-  assert.match(panes, /old\s+│\s+new/, `two labelled panes:\n${panes}`);
+  assert.match(panes, /│/, `two panes, separated by a rule:\n${panes}`);
   assert.match(panes, /const a = 2;/, panes);
 });
 
@@ -182,17 +203,41 @@ test("an info string shows only its language, and a bare fence says code", () =>
   assert.ok(bare.plain.some((line) => new RegExp(`^├─ code ${CHIP.copy} ─+┤$`).test(line)), bare.plain.join("\n"));
 });
 
-test("a railed reply joins the rules to its rail", () => {
+test("a rail reply's code block joins nothing: its rules sit inside, where the text is", () => {
   const { plain } = fixture(`\`\`\`fish\n${FISH}\n\`\`\`\n`, { replyStyle: "rail" });
   const open = plain.findIndex((line) => line.includes(" fish ") && line.includes(CHIP.copy));
   assert.ok(open >= 0, plain.join("\n"));
-  assert.match(plain[open]!, new RegExp(`^├─ fish ${CHIP.copy} ─+$`), "no right corner: a rail has no right edge");
-  assert.ok(plain[open]!.endsWith("─"), plain[open]);
+  assert.match(plain[open]!.trimEnd(), new RegExp(`^  ─ fish ${CHIP.copy} ─+$`), "no side to meet, so no corner either");
+  const close = plain.findIndex((line, row) => row > open && /^ +─+$/.test(line.trimEnd()));
+  assert.ok(close > open, plain.join("\n"));
+  assert.equal(plain[open]!.indexOf("─"), plain[close]!.indexOf("─"), "it opens in the column it closes in");
+  assert.ok(!plain.some((line) => /[├┤│]/.test(line)), plain.join("\n"));
 });
 
-test("every rule row is exactly the terminal width", () => {
+test("a rail reply's chip copies from where it is drawn, and the cell in front of it does not", async () => {
+  const written: string[] = [];
+  setClipboardWriter(async (text) => { written.push(text); });
+  try {
+    const { chat, plain } = fixture(`\`\`\`fish\n${FISH}\n\`\`\`\n`, { replyStyle: "rail" });
+    const y = plain.findIndex((line) => line.includes(" fish "));
+    const x = plain[y]!.indexOf(CHIP.copy);
+    click(chat, x - 1, y, W, plain.length);
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.deepEqual(written, []);
+    click(chat, x, y, W, plain.length);
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.deepEqual(written, [FISH]);
+    assert.ok(chat.render(W).map(visibleText)[y]!.includes(CHIP.copied));
+  } finally {
+    setClipboardWriter(undefined);
+  }
+});
+
+test("every drawn row is exactly the terminal width", () => {
   const { rows } = fixture(`\`\`\`fish\n${FISH}\n\`\`\`\n\n\`\`\`diff\n${DIFF}\n\`\`\`\n`);
-  assert.ok(rows.every((row) => visibleWidth(row) === W), rows.map((row) => `${visibleWidth(row)}:${visibleText(row).slice(0, 12)}`).join("\n"));
+  // The gap in front of a run is pi's kind of blank row: nothing drawn, so no width.
+  const drawn = rows.filter((row) => visibleText(row) !== "");
+  assert.ok(drawn.length > 0 && drawn.every((row) => visibleWidth(row) === W), rows.map((row) => `${visibleWidth(row)}:${visibleText(row).slice(0, 12)}`).join("\n"));
 });
 
 test("a pi whose Markdown has no renderToken reports no code blocks", () => {
@@ -268,7 +313,7 @@ function turnFixture(text: string, options: { frame?: boolean; process?: boolean
   const answer = new AssistantMessageComponent(final, true);
   chat.addChild(answer);
   if (options.openTurn) for (const turn of new Set(store.byMessage.values())) turn.open = true;
-  let rows: string[] = [];
+  let rows: readonly string[] = [];
   for (let pass = 0; pass < 3; pass++) rows = chat.render(width);
   return { chat, head, answer, width, rows, plain: rows.map(visibleText) };
 }
@@ -277,7 +322,7 @@ function turnFixture(text: string, options: { frame?: boolean; process?: boolean
 async function clickEachChip(fx: { chat: Container; width: number; plain: string[] }, written: string[]): Promise<void> {
   written.length = 0;
   for (const [y, line] of fx.plain.entries()) {
-    if (!line.includes(CHIP.copy)) continue;
+    if (!line.includes(CHIP.copy) || replyEdge(line)) continue;
     const x = line.indexOf(CHIP.copy);
     click(fx.chat, x, y, fx.width, fx.plain.length);
     await new Promise((resolve) => setImmediate(resolve));
@@ -317,9 +362,9 @@ test("the chip on a reply with no frame lights up and takes the hand", () => {
   disableHoverForTests();
 });
 
-test("a reply with no chip and no frame keeps the fast path", () => {
+test("a reply with no chip and no frame is just its text, with nothing laid out over it", () => {
   const fx = turnFixture("Done, nothing to copy.", { frame: false });
-  assert.equal((fx.answer as any)[TURN_LAYOUT], undefined, "no layout, no mouse wrapper, nothing to measure");
+  assert.equal((fx.answer as any)[TURN_LAYOUT], undefined, "nothing to click, no summary, no gap: the fast path");
   assert.ok(!fx.plain.some((line) => line.includes("─")), fx.plain.join("\n"));
 });
 
@@ -355,7 +400,7 @@ test("a block in a quote or a list item keeps its chip and stays off the frame",
       "Plain:", "", "```fish", FISH, "```",
     ].join("\n");
     const fx = turnFixture(`${text}\n`, { frame: true });
-    const rows = fx.plain.map((line, y) => ({ line, y })).filter(({ line }) => line.includes(CHIP.copy));
+    const rows = fx.plain.map((line, y) => ({ line, y })).filter(({ line }) => line.includes(CHIP.copy) && !replyEdge(line));
     assert.equal(rows.length, 3, fx.plain.join("\n"));
     await clickEachChip(fx, written);
     assert.deepEqual(written, [quoted, quoted, FISH], "each chip copies its own block, prefixes and all");

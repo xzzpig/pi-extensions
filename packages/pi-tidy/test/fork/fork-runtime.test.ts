@@ -41,10 +41,10 @@ test("fork omission defaults do not mutate upstream loadConfig defaults", () => 
     assert.equal(fork.backgroundJobs, false);
     assert.equal(fork.cleanCopy, false);
     assert.deepEqual(fork.toolColors, {});
-    assert.equal(fork.userMessageStyle, "frame");
+    assert.equal(fork.userMessageStyle, "rail");
     assert.equal(fork.dedupeErrors, true);
     assert.equal(fork.hexSwatches, true);
-    assert.equal(fork.finalReplyStyle, "frame");
+    assert.equal(fork.finalReplyStyle, "rail");
     assert.equal(fork.codeBlocks, true);
 
     // The upstream loader still has its own original defaults after fork adaptation.
@@ -90,7 +90,7 @@ test("explicit tidy settings override fork defaults, including the new frameTool
       assert.equal(fork.userMessageStyle, "rail");
       assert.equal(fork.dedupeErrors, false);
       assert.equal(fork.hexSwatches, false);
-      assert.equal(fork.finalReplyStyle, "rules");
+      assert.equal(fork.finalReplyStyle, "rail");
       assert.equal(fork.codeBlocks, false);
     },
   );
