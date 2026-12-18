@@ -6,6 +6,8 @@ The terminal dashboard is a component that a real terminal draws. Pi's RPC mode 
 
 Nothing is added to a request, a tool or a prompt, so this has no effect on the prompt cache. The code loads when the first request arrives.
 
+RPC requests do not count as user confirmation or grant trust to verification commands. Workflow restrictions and confirmation dialogs still apply.
+
 ## Request and reply
 
 ```js
@@ -61,7 +63,7 @@ Returns `{ v, effective, global, project, diagnostics }`: the settings in force,
 | `name` | Params | Same as |
 | --- | --- | --- |
 | `command` | `id`, `args?` | any slash command, by id (see below) |
-| `settings.set` | `scope` (`"global"` or `"project"`), `path` (list of keys), `value` | a change in `/goal-settings`, with the same checks and effects (for example the tool list follows `disableTasks`) |
+| `settings.set` | `scope` (`"global"`, `"project"` or `"local"`), `path` (list of keys), `value` | a change in `/goal-settings`, with the same checks and effects (for example the tool list follows `disableTasks`) |
 | `settings.unset` | `scope`, `path` | clearing a setting in `/goal-settings` |
 | `pause`, `resume`, `refresh` | none | `command` with `goal-pause`, `goal-resume`, `goal-refresh` |
 | `auditor.on`, `auditor.off` | none | the auditor toggle, but you name the state, so repeating it is safe |

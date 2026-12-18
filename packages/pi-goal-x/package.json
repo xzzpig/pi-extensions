@@ -46,6 +46,7 @@
     "docs/architecture.md",
     "docs/prompt-caching.md",
     "docs/advanced-usage.md",
+    "docs/host-rpc.md",
     "docs/project-local-settings.md",
     "docs/auto-continuation-gate.md",
     "docs/provider-error-recovery.md",

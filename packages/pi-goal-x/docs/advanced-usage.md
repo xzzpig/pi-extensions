@@ -78,11 +78,11 @@ Verification contract: the export tests pass. Verify command: `npm test`
 
 When the agent asks to complete, pi-goal-x runs the command in the project folder (5 minute limit). If it fails, the completion is rejected with the end of its output and no audit is spent. If it passes, the output is given to the auditor as evidence.
 
-A command only runs after you have seen it: confirming a draft or a tweak, or typing `/goal-direct`, trusts that exact command for that project. The trust list is `pi-goal-x-trusted-verify.json` in your Pi agent folder, not in the project, so a goal file that arrives with a repository cannot run commands on its own. A command that has not been confirmed is skipped, and you are told.
+Confirm the exact command for this project in the draft or tweak dialog, or accept the trust prompt for a direct command. RPC calls and automatic confirmations do not grant trust. Pi stores the trust list in `pi-goal-x-trusted-verify.json` in your Pi agent folder, not the repository. Without trust, completion is blocked before execution or audit. Confirm the command via `/goal-tweak` and retry.
 
 ## Audit limits
 
-Audits have no limit by default. To stop a runaway audit, set `auditorTimeoutMinutes` (minutes) or `auditorMaxToolCalls`; `0` means no limit. An audit that goes past either ends without a verdict, the goal stays open, and requesting completion again starts a new audit.
+The default audit timeout is 30 minutes. Set `auditor.timeoutMs` to a positive number of milliseconds to override it. A zero legacy `auditorTimeoutMinutes` does not disable the default timeout. `auditor.maxToolCalls` defaults to `0` (unlimited calls). Exceeding either limit prevents completion; retrying starts a new audit.
 
 ## Draft style
 
@@ -106,7 +106,7 @@ Goal state is refreshed at the request tail while the system prompt and conversa
 
 ## Changing a token budget
 
-Use the existing tweak flow: `/goal-tweak remove the token budget` or `/goal-tweak set the token budget to 50000`. The proposal shows the current and proposed limits before confirmation. A budget is a total lifetime limit, not an additional allocation. It counts uncached input and output tokens of every request the goal causes: the agent's turns (including the one that completes, pauses or blocks the goal), the completion audit and the Blocker Oracle. Cache reads and writes are not counted. consumed tokens and completed work are preserved. Omitting a budget change retains the current limit.
+Use the existing tweak flow: `/goal-tweak remove the token budget` or `/goal-tweak set the token budget to 50000`. The proposal shows the current and proposed limits before confirmation. A budget is a total lifetime limit, not an additional allocation. The budget covers goal turns, completion audits, supervisor Q&A and Blocker Oracle consultations. Audit usage includes input, output, cache reads and cache writes. The ledger itemizes auditor and supervisor usage separately, but both count against the same budget. Changing the limit preserves spent tokens and completed work. Omitting a budget change retains the current limit.
 
 After confirmation, a goal stopped only by its budget can continue if the revised limit allows it and scheduling permits. A still-exhausted budget keeps it stopped. Other-session ownership, interrupted execution and exhausted autonomous-run allowances still require their existing recovery steps. Creation and tweak results always show the effective budget.
 
