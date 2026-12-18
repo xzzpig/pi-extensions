@@ -1,12 +1,7 @@
 import { existsSync, readFileSync, statSync } from "node:fs";
 import type { ZodError } from "zod";
 import { mergeFlatPermissions } from "#src/policy/permission-merge";
-import type {
-  DeepReadonly,
-  FlatPermissionConfig,
-  PatternValue,
-} from "#src/types";
-import { isDenyWithReason, isPermissionState } from "#src/types";
+import type { DeepReadonly, FlatPermissionConfig } from "#src/types";
 import {
   type DeclarationScope,
   type DeclaredCommandEffects,
@@ -137,52 +132,6 @@ function consumeString(input: string, start: number): ScanSegment {
     if (char === quote) break;
   }
   return { output, nextIndex: i };
-}
-
-/**
- * Normalize a raw `permission` value from parsed JSON into a FlatPermissionConfig.
- * Accepts PermissionState strings and DenyWithReason objects inside pattern
- * maps. Drops non-object top-level values, invalid PermissionState strings, and
- * invalid action values inside object maps.
- */
-export function normalizeFlatPermissionValue(
-  value: unknown,
-): FlatPermissionConfig | undefined {
-  if (!value || typeof value !== "object" || Array.isArray(value)) {
-    return undefined;
-  }
-  const record = value as Record<string, unknown>;
-  const normalized: FlatPermissionConfig = {};
-  let hasAny = false;
-
-  for (const [key, val] of Object.entries(record)) {
-    if (typeof val === "string") {
-      if (isPermissionState(val)) {
-        normalized[key] = val;
-        hasAny = true;
-      }
-    } else if (typeof val === "object" && val !== null && !Array.isArray(val)) {
-      const map: Record<string, PatternValue> = {};
-      let mapHasAny = false;
-      for (const [pattern, action] of Object.entries(
-        val as Record<string, unknown>,
-      )) {
-        if (isDenyWithReason(action)) {
-          map[pattern] = action;
-          mapHasAny = true;
-        } else if (isPermissionState(action)) {
-          map[pattern] = action;
-          mapHasAny = true;
-        }
-      }
-      if (mapHasAny) {
-        normalized[key] = map;
-        hasAny = true;
-      }
-    }
-  }
-
-  return hasAny ? normalized : undefined;
 }
 
 /**
@@ -594,6 +543,18 @@ export function detectUnusableDialogKeys(
  * Returns an empty config with an issue if the file cannot be parsed.
  */
 export function loadUnifiedConfig(path: string): UnifiedConfigLoadResult {
+  return loadConfigFile(path, parseUnifiedConfigText);
+}
+
+/**
+ * Load a file whose text `parse` turns into a config: an absent file is an
+ * empty config with no issues, an unreadable one a single read failure, and
+ * `parse` is called only with text that was read.
+ */
+export function loadConfigFile(
+  path: string,
+  parse: (raw: string) => UnifiedConfigLoadResult,
+): UnifiedConfigLoadResult {
   if (!existsSync(path)) {
     return { config: {}, issues: [] };
   }
@@ -604,7 +565,7 @@ export function loadUnifiedConfig(path: string): UnifiedConfigLoadResult {
   } catch (error) {
     return unreadableConfig(error);
   }
-  return parseUnifiedConfigText(raw);
+  return parse(raw);
 }
 
 /**
