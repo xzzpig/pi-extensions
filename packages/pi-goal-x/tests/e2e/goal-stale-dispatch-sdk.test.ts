@@ -4,8 +4,8 @@ import {execFile} from "node:child_process";
 import {promisify} from "node:util";
 import {fileURLToPath} from "node:url";
 
-// Each test runs its own worker process, so they run side by side.
-describe("real SDK: stale dispatches", { concurrency: true }, () => {
+// Each test runs its own worker process; keep the two short-budget workers serial.
+describe("real SDK: stale dispatches", { concurrency: 1 }, () => {
 	for (const handoff of [false, true]) test(`real SDK: rejected dispatches preserve replacement completion${handoff ? " after mid-run creation" : ""}`, {timeout: 15000}, async () => {
 		const {NODE_TEST_CONTEXT: _dropped, ...env} = process.env;
 		const {stdout} = await promisify(execFile)(process.execPath, ["--experimental-strip-types", fileURLToPath(new URL("../support/stale-dispatch-sdk-worker.mjs", import.meta.url)), ...(handoff ? ["--handoff"] : [])], {env, timeout: 12000});

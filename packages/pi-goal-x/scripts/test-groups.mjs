@@ -35,7 +35,7 @@ export function planTestGroups(discovered) {
 		{ name: "unit", files: [...(discovered.unitFiles ?? [])], adapter: true, clearNodeOptions: false },
 		{ name: "integration", files: stubIntegration, adapter: true, clearNodeOptions: false },
 		{ name: "sdk", files: sdkFiles, adapter: false, clearNodeOptions: true },
-		{ name: "e2e", files: [...e2eFiles], adapter: true, clearNodeOptions: false },
+		{ name: "e2e", files: [...e2eFiles], adapter: true, clearNodeOptions: false, testConcurrency: 1 },
 	];
 	// Only the requested suite(s) run: `test:unit` must never drag the integration
 	// debt (or the real-SDK group) into its own exit code.
@@ -53,6 +53,7 @@ export function planTestGroups(discovered) {
 export function groupArgs(group, { adapterPath, isolationArgs = [] } = {}) {
 	const args = [];
 	if (group.adapter && adapterPath) args.push("--import", adapterPath);
+	if (group.testConcurrency !== undefined) args.push(`--test-concurrency=${group.testConcurrency}`);
 	args.push("--experimental-strip-types", "--test", ...isolationArgs, ...group.files);
 	return args;
 }

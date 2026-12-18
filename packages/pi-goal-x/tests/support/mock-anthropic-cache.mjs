@@ -20,6 +20,7 @@
  */
 import crypto from 'node:crypto';
 import http from 'node:http';
+import { configureFixtureHttpServer, readUtf8Body } from './fork-fixture-http.mjs';
 
 const FIVE_MINUTES = 5 * 60_000;
 const ONE_HOUR = 60 * 60_000;
@@ -117,8 +118,7 @@ export class AnthropicCacheModel {
  */
 export async function startMockAnthropic({ model = new AnthropicCacheModel(), onRequest } = {}) {
 	const server = http.createServer(async (req, res) => {
-		let text = '';
-		for await (const chunk of req) text += chunk;
+		const text = await readUtf8Body(req);
 		const body = JSON.parse(text);
 		const result = model.process(body);
 		if (result.error) {
@@ -152,6 +152,7 @@ export async function startMockAnthropic({ model = new AnthropicCacheModel(), on
 		event('message_stop', {});
 		res.end();
 	});
+	configureFixtureHttpServer(server);
 	await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
 	return { server, model, url: `http://127.0.0.1:${server.address().port}`, close: () => new Promise(resolve => server.close(resolve)) };
 }

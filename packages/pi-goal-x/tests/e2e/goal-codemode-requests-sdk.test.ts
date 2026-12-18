@@ -45,17 +45,19 @@ const jobFor = (args: string[]): [Job, Job] => [args, ["plain", ...args.slice(1)
 const descriptionJobs: [Job, Job] = jobFor(["goal", "description"]);
 const allJobs = [...cases.flatMap(({ args }) => jobFor(args)), ...descriptionJobs];
 
-// Every run is a job; the jobs are dealt out to one worker process per core and all the workers run side by side.
+// Every run is a job; the jobs are dealt out to at most four worker processes, and the pool starts on first use.
 const results = new Map<string, Row[]>();
 async function runAll() {
-	const workers = Math.min(availableParallelism(), allJobs.length);
+	const workers = Math.min(4, availableParallelism(), allJobs.length);
 	const shares: Job[][] = Array.from({ length: workers }, () => []);
 	allJobs.forEach((job, i) => shares[i % workers]!.push(job));
 	const done = await Promise.all(shares.map(runJobs));
 	shares.forEach((share, w) => share.forEach((job, i) => results.set(job.join(" "), done[w]![i]!)));
 }
-const ready = runAll();
-const rowsOf = async (args: string[]): Promise<Row[]> => { await ready; return results.get(args.join(" "))!; };
+// Start lazily: with --test-isolation=none every e2e file is loaded before any
+// test runs, so a top-level pool would compete with unrelated test files.
+let ready: Promise<void> | undefined;
+const rowsOf = async (args: string[]): Promise<Row[]> => { ready ??= runAll(); await ready; return results.get(args.join(" "))!; };
 
 describe("codemode and the request prefix", () => {
 	for (const { name, args } of cases) {

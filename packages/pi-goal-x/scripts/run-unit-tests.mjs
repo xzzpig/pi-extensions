@@ -4,6 +4,7 @@ import { join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import { affectedTests } from "./affected-tests.mjs";
 import { changedFiles } from "./ci-scope.mjs";
+import { createTestCompileCache } from "./fork-test-compile-cache.mjs";
 
 const projectRoot = fileURLToPath(new URL("../", import.meta.url));
 const testsRoot = join(projectRoot, "tests");
@@ -179,12 +180,19 @@ const executed = [];
 for (const group of groups) {
 	const env = { ...process.env };
 	if (group.clearNodeOptions) delete env.NODE_OPTIONS;
+	const compileCache = createTestCompileCache();
+	env.NODE_COMPILE_CACHE = compileCache.dir;
 	console.log(`[runner] group '${group.name}': ${group.files.length} file(s)${group.adapter ? "" : " (real SDK, no stub adapter)"}`);
-	const result = spawnSync(process.execPath, groupArgs(group, { adapterPath, isolationArgs }), {
-		cwd: projectRoot,
-		stdio: "inherit",
-		env,
-	});
+	let result;
+	try {
+		result = spawnSync(process.execPath, groupArgs(group, { adapterPath, isolationArgs }), {
+			cwd: projectRoot,
+			stdio: "inherit",
+			env,
+		});
+	} finally {
+		compileCache.cleanup();
+	}
 	if (result.error) throw result.error;
 	const status = result.status ?? 1;
 	executed.push({ name: group.name, status });

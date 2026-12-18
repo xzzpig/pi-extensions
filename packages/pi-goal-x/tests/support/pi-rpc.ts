@@ -9,6 +9,7 @@ import http from "node:http";
 import path from "node:path";
 import type {TestContext} from "node:test";
 import {removeDir, tempDir} from "./fs.ts";
+import {configureFixtureHttpServer, observeFixtureConnections, readUtf8Body} from "./fork-fixture-http.mjs";
 
 const root = path.resolve(import.meta.dirname!, "..", "..");
 export const PI = path.join(root, "node_modules", ".bin", "pi");
@@ -39,9 +40,7 @@ export async function startPi(t: TestContext, options: RpcOptions = {}) {
 	let requests = 0;
 	const requestBodies: any[] = [];
 	const server = http.createServer((req, res) => {
-		let body = "";
-		req.on("data", (d) => { body += d; });
-		req.on("end", () => {
+		readUtf8Body(req).then((body) => {
 			requests++;
 			requestBodies.push(JSON.parse(body));
 			const chunk = (delta: object, finish: string | null = null) => res.write(`data: ${JSON.stringify({id: "f", object: "chat.completion.chunk", created: 1, model: "fixture", choices: [{index: 0, delta, finish_reason: finish}], ...(finish ? {usage: {prompt_tokens: 10, completion_tokens: 5, total_tokens: 15}} : {})})}\n\n`);
@@ -65,6 +64,8 @@ export async function startPi(t: TestContext, options: RpcOptions = {}) {
 			res.end("data: [DONE]\n\n");
 		});
 	});
+	configureFixtureHttpServer(server);
+	const countConnections = observeFixtureConnections(server);
 	await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
 	const work = options.reuse ?? tempDir("goal-rpc-e2e-");
 	const agentDir = path.join(work, "agent");
@@ -137,5 +138,5 @@ export async function startPi(t: TestContext, options: RpcOptions = {}) {
 	const goalFiles = (dir: "" | "archived" = "") => { try { return readdirSync(path.join(projectDir, ".pi", "goals", dir)).filter((n) => n.endsWith(".md") || n.endsWith(".json")); } catch { return []; } };
 	/** Text of the notifications since `from`. */
 	const said = (from = 0) => notifications.slice(from).map((n) => n.message).join("\n");
-	return {kill, workDir: work, send, sync, wait, idle, notifications, dialogs, events, projectDir, goalFiles, said, requests: () => requests, requestBodies, stderr: () => stderr, readProject: (file: string) => readFileSync(path.join(projectDir, file), "utf8")};
+	return {kill, workDir: work, send, sync, wait, idle, notifications, dialogs, events, projectDir, goalFiles, said, requests: () => requests, connections: () => countConnections(), providerUrl: () => `http://127.0.0.1:${(server.address() as {port: number}).port}/v1`, requestBodies, stderr: () => stderr, readProject: (file: string) => readFileSync(path.join(projectDir, file), "utf8")};
 }

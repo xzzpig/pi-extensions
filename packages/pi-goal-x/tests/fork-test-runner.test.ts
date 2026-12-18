@@ -17,6 +17,7 @@ import {
 	validateForkTestList,
 } from "../scripts/fork-test-runner.mjs";
 import { SDK_TEST_FILES, groupArgs, planTestGroups } from "../scripts/test-groups.mjs";
+import { createTestCompileCache } from "../scripts/fork-test-compile-cache.mjs";
 
 describe("fork test runner", () => {
 	it("pins a non-empty list of existing .test.ts fork suites", () => {
@@ -71,6 +72,31 @@ describe("fork test runner", () => {
 		assert.equal(sdkArgs.includes("/x/test-adapter-hooks.mjs"), false);
 		assert.equal(stubArgs.includes("/x/test-adapter-hooks.mjs"), true);
 		assert.ok(stubArgs.indexOf("--test-isolation=none") < stubArgs.indexOf(integration.files[0]!));
+	});
+
+	it("serializes heavy e2e files through the runner concurrency flag", () => {
+		const groups = planTestGroups({ e2eFiles: ["tests/e2e/a.test.ts"], suite: "e2e" });
+		const e2e = groups.find((group) => group.name === "e2e");
+		assert.ok(e2e);
+		assert.equal(e2e.testConcurrency, 1);
+		const args = groupArgs(e2e, { adapterPath: "/x/test-adapter-hooks.mjs" });
+		assert.ok(args.includes("--test-concurrency=1"));
+		assert.ok(args.indexOf("--test-concurrency=1") < args.indexOf(e2e.files[0]!));
+	});
+
+	it("gives each test group an isolated, cleaned temporary compile cache", () => {
+		const first = createTestCompileCache();
+		const second = createTestCompileCache();
+		try {
+			assert.ok(existsSync(first.dir));
+			assert.ok(existsSync(second.dir));
+			assert.notEqual(first.dir, second.dir);
+		} finally {
+			first.cleanup();
+			second.cleanup();
+		}
+		assert.equal(existsSync(first.dir), false);
+		assert.equal(existsSync(second.dir), false);
 	});
 
 	it("plans every non-empty group and drops empty ones", () => {

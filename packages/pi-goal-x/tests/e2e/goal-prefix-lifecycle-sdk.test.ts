@@ -11,8 +11,8 @@ async function run(env: Record<string, string>, worker = support("prefix-lifecyc
 	return JSON.parse(stdout.trim().split("\n").at(-1)!);
 }
 
-// Each test starts its own worker processes with their own folder and port, so they run side by side.
-describe("prefix lifecycle with the real SDK", { concurrency: true }, () => {
+// Each test starts its own worker processes with their own folder and port; cap the heavy walks at two side by side.
+describe("prefix lifecycle with the real SDK", { concurrency: 2 }, () => {
 	test("real SDK, OpenAI-style: a goal's whole life keeps every request a prefix of the next", { timeout: 120000 }, async () => {
 		const result = await run({ API: "openai" });
 		assert.equal(result.passed, true);

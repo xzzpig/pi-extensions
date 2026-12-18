@@ -4,6 +4,7 @@ export interface TestGroup {
 	files: string[];
 	adapter: boolean;
 	clearNodeOptions: boolean;
+	testConcurrency?: number;
 }
 export declare const SDK_TEST_FILES: readonly string[];
 export declare function planTestGroups(discovered: {

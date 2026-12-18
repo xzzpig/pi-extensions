@@ -17,6 +17,7 @@ import { spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { createTestCompileCache } from "./fork-test-compile-cache.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 export const PACKAGE_ROOT = path.dirname(here);
@@ -92,7 +93,17 @@ function main(argv) {
 	const args = ["--experimental-strip-types", "--test"];
 	for (const preload of PRELOADS) args.push("--import", preload);
 	args.push(...FORK_TEST_FILES);
-	const result = spawnSync(process.execPath, args, { cwd: PACKAGE_ROOT, stdio: "inherit" });
+	const compileCache = createTestCompileCache();
+	let result;
+	try {
+		result = spawnSync(process.execPath, args, {
+			cwd: PACKAGE_ROOT,
+			stdio: "inherit",
+			env: { ...process.env, NODE_COMPILE_CACHE: compileCache.dir },
+		});
+	} finally {
+		compileCache.cleanup();
+	}
 	if (result.error) throw result.error;
 	console.log(`[fork-test-runner] ${FORK_TEST_FILES.length} fork suite(s) executed; live E2E excluded.`);
 	return result.status ?? 1;
