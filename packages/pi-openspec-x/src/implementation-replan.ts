@@ -33,6 +33,9 @@ export async function confirmOriginalWindow(
 const GOAL_FILES_MODULE: string =
   "@xzzpig/pi-goal-x/extensions/storage/goal-files.ts";
 
+const GOAL_FORMAT_MODULE: string =
+  "@xzzpig/pi-goal-x/extensions/storage/goal-file-format.ts";
+
 const GOAL_ROOT_MODULE: string =
   "@xzzpig/pi-goal-x/extensions/storage/goal-root.ts";
 
@@ -40,9 +43,12 @@ const GOAL_ROOT_MODULE: string =
 export async function loadOpenGoalBindingCheck() {
   const {
     GOALS_DIR,
-    parseGoalContentCached,
   }: typeof import("@xzzpig/pi-goal-x/extensions/storage/goal-files.ts") =
     await import(GOAL_FILES_MODULE);
+  const {
+    parseGoalFileContent,
+  }: typeof import("@xzzpig/pi-goal-x/extensions/storage/goal-file-format.ts") =
+    await import(GOAL_FORMAT_MODULE);
   const {
     goalStoragePath,
   }: typeof import("@xzzpig/pi-goal-x/extensions/storage/goal-root.ts") =
@@ -62,12 +68,7 @@ export async function loadOpenGoalBindingCheck() {
         const file = path.join(root, name);
         const stat = fs.lstatSync(file);
         if (!stat.isFile()) throw new Error(`Not a native goal file: ${file}`);
-        const goal = parseGoalContentCached(
-          file,
-          stat.mtimeMs,
-          stat.size,
-          fs.readFileSync(file, "utf8"),
-        );
+        const goal = parseGoalFileContent(fs.readFileSync(file, "utf8"));
         if (!goal)
           throw new Error(`Cannot interpret native goal file: ${file}`);
         return goal.status !== "complete" && ids.has(goal.id);

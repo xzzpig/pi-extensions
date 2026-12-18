@@ -82,37 +82,18 @@ function installSessionGrantUI(
   runner: import("@earendil-works/pi-coding-agent").AgentSession["extensionRunner"],
 ) {
   const original = runner.getUIContext();
-  const editor = Object.create(sdk.CustomEditor.prototype);
-  let input: Parameters<typeof original.onTerminalInput>[0] | undefined;
-  let widget: { dispose?(): void } | undefined;
   let selected = false;
   runner.setUIContext(
     {
       ...original,
-      onTerminalInput(handler) {
-        input = handler;
-        return () => {
-          input = undefined;
-        };
-      },
-      setWidget(_key, factory) {
-        widget?.dispose?.();
-        if (typeof factory !== "function") return;
-        widget = factory(
-          {
-            requestRender() {},
-            getFocusedComponent: () => editor,
-          } as unknown as Parameters<typeof factory>[0],
-          {
-            fg: (_: string, text: string) => text,
-            bold: (text: string) => text,
-          } as Parameters<typeof factory>[1],
-        );
-        selected = !!input;
-        queueMicrotask(() => input?.("s"));
+      async select(_title, options) {
+        const grant = "Allow for this session only";
+        expect(options).toContain(grant);
+        selected = true;
+        return grant;
       },
     },
-    "tui",
+    "rpc",
   );
   return () => {
     runner.setUIContext(original, "rpc");
@@ -582,7 +563,7 @@ test.each([
                   pi.registerCommand("fixture-focus", {
                     description: "Create a non-autonomous native goal",
                     async handler(_args, ctx) {
-                      core.replaceGoal(
+                      core.lifecycle.create(
                         {
                           objective: "Fixture goal",
                           autoContinue: false,

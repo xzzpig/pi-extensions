@@ -112,6 +112,33 @@ test("the current implementation entry refuses to queue startup when Goal-X is u
   }
 });
 
+test("binding checks parse current Goal-X files and refuse malformed records", async () => {
+  const { createGoal } = await import(
+    "@xzzpig/pi-goal-x/extensions/goal-record.ts"
+  );
+  const { serializeGoalFile } = await import(
+    "@xzzpig/pi-goal-x/extensions/storage/goal-file-format.ts"
+  );
+  const goal = createGoal({
+    objective: "original",
+    autoContinue: false,
+    sisyphus: false,
+  });
+  const pool = path.join(root, ".pi", "goals");
+  fs.mkdirSync(pool, { recursive: true });
+  const file = path.join(pool, `active_goal_${goal.id}.md`);
+  const check = await loadOpenGoalBindingCheck();
+  const candidates = [{ goalId: goal.id }];
+  fs.writeFileSync(file, serializeGoalFile(goal));
+  expect(check(context(), candidates)).toBe(true);
+  fs.writeFileSync(file, serializeGoalFile({ ...goal, status: "complete" }));
+  expect(check(context(), candidates)).toBe(false);
+  fs.writeFileSync(file, "not a goal");
+  expect(() => check(context(), candidates)).toThrow(
+    /Cannot interpret native goal file/,
+  );
+});
+
 test("the default native goal pool must be readable before ruling out an existing binding", async () => {
   const pool = path.join(root, ".pi", "goals");
   fs.mkdirSync(pool, { recursive: true });

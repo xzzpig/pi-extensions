@@ -105,9 +105,9 @@
   "peerDependencies": {
     "@earendil-works/pi-ai": ">=1.5.2 <1.6.0",
     "@earendil-works/pi-coding-agent": ">=1.5.2 <1.6.0",
-    "@xzzpig/pi-goal-x": ">=0.12.7 <0.13.0",
-    "@xzzpig/pi-sandbox": ">=0.9.4 <0.10.0",
-    "@xzzpig/pi-subagents": ">=0.25.4 <0.26.0",
+    "@xzzpig/pi-goal-x": ">=0.13.0 <0.14.0",
+    "@xzzpig/pi-sandbox": ">=0.10.0 <0.11.0",
+    "@xzzpig/pi-subagents": ">=0.26.0 <0.27.0",
     "@earendil-works/pi-tui": ">=1.5.2 <1.6.0"
   },
   "devDependencies": {

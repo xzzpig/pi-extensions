@@ -31,7 +31,13 @@ import {
   captureChangeBaseline,
   writeChangeBaselineIfAbsent,
 } from "../../pi-goal-x/extensions/goal-change-baseline.ts";
-import { readActiveGoalFiles } from "../../pi-goal-x/extensions/storage/goal-files.ts";
+import { readActiveGoalPoolView } from "../../pi-goal-x/extensions/storage/goal-files.ts";
+
+function readActiveGoalFiles(
+  ctx: Parameters<typeof readActiveGoalPoolView>[0],
+) {
+  return [...readActiveGoalPoolView(ctx).values()];
+}
 
 test.each([
   "native",
@@ -174,13 +180,13 @@ test.each([
               pi.registerCommand("fixture-unfocus", {
                 description: "Leave the native target open without focusing it",
                 async handler(_args, ctx) {
-                  core.setFocusedGoalId(null, ctx, "cleared");
+                  core.focus.setFocus(null, ctx, "cleared");
                 },
               });
               pi.registerCommand("fixture-seed", {
                 description: "Native fixture creation",
                 handler: async (_args, ctx) => {
-                  core.replaceGoal(
+                  core.lifecycle.create(
                     {
                       objective: "Native goal handoff fixture",
                       autoContinue: false,
@@ -433,6 +439,9 @@ test.each([
         status: "paused",
         scheduler: { owner: a.manager.getSessionId() },
       });
+      let restoredProfile = "operator";
+      if (route === "policy-reapplied") restoredProfile = "opsx-agent";
+      if (route === "policy-changed") restoredProfile = "new-operator";
       if (!paused) throw new Error("Native fixture goal missing.");
       const binding = {
         goalId: paused.id,
@@ -606,12 +615,11 @@ test.each([
               return options[rollingBack ? 1 : 0];
             if (rollingBack) {
               rollbackWarnings.push(title);
-              const expectedWarning =
-                route === "rollback-new-work"
-                  ? "New Subagents work appeared"
-                  : route === "rollback-stop-error"
-                    ? "Fixture first request failed"
-                    : "has not confirmed that run owned-a exited";
+              let expectedWarning = "has not confirmed that run owned-a exited";
+              if (route === "rollback-new-work")
+                expectedWarning = "New Subagents work appeared";
+              if (route === "rollback-stop-error")
+                expectedWarning = "Fixture first request failed";
               expect(title).toContain(expectedWarning);
               expect(fs.readFileSync(business, "utf8")).toBe(
                 "keep this file\n",
@@ -776,13 +784,7 @@ test.each([
         ).toMatchObject({ data: { name: "opsx-agent" } });
       } else {
         expect(readActiveGoalFiles(storage)).toEqual([]);
-        expect(b.profile()).toBe(
-          route === "policy-reapplied"
-            ? "opsx-agent"
-            : route === "policy-changed"
-              ? "new-operator"
-              : "operator",
-        );
+        expect(b.profile()).toBe(restoredProfile);
         expect(
           b.manager
             .getBranch()
@@ -811,13 +813,7 @@ test.each([
       const closeB = closers.pop();
       if (!closeB) throw new Error("No session cleanup");
       await closeB();
-      expect(b.profile()).toBe(
-        route === "policy-reapplied"
-          ? "opsx-agent"
-          : route === "policy-changed"
-            ? "new-operator"
-            : "operator",
-      );
+      expect(b.profile()).toBe(restoredProfile);
       expect(errors).toEqual([]);
     } finally {
       for (const close of closers.reverse()) await close();

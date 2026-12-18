@@ -1259,22 +1259,25 @@ test.each([
         }
         await session.waitForIdle();
         expect(errors).toEqual([]);
-        const planCalls = [
-          "supplement-busy",
-          "supplement-running",
-          "supplement-during-start",
-        ].includes(scenario)
-          ? 3
-          : [
-                "supplement-idle",
-                "supplement-compacting",
-                "supplement-early-compact",
-                "supplement-starting-duplicate",
-              ].includes(scenario)
-            ? 2
-            : refused
-              ? 0
-              : 1;
+        let planCalls = refused ? 0 : 1;
+        if (
+          [
+            "supplement-busy",
+            "supplement-running",
+            "supplement-during-start",
+          ].includes(scenario)
+        ) {
+          planCalls = 3;
+        } else if (
+          [
+            "supplement-idle",
+            "supplement-compacting",
+            "supplement-early-compact",
+            "supplement-starting-duplicate",
+          ].includes(scenario)
+        ) {
+          planCalls = 2;
+        }
         expect(calls).toBe(planCalls + Number(scenario === "busy"));
         expect(policyChangedCalls).toBe(planCalls);
         expect(
@@ -1695,7 +1698,7 @@ test.each([
                 pi.registerCommand("fixture-unfocus", {
                   description: "Drop native focus",
                   handler: async (_args, ctx) => {
-                    core.setFocusedGoalId(null, ctx, "cleared");
+                    core.focus.setFocus(null, ctx, "cleared");
                   },
                 });
               registerGoalCommands(core);
@@ -2081,7 +2084,10 @@ test.each([
           expect(profile).toBe("operator");
           return;
         }
-        expect(calls).toBe(planTurns + 1);
+        // In print mode Goal-X 0.13 returns the create_goal result to the model
+        // for a final reply instead of terminating on the tool call.
+        const startupCalls = planTurns + (scenario === "binding-fails" ? 1 : 2);
+        expect(calls).toBe(startupCalls);
         expect(creation).toEqual(expect.any(String));
         if (!creation) throw new Error("Expected a native goal creation");
         const goalId = creation;
@@ -2099,7 +2105,7 @@ test.each([
         }
         await session.prompt(`/opsx:flow implement --${mode} change-a`);
         await session.waitForIdle();
-        expect(calls).toBe(1);
+        expect(calls).toBe(startupCalls);
         expect(JSON.stringify(manager.getBranch())).toContain(
           "An implementation is already active or pending",
         );
@@ -2140,7 +2146,7 @@ test.each([
               })
               .join("\n");
           await session.prompt("/fixture-read-only-status");
-          expect(calls).toBe(1);
+          expect(calls).toBe(startupCalls);
           expect(errors).toEqual([]);
           await call("set_goal_tasks", {
             tasks: [{ id: "1.1", title: "Implement" }],
@@ -2230,27 +2236,30 @@ test.each([
                   entry.message.toolName === "set_goal_tasks",
               );
             expect(row).toMatchObject({
-              message: {
-                details: {
-                  goal: {
-                    id: goalId,
-                    status: "paused",
-                    taskList: {
-                      tasks: [
-                        expect.objectContaining({
-                          id: "1.1",
-                          status: "complete",
-                          completedAt: expect.any(String),
-                          evidence: "Verified via the native task tool",
-                        }),
-                        expect.objectContaining({
-                          id: "recheck",
-                          status: "pending",
-                        }),
-                      ],
-                    },
-                  },
-                },
+              message: { details: { goal: { id: goalId, status: "paused" } } },
+            });
+            // Mutation receipts are compact; verify the full persisted task evidence.
+            const savedGoal = fs
+              .readdirSync(goalDir)
+              .filter((name) => /^active_goal_.*\.md$/.test(name))
+              .map((name) => parseGoalFile(path.join(goalDir, name)))
+              .find((goal) => goal?.id === goalId);
+            expect(savedGoal).toMatchObject({
+              id: goalId,
+              status: "paused",
+              taskList: {
+                tasks: [
+                  expect.objectContaining({
+                    id: "1.1",
+                    status: "complete",
+                    completedAt: expect.any(String),
+                    evidence: "Verified via the native task tool",
+                  }),
+                  expect.objectContaining({
+                    id: "recheck",
+                    status: "pending",
+                  }),
+                ],
               },
             });
             expect(control.getSnapshot()?.identity.status).toBe("paused");
