@@ -8,11 +8,20 @@ Nothing is added to a request, a tool or a prompt, so this has no effect on the 
 
 RPC requests do not count as user confirmation or grant trust to verification commands. Workflow restrictions and confirmation dialogs still apply.
 
+## Transport boundary
+
+This API uses the **in-process Pi extension event bus**, not Pi's standard JSON RPC over stdin/stdout. An external host must load an adapter extension inside the Pi process. The adapter receives requests over a host-provided channel, validates the caller and session, uses `pi.events` as below, and forwards the matching reply over that channel. Goal-X does not provide that transport. Sending an event name as a standard Pi RPC command will not work.
+
 ## Request and reply
 
+Inside the adapter, use a fresh request ID and subscribe before emitting:
+
 ```js
+const stop = pi.events.on(`pi-goal:rpc:v1:reply:${requestId}`, reply => {
+  stop();
+  // Forward { v, requestId, ok, data | error } to the requesting host.
+});
 pi.events.emit("pi-goal:rpc:v1:request", { v: 1, requestId, sessionId, method: "snapshot" });
-pi.events.on(`pi-goal:rpc:v1:reply:${requestId}`, reply => { /* { v, requestId, ok, data | error } */ });
 ```
 
 - `requestId` is yours. Listen on its own channel and stop listening after the first reply.
@@ -54,7 +63,7 @@ The extension does not push. Ask again when your own events fire (for example af
 
 ## `settings`
 
-Returns `{ v, effective, global, project, diagnostics }`: the settings in force, what each file sets, and any problems found in them.
+Returns `{ v, effective, global, project, local, diagnostics }`. `effective` is the resolved configuration. The three file layers are `global` (agent-wide), `project` (shared `.pi/pi-goal-x-settings.json`) and `local` (machine-specific `.pi/pi-goal-x-settings.local.json` overrides). Inspect `local` separately before changing a shared setting. `diagnostics` reports configuration problems.
 
 ## `action`
 
