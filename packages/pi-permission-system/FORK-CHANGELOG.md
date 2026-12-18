@@ -2,9 +2,15 @@
 
 Release history for `@xzzpig/pi-permission-system`; version headings refer only to this fork.
 Upstream history: [CHANGELOG.md](./CHANGELOG.md).
-Current upstream baseline (not a claim about older releases): [pi-permission-system-v52.1.0 / 2b8b8be4a0b6](https://github.com/gotgenes/pi-packages/tree/2b8b8be4a0b6e63c7c68e36074b5a7a8d1d2e167/packages/pi-permission-system).
+Current upstream baseline (not a claim about older releases): [pi-permission-system-v53.0.0 / 853982ea0006](https://github.com/gotgenes/pi-packages/tree/853982ea0006948024a8f603a0302bc329c887f4/packages/pi-permission-system).
 
 Historical entries below were migrated from the repository's existing changelogs; missing dates and historical baselines have not been invented.
+
+## [1.10.0] - 2026-12-18
+
+### Upstream sync
+
+- Adopt [pi-permission-system-v53.0.0](https://github.com/gotgenes/pi-packages/tree/853982ea0006948024a8f603a0302bc329c887f4/packages/pi-permission-system). Agent frontmatter now uses Pi YAML. Invalid permission blocks, including YAML tags, anchors or aliases, clamp allows to asks and identify the file. Quote pattern keys starting with special characters. Replace nested maps under `"*"` with one action (`ask`, `deny` or `allow`); move patterns under the relevant tool. Named profiles and wrapper checks remain in force.
 
 ## [1.9.0] - 2026-12-17
 

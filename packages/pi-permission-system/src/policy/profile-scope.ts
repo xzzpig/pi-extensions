@@ -1,4 +1,3 @@
-import { normalizeFlatPermissionValue } from "#src/config/config-loader";
 import type { PolicyScope } from "#src/config/policy-loader";
 import type { FlatPermissionConfig } from "#src/types";
 import type { ProfilePermissionConfig, ScopeConfig } from "#src/types";
@@ -192,8 +191,8 @@ export function resolveProfileScopes(
 function scopeFromProfile(
   profile: ProfilePermissionConfig | undefined,
 ): ScopeConfig | undefined {
-  const permission = normalizeFlatPermissionValue(profile?.permission);
-  return permission !== undefined && Object.keys(permission).length > 0
+  const permission = profile?.permission;
+  return permission !== undefined && Object.values(permission).some(value => typeof value === "string" || (value && Object.keys(value).length > 0))
     ? { permission }
     : undefined;
 }

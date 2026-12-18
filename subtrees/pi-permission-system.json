@@ -5,11 +5,11 @@
   "upstreamPath": "packages/pi-permission-system",
   "source": "https://github.com/gotgenes/pi-packages.git",
   "remote": "upstream-pi-permission-system",
-  "ref": "pi-permission-system-v52.1.0",
-  "version": "pi-permission-system-v52.1.0",
-  "upstreamCommit": "2b8b8be4a0b6e63c7c68e36074b5a7a8d1d2e167",
+  "ref": "pi-permission-system-v53.0.0",
+  "version": "pi-permission-system-v53.0.0",
+  "upstreamCommit": "853982ea0006948024a8f603a0302bc329c887f4",
   "squash": true,
-  "lastSyncedAt": "2026-12-17T05:04:10Z",
+  "lastSyncedAt": "2026-12-18T01:50:06+00:00",
   "notes": "Forked from gotgenes/pi-packages; wrapper-floor rework (fallback mode) intentionally diverges from upstream — behavior contract lives in the bash-wrapper-floors spec.",
   "knownDebt": [
     {
@@ -71,7 +71,8 @@
     "measure-core-coverage.mjs reports malformed or unreadable declaration files with a caused error instead of leaving JSON.parse unguarded; failures remain nonzero",
     "bash-command.test.ts expects explicit inner rm denies to outrank the outer floor for correctly parsed sudo --user/-nu cases; program.test.ts keeps refused sudo compound syntax unresolved",
     "Keep pi.changelogPath pointing to ./FORK-CHANGELOG.md, ship the fork log and any upstream changelog, and retain README release-history navigation. Never append fork releases to the upstream log; follow docs/fork-changelogs.md.",
-    "Keep four profile sources before agent scopes, wrapperFloors fallback default, session auto-approve and nested wrapper approval ownership. Regenerate schemas with gen:schema."
+    "Keep four profile sources before agent scopes, wrapperFloors fallback default, session auto-approve and nested wrapper approval ownership. Regenerate schemas with gen:schema.",
+    "Retain permission-profile selection from the same Pi YAML parse as permission, forwarding profileName through the stamped reader and keeping scope issues alongside profile warnings."
   ],
   "doNotReintroduce": [
     "do not re-inline the wrapper-classification block into command-enumeration.ts on sync",

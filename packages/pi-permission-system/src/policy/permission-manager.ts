@@ -79,6 +79,11 @@ type ResolvedPermissions = {
    */
   warnings: readonly string[];
   /**
+   * What is wrong with each scope's file that no other reporter delivers,
+   * each prefixed with the file's name, lowest precedence first.
+   */
+  scopeIssues: string[];
+  /**
    * Top-level permission keys naming Pi MCP tools, relocated onto the `mcp`
    * surface; they drive the port notice in {@link getPolicyIssues}.
    */
@@ -228,9 +233,10 @@ export class PermissionManager implements ScopedPermissionManager {
   }
 
   /**
-   * What composing `agentName`'s policy revealed: the fail-closed notice for
-   * a rejected non-global scope and the port notice for relocated MCP tool
-   * keys. Recomputed on every resolve, so a notice disappears once its cause is
+   * What composing `agentName`'s policy revealed: what is wrong with an agent
+   * definition file (`'<file>': <issue>`), then the fail-closed notice for a
+   * rejected non-global scope and the port notice for relocated MCP tool keys.
+   * Recomputed on every resolve, so a notice disappears once its cause is
    * fixed.
    *
    * A config file's own schema errors are not here: `ConfigStore` reads the
@@ -238,9 +244,9 @@ export class PermissionManager implements ScopedPermissionManager {
    * here too showed the operator each one twice (#953).
    */
   getPolicyIssues(agentName?: string): string[] {
-    const { failClosedScopes, invalidProfileName, warnings, legacyMcpToolKeys } =
+    const { failClosedScopes, invalidProfileName, warnings, scopeIssues, legacyMcpToolKeys } =
       this.resolvePermissions(agentName);
-    const issues: string[] = [];
+    const issues: string[] = [...scopeIssues];
     if (failClosedScopes.length > 0) {
       issues.push(
         `Invalid ${failClosedScopes.join(", ")} configuration detected — ` +
@@ -316,11 +322,20 @@ export class PermissionManager implements ScopedPermissionManager {
         ? floorAllowsToAsk(composedRules)
         : composedRules;
 
+    const scopeIssues = scopes.flatMap((scope) =>
+      scope.file === null
+        ? []
+        : (scope.config.issues ?? []).map(
+            (issue) => `'${scope.file}': ${issue}`,
+          ),
+    );
+
     const value: ResolvedPermissions = {
       composedRules: effectiveRules,
       failClosedScopes,
       invalidProfileName,
       warnings,
+      scopeIssues,
       legacyMcpToolKeys: [...new Set(composed.relocatedMcpToolKeys)],
     };
     this.resolvedPermissionsCache.set(cacheKey, { stamp, value });

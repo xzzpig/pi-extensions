@@ -1,7 +1,7 @@
 {
   "name": "@xzzpig/pi-permission-system",
-  "version": "1.9.0",
-  "description": "Permission enforcement extension for the Pi coding agent. Fork of @gotgenes/pi-permission-system (v52.1.0) with configurable wrapper-floor behavior.",
+  "version": "1.10.0",
+  "description": "Permission enforcement extension for the Pi coding agent. Fork of @gotgenes/pi-permission-system (v53.0.0) with configurable wrapper-floor behavior.",
   "type": "module",
   "exports": {
     ".": {
@@ -97,6 +97,7 @@
     "jsonc-parser": "^3.3.1",
     "tree-sitter-bash": "^0.25.1",
     "web-tree-sitter": "^0.26.9",
+    "yaml": "2.9.0",
     "zod": "^4.6.7"
   }
 }
