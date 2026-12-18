@@ -1,3 +1,4 @@
+import { PermissionManager } from "#src/policy/permission-manager";
 import { scopeConfig } from "#test/helpers/fork-profile-harness";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -220,4 +221,29 @@ describe("FilePolicyLoader.loadProjectAgentConfig profiles", () => {
       rmSync(baseDir, { recursive: true, force: true });
     }
   });
+});
+
+it("keeps profile denies when YAML markers invalidate the agent permission block", () => {
+  const baseDir = makeTempDir();
+  try {
+    const loader = makeLoader(baseDir, {
+      globalConfig: {
+        permission: { read: "allow", edit: "allow" },
+        profiles: { "reviewer-strict": { permission: { edit: "deny" } } },
+      },
+    });
+    writeFileSync(
+      join(baseDir, "agents", "reviewer.md"),
+      "---\npermission-profile: reviewer-strict\npermission:\n  read: &rule allow\n---\n",
+    );
+    const manager = new PermissionManager({ policyLoader: loader });
+    const check = (surface: string) => manager.check({
+      kind: "tool", surface, input: { path: "/some/file.txt" }, agentName: "reviewer",
+    }).state;
+    expect(check("edit")).toBe("deny");
+    expect(check("read")).toBe("ask");
+    expect(manager.getPolicyIssues("reviewer").join("\n")).toContain("YAML anchor");
+  } finally {
+    rmSync(baseDir, { recursive: true, force: true });
+  }
 });

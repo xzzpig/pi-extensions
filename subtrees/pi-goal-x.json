@@ -156,11 +156,6 @@
     },
     {
       "kind": "lint",
-      "path": "packages/pi-goal-x/tests/e2e/goal-audit-supervisor-live.mjs",
-      "reason": "[baseline] ESLint reports four unused symbols (execFileSync, appendFileSync, otherAlpha, rowTokens). The entire file is byte-identical to pre-sync HEAD 8eb1bb7f1f2d9ec4fddb90a0f129c2d2f843d552; retained under the current-change-only policy. The package-wide lint command therefore remains nonzero until the separately owned fixture is reconciled."
-    },
-    {
-      "kind": "lint",
       "path": "packages/pi-goal-x/experiments/context/cache-compare.mjs",
       "reason": "[baseline] git diff --check flags a blank EOF line in this new upstream file; its blob 2ee0bba391e23d556d1cef50e2751c210f09f06c is byte-identical to upstream v0.34.1."
     },

@@ -43,6 +43,7 @@ export function parseAgentFrontmatter(
   const markers = yamlMarkersInPermissionBlock(markdown, record.permission);
   if (markers.length > 0) {
     return {
+      ...selection,
       config: {},
       issues: markers.map(
         (marker) =>
