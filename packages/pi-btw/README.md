@@ -80,7 +80,7 @@ pi install /absolute/path/to/pi-btw
 
 ## Overlay controls
 
-- `Ctrl+T` 切换当前 BTW 线程的思考可见性，不修改主会话；如果终端或 Pi 核心占用了默认键，可用 `PI_BTW_THINKING_KEYS` 改键（页脚显示解析后的实际键）
+- `Ctrl+T` 切换当前 BTW 线程的思考可见性，不修改主会话；如果终端或 Pi 核心占用了默认键，可用 `PI_BTW_THINKING_KEYS` 改键。思考快捷键仍然生效，但不在页脚显示。
 - the focused composer keeps the terminal cursor at the BTW input for IME candidate positioning, including during background main-session redraws
 - mouse-wheel input over focused BTW scrolls its transcript without scrolling the main session, including at the top/bottom boundaries; recent Pi fullscreen versions route wheel input outside BTW to the main session (on Pi 0.85.x, switch focus to the main editor first)
 - `Up` / `Down` and `PageUp` / `PageDown` scroll the focused BTW transcript (Up/Down navigate suggestions while slash completion is open)
