@@ -2,9 +2,15 @@
 
 Release history for `@xzzpig/pi-btw`; version headings refer only to this fork.
 Upstream history: [CHANGELOG.md](./CHANGELOG.md).
-Current upstream baseline (not a claim about older releases): [v0.10.1 / fc34d9222aaf](https://github.com/dbachelder/pi-btw/tree/fc34d9222aaf2c1dbd2c198ba6566024e72448d2).
+Current upstream baseline (not a claim about older releases): [v0.11.0 / f9e113cbe19b](https://github.com/dbachelder/pi-btw/tree/f9e113cbe19bff3dc632c19ec4b9d6ff6b9adef9).
 
 Historical entries below were migrated from the repository's existing changelogs; missing dates and historical baselines have not been invented.
+
+## [0.13.0] - 2026-12-18
+
+### Upstream sync
+
+- Adopt [v0.11.0](https://github.com/dbachelder/pi-btw/tree/f9e113cbe19bff3dc632c19ec4b9d6ff6b9adef9). Use Alt+h for in-place height changes, preserving the draft and transcript. Invalid configured focus, width or height lists warn and disable the toggle instead of restoring defaults. Conflicts favor focus, then width, then height. Shared transcript folding stays independent.
 
 ## [0.12.0] - 2026-12-17
 

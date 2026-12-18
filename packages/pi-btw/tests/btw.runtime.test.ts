@@ -7,12 +7,18 @@ import { DEFAULT_MAX_BYTES } from "@earendil-works/pi-coding-agent";
 import type { ExtensionAPI, ExtensionCommandContext, ExtensionContext, RegisteredCommand } from "@earendil-works/pi-coding-agent";
 import { visibleWidth } from "@earendil-works/pi-tui";
 import btwExtension, {
-  describeFocusShortcuts,
   explainProviderOwnershipError,
   formatToolPreview,
-  isValidFocusShortcut,
-  resolveBtwFocusShortcuts,
+  getBtwDialogRows,
 } from "../extensions/btw";
+import { withTerminalRows, pinTerminalRows, setTerminalRows } from "./helpers/overlay-harness";
+
+// Bindings resolve when the extension loads, so drop any developer-shell override first.
+vi.hoisted(() => {
+  delete process.env.PI_BTW_FOCUS_KEYS;
+  delete process.env.PI_BTW_WIDTH_KEYS;
+  delete process.env.PI_BTW_HEIGHT_KEYS;
+});
 
 const {
   copyToClipboardMock,
@@ -596,6 +602,9 @@ async function settleBtwTurn() {
   for (let i = 0; i < 5; i++) await flushAsyncWork();
 }
 
+// The dialog sizes itself from the terminal, so the suite pins one; setTerminalRows() overrides it.
+const BTW_TEST_TERMINAL_ROWS = 40;
+
 function getCustomEntries(entries: SessionEntry[], customType: string): CustomEntry[] {
   return entries.filter((entry): entry is CustomEntry => entry.type === "custom" && entry.customType === customType);
 }
@@ -625,9 +634,8 @@ function paintedFrame(overlay: any, width = 80): string {
 function transcriptText(overlay: any): string {
   // Render the full dialog at a tall, wide terminal so the fixed-size viewport
   // (derived from process.stdout.rows) does not clip content under assertion.
-  (process.stdout as any).rows = 100;
   overlay.refresh();
-  return overlay.render(200).join("\n");
+  return withTerminalRows(100, () => overlay.render(200).join("\n"));
 }
 
 function storedPlainResult(overlay: any) {
@@ -658,6 +666,11 @@ function createHarness(
     keybindingMatches?: (data: string, id: string) => boolean;
     tuiMode?: "regular" | "fullscreen";
     contextMode?: "tui" | "rpc" | "json" | "print";
+    /**
+     * Extension instance to install instead of the shared default-bound import. Shortcut bindings
+     * resolve once per module instance, so configured PI_BTW_*_KEYS lists need their own import.
+     */
+    extension?: (api: ExtensionAPI) => void;
   } = {},
 ) {
   const commands = new Map<string, RegisteredCommand>();
@@ -674,7 +687,14 @@ function createHarness(
   const terminalWrites: string[] = [];
   const tui = {
     requestRender: vi.fn(),
-    terminal: { write: (data: string) => terminalWrites.push(data) },
+    // The overlay sizes itself from the live terminal first, so the fake reports the pinned rows
+    // rather than leaving the field off and forcing every height test down the stdout fallback.
+    terminal: {
+      write: (data: string) => terminalWrites.push(data),
+      get rows() {
+        return process.stdout.rows;
+      },
+    },
     mode: options.tuiMode,
   };
   const theme = options.theme ?? {
@@ -803,7 +823,7 @@ function createHarness(
     registerProvider: vi.fn() as any,
   } as unknown as ExtensionAPI;
 
-  btwExtension(api);
+  (options.extension ?? btwExtension)(api);
 
   const baseCtx = {
     cwd: "/test/project",
@@ -925,6 +945,8 @@ function createHarness(
 
   return {
     api,
+    commands,
+    shortcuts,
     entries,
     messageRenderers,
     notifications,
@@ -1008,37 +1030,45 @@ describe("formatToolPreview", () => {
   });
 });
 
-describe("btw runtime behavior", () => {
-  beforeEach(() => {
-    initTheme();
-    copyToClipboardMock.mockReset().mockResolvedValue(undefined);
-    promptStreamMock.mockReset();
-    createAgentSessionMock.mockReset();
-    sessionManagerInMemoryMock.mockClear();
-    modelRuntimeCreateMock.mockReset();
-    modelRuntimeExport.create = modelRuntimeCreateMock;
-    modelRuntimeRecords.length = 0;
-    subSessionRecords.length = 0;
-    readBtwExtensionSourcesMock.mockReset().mockResolvedValue([]);
-    readBtwProviderExtensionSourcesMock.mockReset().mockResolvedValue([]);
-    readBtwWorkspaceModeMock.mockReset().mockResolvedValue("local");
-    loadBtwExtensionResourcesMock.mockReset();
-    createBtwSshWorkspaceMock.mockReset();
+// Shared by every describe that drives a harness; kept as a function so suites outside the
+// "btw runtime behavior" block can reset the same mocks instead of duplicating the list.
+function resetBtwRuntimeMocks() {
+  initTheme();
+  copyToClipboardMock.mockReset().mockResolvedValue(undefined);
+  promptStreamMock.mockReset();
+  createAgentSessionMock.mockReset();
+  sessionManagerInMemoryMock.mockClear();
+  modelRuntimeCreateMock.mockReset();
+  modelRuntimeExport.create = modelRuntimeCreateMock;
+  modelRuntimeRecords.length = 0;
+  subSessionRecords.length = 0;
+  readBtwExtensionSourcesMock.mockReset().mockResolvedValue([]);
+  readBtwProviderExtensionSourcesMock.mockReset().mockResolvedValue([]);
+  readBtwWorkspaceModeMock.mockReset().mockResolvedValue("local");
+  loadBtwExtensionResourcesMock.mockReset();
+  createBtwSshWorkspaceMock.mockReset();
 
-    createAgentSessionMock.mockImplementation(async (options: any) => createMockAgentSession(options));
-    modelRuntimeCreateMock.mockImplementation(async () => {
-      const runtime = {
-        registerProvider: vi.fn(),
-        registerNativeProvider: vi.fn(),
-        refresh: vi.fn(async () => ({ aborted: false, errors: new Map() })),
-        setRuntimeApiKey: vi.fn(async () => {}),
-      };
-      modelRuntimeRecords.push(runtime);
-      return runtime;
-    });
-    promptStreamMock.mockImplementation((_record: unknown, _text: string, context: StreamContext) => {
-      return streamAnswer(`default:${(context.messages.at(-1)?.content[0] as any)?.text ?? ""}`);
-    });
+  createAgentSessionMock.mockImplementation(async (options: any) => createMockAgentSession(options));
+  modelRuntimeCreateMock.mockImplementation(async () => {
+    const runtime = {
+      registerProvider: vi.fn(),
+      registerNativeProvider: vi.fn(),
+      refresh: vi.fn(async () => ({ aborted: false, errors: new Map() })),
+      setRuntimeApiKey: vi.fn(async () => {}),
+    };
+    modelRuntimeRecords.push(runtime);
+    return runtime;
+  });
+  promptStreamMock.mockImplementation((_record: unknown, _text: string, context: StreamContext) => {
+    return streamAnswer(`default:${(context.messages.at(-1)?.content[0] as any)?.text ?? ""}`);
+  });
+}
+
+describe("btw runtime behavior", () => {
+  pinTerminalRows(BTW_TEST_TERMINAL_ROWS);
+
+  beforeEach(() => {
+    resetBtwRuntimeMocks();
   });
 
   it("creates a BTW sub-session with an in-memory session manager, coding tools, and BTW system prompt", async () => {
@@ -3491,7 +3521,7 @@ dist/core/tools/bash.js:246: text += "[Showing lines 8001-10000 of 10000. Full o
     expect(harness.widgets.some((entry) => entry.key === "btw" && typeof entry.content === "function")).toBe(false);
   });
 
-  it("defaults to the framed window width and advertises the Alt+w width toggle", async () => {
+  it("defaults to the framed window width and advertises the Alt+w/h hints", async () => {
     const harness = createHarness();
     promptStreamMock.mockImplementation(() => streamAnswer("Overlay answer"));
 
@@ -3506,6 +3536,7 @@ dist/core/tools/bash.js:246: text += "[Showing lines 8001-10000 of 10000. Full o
     const overlay = harness.latestOverlayComponent();
     overlay.refresh();
     expect(hintsText(overlay)).toContain("Alt+w width");
+    expect(hintsText(overlay)).toContain("Alt+h height");
   });
 
   it("toggles the overlay between window and full-width layouts on Alt+w, preserving the draft", async () => {
@@ -3571,6 +3602,188 @@ dist/core/tools/bash.js:246: text += "[Showing lines 8001-10000 of 10000. Full o
     expect(fullRender.every((line: string) => !line.includes("│"))).toBe(true);
   });
 
+  it("toggles the dialog height on Alt+h without re-opening the overlay", async () => {
+    const harness = createHarness();
+    promptStreamMock.mockImplementation(() => streamAnswer("Overlay answer"));
+
+    await harness.runSessionStart();
+    await harness.command("btw", "overlay question");
+
+    const overlay = harness.latestOverlayComponent();
+    overlay.refresh();
+    // 110 columns is wide enough for the full hint row, so frameLine does not truncate it.
+    expect(hintsText(overlay)).toContain("Alt+w width");
+    expect(hintsText(overlay)).toContain("Alt+h height");
+    expect(overlay.render(110).join("\n")).toContain("Alt+w width · Alt+h height");
+    expect(harness.overlays.at(-1)?.factoryOptions?.overlayOptions).toMatchObject({ maxHeight: "100%" });
+    expect(overlay.render(80)).toHaveLength(31);
+
+    overlay.setDraft("kept draft");
+
+    // Alt+h (legacy ESC-prefixed) re-lays out in place.
+    overlay.handleInput("\x1bh");
+    await flushAsyncWork();
+
+    expect(harness.overlays).toHaveLength(1);
+    expect(overlay.getDraft()).toBe("kept draft");
+    expect(statusText(overlay)).toContain("Full height");
+    expect(overlay.render(80)).toHaveLength(39);
+
+    await harness.shortcut("alt+h");
+    await flushAsyncWork();
+    expect(overlay.render(80)).toHaveLength(31);
+    expect(statusText(overlay)).toContain("Window height");
+  });
+
+  it("keeps the bottom rule when the terminal shrinks while the dialog is open", async () => {
+    const harness = createHarness();
+    await harness.runSessionStart();
+    await harness.command("btw", "");
+    const overlay = harness.latestOverlayComponent();
+
+    // Pi re-resolves maxHeight per render; the dialog must fit rows - top margin (19 - 1 = 18).
+    setTerminalRows(19);
+    const windowLines = overlay.render(80) as string[];
+    // The 18-row floor outranks 78% of 19 rows, clamped to the 17 rows the terminal leaves.
+    expect(windowLines).toHaveLength(17);
+    expect(windowLines.at(-1)).toMatch(/└/);
+
+    // Full height has no slack: only a ceiling of the live terminal keeps it from being sliced.
+    overlay.handleInput("\x1bh");
+    const fullLines = overlay.render(80) as string[];
+    expect(fullLines).toHaveLength(18);
+    expect(fullLines.at(-1)).toMatch(/└/);
+  });
+
+  it("keeps the completion menu inside the dialog across an Alt+h height change", async () => {
+    setTerminalRows(24);
+    const harness = createHarness();
+    await harness.runSessionStart();
+    await harness.command("btw", "");
+
+    const overlay = harness.latestOverlayComponent();
+    overlay.setDraft("/btw");
+    // Five visible rows for eleven matches: the menu has to follow the highlight, not the list
+    // start, or the selected command ends up outside it.
+    for (let i = 0; i < 4; i++) overlay.handleInput("\x1b[B");
+    const lines = overlay.render(80) as string[];
+
+    expect(lines).toHaveLength(18);
+    const menuRows = lines.filter((line: string) => /^│[→ ] \//.test(line));
+    expect(menuRows).toHaveLength(5);
+    expect(menuRows.join("\n")).toContain("→ /btw:clear");
+
+    overlay.handleInput("\x1bh");
+    const fullLines = overlay.render(80) as string[];
+
+    expect(fullLines).toHaveLength(23);
+    const fullMenuRows = fullLines.filter((line: string) => /^│[→ ] \//.test(line));
+    expect(fullMenuRows).toHaveLength(5);
+    expect(fullMenuRows.join("\n")).toContain("→ /btw:clear");
+    expect(fullLines.at(-1)).toMatch(/└/);
+    expect(overlay.getDraft()).toBe("/btw");
+  });
+
+  it("resizes an unfocused overlay without taking focus back", async () => {
+    const harness = createHarness();
+    await harness.runSessionStart();
+    await harness.command("btw", "");
+
+    const overlay = harness.latestOverlayComponent();
+    const handle = harness.overlayHandles.at(-1);
+    overlay.handleInput("\u001b\u0017");
+    expect(handle?.isFocused()).toBe(false);
+
+    await harness.shortcut("alt+h");
+    await flushAsyncWork();
+
+    expect(handle?.isFocused()).toBe(false);
+    expect(overlay.focused).toBe(false);
+    expect(overlay.render(80)).toHaveLength(39);
+  });
+
+  it("keeps the full height across an Alt+w width toggle", async () => {
+    const harness = createHarness();
+    await harness.runSessionStart();
+    await harness.command("btw", "");
+
+    const overlay = harness.latestOverlayComponent();
+    overlay.handleInput("\x1bh");
+    expect(overlay.render(80)).toHaveLength(39);
+
+    // Alt+w re-opens the overlay, so the height preset has to survive the rebuild.
+    overlay.handleInput("\x1bw");
+    await flushAsyncWork();
+
+    expect(harness.overlays).toHaveLength(2);
+    const reopened = harness.latestOverlayComponent();
+    expect(reopened.render(80)).toHaveLength(39);
+  });
+
+  it("combines full width with full height", async () => {
+    const harness = createHarness();
+    await harness.runSessionStart();
+    await harness.command("btw", "");
+
+    harness.latestOverlayComponent().handleInput("\x1bw");
+    await flushAsyncWork();
+
+    const overlay = harness.latestOverlayComponent();
+    overlay.handleInput("\x1bh");
+    const lines = overlay.render(80) as string[];
+
+    expect(lines).toHaveLength(39);
+    expect(lines.every((line: string) => !line.includes("│"))).toBe(true);
+    expect(lines[0]).not.toContain("┌");
+    expect(lines.at(-1)).not.toContain("└");
+  });
+
+  it("ignores Alt+h while no overlay is open", async () => {
+    const harness = createHarness();
+    await harness.runSessionStart();
+
+    await harness.shortcut("alt+h");
+    await flushAsyncWork();
+
+    expect(harness.overlays).toHaveLength(0);
+
+    // The ignored Alt+h must not leak into the height mode of the next dialog: a 40-row
+    // terminal opens at the 31-row window height, not the 39-row full height.
+    await harness.command("btw", "");
+    expect(harness.latestOverlayComponent().render(80)).toHaveLength(31);
+  });
+
+  it("keeps the completion menu inside the dialog on a short terminal", async () => {
+    setTerminalRows(24);
+    const harness = createHarness();
+    await harness.runSessionStart();
+    await harness.command("btw", "");
+
+    // An 18-row dialog leaves 18 - chrome(9) - one transcript row = 8 menu rows, capped at 5.
+    const overlay = harness.latestOverlayComponent();
+    overlay.setDraft("/");
+    const lines = overlay.render(80) as string[];
+    expect(lines.filter((line: string) => /^│[→ ] \//.test(line))).toHaveLength(5);
+    expect(lines).toHaveLength(18);
+    expect(lines.at(-1)).toMatch(/└/);
+  });
+
+  it("hides the completion menu when the terminal is too short, but still completes", async () => {
+    // A 12-row terminal gives the window dialog 10 rows: frame(9) + one transcript row, no menu.
+    setTerminalRows(12);
+    const harness = createHarness();
+    await harness.runSessionStart();
+    await harness.command("btw", "");
+
+    const overlay = harness.latestOverlayComponent();
+    overlay.setDraft("/btw:th");
+    expect(overlay.render(80).filter((line: string) => /^│[→ ] \//.test(line))).toHaveLength(0);
+
+    // No row to paint the menu in, but the keys still complete instead of submitting the draft.
+    overlay.handleInput("\t");
+    expect(overlay.getDraft()).toBe("/btw:thinking ");
+  });
+
   it("does not change Pi-owned terminal mouse reporting in fullscreen mode", async () => {
     const harness = createHarness([], { tuiMode: "fullscreen" });
 
@@ -3602,7 +3815,7 @@ dist/core/tools/bash.js:246: text += "[Showing lines 8001-10000 of 10000. Full o
     ]);
   });
 
-  it("toggles BTW overlay focus with the registered focus shortcuts without closing it", async () => {
+  it("toggles BTW overlay focus with every default key without closing it", async () => {
     const harness = createHarness();
 
     await harness.runSessionStart();
@@ -3613,31 +3826,27 @@ dist/core/tools/bash.js:246: text += "[Showing lines 8001-10000 of 10000. Full o
     expect(handle?.isFocused()).toBe(true);
     expect(overlay.focused).toBe(true);
 
-    overlay.handleInput("\u001b\u0017");
-
-    expect(handle?.isFocused()).toBe(false);
-    expect(handle?.isHidden()).toBe(false);
-    expect(overlay.focused).toBe(false);
-
-    await harness.shortcut("ctrl+alt+w");
-
-    expect(handle?.isFocused()).toBe(true);
-    expect(handle?.isHidden()).toBe(false);
-    expect(overlay.focused).toBe(true);
-
-    // Kitty keyboard protocol: slash (47) with Super modifier (8 + 1).
-    overlay.handleInput("\x1b[47;9u");
-    expect(handle?.isFocused()).toBe(false);
-    expect(handle?.isHidden()).toBe(false);
-    expect(overlay.focused).toBe(false);
+    // Alt+/ reaches the overlay as ESC + "/" without the Kitty protocol; the other two
+    // arrive as ESC + Ctrl-W and as a Kitty CSI-u sequence.
+    for (const raw of ["\u001b/", "\u001b\u0017", "\x1b[47;9u"]) {
+      expect(handle?.isFocused()).toBe(true);
+      overlay.handleInput(raw);
+      expect(handle?.isFocused()).toBe(false);
+      expect(handle?.isHidden()).toBe(false);
+      expect(overlay.focused).toBe(false);
+      await harness.shortcut("alt+/");
+      expect(handle?.isFocused()).toBe(true);
+    }
 
     await harness.shortcut("super+/");
+    expect(handle?.isFocused()).toBe(false);
+    await harness.shortcut("ctrl+alt+w");
     expect(handle?.isFocused()).toBe(true);
-    expect(handle?.isHidden()).toBe(false);
-    expect(overlay.focused).toBe(true);
 
     overlay.refresh();
-    expect(hintsText(overlay)).toContain("Super+/");
+    expect(hintsText(overlay)).toContain("Alt+/ focus");
+    expect(hintsText(overlay)).not.toContain("Super+/");
+    expect(hintsText(overlay)).not.toContain("Ctrl+Alt+w");
   });
 
   it("marks the overlay input focused when BTW opens so the cursor stays in the composer", async () => {
@@ -4845,96 +5054,237 @@ dist/core/tools/bash.js:246: text += "[Showing lines 8001-10000 of 10000. Full o
     expect(inputLine.endsWith("│")).toBe(true);
   });
 
-  describe("overlay render height vs maxHeight", () => {
-    function resolveOverlayMaxHeight(rows: number): number {
-      const marginTop = 1;
-      const availHeight = Math.max(1, rows - marginTop);
-      const parsed = Math.floor((rows * 78) / 100);
-      return Math.max(1, Math.min(parsed, availHeight));
+  describe("overlay dialog height", () => {
+    // Hardcoded from the layout rules — [terminal rows, window rows, full rows] — so the
+    // assertions stay independent of the function they check. Window is 78% of the terminal
+    // with an 18-row floor and a 32-row cap, clamped to rows - 2; 33 rows pins floor rounding
+    // (25.74 -> 25), 50 and 80 rows pin the cap.
+    const DIALOG_ROWS = [
+      [12, 10, 11],
+      [14, 12, 13],
+      [17, 15, 16],
+      [19, 17, 18],
+      [23, 18, 22],
+      [24, 18, 23],
+      [27, 21, 26],
+      [30, 23, 29],
+      [33, 25, 32],
+      [40, 31, 39],
+      [50, 32, 49],
+      [80, 32, 79],
+    ] as const;
+
+    for (const [rows, windowRows, fullRows] of DIALOG_ROWS) {
+      it(`sizes the dialog to ${windowRows} window / ${fullRows} full rows on a ${rows}-row terminal`, () => {
+        expect(getBtwDialogRows("window", rows)).toBe(windowRows);
+        expect(getBtwDialogRows("full", rows)).toBe(fullRows);
+      });
     }
 
-    function withStdoutRows(rows: number): { restore: () => void } {
-      const stdout = process.stdout as NodeJS.WriteStream & { rows?: number };
-      const descriptor = Object.getOwnPropertyDescriptor(stdout, "rows");
-      Object.defineProperty(stdout, "rows", { value: rows, configurable: true });
-      return {
-        restore() {
-          if (descriptor) {
-            Object.defineProperty(stdout, "rows", descriptor);
-          } else {
-            delete (stdout as { rows?: number }).rows;
-          }
-        },
-      };
-    }
-
-    for (const rows of [24, 30, 35, 42, 50]) {
-      it(`render() fits maxHeight and keeps bottom border at ${rows} rows`, async () => {
-        const { restore } = withStdoutRows(rows);
-        try {
-          const harness = createHarness();
-          await harness.runSessionStart();
-          await harness.command("btw", "");
-          const overlay = harness.latestOverlayComponent();
-          const lines = overlay.render(80) as string[];
-          const maxHeight = resolveOverlayMaxHeight(rows);
-          expect(lines.length).toBeLessThanOrEqual(maxHeight);
-          expect(lines.at(-1)).toMatch(/└/);
-        } finally {
-          restore();
+    for (const mode of ["window", "full"] as const) {
+      it(`never outgrows the space Pi leaves the ${mode} dialog on any terminal`, () => {
+        // 100% maxHeight resolves to rows - 1 under Pi's 1-row top margin; under 11 rows
+        // nothing fits the frame, so the scan starts there.
+        for (let rows = 11; rows <= 140; rows++) {
+          expect(getBtwDialogRows(mode, rows), `${mode} at ${rows} rows`).toBeLessThanOrEqual(rows - 1);
         }
+      });
+    }
+
+    it("reads the live TUI terminal rather than process.stdout", async () => {
+      const harness = createHarness();
+      await harness.runSessionStart();
+      await harness.command("btw", "");
+      const overlay = harness.latestOverlayComponent();
+
+      // The suite pins process.stdout.rows at 40; a terminal claiming 24 rows has to win, since
+      // Pi resolves the overlay maxHeight from that same terminal.
+      Object.defineProperty(overlay.tui.terminal, "rows", { value: 24, configurable: true });
+      const lines = overlay.render(80) as string[];
+
+      expect(getBtwDialogRows("window", 24)).not.toBe(getBtwDialogRows("window", BTW_TEST_TERMINAL_ROWS));
+      expect(lines).toHaveLength(getBtwDialogRows("window", 24));
+    });
+
+    it("falls back to a 30-row terminal when no usable size is reported", () => {
+      expect(getBtwDialogRows("window")).toBe(getBtwDialogRows("window", 30));
+      expect(getBtwDialogRows("full", Number.NaN)).toBe(getBtwDialogRows("full", 30));
+      expect(getBtwDialogRows("full", 0)).toBe(getBtwDialogRows("full", 30));
+    });
+
+    it("falls back to process.stdout rows when the TUI terminal reports none", async () => {
+      const harness = createHarness();
+      await harness.runSessionStart();
+      await harness.command("btw", "");
+      const overlay = harness.latestOverlayComponent();
+
+      // The pinned stdout rows take over only when the live terminal has no row count of its own.
+      Object.defineProperty(overlay.tui.terminal, "rows", { value: undefined, configurable: true });
+      const lines = overlay.render(80) as string[];
+
+      expect(getBtwDialogRows("window", BTW_TEST_TERMINAL_ROWS)).not.toBe(getBtwDialogRows("window", 30));
+      expect(lines).toHaveLength(getBtwDialogRows("window", BTW_TEST_TERMINAL_ROWS));
+    });
+
+    for (const [rows, windowRows, fullRows] of DIALOG_ROWS) {
+      if (rows < 24) {
+        continue;
+      }
+      it(`renders both heights with the bottom rule intact at ${rows} rows`, async () => {
+        setTerminalRows(rows);
+        const harness = createHarness();
+        await harness.runSessionStart();
+        await harness.command("btw", "");
+
+        const overlay = harness.latestOverlayComponent();
+        const windowLines = overlay.render(80) as string[];
+        expect(windowLines).toHaveLength(windowRows);
+        expect(windowLines.at(-1)).toMatch(/└/);
+
+        overlay.handleInput("\x1bh");
+        const fullLines = overlay.render(80) as string[];
+        expect(fullLines).toHaveLength(fullRows);
+        expect(fullLines.at(-1)).toMatch(/└/);
       });
     }
   });
 });
-describe("configurable BTW focus shortcuts", () => {
-  it("uses the built-in defaults when PI_BTW_FOCUS_KEYS is unset or blank", () => {
-    expect(resolveBtwFocusShortcuts({})).toEqual(["alt+/", "super+/", "ctrl+alt+w"]);
-    expect(resolveBtwFocusShortcuts({ PI_BTW_FOCUS_KEYS: "   " })).toEqual([
-      "alt+/",
-      "super+/",
-      "ctrl+alt+w",
-    ]);
+
+describe("configured shortcut bindings end to end", () => {
+  beforeEach(resetBtwRuntimeMocks);
+  // Bindings resolve once at module load, so a configured list needs its own module instance:
+  // resetModules() drops the shared import and the dynamic import re-reads the variables.
+  async function importConfiguredExtension(env: { focus?: string; width?: string; height?: string }) {
+    const saved = {
+      focus: process.env.PI_BTW_FOCUS_KEYS,
+      width: process.env.PI_BTW_WIDTH_KEYS,
+      height: process.env.PI_BTW_HEIGHT_KEYS,
+    };
+    const apply = (name: string, value: string | undefined) => {
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+    };
+    apply("PI_BTW_FOCUS_KEYS", env.focus);
+    apply("PI_BTW_WIDTH_KEYS", env.width);
+    apply("PI_BTW_HEIGHT_KEYS", env.height);
+    vi.resetModules();
+    try {
+      return await import("../extensions/btw");
+    } finally {
+      apply("PI_BTW_FOCUS_KEYS", saved.focus);
+      apply("PI_BTW_WIDTH_KEYS", saved.width);
+      apply("PI_BTW_HEIGHT_KEYS", saved.height);
+    }
+  }
+
+  it("registers every configured width key, not just the first, and drops the replaced default", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const mod = await importConfiguredExtension({ width: "ctrl+b,alt+x" });
+      const harness = createHarness([], { extension: mod.default });
+
+      // A loop that registered only the first entry would fail here.
+      expect([...harness.shortcuts.keys()].sort()).toEqual(
+        ["alt+/", "super+/", "ctrl+alt+w", "ctrl+b", "alt+x", "alt+h"].sort(),
+      );
+
+      await harness.runSessionStart();
+      await harness.command("btw", "overlay question");
+      expect(harness.overlays.at(-1)?.factoryOptions?.overlayOptions).toMatchObject({ width: "78%" });
+
+      await harness.shortcut("alt+x");
+      await flushAsyncWork();
+      expect(harness.overlays.at(-1)?.factoryOptions?.overlayOptions).toMatchObject({ width: "100%" });
+
+      // Raw terminal bytes reach the overlay's own matcher too.
+      harness.latestOverlayComponent().handleInput("\x02");
+      await flushAsyncWork();
+      expect(harness.overlays.at(-1)?.factoryOptions?.overlayOptions).toMatchObject({ width: "78%" });
+
+      // "alt+w" is replaced, not kept as an extra binding.
+      await expect(harness.shortcut("alt+w")).rejects.toThrow("Missing shortcut: alt+w");
+    } finally {
+      warn.mockRestore();
+    }
   });
 
-  it("replaces the defaults with a normalized, de-duplicated override list", () => {
-    expect(
-      resolveBtwFocusShortcuts({ PI_BTW_FOCUS_KEYS: "Ctrl+/ , ctrl+alt+b, CTRL+/ " }),
-    ).toEqual(["ctrl+/", "ctrl+alt+b"]);
+  it("binds only the configured focus keys in the overlay and in the hint line", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const mod = await importConfiguredExtension({ focus: "alt+g" });
+      const harness = createHarness([], { extension: mod.default });
+      expect([...harness.shortcuts.keys()].sort()).toEqual(["alt+g", "alt+w", "alt+h"].sort());
+
+      await harness.runSessionStart();
+      await harness.command("btw", "overlay question");
+      const overlay = harness.latestOverlayComponent();
+      const handle = harness.overlayHandles.at(-1);
+      overlay.refresh();
+      expect(hintsText(overlay)).toBe("Esc · ↑↓ scroll · Alt+g focus · Alt+w width · Alt+h height");
+
+      // Neither path may keep the replaced default.
+      overlay.handleInput("\u001b/");
+      expect(handle?.isFocused()).toBe(true);
+      await expect(harness.shortcut("alt+/")).rejects.toThrow("Missing shortcut: alt+/");
+
+      overlay.handleInput("\u001bg");
+      expect(handle?.isFocused()).toBe(false);
+    } finally {
+      warn.mockRestore();
+    }
   });
 
-  it("drops unparseable entries but keeps the valid ones", () => {
-    expect(
-      resolveBtwFocusShortcuts({ PI_BTW_FOCUS_KEYS: "cmd+/,ctrl+/,control+x,super+enter" }),
-    ).toEqual(["ctrl+/", "super+enter"]);
+  it("toggles the dialog height with a configured height key and drops Alt+h", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const mod = await importConfiguredExtension({ height: "ctrl+y,alt+j" });
+      const harness = createHarness([], { extension: mod.default });
+      expect([...harness.shortcuts.keys()].sort()).toEqual(["alt+/", "super+/", "ctrl+alt+w", "alt+w", "ctrl+y", "alt+j"].sort());
+
+      await harness.runSessionStart();
+      await harness.command("btw", "overlay question");
+      const overlay = harness.latestOverlayComponent();
+      overlay.refresh();
+      expect(hintsText(overlay)).toBe("Esc · ↑↓ scroll · Alt+/ focus · Alt+w width · Ctrl+y height");
+
+      await harness.shortcut("ctrl+y");
+      await flushAsyncWork();
+      expect(statusText(overlay)).toContain("Full height");
+
+      await harness.shortcut("alt+j");
+      await flushAsyncWork();
+      expect(statusText(overlay)).toContain("Window height");
+
+      // The replaced default is not kept as an extra binding.
+      await expect(harness.shortcut("alt+h")).rejects.toThrow("Missing shortcut: alt+h");
+    } finally {
+      warn.mockRestore();
+    }
   });
 
-  it("falls back to defaults when no override entry is usable", () => {
-    expect(resolveBtwFocusShortcuts({ PI_BTW_FOCUS_KEYS: "cmd+/, bogus+++" })).toEqual([
-      "alt+/",
-      "super+/",
-      "ctrl+alt+w",
-    ]);
-  });
+  it("leaves a refused list unbindable instead of restoring the default", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const mod = await importConfiguredExtension({ focus: "escape" });
+      const harness = createHarness([], { extension: mod.default });
+      expect([...harness.shortcuts.keys()].sort()).toEqual(["alt+w", "alt+h"].sort());
+      expect(warn).toHaveBeenCalledWith(
+        "pi-btw: PI_BTW_FOCUS_KEYS: skipped escape; a base key needs ctrl, alt, or super unless it is an F-key, and shift alone does not count.",
+      );
 
-  it("validates identifiers against the pi-tui key grammar", () => {
-    expect(isValidFocusShortcut("ctrl+/")).toBe(true);
-    expect(isValidFocusShortcut("super+enter")).toBe(true);
-    expect(isValidFocusShortcut("f5")).toBe(true);
-    expect(isValidFocusShortcut("a")).toBe(true);
-    expect(isValidFocusShortcut("cmd+/")).toBe(false);
-    expect(isValidFocusShortcut("control+x")).toBe(false);
-    expect(isValidFocusShortcut("ctrl+ctrl+/")).toBe(false);
-    expect(isValidFocusShortcut("ctrl+")).toBe(false);
-    expect(isValidFocusShortcut("")).toBe(false);
-  });
+      await harness.runSessionStart();
+      await harness.command("btw", "overlay question");
+      const overlay = harness.latestOverlayComponent();
+      const handle = harness.overlayHandles.at(-1);
+      overlay.refresh();
+      expect(hintsText(overlay)).toBe("Esc · ↑↓ scroll · Alt+w width · Alt+h height");
 
-  it("describes shortcuts with a human-readable label", () => {
-    expect(describeFocusShortcuts(["alt+/", "super+/", "ctrl+alt+w"])).toBe(
-      "Alt+/, Super+/ or Ctrl+Alt+W",
-    );
-    expect(describeFocusShortcuts(["ctrl+/"])).toBe("Ctrl+/");
-    expect(describeFocusShortcuts([])).toBe("");
+      // A disabled toggle must not fall back to Alt+/.
+      overlay.handleInput("\u001b/");
+      expect(handle?.isFocused()).toBe(true);
+    } finally {
+      warn.mockRestore();
+    }
   });
 });
 

@@ -432,7 +432,7 @@ describe("BTW overlay keyboard and focus routing", () => {
       mode: "regular",
       entries: () => state.entries,
     });
-    expect(overlay.hintsText.text).toContain("Ctrl+T thinking");
+    expect(overlay.hintsText.text).not.toContain("Ctrl+T thinking");
     for (let index = 0; index < 3; index++) overlay.handleInput("\x1b[5~");
     const initial = overlay.render(80);
     expect(initial.join("\n")).toContain("THINKING_TEXT");
@@ -450,9 +450,9 @@ describe("BTW overlay keyboard and focus routing", () => {
     expect(overlay.render(80).join("\n")).not.toBe(beforeWheel);
   });
 
-  it("uses the configured thinking key and shows it in the footer", () => {
+  it("uses the configured thinking key without adding it to the layout hints", () => {
     const { overlay } = createOverlay({ thinkingShortcuts: ["alt+t"] });
-    expect(overlay.hintsText.text).toContain("Alt+T thinking");
+    expect(overlay.hintsText.text).not.toContain("Alt+T thinking");
     expect(overlay.render(80).join("\n")).toContain("THINKING_TEXT");
     overlay.handleInput("\x1bt");
     expect(overlay.render(80).join("\n")).not.toContain("THINKING_TEXT");

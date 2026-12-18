@@ -4,11 +4,11 @@
   "prefix": "packages/pi-btw",
   "source": "https://github.com/dbachelder/pi-btw.git",
   "remote": "upstream-pi-btw",
-  "ref": "v0.10.1",
-  "version": "v0.10.1",
-  "upstreamCommit": "fc34d9222aaf2c1dbd2c198ba6566024e72448d2",
+  "ref": "v0.11.0",
+  "version": "v0.11.0",
+  "upstreamCommit": "f9e113cbe19bff3dc632c19ec4b9d6ff6b9adef9",
   "squash": true,
-  "lastSyncedAt": "2026-12-17T09:51:15+08:00",
+  "lastSyncedAt": "2026-12-18T02:29:30+00:00",
   "notes": "Forked from the pi-btw upstream. The transcript-builder contract lives in openspec (spec transcript-builder-api).",
   "knownDebt": [
     {
@@ -61,7 +61,8 @@
     "保留 fork 独立发布版本、FORK-CHANGELOG 发布条目与仓库 versions.json 的一致性；不要用 upstream 版本替换 fork 版本。",
     "packaging identity (repository.url, files allowlist, per-package lockfile policy) is enforced by scripts/check-fork-identity.mjs — run `node scripts/check-fork-identity.mjs` after every subtree pull/sync",
     "Keep pi.changelogPath pointing to ./FORK-CHANGELOG.md, ship the fork log and any upstream changelog, and retain README release-history navigation. Never append fork releases to the upstream log; follow docs/fork-changelogs.md.",
-    "Keep native thinking regions and thread-local visibility initialized once, focused normalized wheels, explicit key unbinding, and plain-only caps and five wrapped rows in the fork registry. Exercise the shared presenter in upstream folding fixtures."
+    "Keep native thinking regions and thread-local visibility initialized once, focused normalized wheels, explicit key unbinding, and plain-only caps and five wrapped rows in the fork registry. Exercise the shared presenter in upstream folding fixtures.",
+    "Preserve literal focus/width/height shortcut lists and in-place height changes alongside independent thread folding, shared presenter hit testing and explicit unbinding."
   ],
   "doNotReintroduce": [
     "Do not restore upstream repository.url as the fork publishing source; npm provenance must identify the actual build repository.",

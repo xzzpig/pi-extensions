@@ -13,7 +13,7 @@ A small [pi](https://github.com/earendil-works/pi-mono) extension that adds a `/
 - keeps a continuous BTW thread by default
 - supports `/btw:tangent` for a contextless side thread that does not inherit the current main-session conversation
 - opens a focused BTW modal shell with its own composer and transcript
-- keeps the BTW overlay open while you switch focus back to the main editor with `Alt+/`, `Super+/`, or `Ctrl+Alt+W` (all remappable)
+- keeps the BTW overlay open while you switch focus back to the main editor with `Alt+/` (remappable)
 - keeps BTW thread entries out of the main agent's future context
 - supports BTW-only model and thinking overrides without changing the main thread settings
 - lets you inject the full thread, or a summary of it, back into the main agent
@@ -85,15 +85,14 @@ pi install /absolute/path/to/pi-btw
 - mouse-wheel input over focused BTW scrolls its transcript without scrolling the main session, including at the top/bottom boundaries; recent Pi fullscreen versions route wheel input outside BTW to the main session (on Pi 0.85.x, switch focus to the main editor first)
 - `Up` / `Down` and `PageUp` / `PageDown` scroll the focused BTW transcript (Up/Down navigate suggestions while slash completion is open)
 - Pi’s configured expand shortcut (default `Ctrl+O`) toggles tools. Explicitly unbound actions stay unbound. Native and provider renderers keep their own previews and click targets.
-- `Alt+w` toggles the overlay between the framed window layout (inset from the terminal edges) and a full-width layout
+- `Alt+w` switches the overlay between its framed window layout (inset from the terminal edges) and a full-width layout; `Alt+h` switches the dialog between the window height and the full height. `Alt+h` re-lays out in place, so your draft, cursor, transcript position, and slash completion survive the switch
 - full-width mode makes terminal Shift+drag selection capture only the dialog's own text, which is handy for copying without pulling in surrounding main-screen content
 - window mode keeps the full box frame; full-width mode drops the side borders and corner glyphs (keeping only horizontal rules) so those border columns never land inside a drag selection
-- `Alt+/`, `Super+/`, or `Ctrl+Alt+W` toggles focus between BTW and the main editor without closing the overlay
-- `Super+/` requires a terminal that reports the Super modifier, typically through the Kitty keyboard protocol
-- `Ctrl+Alt+W` remains a fallback for terminals that do not deliver either primary shortcut
-- set the `PI_BTW_FOCUS_KEYS` environment variable to remap these when they conflict with your window manager or terminal
-- the value is a comma-separated list of pi-tui key identifiers such as `PI_BTW_FOCUS_KEYS="ctrl+/,ctrl+alt+b"`; it replaces the defaults entirely
-- identifiers combine `ctrl`, `shift`, `alt`, and `super` with a single base key (letter, digit, symbol, or named key like `enter`/`f5`); blank or invalid entries are ignored, and the defaults are kept if none are usable
+- `Alt+/` toggles focus between BTW and the main editor without closing the overlay; `Super+/` and `Ctrl+Alt+w` work as fallbacks
+- set `PI_BTW_FOCUS_KEYS`, `PI_BTW_WIDTH_KEYS`, or `PI_BTW_HEIGHT_KEYS` to remap a toggle that conflicts with your window manager or terminal; each value is a comma-separated list of key identifiers such as `PI_BTW_FOCUS_KEYS="ctrl+/,ctrl+alt+b"` and replaces that toggle's defaults entirely
+- identifiers combine `ctrl`, `shift`, `alt`, and `super` with one base key (letter, digit, symbol, or named key like `enter`/`f5`); the base key needs `ctrl`, `alt`, or `super` unless it is an F-key, and `escape` cannot be bound at all (bare `escape` dismisses the overlay, and pi-tui refuses any modifier on it). Unset uses the defaults; any other value is taken literally, so bad entries warn and are skipped, and a list left with nothing bindable disables that toggle
+- a key bound by more than one list stays with focus first, then width, then height; the later list drops it with a warning
+- the hint line shows each toggle's first key with its toggle name (`Alt+w width · Alt+h height`)
 - while BTW is streaming, the first `Esc` aborts the request and keeps its partial transcript visible; press `Esc` again to dismiss
 - while BTW is idle, `Esc` dismisses the overlay immediately
 - BTW now opens top-centered so the main session remains visible underneath it
