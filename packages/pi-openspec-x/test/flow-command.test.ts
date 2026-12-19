@@ -2,6 +2,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { expect, it, vi, onTestFinished } from "vitest";
+import { CombinedAutocompleteProvider } from "@earendil-works/pi-tui";
 import type {
   ExtensionAPI,
   ExtensionCommandContext,
@@ -242,7 +243,16 @@ it("registered completion has no command, notification or model side effects", a
     { value: "implement", label: "implement" },
   ]);
   expect(await complete?.("implement ")).toBeNull();
+  const readDir = vi.spyOn(fs, "readdirSync");
+  expect(await complete?.("implement --")).toHaveLength(2);
+  expect(readDir).not.toHaveBeenCalled();
+  readDir.mockRestore();
   for (const effect of [
+    f.explore,
+    f.planNew,
+    f.selectChange,
+    f.isActivePlan,
+    f.cancel,
     f.plan,
     f.implement,
     f.status,
@@ -251,6 +261,46 @@ it("registered completion has no command, notification or model side effects", a
     f.sendMessage,
   ])
     expect(effect).not.toHaveBeenCalled();
+});
+
+it("applies mode completion through the Pi provider without losing surrounding text", async () => {
+  const f = fixture();
+  const command = f.commands.get("opsx:flow")!;
+  const provider = new CombinedAutocompleteProvider(
+    [
+      {
+        name: "opsx:flow",
+        getArgumentCompletions: command.getArgumentCompletions,
+      },
+    ],
+    f.ctx.cwd,
+  );
+  for (const [line, cursor, label, expected] of [
+    [
+      "/opsx:flow implement change-a --",
+      "/opsx:flow implement change-a --".length,
+      "--direct",
+      "/opsx:flow implement change-a --direct",
+    ],
+    [
+      "/opsx:flow plan --a change-a",
+      "/opsx:flow plan --a".length,
+      "--agent",
+      "/opsx:flow plan --agent change-a",
+    ],
+  ] as const) {
+    const result = await provider.getSuggestions([line], 0, cursor, {
+      signal: new AbortController().signal,
+    });
+    const item = result!.items.find((candidate) => candidate.label === label)!;
+    expect(item.description).toBeTruthy();
+    expect(
+      provider.applyCompletion([line], 0, cursor, item, result!.prefix).lines,
+    ).toEqual([expected]);
+  }
+  expect(f.sendMessage).not.toHaveBeenCalled();
+  expect(f.plan).not.toHaveBeenCalled();
+  expect(f.implement).not.toHaveBeenCalled();
 });
 
 it("shows status for the active plan without starting it", async () => {

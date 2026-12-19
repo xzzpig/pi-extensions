@@ -16,6 +16,8 @@ flake.lock
 # Kept in the ignore list so the full `prettier --check .` stays green without
 # touching files owned by other toolchains (openspec / pi-notify).
 openspec/config.yaml
+# Preserve the user-approved requirements text in this archived change.
+openspec/changes/archive/2026-12-20-complete-opsx-flow-mode-flags/requirements.md
 .pi/skills/openspec-apply-change/SKILL.md
 .pi/skills/openspec-archive-change/SKILL.md
 .pi/skills/openspec-explore/SKILL.md

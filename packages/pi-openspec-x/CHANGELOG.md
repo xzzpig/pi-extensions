@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.6 — 2026-12-20
+
+- `/opsx:flow` now suggests `--agent` for `plan` and `--agent` or `--direct` for `implement` when typing `-`, with brief descriptions. Existing change IDs and surrounding input are preserved; completion does not query changes or start a workflow.
+
 ## 0.4.5 — 2026-12-20
 
 - `/opsx:flow plan` now shows the path and type of a conflicting user schema. For symbolic links, it also shows the target and whether it exists. External entries remain untouched.

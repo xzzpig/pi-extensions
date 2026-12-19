@@ -30,7 +30,7 @@
 
 `plan`、`plan --agent` 和 `implement` 可以省略 change ID：先用当前会话和分支的 OPSX 活动，再看当前聚焦目标的本项目 OPSX 绑定。没有关联时，弹窗列出本项目未归档的 change，即使只有一个也不代选，Esc 或选择 `Cancel` 不执行操作。只有普通 `plan` 提供 `Create a new change`。不保存上次选择；重开后仍可验证的关联才会继续使用。任何时候都可显式传 ID，绕过 change 选择器但不绕过原有准入；无 UI 且没有当前关联时必须显式传 ID。`status`、`resume`、`cancel` 的行为不变。
 
-Tab 只补全第一个参数，例如 `/opsx:flow imp`。不执行命令、不查询 CLI。旧的 `approve`、`accept`、`exit`、`rollback` 不再是独立子命令。取消须在交互会话中确认。保留文件时，终端选择器默认不选任何运行，按 Tab 切换；只请求停止选中的本会话运行。显式回滚需要先确认本会话相关运行已退出，再由 Goal-X 备份并还原该目标执行窗口内的变更。停止请求受理不代表运行已结束。
+Tab 可补全第一个参数，例如 `/opsx:flow imp`。在 `plan` 或 `implement` 后输入 `-` 可提示模式：`plan` 提供 `--agent`，`implement` 提供 `--agent`、`--direct`，菜单附中文说明；仅输入空格不提示，已选模式后不重复提示。不补全 change ID，不执行命令、不查询 CLI。旧的 `approve`、`accept`、`exit`、`rollback` 不再是独立子命令。取消须在交互会话中确认。保留文件时，终端选择器默认不选任何运行，按 Tab 切换；只请求停止选中的本会话运行。显式回滚需要先确认本会话相关运行已退出，再由 Goal-X 备份并还原该目标执行窗口内的变更。停止请求受理不代表运行已结束。
 
 装有支持点击标签的 Starline 时，底栏的 `OPSX` 标签只显示当前会话明确关联的 change：`plan`（规划）、`review`（完整审查）、`impl`（实施）或 `bound`（仅绑定）。阶段放在 change ID 前；长 ID 可能在底栏截短。没有关联时不显示。即时跟随原生聚焦或取消聚焦需要 Goal-X 0.12.10 或更新的受支持版本。点击标签会重新读取完整 change ID、当前阶段、当前规格版本的裁决及可确认的阻塞原因，不会启动模型或推进流程。自定义 Starline 布局可启用 `extensionStatus` 展示全部扩展状态，或添加 `extensionStatus:opsx` 单独展示此标签。没有 Starline、接口不可用或布局隐藏了标签时，仍可用 `/opsx:flow status` 或 `/opsx:flow status <change-id>` 查阅。
 

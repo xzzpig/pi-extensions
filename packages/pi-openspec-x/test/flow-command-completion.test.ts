@@ -23,14 +23,62 @@ it.each(["imp", "  imp"])(
     ]);
   },
 );
+it.each(["zz", "implement ", "r status", "accept\t", "--", "OPSX"])(
+  "does not complete %s",
+  (prefix) => {
+    expect(completeFlowCommand(prefix)).toBeNull();
+  },
+);
+
+const agent = { label: "--agent", description: "委托实现" };
+const direct = { label: "--direct", description: "在当前会话直接实现" };
+const planning = { label: "--agent", description: "规划委托编排" };
 it.each([
-  "zz",
-  "implement ",
-  "implement --",
-  "r status",
-  "accept\t",
-  "--",
-  "OPSX",
-])("does not complete %s", (prefix) => {
+  ["plan -", [{ ...planning, value: "plan --agent" }]],
+  ["plan --", [{ ...planning, value: "plan --agent" }]],
+  ["plan --a", [{ ...planning, value: "plan --agent" }]],
+  [
+    "implement -",
+    [
+      { ...agent, value: "implement --agent" },
+      { ...direct, value: "implement --direct" },
+    ],
+  ],
+  [
+    "implement --",
+    [
+      { ...agent, value: "implement --agent" },
+      { ...direct, value: "implement --direct" },
+    ],
+  ],
+  ["implement --a", [{ ...agent, value: "implement --agent" }]],
+  ["implement --d", [{ ...direct, value: "implement --direct" }]],
+  [
+    "  implement\tchange-a  --d",
+    [{ ...direct, value: "  implement\tchange-a  --direct" }],
+  ],
+  ["plan change-a -", [{ ...planning, value: "plan change-a --agent" }]],
+])("completes mode %j", (prefix, expected) => {
+  expect(completeFlowCommand(prefix as string)).toEqual(expected);
+});
+it.each([
+  "plan ",
+  "plan change-a",
+  "plan --agent",
+  "plan --agent -",
+  "implement --direct --",
+  "implement --agent change-a -",
+  "implement change-a --direct --",
+  "implement --unknown -",
+  "implement a b -",
+  "plan ../x -",
+  "plan --d",
+  "implement --z",
+  "status -",
+  "resume --",
+  "cancel -",
+  "explore -",
+  "implement  --agent",
+])("does not offer mode for %j", (prefix) => {
   expect(completeFlowCommand(prefix)).toBeNull();
 });
