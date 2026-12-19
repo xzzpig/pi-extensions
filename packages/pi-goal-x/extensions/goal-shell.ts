@@ -142,7 +142,8 @@ export default function goalExtension(
 			run = [];
 			busyReports = [];
 			startup = startupSettings(ctx.cwd);
-			lastStart = { name, event, ctx };
+			// A cold engine needs session_start listeners even after tree navigation.
+			lastStart = { name: "session_start", event: name === "session_tree" ? {} : event, ctx };
 			if (hasGoalWork(ctx, startup)) return loadEngine().then(() => undefined);
 			configureLocale(startup.locale);
 			installToolProfile(pi, true);

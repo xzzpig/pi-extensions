@@ -39,6 +39,12 @@ The previous mixed log placed the following fork baseline-capture notes under up
 - The auditor's tool whitelist, its `structured_output` verdict contract, the
   completion transaction, and the dashboard phase semantics are unchanged.
 
+## [0.13.3] - 2026-12-20
+
+### Fork changes
+
+- Restore workflow control and clear services when the first goal loads after session tree navigation, so OpenSpec can bind and audit the newly created goal.
+
 ## [0.13.2] - 2026-12-19
 
 ### Fork changes

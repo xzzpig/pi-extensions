@@ -296,6 +296,7 @@
     }
   ],
   "reapplyOnSync": [
+    "goal-shell.ts: replay the latest light session_tree context as a fresh session_start on cold engine load so workflow control and clear listeners are installed before the first tool.",
     "Keep the 50000-character light shell gate, fork engine 85-file/730000-character gate and lazy-module assertions. Keep fork-audit-registry.ts synchronous and shared; register the default auditor at session start but load completion on demand with session/focus/draft checks.",
     "在 goal-state.ts 的焦点赋值路径上保留最小会话级焦点变更通知接缝；实际变更且有当前会话时才发出，协议与异常隔离在 fork-only 模块中。",
     "带正文恢复：保留 goal-commands.ts 将带正文分支交给 fork-goal-resume-message.ts 的接缝，只传入既有目标选择（同步通知选定目标）和恢复回调；监听、等待、身份复核和发送均由 fork 模块处理；带正文的恢复等待不持有外层模态，保留真实选择器模态和原 Esc 路由；goal-scheduler.ts 保留 user-message 启动模式，复用恢复写入但不安排 kickoff。重生成测试清单。",
