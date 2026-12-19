@@ -10,8 +10,9 @@
   "upstreamCommit": "8e81d75607488466c6c4362f21f8e809ae122a6c",
   "squash": true,
   "lastSyncedAt": "2026-12-17T01:45:00+08:00",
-  "notes": "Session browser/archive plugin. Fork adds a per-archived-session sidecar metadata file, configurable archive storage (local PI_SESSIONS_ARCHIVE_DIR root or rclone remote with noninteractive CLI transport), and progressive, on-demand session loading so the picker never scans a JSONL body it does not need. Behaviour contract lives in openspec/specs/session-catalog/.",
+  "notes": "Session browser/archive plugin. Fork adds a per-archived-session sidecar metadata file, configurable archive storage (local PI_SESSIONS_ARCHIVE_DIR root or rclone remote with noninteractive CLI transport), and progressive, on-demand session loading so the picker never scans a JSONL body it does not need. Local session relocation via /move-session and picker Ctrl+G supports single sessions and families. Behaviour contracts live in openspec/specs/session-catalog/ and openspec/specs/session-relocation/.",
   "reapplyOnSync": [
+    "src/index.ts 注册 fork/move/command.ts；src/picker.ts 保留局部 Ctrl+G、对话框输入/渲染与鼠标保护、提示接缝；test/lifecycle.test.ts 在精确命令清单加入 move-session。THIRD_PARTY_NOTICES.md 保留 pi-move-session 许可。",
     "package.json keeps the scoped @xzzpig/pi-sessions identity, FORK-CHANGELOG.md route, FORK.md files allowlist, pinned SDK 1.4.0 and test:oracle/setup-baseline entry point.",
     "src/paths.ts delegates archiveRoot to fork/storage/config.ts so PI_SESSIONS_ARCHIVE_DIR selects the local archive root (default getAgentDir()/sessions-archive).",
     "sessions.ts delegates loadSessions, sources and archiveFilter to the fork catalog; findParent uses catalog-resolved parent facts without re-reading JSONL during rendering.",
@@ -27,6 +28,7 @@
     "Keep the ListView adapter releaseRenderedRows invalidation silent to avoid rescheduling a closed picker. Keep tsx for Node tests and bench while the kit exports raw TypeScript under node_modules."
   ],
   "doNotReintroduce": [
+    "迁移不得依赖 trash、查询归档、将嵌套会话提升至顶层或在目标校验及必要的进程交接之前删除原件。",
     "Never derive archive state from the sidecar files: a session is archived iff its JSONL lives under the configured archive root.",
     "Never read a JSONL body to list an archived session that already has a valid sidecar.",
     "Never reintroduce a global archive index.json write path for new archives; index.json is read-only legacy input.",
@@ -49,6 +51,10 @@
     "Never allow a remote async plan to be submitted before it resolves or execute a late plan after cancellation; pending remote confirmation blocks submit and cancel invalidates late results. While a remote mutation executes, block conflicting resume/mutation inputs until settlement, allow picker cancellation and suppress catalog reloads after closure."
   ],
   "knownDebt": [
+    {
+      "kind": "other",
+      "reason": "[policy] 工作目录迁移为多文件非原子操作，spawn 成功不代表加载成功，最终核验到 unlink 仍有并发窗口；待宿主提供跨进程锁及交接协议后复核。"
+    },
     {
       "kind": "other",
       "reason": "[policy] File-level JSONL symlinks are read-only and cannot be mutated; this deliberately narrows upstream behavior. Remove this debt when the deferred behavior is implemented or the policy changes."

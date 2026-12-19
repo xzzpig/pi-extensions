@@ -4,6 +4,12 @@ Release history for `@xzzpig/pi-sessions`; version headings refer only to this f
 Upstream does not provide CHANGELOG.md at the recorded baseline.
 Current upstream baseline (not a claim about older releases): [0.2.0 / 8e81d7560748](https://github.com/Sion10032/pi-extensions/tree/8e81d75607488466c6c4362f21f8e809ae122a6c).
 
+## [0.2.0] - 2026-12-19
+
+### Fork changes
+
+- 新增 `/move-session` 与列表 `Ctrl+G`，支持预览后迁移单条或整个本地家族。请先停用独立同名插件；单条换 ID 会断链，迁移校验后永久删除原件，清理失败会报告残留路径。
+
 ## [0.1.2] - 2026-12-17
 
 ### Upstream sync

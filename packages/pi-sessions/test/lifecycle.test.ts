@@ -49,7 +49,7 @@ test("registers the tool, /archive, /sessions and /undo", () => {
 	const { pi, tools, commands } = fakePi();
 	piSessions(pi);
 	assert.deepEqual(tools, ["archive_session"]);
-	assert.deepEqual(commands.sort(), ["archive", "sessions", "undo"]);
+	assert.deepEqual(commands.sort(), ["archive", "move-session", "sessions", "undo"]);
 });
 
 test("session_shutdown archives a pending current session", () => {

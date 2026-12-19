@@ -68,6 +68,8 @@ type Confirmation =
 	  };
 
 export interface SessionPickerProps {
+	onMove?(data: string): boolean;
+	moveDialog?(): Component | undefined;
 	state: PickerState;
 	theme: Theme;
 	tui: TUI;
@@ -229,6 +231,9 @@ export class SessionPicker implements Component {
 	handleInput(data: string): void {
 		const { keybindings: kb, state, tui } = this.props;
 
+		const dialog = this.props.moveDialog?.();
+		if (dialog) { dialog.handleInput?.(data); tui.requestRender(); return; }
+
 		if (this.executing) {
 			if (kb.matches(data, "tui.select.cancel") || matchesKey(data, "ctrl+c"))
 				this.props.onCancel();
@@ -280,6 +285,8 @@ export class SessionPicker implements Component {
 			tui.requestRender();
 			return;
 		}
+
+		if (this.props.onMove?.(data)) { tui.requestRender(); return; }
 
 		// Claim the custom control keys before the list sees them. `matchesKey`
 		// covers both legacy control bytes and the Kitty keyboard protocol's
@@ -390,11 +397,13 @@ export class SessionPicker implements Component {
 	}
 
 	handleMouse(event: TuiMouseEvent): TuiMouseEventResult | undefined {
-		if (this.executing || this.planning !== undefined || this.confirming !== undefined) return { handled: true };
+		if (this.props.moveDialog?.() || this.executing || this.planning !== undefined || this.confirming !== undefined) return { handled: true };
 		return this.list.handleMouse(event);
 	}
 
 	render(width: number): string[] {
+		const dialog = this.props.moveDialog?.();
+		if (dialog) return dialog.render(width);
 		this.props.onRender?.();
 		const safeWidth = Math.max(1, width);
 		this.renderWidth = safeWidth;
@@ -455,6 +464,7 @@ export class SessionPicker implements Component {
 			[
 				{ key: "ctrl+a", label: "archive" },
 				{ key: "ctrl+r", label: "rename" },
+				...(this.props.onMove ? [{ key: "ctrl+g", label: "move" }] : []),
 				{ key: "ctrl+d", label: "delete" },
 			],
 		];

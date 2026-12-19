@@ -19,6 +19,7 @@ import { Type } from "typebox";
 
 import { runArchiveWithResult } from "./archive.ts";
 import { deferArchive, runSessions } from "./commands.ts";
+import { registerMove } from "./fork/move/command.ts";
 import { runUndo } from "./undo.ts";
 import { archiveRoot, isArchived, sessionsRoot } from "./paths.ts";
 import { clearPending, readPending } from "./state.ts";
@@ -111,6 +112,7 @@ function sessionShutdown(pi: ExtensionAPI, event: SessionShutdownEvent, ctx: Ext
 }
 
 export default function piSessions(pi: ExtensionAPI): void {
+	registerMove(pi);
 	pi.registerCommand("sessions", {
 		description: "Browse and resume sessions, including archived ones",
 		handler: (args, ctx) => runSessions(pi, ctx, args),

@@ -6,6 +6,9 @@ import type { ArchiveFilter, Scope, SessionRecord } from "../types.ts";
 import { archiveRoot, sessionsRoot } from "../paths.ts";
 import { loadSessions } from "../sessions.ts";
 import { PickerState } from "../picker-state.ts";
+import { MoveDialog, moveKey } from "./move/ui.ts";
+import { runMove } from "./move/command.ts";
+import type { Prepared } from "./move/artifacts.ts";
 import { SessionPicker } from "../picker.ts";
 import {
   capturedPaths,
@@ -65,7 +68,8 @@ export async function pickInTui(
   records: SessionRecord[],
   filter: ArchiveFilter | undefined,
 ): Promise<SessionRecord | null> {
-  return ctx.ui.custom<SessionRecord | null>(
+  let confirmed: Prepared | undefined;
+  const result = await ctx.ui.custom<SessionRecord | null>(
     (tui, theme, keybindings, done) => {
       const state = new PickerState(
         records,
@@ -429,7 +433,28 @@ export async function pickInTui(
         );
       };
 
+      let dialog: MoveDialog | undefined;
       picker = new SessionPicker({
+        moveDialog: () => dialog,
+        onMove(data) {
+          if (!moveKey(data)) return false;
+          const row = state.selectedRow();
+          if (state.loading) ctx.ui.notify("请等待列表加载完成", "warning");
+          else if (row) {
+            try {
+              dialog = new MoveDialog(ctx, row.record, (plan) => {
+                dialog = undefined;
+                if (plan) {
+                  confirmed = plan;
+                  finish(null);
+                }
+              });
+            } catch (error) {
+              ctx.ui.notify(errorMessage(error), "warning");
+            }
+          }
+          return true;
+        },
         state,
         theme,
         tui,
@@ -634,4 +659,6 @@ export async function pickInTui(
       return picker;
     },
   );
+  if (confirmed) await runMove(ctx, confirmed);
+  return result;
 }
