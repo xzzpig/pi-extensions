@@ -40,6 +40,19 @@ export function deriveSchema(source: string) {
   artifacts.unshift(requirement);
   return stringify(schema);
 }
+
+function linkTargetStatus(link: string) {
+  try {
+    fs.statSync(link);
+    return "目标存在";
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    return code === "ENOENT" || code === "ENOTDIR"
+      ? "目标不存在"
+      : `无法判断目标状态（${code ?? "未知错误"}）`;
+  }
+}
+
 export async function prepareSchema(
   cwd: string,
   signal?: AbortSignal,
@@ -83,8 +96,20 @@ export async function prepareSchema(
       !/^\d[^/]*\/[a-f0-9]{64}\/opsx-spec-driven$/.test(
         path.relative(cache, old),
       ))
-  )
-    throw new Error("用户目录中已有非 OPSX 管理的同名 Schema");
+  ) {
+    const kind = existing.isDirectory()
+      ? "目录"
+      : existing.isFile()
+        ? "普通文件"
+        : "其他对象";
+    const detail =
+      old === undefined
+        ? kind
+        : `符号链接（${linkTargetStatus(link)}）\n链接目标：${JSON.stringify(old)}`;
+    throw new Error(
+      `用户目录中已有非 OPSX 管理的同名 Schema\n入口：${JSON.stringify(path.resolve(link))}\n类型：${detail}`,
+    );
+  }
   const files = new Map<string, string>([
     [
       "schema.yaml",

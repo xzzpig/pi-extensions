@@ -125,10 +125,13 @@ try {
   // captured at module initialization, earlier than per-case fixture setup.
   const runtimeRoot = path.join(temp, "runtime");
   const agentRoot = path.join(temp, "agent-home");
+  const dataRoot = path.resolve(temp, "xdg-data");
   fs.mkdirSync(runtimeRoot);
   fs.mkdirSync(agentRoot);
+  fs.mkdirSync(dataRoot);
   const childEnv = {
     ...process.env,
+    XDG_DATA_HOME: dataRoot,
     TMPDIR: runtimeRoot,
     TMP: runtimeRoot,
     TEMP: runtimeRoot,

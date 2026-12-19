@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.4.5 — 2026-12-20
+
+- `/opsx:flow plan` now shows the path and type of a conflicting user schema. For symbolic links, it also shows the target and whether it exists. External entries remain untouched.
+- Host checks now use a temporary OpenSpec data directory so they no longer leave broken schema links in your account.
+
 ## 0.4.4 — 2026-12-17
 
 - **Breaking:** Upgrade pi-goal-x to 0.13.x, pi-sandbox to 0.10.x and pi-subagents to 0.26.x together with OPSX. Replan checks now use the Goal-X 0.13 goal file parser.
