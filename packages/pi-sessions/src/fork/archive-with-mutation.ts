@@ -195,7 +195,7 @@ function moveSessionFile(
  * would vanish from `/resume`. A protected ancestor does not block the move,
  * so archiving a child of the live session still archives that child.
  */
-function forgetAfterMutation(result: MutationResult): void {
+export function forgetAfterMutation(result: MutationResult): void {
   if (!result.performed && !result.mutationUncertain) return;
   const changedFile = result.touched.some((path) => {
     try {
@@ -223,9 +223,10 @@ export function archiveSessionFileImpl(
   }
 }
 
+type CheckedOptions = ArchiveOptions & { beforeWrite?: (paths: string[]) => void };
 export function runArchiveWithResultImpl(
   file: string,
-  options: Omit<ArchiveOptions, "mutation"> = {},
+  options: Omit<CheckedOptions, "mutation"> = {},
 ): { moved: string[]; mutationResult: MutationResult; error?: unknown } {
   const mutation = beginMutation();
   let moved: string[] = [],
@@ -242,7 +243,7 @@ export function runArchiveWithResultImpl(
 
 function archiveWithMutation(
   file: string,
-  options: ArchiveOptions,
+  options: CheckedOptions,
   mutation: MutationScope,
 ): string[] {
   if (!hostCapabilities().jsonl) {
@@ -356,6 +357,7 @@ function archiveWithMutation(
       .flat()
       .map((path) => join(physicalDir, relative(dir, path))),
   );
+  options.beforeWrite?.(sessionFiles);
   for (const [position, sessionFile] of sessionFiles.entries()) {
     if (
       !matchesIdentity(sessionFile, identities.get(sessionFile)) ||

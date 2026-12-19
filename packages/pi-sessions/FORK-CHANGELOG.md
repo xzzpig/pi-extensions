@@ -4,6 +4,16 @@ Release history for `@xzzpig/pi-sessions`; version headings refer only to this f
 Upstream does not provide CHANGELOG.md at the recorded baseline.
 Current upstream baseline (not a claim about older releases): [0.2.0 / 8e81d7560748](https://github.com/Sion10032/pi-extensions/tree/8e81d75607488466c6c4362f21f8e809ae122a6c).
 
+## [0.3.0] - 2026-12-20
+
+### Fork changes
+
+- 新增 `/archive <时间> [--all]` 和活跃会话列表 `Ctrl+B`，可按日期或时长预览并批量归档整棵会话树，支持本地及 rclone 归档库。
+
+### Upgrade notes
+
+- 无参 `/archive` 仍在关闭时归档当前会话。非法参数现在会报错，不再忽略参数并登记当前会话。
+
 ## [0.2.0] - 2026-12-19
 
 ### Fork changes

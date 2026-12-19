@@ -315,9 +315,10 @@ export function resolveParentReference(
 export function matchesParentCandidate(
   parent: string,
   candidates: ReadonlySet<string>,
+  onAmbiguous?: () => void,
 ): boolean {
   if (remoteIdentifier(parent))
-    return matchesRelativeParentCandidate(parent, candidates);
+    return matchesRelativeParentCandidate(parent, candidates, onAmbiguous);
   if (candidates.has(resolve(parent))) return true;
   let mapped = parent;
   let tree = localRootForPath(parent, false);
@@ -343,12 +344,12 @@ export function matchesParentCandidate(
       tree = { root: archive, tree: "archive" };
     } else {
       if (foreignManagedReference(parent))
-        return matchesRelativeParentCandidate(parent, candidates);
+        return matchesRelativeParentCandidate(parent, candidates, onAmbiguous);
       try {
         lstatSync(parent);
         return false;
       } catch {
-        return matchesRelativeParentCandidate(parent, candidates);
+        return matchesRelativeParentCandidate(parent, candidates, onAmbiguous);
       }
     }
   }
@@ -372,7 +373,7 @@ export function matchesParentCandidate(
       : sameFile(mapped, candidate),
   );
   if (checked.kind === "inside") return direct;
-  return direct || matchesRelativeParentCandidate(parent, candidates);
+  return direct || matchesRelativeParentCandidate(parent, candidates, onAmbiguous);
 }
 
 /** True when a protected path names this descendant through the same managed relative key. */
@@ -405,6 +406,7 @@ export function matchesManagedRelativeKey(
 function matchesRelativeParentCandidate(
   parent: string,
   candidates: ReadonlySet<string>,
+  onAmbiguous?: () => void,
 ): boolean {
   const parsed = parseRelativeParentKey(parent);
   if (!parsed) return false;
@@ -426,5 +428,6 @@ function matchesRelativeParentCandidate(
     candidates: descriptors,
     includeLocalRoots: true,
   });
+  if (resolution.status === "ambiguous") onAmbiguous?.();
   return resolution.status === "matched";
 }

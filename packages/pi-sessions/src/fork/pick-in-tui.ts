@@ -1,3 +1,5 @@
+import { matchesKey } from "@earendil-works/pi-tui";
+import { batchCommand } from "./batch-archive/command.ts";
 import type {
   ExtensionAPI,
   ExtensionCommandContext,
@@ -68,6 +70,7 @@ export async function pickInTui(
   records: SessionRecord[],
   filter: ArchiveFilter | undefined,
 ): Promise<SessionRecord | null> {
+  let batchAll: boolean | undefined;
   let confirmed: Prepared | undefined;
   const result = await ctx.ui.custom<SessionRecord | null>(
     (tui, theme, keybindings, done) => {
@@ -437,6 +440,15 @@ export async function pickInTui(
       picker = new SessionPicker({
         moveDialog: () => dialog,
         onMove(data) {
+          if (matchesKey(data, "ctrl+b")) {
+            if (!catalogComplete || state.loading || state.archiveFilter !== "active" || state.query || state.namedOnly) {
+              ctx.ui.notify("Wait for loading and use active sessions without search or named-only filters", "warning");
+            } else {
+              batchAll = state.scope === "all";
+              finish(null);
+            }
+            return true;
+          }
           if (!moveKey(data)) return false;
           const row = state.selectedRow();
           if (state.loading) ctx.ui.notify("请等待列表加载完成", "warning");
@@ -659,6 +671,10 @@ export async function pickInTui(
       return picker;
     },
   );
+  if (batchAll !== undefined) {
+    const value = await ctx.ui.input("Archive before (YYYY-MM-DD, 24h, 30d, 2w)");
+    if (value !== undefined) await batchCommand(ctx, value, batchAll);
+  }
   if (confirmed) await runMove(ctx, confirmed);
   return result;
 }

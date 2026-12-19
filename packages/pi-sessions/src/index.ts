@@ -19,6 +19,7 @@ import { Type } from "typebox";
 
 import { runArchiveWithResult } from "./archive.ts";
 import { deferArchive, runSessions } from "./commands.ts";
+import { batchCommand } from "./fork/batch-archive/command.ts";
 import { registerMove } from "./fork/move/command.ts";
 import { runUndo } from "./undo.ts";
 import { archiveRoot, isArchived, sessionsRoot } from "./paths.ts";
@@ -119,7 +120,7 @@ export default function piSessions(pi: ExtensionAPI): void {
 	});
 	pi.registerCommand("archive", {
 		description: "Archive the current session when it closes",
-		handler: async (_args, ctx) => { deferArchive(pi, ctx); },
+		handler: async (args, ctx) => { if (args?.trim()) return batchCommand(ctx, args); deferArchive(pi, ctx); },
 	});
 	pi.registerCommand("undo", {
 		description: "Rewind to just before your last message, without creating a fork",

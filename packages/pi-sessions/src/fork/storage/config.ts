@@ -77,7 +77,7 @@ function within(root: string, path: string): boolean {
 }
 
 /** Resolve missing components against an existing ancestor without following dangling links. */
-function resolvedProspective(path: string): string {
+export function resolvedProspective(path: string): string {
   const suffix: string[] = [];
   let current = resolve(path);
   while (true) {

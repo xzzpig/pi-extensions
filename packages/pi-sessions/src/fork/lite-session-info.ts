@@ -47,6 +47,7 @@ export interface LiteSessionInfo {
   parentSessionPath?: string | null;
   created: Date;
   modified: Date;
+  activitySource?: "message" | "header" | "mtime";
   messageCount: number;
   firstMessage?: string;
   firstEntryId?: string;
@@ -228,6 +229,7 @@ function createAccumulator(
   identity: LiteSessionInfo["identity"],
   fileMtime: Date,
   root?: string,
+  onParent?: (parent: string) => void,
 ) {
   let header:
     | {
@@ -265,6 +267,7 @@ function createAccumulator(
         return;
       }
       header = entry;
+      if (typeof entry.parentSession === "string") onParent?.(entry.parentSession);
       return;
     }
     if (entry.type === "session_info") {
@@ -360,6 +363,7 @@ function createAccumulator(
         // The SDK passes the raw header value to Date; null and missing differ.
         created: new Date(header.timestamp as string),
         modified,
+        activitySource: lastActivity && lastActivity > 0 ? "message" : Number.isFinite(headerTime) ? "header" : "mtime",
         messageCount: count,
         firstMessage,
         firstEntryId: readFirstEntryId(key, root),
@@ -376,6 +380,7 @@ function createAccumulator(
 export function readLiteSessionInfoSync(
   path: string,
   root: string,
+  options?: { strictIO?: boolean; onParent?: (parent: string) => void },
 ): LiteSessionInfo | undefined {
   const key = resolve(path);
   let fd: number | undefined;
@@ -404,7 +409,7 @@ export function readLiteSessionInfoSync(
     const rootPath = realpathSync(root),
       buffer = Buffer.alloc(64 * 1024),
       decoder = new TextDecoder("utf-8", { ignoreBOM: true });
-    const accumulator = createAccumulator(key, identity, stat.mtime, root);
+    const accumulator = createAccumulator(key, identity, stat.mtime, root, options?.onParent);
     let pending = "";
     while (true) {
       const part = relative(rootPath, realpathSync(`/proc/self/fd/${fd}`));
@@ -440,7 +445,8 @@ export function readLiteSessionInfoSync(
     if (after.size === identity.size && after.mtimeMs === identity.mtimeMs)
       cache.set(key, info);
     return info;
-  } catch {
+  } catch (error) {
+    if (options?.strictIO) throw error;
     return undefined;
   } finally {
     if (fd !== undefined) closeSync(fd);

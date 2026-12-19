@@ -48,6 +48,7 @@ export async function preflightRemoteArchiveSources(
   files: readonly string[],
   protect: readonly string[] = [],
   expectedRoot?: Pick<FileIdentity, "realPath" | "dev" | "ino">,
+  beforeSource?: (path: string) => void,
 ): Promise<RemoteArchiveSourcePlan[]> {
   try {
     const pinned = files.map((file, index) => {
@@ -75,6 +76,7 @@ export async function preflightRemoteArchiveSources(
     });
     const plans: RemoteArchiveSourcePlan[] = [];
     for (const item of pinned) {
+      beforeSource?.(item.file);
       plans.push(
         await preflightRemoteArchiveSource(client, location, item.file, {
           expectedIdentity: item.expectedIdentity,
