@@ -12,6 +12,8 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
+import { canPreferForkFromSnapshot } from "./fork-launch-context.ts";
+export { canPreferForkFromSnapshot, resolveSubagentLaunchContext, type PreferredForkSnapshot, type SubagentLaunchContextInput } from "./fork-launch-context.ts";
 
 type SubagentExecutionContext = "fresh" | "fork";
 
@@ -67,25 +69,6 @@ export interface PreferredForkAvailability {
 	getLeafId?: () => string | null;
 }
 
-export interface PreferredForkSnapshot {
-	parentSessionFile?: string | null;
-	leafId?: string | null;
-}
-
-export interface SubagentLaunchContextInput {
-	explicitContext?: SubagentExecutionContext;
-	agentDefaultContext?: SubagentExecutionContext;
-	defaultSubagentContext?: SubagentExecutionContext;
-	canUseImplicitFork: boolean;
-}
-
-/** Resolve the actual launch context from explicit, global, and agent preferences. */
-export function resolveSubagentLaunchContext(input: SubagentLaunchContextInput): SubagentExecutionContext {
-	if (input.explicitContext !== undefined) return input.explicitContext;
-	const preferredContext = input.defaultSubagentContext ?? input.agentDefaultContext ?? "fresh";
-	return preferredContext === "fork" && input.canUseImplicitFork ? "fork" : "fresh";
-}
-
 /** True when an implicit `defaultContext: fork` can create a real branch now.
  * Explicit `context: "fork"` stays strict and does not use this preference. */
 export function canPreferFork(sessionManager: PreferredForkAvailability): boolean {
@@ -93,15 +76,6 @@ export function canPreferFork(sessionManager: PreferredForkAvailability): boolea
 		parentSessionFile: sessionManager.getSessionFile(),
 		leafId: sessionManager.getLeafId?.() ?? null,
 	});
-}
-
-export function canPreferForkFromSnapshot(input: PreferredForkSnapshot): boolean {
-	if (!input.parentSessionFile || !input.leafId) return false;
-	try {
-		return fs.existsSync(input.parentSessionFile);
-	} catch {
-		return false;
-	}
 }
 
 function isUnsafeAnthropicThinkingBlock(message: BranchSessionEntry["message"], block: unknown, verbatim: boolean): boolean {

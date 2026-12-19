@@ -124,3 +124,9 @@ publishedPackage.pi = {
 	extensions: ["./bundle/index.js"],
 };
 fs.writeFileSync(path.join(output, "package.json"), `${JSON.stringify(publishedPackage, null, 2)}\n`);
+
+// Goal-X imports this public entry via native ESM, outside Pi's extension loader.
+execFileSync(process.execPath, [
+	"--import", "../test/smoke/fork-preflight.mjs", "--input-type=module", "-e",
+	'import { resolveSubagentLaunchContract } from "@xzzpig/pi-subagents/preflight";',
+], { cwd: output, stdio: "inherit" });

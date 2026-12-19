@@ -104,6 +104,29 @@ test("each staged consumer has its own compiled private diff and resolved manife
   }
 });
 
+test("Goal-X publishes a caret range for subagents and pins bundled components", (t) => {
+  const f = fixture();
+  t.after(f.close);
+  const name = "@xzzpig/pi-subagents";
+  const subagents = path.join(f.temp, "pi-subagents");
+  fs.mkdirSync(subagents);
+  fs.writeFileSync(
+    path.join(subagents, "package.json"),
+    JSON.stringify({ name, version: "0.26.1" }),
+  );
+  f.manifest.dependencies[name] = "workspace:^";
+  fs.writeFileSync(
+    path.join(f.root, "package.json"),
+    JSON.stringify(f.manifest),
+  );
+  const output = stageDiffConsumer(f.root);
+  const { dependencies } = JSON.parse(
+    fs.readFileSync(path.join(output, "package.json"), "utf8"),
+  );
+  assert.equal(dependencies[name], "^0.26.1");
+  assert.equal(dependencies["@xzzpig/pi-components"], "0.5.0");
+});
+
 test("staging refuses missing compiled input, unsafe paths and external links", () => {
   const f = fixture();
   try {

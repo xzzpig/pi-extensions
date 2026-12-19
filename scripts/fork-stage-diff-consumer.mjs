@@ -107,9 +107,10 @@ export function stageDiffConsumer(root) {
       .filter((file) => fs.existsSync(file))
       .map(readJson)
       .find((manifest) => manifest.name === name);
-    if (!local || range !== "workspace:*")
+    if (!local || !["workspace:*", "workspace:^"].includes(range))
       throw new Error(`Cannot resolve workspace dependency ${name}: ${range}`);
-    published.dependencies[name] = local.version;
+    published.dependencies[name] =
+      range === "workspace:^" ? `^${local.version}` : local.version;
   }
   fs.writeFileSync(
     path.join(output, "package.json"),

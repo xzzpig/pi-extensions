@@ -183,6 +183,7 @@
     }
   ],
   "reapplyOnSync": [
+    "Keep preflight.ts on shared/fork-launch-context.ts, re-export its helpers from fork-context.ts, and keep config.ts on fork-base-key-names.ts with Key parity and the build-package.mjs native ESM smoke test.",
     "Retain the completion wake policy seam in notify.ts at batch dispatch and shutdown notice replay: consult the fork-only versioned event by exact result identity, preserve delivery acknowledgement and visible deferred notices, and keep unrelated notifications' normal wake decisions.",
     "Keep the async-execution.ts direct-local observer seam at the existing startup barrier: adopt the actual runner pid, preserve its original argv/env, and read the observer's persisted proof instead of finalizing from the observer's own close. In async-spawn-preload.test.ts retain the alias assertions on the actual runner argv, after unwrapping the observer when present.",
     "Preserve the narrow native-not-started seams in the public executor's explicit pre-launch parameter/workflow refusals and the registered subagent tool's option-lowering/result boundary; publish through fork-native-not-started.ts before Pi turns the refusal into its canonical tool error.",
@@ -238,6 +239,7 @@
     "Await launch receipts in async-execution and recovered-assistant-error integration assertions: the fork launcher can return a Promise while establishing process identity. Keep synchronous preflight rejection tests synchronous."
   ],
   "doNotReintroduce": [
+    "Do not pull SessionManager or pi-tui Key into the native ESM preflight graph; Goal-X loads it without locally installed Pi peers.",
     "Do not turn a completion-only wake veto into a global session hold, skip notification delivery, or change stop/closure ownership; consult the current caller policy again when replaying persisted notices.",
     "Never infer a direct local runner close from the observer's own exit, PID disappearance, or a terminal result; only the observer's actual ChildProcess close may feed the existing instance, writer and lease finalizer.",
     "Do not infer native-not-started from isError, empty results, error text or a missing start notification; the proof must originate at an explicit refusal before any native launch or scheduler handoff.",

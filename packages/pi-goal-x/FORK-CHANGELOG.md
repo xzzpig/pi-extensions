@@ -39,6 +39,12 @@ The previous mixed log placed the following fork baseline-capture notes under up
 - The auditor's tool whitelist, its `structured_output` verdict contract, the
   completion transaction, and the dashboard phase semantics are unchanged.
 
+## [0.13.1] - 2026-12-19
+
+### Fork changes
+
+- Fix the `session_start` error when Pi host packages are outside the plugin tree. Goal-X now requires `@xzzpig/pi-subagents` at `^0.26.1`, allowing compatible patches without another Goal-X release.
+
 ## [0.13.0] - 2026-12-18
 
 ### Upstream sync

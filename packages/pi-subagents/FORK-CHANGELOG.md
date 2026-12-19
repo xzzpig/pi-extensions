@@ -69,6 +69,12 @@ These notes were already present without a release version; they are not new unr
   upstream runner refactor; upstream's removal of `completionGuard` was
   adopted.
 
+## [0.26.1] - 2026-12-19
+
+### Fork changes
+
+- Fix Goal-X startup when Pi is installed outside the npm plugin tree. The `preflight` export no longer loads the Pi session manager or TUI to resolve launch preferences and validate shortcuts.
+
 ## [0.26.0] - 2026-12-17
 
 ### Upstream sync

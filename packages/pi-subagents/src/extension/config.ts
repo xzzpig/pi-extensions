@@ -1,7 +1,7 @@
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { Key } from "@earendil-works/pi-tui";
+import { BASE_KEY_NAMES } from "./fork-base-key-names.ts";
 import { FLEET_KEYBINDING_ACTIONS, RUNNER_LAUNCHER_NAME_PATTERN, RUNNER_LAUNCHER_NAME_RULE, type ArtifactDirPreference, type ExtensionConfig } from "../shared/types.ts";
 import { validateMissionStoreConfig } from "../missions/store.ts";
 import { validateAuthorityPolicy } from "../policy/authority.ts";
@@ -21,7 +21,7 @@ const FLEET_KEYBINDING_ACTION_SET = new Set<string>(FLEET_KEYBINDING_ACTIONS);
 const KEY_MODIFIERS = new Set(["ctrl", "shift", "alt", "super"]);
 const BASE_KEY_IDS = new Set([
 	..."abcdefghijklmnopqrstuvwxyz0123456789",
-	...Object.values(Key).flatMap((value) => typeof value === "string" ? [value.toLowerCase()] : []),
+	...BASE_KEY_NAMES,
 ]);
 
 class PrunedForkConfigError extends Error {}
