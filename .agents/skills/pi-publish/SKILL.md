@@ -17,6 +17,9 @@ Resolve that path from the repository root, not this skill directory.
   actual npm publish. Obtain explicit user authorization for those operations.
 - Never store credentials, generated npm config or long-lived tokens in Git.
 - Never publish an unverified package or use a dry-run as proof of an npm release.
+- Report release preparation, checks and blockers in the conversation. Keep
+  temporary evidence in Git-ignored `artifacts/release/`. Do not add standalone
+  release reports to the repository unless the user explicitly requests one.
 - Never change another workspace's local Pi settings or goals while releasing.
 - Upstream-derived files require the
   [fork-divergence discipline](../pi-fork-divergence/SKILL.md).
@@ -31,8 +34,10 @@ Resolve that path from the repository root, not this skill directory.
 3. Run `pnpm run audit:fork-divergence`. UNDECLARED findings or missing baseline
    objects block release. Fix divergence or declare genuinely accepted debt in
    subtree records; remove stale entries. Do not waive audit failures.
-4. Choose independent fork versions manually, update relevant package manifests
-   and CHANGELOGs, and edit the corresponding entries in root `versions.json`
+4. Read and follow the [plugin versioning policy](../../../docs/versioning.md).
+   Report each package's decision against its last published release, including
+   compatibility and migration notes. For releases, update the relevant package
+   manifests, changelogs and corresponding entries in root `versions.json`
    **without replacing other entries**. Keep any package-local lock root versions
    consistent using its owning tool, never hand-edit upstream lockfiles.
 5. Check public workspace dependencies: the required version must be on npm or

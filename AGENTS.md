@@ -15,7 +15,15 @@ detail lives in the sources of truth below.
 | [`.agents/skills/pi-fork-divergence/SKILL.md`](./.agents/skills/pi-fork-divergence/SKILL.md)     | Mandatory conflict-minimization discipline for fork (二开) code    |
 | [`subtrees/AGENTS.md`](./subtrees/AGENTS.md)                                                     | The upstream metadata contract and the direnv runtime helper       |
 
-Read the relevant skill before making non-trivial changes.
+Read the relevant skill before making non-trivial changes. Before choosing a
+plugin version or dependency range, follow the
+[plugin versioning policy](./docs/versioning.md).
+
+Reserve `docs/` for long-lived project documentation, architecture, operating
+procedures and maintenance policies. Unless explicitly requested, report one-off
+task summaries, release preparation, verification results, execution logs and
+authorization details in the conversation, not in standalone tracked documents.
+Keep temporary evidence in Git-ignored `artifacts/`.
 
 ## Architecture in one paragraph
 

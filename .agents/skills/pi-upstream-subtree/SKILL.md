@@ -323,14 +323,11 @@ pass; otherwise, report the expected uncommitted files for review.
 `@xzzpig/<name>` fork release. Never copy the upstream package's `version` into
 the fork manifest automatically.
 
-After every upstream sync, compare the old and new upstream release:
-
-- An upstream major or minor release with user-visible changes increments the
-  fork's minor version and resets its patch component (`0.x` forks use the
-  minor component for breaking upstream changes).
-- An upstream patch-only release increments the fork's patch version.
-- Update `package.json`, `versions.json`, and any package-local lockfile
-  version fields together, then add a local changelog entry.
+After every sync, read and follow the [plugin versioning policy](../../../docs/versioning.md).
+Compare the adapted distribution with the last published fork, not the old and
+new upstream version numbers. Report the decision even when no release is
+needed. For a release, update `package.json`, `versions.json` and package-local
+lockfile version fields together, then add the fork changelog entry.
 
 Keep these version and changelog edits in the same uncommitted post-sync change
 set as the metadata and fork adaptations until verification passes.
@@ -430,6 +427,6 @@ resolution, ref change tracking, trailer preservation, and schema enforcement.
 
 ## Fork changelog contract
 
-After each import/sync, retain upstream log bytes and put the adopted upstream summary under the independent fork release in FORK-CHANGELOG.md. Never prepend fork headings to upstream CHANGELOG.md.
+After each import/sync, retain upstream log bytes and summarize adopted changes in FORK-CHANGELOG.md under the next independent fork release (use `Unreleased` while pending). Never prepend fork headings to upstream CHANGELOG.md.
 
 Read and follow [the authoritative fork changelog contract](../../../docs/fork-changelogs.md) for format, migration evidence, sync rules and release gates. Run `pnpm run audit:fork-changelogs` and `pnpm run test:release`; the existing release CLI also validates source logs before registry planning and exact tarball log contents after packing. Do not bypass a failed check or edit local Pi last-seen versions.

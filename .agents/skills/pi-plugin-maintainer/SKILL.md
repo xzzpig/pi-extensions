@@ -108,9 +108,11 @@ version fields MUST match as well. Upstream-derived forks keep an independent
 `@xzzpig/pi-*` version line; the upstream release version belongs in the
 subtree metadata record and MUST NOT replace the fork version automatically.
 
-When preparing a fork release after an upstream sync, follow the versioning
-rules in the pi-upstream-subtree skill and add a changelog entry before running
-validation.
+Read and follow the [plugin versioning policy](../../../docs/versioning.md)
+before choosing a version or an inter-plugin dependency range. Assess existing
+commands, settings, data and integrations before classifying a change. When
+preparing a release, report the decision and update the appropriate changelog
+before validation.
 
 ```bash
 pnpm install
