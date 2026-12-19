@@ -22,6 +22,11 @@ interface SessionEntryLike {
 
 const originalHome = process.env.HOME;
 const originalAgentDir = process.env.PI_CODING_AGENT_DIR;
+const PILL_API_SYMBOL = Symbol.for("pi-starline.pill-api.v1");
+const originalPillApiDescriptor = Object.getOwnPropertyDescriptor(
+  globalThis,
+  PILL_API_SYMBOL,
+);
 const roots: string[] = [];
 
 afterEach(() => {
@@ -30,6 +35,13 @@ afterEach(() => {
   else process.env.HOME = originalHome;
   if (originalAgentDir === undefined) delete process.env.PI_CODING_AGENT_DIR;
   else process.env.PI_CODING_AGENT_DIR = originalAgentDir;
+  if (originalPillApiDescriptor)
+    Object.defineProperty(
+      globalThis,
+      PILL_API_SYMBOL,
+      originalPillApiDescriptor,
+    );
+  else delete (globalThis as Record<PropertyKey, unknown>)[PILL_API_SYMBOL];
   for (const root of roots.splice(0))
     fs.rmSync(root, { recursive: true, force: true });
 });
@@ -60,6 +72,8 @@ interface HarnessOptions {
   hasUI?: boolean;
   mode?: string;
   statusThrows?: boolean;
+  /** Only this status key throws, so per-key isolation can be checked. */
+  statusThrowsForKey?: string;
   /** Value the picker resolves with; omit to simulate a cancelled picker. */
   pick?: string;
 }
@@ -78,7 +92,9 @@ function createHarness(options: HarnessOptions = {}) {
   >();
   const appended: Array<{ customType: string; data: unknown }> = [];
   const notified: Array<{ message: string; type: string }> = [];
-  const statuses: Array<string | undefined> = [];
+  const statuses = new Map<string, string>();
+  const statusUpdates: Array<{ key: string; text: string | undefined }> = [];
+  const pickerTitles: string[] = [];
 
   const pi = {
     appendEntry(customType: string, data?: unknown) {
@@ -116,19 +132,52 @@ function createHarness(options: HarnessOptions = {}) {
       notify(message: string, type: string) {
         notified.push({ message, type });
       },
-      setStatus(_key: string, text: string | undefined) {
-        if (options.statusThrows) throw new Error("no theme available");
-        statuses.push(text);
+      setStatus(key: string, text: string | undefined) {
+        if (options.statusThrows || key === options.statusThrowsForKey)
+          throw new Error("no theme available");
+        statusUpdates.push({ key, text });
+        if (text === undefined) statuses.delete(key);
+        else statuses.set(key, text);
       },
       // The picker UI itself is covered by ui.test.ts; here only the command
-      // flow matters, so the dialog resolves with the scripted choice (or a
-      // cancelled picker when none is scripted).
-      custom: () => Promise.resolve(options.pick),
+      // flow matters, so the dialog records its title and resolves with the
+      // scripted choice (or a cancelled picker when none is scripted).
+      custom: (factory: unknown) => {
+        const create = factory as (
+          tui: { requestRender(): void },
+          theme: { fg(color: string, value: string): string },
+          keybindings: unknown,
+          done: (value: unknown) => void,
+        ) => { render(width: number): string[] };
+        const component = create(
+          { requestRender() {} },
+          { fg: (_color, value) => value },
+          {},
+          () => {},
+        );
+        const title = component.render(120)[0];
+        if (title) pickerTitles.push(title);
+        return Promise.resolve(options.pick);
+      },
     },
   } as unknown as ExtensionContext;
 
   registerAgentRoleExtension(pi);
-  return { pi, ctx, handlers, commands, appended, notified, statuses };
+  const setPick = (value: string | undefined): void => {
+    options.pick = value;
+  };
+  return {
+    pi,
+    ctx,
+    handlers,
+    commands,
+    appended,
+    notified,
+    statuses,
+    statusUpdates,
+    pickerTitles,
+    setPick,
+  };
 }
 
 async function runSessionStart(
@@ -140,6 +189,14 @@ async function runSessionStart(
   await handler?.({ reason }, harness.ctx);
 }
 
+async function runSessionShutdown(
+  harness: ReturnType<typeof createHarness>,
+): Promise<void> {
+  const handler = harness.handlers.get("session_shutdown")?.[0];
+  expect(handler).toBeDefined();
+  await handler?.({}, harness.ctx);
+}
+
 function writeProjectAgent(cwd: string, name: string): void {
   const dir = path.join(cwd, ".pi", "agents");
   fs.mkdirSync(dir, { recursive: true });
@@ -147,6 +204,53 @@ function writeProjectAgent(cwd: string, name: string): void {
     path.join(dir, `${name}.md`),
     `---\nname: ${name}\ndescription: Project helper\n---\n\nProject prompt.\n`,
   );
+}
+
+interface FakePillActionContext {
+  ctx: ExtensionContext;
+}
+
+type FakePillAction = (context: FakePillActionContext) => void | Promise<void>;
+
+interface PillApiOptions {
+  registerThrows?: boolean;
+  registerThrowsFor?: readonly string[];
+  disposeThrows?: boolean;
+}
+
+function installPillApi(options: PillApiOptions = {}) {
+  const registrations = new Map<string, FakePillAction>();
+  const registerCalls: string[] = [];
+  const disposeCalls: string[] = [];
+
+  const api = {
+    version: 1,
+    register(key: string, action: FakePillAction): () => void {
+      registerCalls.push(key);
+      if (options.registerThrows || options.registerThrowsFor?.includes(key))
+        throw new Error(`register ${key} failed`);
+      registrations.set(key, action);
+      return () => {
+        disposeCalls.push(key);
+        if (options.disposeThrows) throw new Error(`dispose ${key} failed`);
+        if (registrations.get(key) === action) registrations.delete(key);
+      };
+    },
+  };
+
+  (globalThis as Record<PropertyKey, unknown>)[PILL_API_SYMBOL] = api;
+
+  return { api, registrations, registerCalls, disposeCalls };
+}
+
+async function invokePillAction(
+  registrations: Map<string, FakePillAction>,
+  key: string,
+  ctx: ExtensionContext,
+): Promise<void> {
+  const action = registrations.get(key);
+  expect(action).toBeDefined();
+  await action?.({ ctx });
 }
 
 describe("session role extension", () => {
@@ -210,7 +314,11 @@ describe("role commands", () => {
       { customType: "active_agent", data: { name: null } },
     ]);
     expect(harness.notified).toEqual([]);
-    expect(harness.statuses.at(-1)).toBe("role: perm locked");
+    expect(Object.fromEntries(harness.statuses)).toEqual({
+      role: "👤 none",
+      "role-sandbox": "🛡️ none",
+      "role-permission": "🔑 locked",
+    });
   });
 
   it("rejects an unknown permission profile before touching the selection", async () => {
@@ -222,7 +330,7 @@ describe("role commands", () => {
 
     expect(process.env[PERMISSION_PROFILE_ENV]).toBeUndefined();
     expect(harness.appended).toEqual([]);
-    expect(harness.statuses).toEqual([]);
+    expect(harness.statusUpdates).toEqual([]);
     expect(harness.notified).toEqual([
       {
         message: expect.stringContaining(
@@ -242,7 +350,11 @@ describe("role commands", () => {
     await command?.handler("none", harness.ctx);
 
     expect(process.env[PERMISSION_PROFILE_ENV]).toBeUndefined();
-    expect(harness.statuses.at(-1)).toBeUndefined();
+    expect(Object.fromEntries(harness.statuses)).toEqual({
+      role: "👤 none",
+      "role-sandbox": "🛡️ none",
+      "role-permission": "🔑 none",
+    });
   });
 
   it("rejects a project-scoped agent while the project is untrusted", async () => {
@@ -278,7 +390,17 @@ describe("role commands", () => {
       { customType: "active_agent", data: { name: "project-helper" } },
     ]);
     expect(harness.notified).toEqual([]);
-    expect(harness.statuses.at(-1)).toBe("role: project-helper");
+    expect(Object.fromEntries(harness.statuses)).toEqual({
+      role: "👤 project-helper",
+    });
+    expect(harness.statusUpdates).toContainEqual({
+      key: "role-sandbox",
+      text: undefined,
+    });
+    expect(harness.statusUpdates).toContainEqual({
+      key: "role-permission",
+      text: undefined,
+    });
   });
 
   it("clears an adopted agent with the none argument", async () => {
@@ -297,7 +419,11 @@ describe("role commands", () => {
       { customType: "active_agent", data: { name: null } },
     ]);
     expect(harness.notified).toEqual([]);
-    expect(harness.statuses.at(-1)).toBeUndefined();
+    expect(Object.fromEntries(harness.statuses)).toEqual({
+      role: "👤 none",
+      "role-sandbox": "🛡️ none",
+      "role-permission": "🔑 none",
+    });
   });
 
   it("reports an unknown agent reference", async () => {
@@ -333,12 +459,136 @@ describe("role commands", () => {
 });
 
 describe("role footer status", () => {
-  it("clears the status when a session starts with no role", async () => {
+  it("publishes three none entries when a session starts with no role", async () => {
     const harness = createHarness();
 
     await runSessionStart(harness);
 
-    expect(harness.statuses).toEqual([undefined]);
+    expect(Object.fromEntries(harness.statuses)).toEqual({
+      role: "👤 none",
+      "role-sandbox": "🛡️ none",
+      "role-permission": "🔑 none",
+    });
+  });
+
+  it("publishes three none entries and clears a stale identity when a session resumes", async () => {
+    useAgentDir({ profiles: { locked: { permission: { write: "deny" } } } });
+    const harness = createHarness({
+      entries: [
+        {
+          type: "custom",
+          customType: "active_agent",
+          data: { name: "worker" },
+        },
+      ],
+    });
+    const command = harness.commands.get("permission-profile");
+    await command?.handler("locked", harness.ctx);
+    expect(harness.statuses.get("role-permission")).toBe("🔑 locked");
+
+    await runSessionStart(harness, "resume");
+
+    expect(harness.appended.at(-1)).toEqual({
+      customType: "active_agent",
+      data: { name: null },
+    });
+    expect(Object.fromEntries(harness.statuses)).toEqual({
+      role: "👤 none",
+      "role-sandbox": "🛡️ none",
+      "role-permission": "🔑 none",
+    });
+  });
+
+  it("publishes explicit sandbox and permission selections under separate keys", async () => {
+    useAgentDir({ profiles: { locked: { permission: { write: "deny" } } } });
+    const dispose = registerSandboxService("session-1", {
+      getProfile: () => undefined,
+      setProfile: async () => ({ ok: true }),
+      listProfiles: () => ["role-strict"],
+      getPolicySnapshot: () => {
+        throw new Error("Profile selection does not read policy snapshots");
+      },
+    });
+    try {
+      const harness = createHarness();
+
+      await harness.commands
+        .get("sandbox-profile")
+        ?.handler("role-strict", harness.ctx);
+      await harness.commands
+        .get("permission-profile")
+        ?.handler("locked", harness.ctx);
+
+      expect(Object.fromEntries(harness.statuses)).toEqual({
+        role: "👤 none",
+        "role-sandbox": "🛡️ role-strict",
+        "role-permission": "🔑 locked",
+      });
+    } finally {
+      dispose();
+    }
+  });
+
+  it("shows only the role key and withdraws the profile keys when an agent is adopted", async () => {
+    const home = tempRoot("pi-agent-role-home-");
+    process.env.HOME = home;
+    const cwd = tempRoot("pi-agent-role-status-agent-");
+    writeProjectAgent(cwd, "project-helper");
+    const dispose = registerSandboxService("session-1", {
+      getProfile: () => undefined,
+      setProfile: async () => ({ ok: true }),
+      listProfiles: () => ["role-strict"],
+      getPolicySnapshot: () => {
+        throw new Error("Profile selection does not read policy snapshots");
+      },
+    });
+    try {
+      const harness = createHarness({ cwd, trusted: true });
+      const role = harness.commands.get("role");
+      await role?.handler("project-helper", harness.ctx);
+      await harness.commands
+        .get("sandbox-profile")
+        ?.handler("role-strict", harness.ctx);
+
+      expect(Object.fromEntries(harness.statuses)).toEqual({
+        role: "👤 project-helper",
+      });
+      expect(harness.statusUpdates).toContainEqual({
+        key: "role-sandbox",
+        text: undefined,
+      });
+      expect(harness.statusUpdates).toContainEqual({
+        key: "role-permission",
+        text: undefined,
+      });
+    } finally {
+      dispose();
+    }
+  });
+
+  it("restores the three entries after clearing the agent, keeping retained overrides", async () => {
+    const home = tempRoot("pi-agent-role-home-");
+    process.env.HOME = home;
+    const cwd = tempRoot("pi-agent-role-status-clear-");
+    writeProjectAgent(cwd, "project-helper");
+    useAgentDir({ profiles: { locked: { permission: { write: "deny" } } } });
+    const harness = createHarness({ cwd, trusted: true });
+    const role = harness.commands.get("role");
+    await role?.handler("project-helper", harness.ctx);
+    await harness.commands
+      .get("permission-profile")
+      ?.handler("locked", harness.ctx);
+    expect(Object.fromEntries(harness.statuses)).toEqual({
+      role: "👤 project-helper",
+    });
+
+    await role?.handler("none", harness.ctx);
+
+    expect(Object.fromEntries(harness.statuses)).toEqual({
+      role: "👤 none",
+      "role-sandbox": "🛡️ none",
+      "role-permission": "🔑 locked",
+    });
   });
 
   it("skips the footer outside the interactive mode", async () => {
@@ -349,10 +599,20 @@ describe("role footer status", () => {
     await command?.handler("locked", harness.ctx);
 
     expect(process.env[PERMISSION_PROFILE_ENV]).toBe("locked");
-    expect(harness.statuses).toEqual([]);
+    expect(harness.statusUpdates).toEqual([]);
+    expect(harness.statuses.size).toBe(0);
   });
 
-  it("tolerates a failing status write", async () => {
+  it("skips the footer on session start in json mode", async () => {
+    const harness = createHarness({ mode: "json" });
+
+    await runSessionStart(harness);
+
+    expect(harness.statusUpdates).toEqual([]);
+    expect(harness.statuses.size).toBe(0);
+  });
+
+  it("tolerates a failing status write without skipping broadcasts", async () => {
     useAgentDir({ profiles: { locked: { permission: { write: "deny" } } } });
     const harness = createHarness({ statusThrows: true });
     const command = harness.commands.get("permission-profile");
@@ -360,7 +620,30 @@ describe("role footer status", () => {
     await command?.handler("locked", harness.ctx);
 
     expect(process.env[PERMISSION_PROFILE_ENV]).toBe("locked");
+    expect(harness.appended).toEqual([
+      { customType: "active_agent", data: { name: null } },
+    ]);
     expect(harness.notified).toEqual([]);
+    expect(harness.statusUpdates).toEqual([]);
+  });
+
+  it("isolates a failing status key from the other keys and broadcasts", async () => {
+    useAgentDir({ profiles: { locked: { permission: { write: "deny" } } } });
+    const harness = createHarness({ statusThrowsForKey: "role" });
+    const command = harness.commands.get("permission-profile");
+
+    await command?.handler("locked", harness.ctx);
+
+    expect(process.env[PERMISSION_PROFILE_ENV]).toBe("locked");
+    expect(harness.appended).toEqual([
+      { customType: "active_agent", data: { name: null } },
+    ]);
+    expect(harness.notified).toEqual([]);
+    expect(harness.statuses.has("role")).toBe(false);
+    expect(Object.fromEntries(harness.statuses)).toEqual({
+      "role-sandbox": "🛡️ none",
+      "role-permission": "🔑 locked",
+    });
   });
 });
 
@@ -382,7 +665,9 @@ describe("picker flows and sandbox profile selection", () => {
     expect(harness.appended).toEqual([
       { customType: "active_agent", data: { name: "project-helper" } },
     ]);
-    expect(harness.statuses.at(-1)).toBe("role: project-helper");
+    expect(Object.fromEntries(harness.statuses)).toEqual({
+      role: "👤 project-helper",
+    });
   });
 
   it("does nothing when the picker is cancelled", async () => {
@@ -396,7 +681,7 @@ describe("picker flows and sandbox profile selection", () => {
     await command?.handler("", harness.ctx);
 
     expect(harness.appended).toEqual([]);
-    expect(harness.statuses).toEqual([]);
+    expect(harness.statusUpdates).toEqual([]);
   });
 
   it("applies a known sandbox profile through the session service", async () => {
@@ -421,7 +706,11 @@ describe("picker flows and sandbox profile selection", () => {
 
       expect(calls).toEqual(["role-strict"]);
       expect(harness.notified).toEqual([]);
-      expect(harness.statuses.at(-1)).toBe("role: sandbox role-strict");
+      expect(Object.fromEntries(harness.statuses)).toEqual({
+        role: "👤 none",
+        "role-sandbox": "🛡️ role-strict",
+        "role-permission": "🔑 none",
+      });
     } finally {
       dispose();
     }
@@ -448,7 +737,7 @@ describe("picker flows and sandbox profile selection", () => {
       await command?.handler("bogus", harness.ctx);
 
       expect(calls).toEqual([]);
-      expect(harness.statuses).toEqual([]);
+      expect(harness.statusUpdates).toEqual([]);
       expect(harness.notified).toEqual([
         {
           message: expect.stringContaining("Unknown sandbox profile") as string,
@@ -466,7 +755,7 @@ describe("picker flows and sandbox profile selection", () => {
 
     await command?.handler("role-strict", harness.ctx);
 
-    expect(harness.statuses).toEqual([]);
+    expect(harness.statusUpdates).toEqual([]);
     expect(harness.notified).toEqual([
       {
         message: expect.stringContaining(
@@ -475,5 +764,515 @@ describe("picker flows and sandbox profile selection", () => {
         type: "error",
       },
     ]);
+  });
+});
+
+describe("pill click actions", () => {
+  it("registers the three independent status keys on TUI session start", async () => {
+    const pill = installPillApi();
+    const harness = createHarness();
+
+    await runSessionStart(harness);
+
+    expect(pill.registerCalls).toEqual([
+      "role",
+      "role-sandbox",
+      "role-permission",
+    ]);
+    expect([...pill.registrations.keys()]).toEqual([
+      "role",
+      "role-sandbox",
+      "role-permission",
+    ]);
+    expect(pill.registrations.has("sandbox")).toBe(false);
+    expect(Object.fromEntries(harness.statuses)).toEqual({
+      role: "👤 none",
+      "role-sandbox": "🛡️ none",
+      "role-permission": "🔑 none",
+    });
+  });
+
+  it("opens the role picker from the role pill, cancels, confirms, and clears", async () => {
+    const home = tempRoot("pi-agent-role-home-");
+    process.env.HOME = home;
+    const cwd = tempRoot("pi-agent-role-pill-role-");
+    writeProjectAgent(cwd, "project-helper");
+    const pill = installPillApi();
+    const harness = createHarness({ cwd, trusted: true });
+    await runSessionStart(harness);
+
+    await invokePillAction(pill.registrations, "role", harness.ctx);
+    expect(harness.pickerTitles).toEqual(["Session role"]);
+    expect(harness.appended).toEqual([]);
+    expect(Object.fromEntries(harness.statuses)).toEqual({
+      role: "👤 none",
+      "role-sandbox": "🛡️ none",
+      "role-permission": "🔑 none",
+    });
+
+    harness.setPick("project-helper");
+    await invokePillAction(pill.registrations, "role", harness.ctx);
+    expect(harness.pickerTitles).toEqual(["Session role", "Session role"]);
+    expect(harness.appended).toEqual([
+      { customType: "active_agent", data: { name: "project-helper" } },
+    ]);
+    expect(Object.fromEntries(harness.statuses)).toEqual({
+      role: "👤 project-helper",
+    });
+    expect(harness.statusUpdates).toContainEqual({
+      key: "role-sandbox",
+      text: undefined,
+    });
+    expect(harness.statusUpdates).toContainEqual({
+      key: "role-permission",
+      text: undefined,
+    });
+
+    harness.setPick("__none__");
+    await invokePillAction(pill.registrations, "role", harness.ctx);
+    expect(harness.appended).toEqual([
+      { customType: "active_agent", data: { name: "project-helper" } },
+      { customType: "active_agent", data: { name: null } },
+    ]);
+    expect(Object.fromEntries(harness.statuses)).toEqual({
+      role: "👤 none",
+      "role-sandbox": "🛡️ none",
+      "role-permission": "🔑 none",
+    });
+  });
+
+  it("keeps the sandbox pill available and clickable when the native sandbox status is hidden", async () => {
+    const root = tempRoot("pi-agent-role-sandbox-");
+    const calls: Array<string | undefined> = [];
+    const dispose = registerSandboxService("session-1", {
+      getProfile: () => undefined,
+      setProfile: async (profileName) => {
+        calls.push(profileName);
+        return { ok: true };
+      },
+      listProfiles: () => ["role-strict"],
+      getPolicySnapshot: () => {
+        throw new Error("Profile selection does not read policy snapshots");
+      },
+    });
+    try {
+      const pill = installPillApi();
+      const harness = createHarness({ cwd: root, pick: "role-strict" });
+      const nativeSandboxStatus = "sandbox: read-only";
+      harness.ctx.ui.setStatus("sandbox", nativeSandboxStatus);
+      await runSessionStart(harness);
+
+      expect(pill.registerCalls).toEqual([
+        "role",
+        "role-sandbox",
+        "role-permission",
+      ]);
+      expect(pill.registrations.has("role-sandbox")).toBe(true);
+      expect(pill.registrations.has("sandbox")).toBe(false);
+      expect(Object.fromEntries(harness.statuses)).toEqual({
+        role: "👤 none",
+        "role-sandbox": "🛡️ none",
+        "role-permission": "🔑 none",
+        sandbox: nativeSandboxStatus,
+      });
+
+      // Starline's exact-key placements filter the bar without removing statuses.
+      const placements: Record<string, string> = { sandbox: "off" };
+      const visibleStatuses = () =>
+        Object.fromEntries(
+          [...harness.statuses].filter(([key]) => placements[key] !== "off"),
+        );
+      expect(visibleStatuses()).toEqual({
+        role: "👤 none",
+        "role-sandbox": "🛡️ none",
+        "role-permission": "🔑 none",
+      });
+      expect(visibleStatuses()).not.toHaveProperty("sandbox");
+      expect(harness.statuses.get("sandbox")).toBe(nativeSandboxStatus);
+
+      await invokePillAction(pill.registrations, "role-sandbox", harness.ctx);
+
+      expect(harness.pickerTitles).toEqual(["Sandbox profile"]);
+      expect(calls).toEqual(["role-strict"]);
+      expect(visibleStatuses()).toEqual({
+        role: "👤 none",
+        "role-sandbox": "🛡️ role-strict",
+        "role-permission": "🔑 none",
+      });
+      expect(harness.statuses.get("sandbox")).toBe(nativeSandboxStatus);
+      expect(
+        harness.statusUpdates.filter((update) => update.key === "sandbox"),
+      ).toEqual([{ key: "sandbox", text: nativeSandboxStatus }]);
+    } finally {
+      dispose();
+    }
+  });
+
+  it("opens the sandbox picker from the sandbox pill, cancels, confirms, and clears", async () => {
+    const root = tempRoot("pi-agent-role-sandbox-");
+    const calls: Array<string | undefined> = [];
+    const dispose = registerSandboxService("session-1", {
+      getProfile: () => undefined,
+      setProfile: async (profileName) => {
+        calls.push(profileName);
+        return { ok: true };
+      },
+      listProfiles: () => ["role-strict"],
+      getPolicySnapshot: () => {
+        throw new Error("Profile selection does not read policy snapshots");
+      },
+    });
+    try {
+      const pill = installPillApi();
+      const harness = createHarness({ cwd: root });
+      await runSessionStart(harness);
+
+      await invokePillAction(pill.registrations, "role-sandbox", harness.ctx);
+      expect(harness.pickerTitles).toEqual(["Sandbox profile"]);
+      expect(calls).toEqual([]);
+      expect(Object.fromEntries(harness.statuses)).toEqual({
+        role: "👤 none",
+        "role-sandbox": "🛡️ none",
+        "role-permission": "🔑 none",
+      });
+
+      harness.setPick("role-strict");
+      await invokePillAction(pill.registrations, "role-sandbox", harness.ctx);
+      expect(calls).toEqual(["role-strict"]);
+      expect(Object.fromEntries(harness.statuses)).toEqual({
+        role: "👤 none",
+        "role-sandbox": "🛡️ role-strict",
+        "role-permission": "🔑 none",
+      });
+
+      harness.setPick("__none__");
+      await invokePillAction(pill.registrations, "role-sandbox", harness.ctx);
+      expect(calls).toEqual(["role-strict", undefined]);
+      expect(Object.fromEntries(harness.statuses)).toEqual({
+        role: "👤 none",
+        "role-sandbox": "🛡️ none",
+        "role-permission": "🔑 none",
+      });
+    } finally {
+      dispose();
+    }
+  });
+
+  it("keeps the unavailable sandbox notice when the sandbox pill is clicked without pi-sandbox", async () => {
+    const pill = installPillApi();
+    const harness = createHarness();
+    await runSessionStart(harness);
+
+    await invokePillAction(pill.registrations, "role-sandbox", harness.ctx);
+
+    expect(harness.pickerTitles).toEqual([]);
+    expect(harness.statusUpdates).toHaveLength(3);
+    expect(harness.notified).toEqual([
+      {
+        message: expect.stringContaining(
+          "pi-sandbox is not available",
+        ) as string,
+        type: "error",
+      },
+    ]);
+  });
+
+  it("opens the permission picker from the permission pill, cancels, confirms, and clears", async () => {
+    useAgentDir({ profiles: { locked: { permission: { write: "deny" } } } });
+    const pill = installPillApi();
+    const harness = createHarness();
+    await runSessionStart(harness);
+
+    await invokePillAction(pill.registrations, "role-permission", harness.ctx);
+    expect(harness.pickerTitles).toEqual(["Permission profile"]);
+    expect(process.env[PERMISSION_PROFILE_ENV]).toBeUndefined();
+    expect(harness.statuses.get("role-permission")).toBe("🔑 none");
+
+    harness.setPick("locked");
+    await invokePillAction(pill.registrations, "role-permission", harness.ctx);
+    expect(process.env[PERMISSION_PROFILE_ENV]).toBe("locked");
+    expect(Object.fromEntries(harness.statuses)).toEqual({
+      role: "👤 none",
+      "role-sandbox": "🛡️ none",
+      "role-permission": "🔑 locked",
+    });
+
+    harness.setPick("__none__");
+    await invokePillAction(pill.registrations, "role-permission", harness.ctx);
+    expect(process.env[PERMISSION_PROFILE_ENV]).toBeUndefined();
+    expect(Object.fromEntries(harness.statuses)).toEqual({
+      role: "👤 none",
+      "role-sandbox": "🛡️ none",
+      "role-permission": "🔑 none",
+    });
+  });
+
+  it("reports a permission registry error from the permission pill", async () => {
+    const root = tempRoot("pi-agent-role-bad-permissions-");
+    const dir = path.join(root, "extensions", "pi-permission-system");
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, "config.json"), "{not-json");
+    process.env.PI_CODING_AGENT_DIR = root;
+    const pill = installPillApi();
+    const harness = createHarness();
+    await runSessionStart(harness);
+
+    await invokePillAction(pill.registrations, "role-permission", harness.ctx);
+
+    expect(harness.pickerTitles).toEqual([]);
+    expect(harness.notified).toEqual([
+      {
+        message: expect.stringContaining("Could not read") as string,
+        type: "error",
+      },
+    ]);
+  });
+
+  it("withdraws only the two profile status keys when an agent is adopted while keeping actions callable", async () => {
+    const home = tempRoot("pi-agent-role-home-");
+    process.env.HOME = home;
+    const cwd = tempRoot("pi-agent-role-pill-agent-");
+    writeProjectAgent(cwd, "project-helper");
+    useAgentDir({ profiles: { locked: { permission: { write: "deny" } } } });
+    const calls: Array<string | undefined> = [];
+    const dispose = registerSandboxService("session-1", {
+      getProfile: () => undefined,
+      setProfile: async (profileName) => {
+        calls.push(profileName);
+        return { ok: true };
+      },
+      listProfiles: () => ["role-strict"],
+      getPolicySnapshot: () => {
+        throw new Error("Profile selection does not read policy snapshots");
+      },
+    });
+    try {
+      const pill = installPillApi();
+      const harness = createHarness({
+        cwd,
+        trusted: true,
+        pick: "project-helper",
+      });
+      await runSessionStart(harness);
+
+      await invokePillAction(pill.registrations, "role", harness.ctx);
+
+      expect(Object.fromEntries(harness.statuses)).toEqual({
+        role: "👤 project-helper",
+      });
+      expect(harness.statusUpdates).toContainEqual({
+        key: "role-sandbox",
+        text: undefined,
+      });
+      expect(harness.statusUpdates).toContainEqual({
+        key: "role-permission",
+        text: undefined,
+      });
+      expect([...pill.registrations.keys()]).toEqual([
+        "role",
+        "role-sandbox",
+        "role-permission",
+      ]);
+      expect(pill.disposeCalls).toEqual([]);
+
+      harness.setPick("role-strict");
+      await invokePillAction(pill.registrations, "role-sandbox", harness.ctx);
+      expect(harness.pickerTitles).toEqual(["Session role", "Sandbox profile"]);
+      expect(calls).toEqual([undefined, "role-strict"]);
+
+      harness.setPick("locked");
+      await invokePillAction(
+        pill.registrations,
+        "role-permission",
+        harness.ctx,
+      );
+      expect(harness.pickerTitles).toEqual([
+        "Session role",
+        "Sandbox profile",
+        "Permission profile",
+      ]);
+      expect(process.env[PERMISSION_PROFILE_ENV]).toBe("locked");
+      expect(Object.fromEntries(harness.statuses)).toEqual({
+        role: "👤 project-helper",
+      });
+    } finally {
+      dispose();
+    }
+  });
+
+  it("re-registers actions on the next session start and unregisters on shutdown", async () => {
+    const pill = installPillApi();
+    const harness = createHarness();
+    await runSessionStart(harness);
+    const firstActions = new Map(pill.registrations);
+
+    await runSessionStart(harness, "resume");
+
+    expect(pill.disposeCalls).toEqual([
+      "role",
+      "role-sandbox",
+      "role-permission",
+    ]);
+    expect(pill.registerCalls).toEqual([
+      "role",
+      "role-sandbox",
+      "role-permission",
+      "role",
+      "role-sandbox",
+      "role-permission",
+    ]);
+    expect(pill.registrations.size).toBe(3);
+    for (const [key, action] of pill.registrations)
+      expect(action).not.toBe(firstActions.get(key));
+
+    await runSessionShutdown(harness);
+
+    expect(pill.registrations.size).toBe(0);
+    expect(pill.disposeCalls).toEqual([
+      "role",
+      "role-sandbox",
+      "role-permission",
+      "role",
+      "role-sandbox",
+      "role-permission",
+    ]);
+
+    await runSessionShutdown(harness);
+    expect(pill.disposeCalls).toHaveLength(6);
+
+    await runSessionStart(harness, "startup");
+    expect(pill.registrations.size).toBe(3);
+  });
+
+  it("does not register pill actions outside the TUI mode", async () => {
+    const pill = installPillApi();
+    const harness = createHarness({ mode: "print" });
+
+    await runSessionStart(harness);
+
+    expect(pill.registerCalls).toEqual([]);
+    expect(pill.registrations.size).toBe(0);
+    expect(harness.statusUpdates).toEqual([]);
+  });
+
+  it("keeps status and commands working when the pill API is absent", async () => {
+    useAgentDir({ profiles: { locked: { permission: { write: "deny" } } } });
+    delete (globalThis as Record<PropertyKey, unknown>)[PILL_API_SYMBOL];
+    const harness = createHarness();
+    await runSessionStart(harness);
+
+    await harness.commands
+      .get("permission-profile")
+      ?.handler("locked", harness.ctx);
+
+    expect(process.env[PERMISSION_PROFILE_ENV]).toBe("locked");
+    expect(Object.fromEntries(harness.statuses)).toEqual({
+      role: "👤 none",
+      "role-sandbox": "🛡️ none",
+      "role-permission": "🔑 locked",
+    });
+  });
+
+  it("keeps status and commands working when the pill API lookup throws", async () => {
+    useAgentDir({ profiles: { locked: { permission: { write: "deny" } } } });
+    Object.defineProperty(globalThis, PILL_API_SYMBOL, {
+      configurable: true,
+      get() {
+        throw new Error("pill api lookup failed");
+      },
+    });
+    const harness = createHarness();
+    await runSessionStart(harness);
+
+    await harness.commands
+      .get("permission-profile")
+      ?.handler("locked", harness.ctx);
+
+    expect(process.env[PERMISSION_PROFILE_ENV]).toBe("locked");
+    expect(Object.fromEntries(harness.statuses)).toEqual({
+      role: "👤 none",
+      "role-sandbox": "🛡️ none",
+      "role-permission": "🔑 locked",
+    });
+  });
+
+  it("isolates a failing registration and keeps status and commands working", async () => {
+    useAgentDir({ profiles: { locked: { permission: { write: "deny" } } } });
+    const pill = installPillApi({ registerThrowsFor: ["role-sandbox"] });
+    const harness = createHarness();
+    await runSessionStart(harness);
+
+    expect(pill.registerCalls).toEqual([
+      "role",
+      "role-sandbox",
+      "role-permission",
+    ]);
+    expect([...pill.registrations.keys()]).toEqual(["role", "role-permission"]);
+    expect(Object.fromEntries(harness.statuses)).toEqual({
+      role: "👤 none",
+      "role-sandbox": "🛡️ none",
+      "role-permission": "🔑 none",
+    });
+
+    await harness.commands
+      .get("permission-profile")
+      ?.handler("locked", harness.ctx);
+
+    expect(process.env[PERMISSION_PROFILE_ENV]).toBe("locked");
+    expect(Object.fromEntries(harness.statuses)).toEqual({
+      role: "👤 none",
+      "role-sandbox": "🛡️ none",
+      "role-permission": "🔑 locked",
+    });
+  });
+
+  it("keeps status and commands working when every registration throws", async () => {
+    useAgentDir({ profiles: { locked: { permission: { write: "deny" } } } });
+    const pill = installPillApi({ registerThrows: true });
+    const harness = createHarness();
+    await runSessionStart(harness);
+
+    expect(pill.registerCalls).toEqual([
+      "role",
+      "role-sandbox",
+      "role-permission",
+    ]);
+    expect(pill.registrations.size).toBe(0);
+    expect(Object.fromEntries(harness.statuses)).toEqual({
+      role: "👤 none",
+      "role-sandbox": "🛡️ none",
+      "role-permission": "🔑 none",
+    });
+
+    await harness.commands
+      .get("permission-profile")
+      ?.handler("locked", harness.ctx);
+
+    expect(process.env[PERMISSION_PROFILE_ENV]).toBe("locked");
+  });
+
+  it("keeps status and re-registration working when unregistering throws", async () => {
+    const pill = installPillApi({ disposeThrows: true });
+    const harness = createHarness();
+    await runSessionStart(harness);
+    expect(pill.registrations.size).toBe(3);
+
+    await runSessionStart(harness, "resume");
+
+    expect(pill.disposeCalls).toEqual([
+      "role",
+      "role-sandbox",
+      "role-permission",
+    ]);
+    expect(pill.registerCalls).toHaveLength(6);
+    expect(pill.registrations.size).toBe(3);
+    expect(Object.fromEntries(harness.statuses)).toEqual({
+      role: "👤 none",
+      "role-sandbox": "🛡️ none",
+      "role-permission": "🔑 none",
+    });
+
+    await runSessionShutdown(harness);
+    expect(pill.disposeCalls).toHaveLength(6);
   });
 });

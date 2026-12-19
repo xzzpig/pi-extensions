@@ -3,8 +3,8 @@ import { describe, expect, it } from "vitest";
 import {
   agentRoleDeclaration,
   clearAgent,
-  formatRoleStatus,
   isEmptyRole,
+  projectRoleStatus,
   resolveEffectiveRole,
   selectAgent,
   selectPermissionProfile,
@@ -111,34 +111,77 @@ describe("effective role resolution", () => {
   });
 });
 
-describe("role footer text", () => {
-  it("is absent when there is no role", () => {
-    expect(formatRoleStatus({})).toBeUndefined();
+describe("role footer status projection", () => {
+  it("publishes three none entries when nothing is selected", () => {
+    expect(projectRoleStatus({})).toEqual({
+      role: "👤 none",
+      "role-sandbox": "🛡️ none",
+      "role-permission": "🔑 none",
+    });
   });
 
-  it("labels the adopted agent and hides its profile detail", () => {
-    expect(formatRoleStatus({ agentName: "worker" })).toBe("role: worker");
+  it("names a single selected profile and leaves the others at none", () => {
+    expect(projectRoleStatus({ sandboxProfile: "strict" })).toEqual({
+      role: "👤 none",
+      "role-sandbox": "🛡️ strict",
+      "role-permission": "🔑 none",
+    });
+    expect(projectRoleStatus({ permissionProfile: "locked" })).toEqual({
+      role: "👤 none",
+      "role-sandbox": "🛡️ none",
+      "role-permission": "🔑 locked",
+    });
+  });
+
+  it("names both selected profiles when no agent is adopted", () => {
     expect(
-      formatRoleStatus({
-        agentName: "worker",
+      projectRoleStatus({
         sandboxProfile: "strict",
         permissionProfile: "locked",
       }),
-    ).toBe("role: worker");
+    ).toEqual({
+      role: "👤 none",
+      "role-sandbox": "🛡️ strict",
+      "role-permission": "🔑 locked",
+    });
   });
 
-  it("names hand-picked profiles when no agent is adopted", () => {
-    expect(formatRoleStatus({ sandboxProfile: "strict" })).toBe(
-      "role: sandbox strict",
+  it("shows only the agent entry and withdraws the profile entries", () => {
+    const projected = projectRoleStatus({ agentName: "worker" });
+
+    expect(projected).toEqual({
+      role: "👤 worker",
+      "role-sandbox": undefined,
+      "role-permission": undefined,
+    });
+    expect(Object.keys(projected)).toEqual([
+      "role",
+      "role-sandbox",
+      "role-permission",
+    ]);
+  });
+
+  it("hides explicit overrides while an agent is adopted", () => {
+    const selection = selectPermissionProfile(
+      selectSandboxProfile(selectAgent("worker"), "strict"),
+      "locked",
     );
-    expect(formatRoleStatus({ permissionProfile: "locked" })).toBe(
-      "role: perm locked",
-    );
-    expect(
-      formatRoleStatus({
-        sandboxProfile: "strict",
-        permissionProfile: "locked",
-      }),
-    ).toBe("role: sandbox strict · perm locked");
+
+    expect(projectRoleStatus(selection)).toEqual({
+      role: "👤 worker",
+      "role-sandbox": undefined,
+      "role-permission": undefined,
+    });
+  });
+
+  it("restores three entries with remaining explicit selections after clearing the agent", () => {
+    const selection = selectSandboxProfile(selectAgent("worker"), "strict");
+    const cleared = clearAgent(selection);
+
+    expect(projectRoleStatus(cleared)).toEqual({
+      role: "👤 none",
+      "role-sandbox": "🛡️ strict",
+      "role-permission": "🔑 none",
+    });
   });
 });

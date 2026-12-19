@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.1.1
+
+### Changed
+
+- **Footer layout.** With no agent selected, the TUI now shows separate role,
+  sandbox and permission entries, including `none` for unset choices. Adopting
+  an agent hides both profile entries until the role is cleared.
+
+### Added
+
+- **Clickable Starline pills.** Click an entry to open its existing picker.
+  Registered actions take precedence over command mappings for the same keys.
+  You can hide the native `sandbox` status without hiding `role-sandbox`.
+  The profile name indicates a selection, not whether isolation is active.
+
 ## 0.1.0
 
 ### Added

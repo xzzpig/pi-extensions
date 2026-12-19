@@ -18,10 +18,11 @@ import {
 import { listGlobalPermissionProfiles } from "./permission-profiles.ts";
 import { loadSandboxService } from "./sandbox-service.ts";
 import {
+  ROLE_STATUS_KEYS,
   agentRoleDeclaration,
   clearAgent,
-  formatRoleStatus,
   isEmptyRole,
+  projectRoleStatus,
   resolveEffectiveRole,
   selectAgent,
   selectPermissionProfile,
@@ -42,8 +43,38 @@ const CLEAR_KEYWORD = "none";
 function isClearArgument(reference: string): boolean {
   return reference.toLowerCase() === CLEAR_KEYWORD;
 }
-/** Footer status key owned by this extension. */
-const STATUS_KEY = "role";
+
+/** Global symbol Starline publishes its optional pill API under. */
+const PILL_API_SYMBOL = Symbol.for("pi-starline.pill-api.v1");
+
+/** Minimal subset of Starline's v1 pill API used for click actions. */
+interface StarlinePillActionContext {
+  ctx: ExtensionContext;
+}
+
+type StarlinePillAction = (
+  context: StarlinePillActionContext,
+) => void | Promise<void>;
+
+interface StarlinePillApi {
+  register(key: string, action: StarlinePillAction): () => void;
+}
+
+/**
+ * Look up Starline's optional pill API without importing it at runtime. Any
+ * lookup failure only disables click enhancement.
+ */
+function getStarlinePillApi(): StarlinePillApi | undefined {
+  try {
+    const candidate = (globalThis as Record<PropertyKey, unknown>)[
+      PILL_API_SYMBOL
+    ] as Partial<StarlinePillApi> | null | undefined;
+    if (typeof candidate?.register !== "function") return undefined;
+    return candidate as StarlinePillApi;
+  } catch {
+    return undefined;
+  }
+}
 
 /**
  * Session roles for the interactive session.
@@ -74,10 +105,12 @@ export default function registerAgentRoleExtension(pi: ExtensionAPI): void {
    */
   const updateStatus = (ctx: ExtensionContext): void => {
     if (ctx.mode !== "tui") return;
-    try {
-      ctx.ui.setStatus(STATUS_KEY, formatRoleStatus(selection));
-    } catch {
-      // Ignore cosmetic status failures.
+    for (const [key, text] of Object.entries(projectRoleStatus(selection))) {
+      try {
+        ctx.ui.setStatus(key, text);
+      } catch {
+        // Ignore cosmetic status failures for this key.
+      }
     }
   };
 
@@ -158,186 +191,237 @@ export default function registerAgentRoleExtension(pi: ExtensionAPI): void {
     return false;
   };
 
-  pi.registerCommand("role", {
-    description:
-      "Adopt an agent as this session's role (no argument shows a picker)",
-    handler: async (args, ctx) => {
-      if (!requireUi(ctx)) return;
-      const reference = args.trim();
-      const listed = await listRoleAgents(pi, ctx.cwd);
-      if (isAgentDiscoveryUnavailable(listed)) {
-        ctx.ui.notify(listed.error, "error");
-        return;
-      }
+  const runRoleCommand = async (
+    args: string,
+    ctx: ExtensionContext,
+  ): Promise<void> => {
+    if (!requireUi(ctx)) return;
+    const reference = args.trim();
+    const listed = await listRoleAgents(pi, ctx.cwd);
+    if (isAgentDiscoveryUnavailable(listed)) {
+      ctx.ui.notify(listed.error, "error");
+      return;
+    }
 
-      if (reference.length > 0) {
-        if (isClearArgument(reference)) {
-          await dropAgent(ctx);
-          return;
-        }
-        const candidate = findRoleAgent(listed.agents, reference);
-        if (!candidate) {
-          ctx.ui.notify(
-            `Unknown agent '${reference}'. Use /role to pick from the list.`,
-            "error",
-          );
-          return;
-        }
-        await adoptAgent(ctx, candidate);
-        return;
-      }
-
-      if (listed.agents.length === 0) {
-        ctx.ui.notify("No agents are available to adopt.", "warning");
-        return;
-      }
-
-      const options: PickerOption<string>[] = listed.agents.map(agentOption);
-      options.push({
-        value: NONE_VALUE,
-        label: "none — clear the session role",
-        current: selection.agentName === undefined,
-        danger: true,
-      });
-      const chosen = await pickOption(
-        ctx,
-        "Session role",
-        options,
-        describeCurrent(),
-      );
-      if (chosen === undefined) return;
-      if (chosen === NONE_VALUE) {
+    if (reference.length > 0) {
+      if (isClearArgument(reference)) {
         await dropAgent(ctx);
         return;
       }
-      const candidate = listed.agents.find((agent) => agent.name === chosen);
-      if (candidate) await adoptAgent(ctx, candidate);
-    },
+      const candidate = findRoleAgent(listed.agents, reference);
+      if (!candidate) {
+        ctx.ui.notify(
+          `Unknown agent '${reference}'. Use /role to pick from the list.`,
+          "error",
+        );
+        return;
+      }
+      await adoptAgent(ctx, candidate);
+      return;
+    }
+
+    if (listed.agents.length === 0) {
+      ctx.ui.notify("No agents are available to adopt.", "warning");
+      return;
+    }
+
+    const options: PickerOption<string>[] = listed.agents.map(agentOption);
+    options.push({
+      value: NONE_VALUE,
+      label: "none — clear the session role",
+      current: selection.agentName === undefined,
+      danger: true,
+    });
+    const chosen = await pickOption(
+      ctx,
+      "Session role",
+      options,
+      describeCurrent(),
+    );
+    if (chosen === undefined) return;
+    if (chosen === NONE_VALUE) {
+      await dropAgent(ctx);
+      return;
+    }
+    const candidate = listed.agents.find((agent) => agent.name === chosen);
+    if (candidate) await adoptAgent(ctx, candidate);
+  };
+
+  const runSandboxProfileCommand = async (
+    args: string,
+    ctx: ExtensionContext,
+  ): Promise<void> => {
+    if (!requireUi(ctx)) return;
+    const service = await loadSandboxService(sessionIdOf(ctx));
+    if (!service) {
+      ctx.ui.notify(
+        "pi-sandbox is not available in this session, so sandbox profiles cannot be selected.",
+        "error",
+      );
+      return;
+    }
+    const available = service.listProfiles?.() ?? [];
+    const canValidateName = typeof service.listProfiles === "function";
+    const reference = args.trim();
+    if (reference.length > 0) {
+      if (isClearArgument(reference)) {
+        await setSandboxProfile(ctx, undefined);
+        return;
+      }
+      if (canValidateName && !available.includes(reference)) {
+        // Reject before touching the selection: an unknown name must not leave
+        // the session claiming a profile it never applied.
+        ctx.ui.notify(`Unknown sandbox profile '${reference}'.`, "error");
+        return;
+      }
+      await setSandboxProfile(ctx, reference);
+      return;
+    }
+
+    if (available.length === 0) {
+      ctx.ui.notify(
+        "No sandbox profiles are defined in the global sandbox configuration.",
+        "warning",
+      );
+      return;
+    }
+
+    const options: PickerOption<string>[] = available.map((profile) => ({
+      value: profile,
+      label: profile,
+      current: effective().sandboxProfile === profile,
+    }));
+    options.push({
+      value: NONE_VALUE,
+      label: "none — clear the sandbox profile",
+      current: effective().sandboxProfile === undefined,
+      danger: true,
+    });
+    const chosen = await pickOption(
+      ctx,
+      "Sandbox profile",
+      options,
+      describeCurrent(),
+    );
+    if (chosen === undefined) return;
+    await setSandboxProfile(ctx, chosen === NONE_VALUE ? undefined : chosen);
+  };
+
+  const runPermissionProfileCommand = async (
+    args: string,
+    ctx: ExtensionContext,
+  ): Promise<void> => {
+    if (!requireUi(ctx)) return;
+    const registry = listGlobalPermissionProfiles();
+    if (registry.error) {
+      ctx.ui.notify(registry.error, "error");
+      return;
+    }
+    const reference = args.trim();
+    if (reference.length > 0) {
+      if (isClearArgument(reference)) {
+        await setPermissionProfile(ctx, undefined);
+        return;
+      }
+      if (!registry.profiles.includes(reference)) {
+        // Reject before touching the selection: an unknown name must not leave
+        // the session claiming a profile it never applied.
+        ctx.ui.notify(`Unknown permission profile '${reference}'.`, "error");
+        return;
+      }
+      await setPermissionProfile(ctx, reference);
+      return;
+    }
+
+    if (registry.profiles.length === 0) {
+      ctx.ui.notify(
+        "No permission profiles are defined in the global pi-permission-system configuration.",
+        "warning",
+      );
+      return;
+    }
+
+    const options: PickerOption<string>[] = registry.profiles.map(
+      (profile) => ({
+        value: profile,
+        label: profile,
+        current: effective().permissionProfile === profile,
+      }),
+    );
+    options.push({
+      value: NONE_VALUE,
+      label: "none — clear the permission profile",
+      current: effective().permissionProfile === undefined,
+      danger: true,
+    });
+    const chosen = await pickOption(
+      ctx,
+      "Permission profile",
+      options,
+      describeCurrent(),
+    );
+    if (chosen === undefined) return;
+    await setPermissionProfile(ctx, chosen === NONE_VALUE ? undefined : chosen);
+  };
+
+  pi.registerCommand("role", {
+    description:
+      "Adopt an agent as this session's role (no argument shows a picker)",
+    handler: runRoleCommand,
   });
 
   pi.registerCommand("sandbox-profile", {
     description:
       "Select this session's sandbox profile (no argument shows a picker)",
-    handler: async (args, ctx) => {
-      if (!requireUi(ctx)) return;
-      const service = await loadSandboxService(sessionIdOf(ctx));
-      if (!service) {
-        ctx.ui.notify(
-          "pi-sandbox is not available in this session, so sandbox profiles cannot be selected.",
-          "error",
-        );
-        return;
-      }
-      const available = service.listProfiles?.() ?? [];
-      const canValidateName = typeof service.listProfiles === "function";
-      const reference = args.trim();
-      if (reference.length > 0) {
-        if (isClearArgument(reference)) {
-          await setSandboxProfile(ctx, undefined);
-          return;
-        }
-        if (canValidateName && !available.includes(reference)) {
-          // Reject before touching the selection: an unknown name must not leave
-          // the session claiming a profile it never applied.
-          ctx.ui.notify(`Unknown sandbox profile '${reference}'.`, "error");
-          return;
-        }
-        await setSandboxProfile(ctx, reference);
-        return;
-      }
-
-      if (available.length === 0) {
-        ctx.ui.notify(
-          "No sandbox profiles are defined in the global sandbox configuration.",
-          "warning",
-        );
-        return;
-      }
-
-      const options: PickerOption<string>[] = available.map((profile) => ({
-        value: profile,
-        label: profile,
-        current: effective().sandboxProfile === profile,
-      }));
-      options.push({
-        value: NONE_VALUE,
-        label: "none — clear the sandbox profile",
-        current: effective().sandboxProfile === undefined,
-        danger: true,
-      });
-      const chosen = await pickOption(
-        ctx,
-        "Sandbox profile",
-        options,
-        describeCurrent(),
-      );
-      if (chosen === undefined) return;
-      await setSandboxProfile(ctx, chosen === NONE_VALUE ? undefined : chosen);
-    },
+    handler: runSandboxProfileCommand,
   });
 
   pi.registerCommand("permission-profile", {
     description:
       "Select this session's permission profile (no argument shows a picker)",
-    handler: async (args, ctx) => {
-      if (!requireUi(ctx)) return;
-      const registry = listGlobalPermissionProfiles();
-      if (registry.error) {
-        ctx.ui.notify(registry.error, "error");
-        return;
-      }
-      const reference = args.trim();
-      if (reference.length > 0) {
-        if (isClearArgument(reference)) {
-          await setPermissionProfile(ctx, undefined);
-          return;
-        }
-        if (!registry.profiles.includes(reference)) {
-          // Reject before touching the selection: an unknown name must not leave
-          // the session claiming a profile it never applied.
-          ctx.ui.notify(`Unknown permission profile '${reference}'.`, "error");
-          return;
-        }
-        await setPermissionProfile(ctx, reference);
-        return;
-      }
-
-      if (registry.profiles.length === 0) {
-        ctx.ui.notify(
-          "No permission profiles are defined in the global pi-permission-system configuration.",
-          "warning",
-        );
-        return;
-      }
-
-      const options: PickerOption<string>[] = registry.profiles.map(
-        (profile) => ({
-          value: profile,
-          label: profile,
-          current: effective().permissionProfile === profile,
-        }),
-      );
-      options.push({
-        value: NONE_VALUE,
-        label: "none — clear the permission profile",
-        current: effective().permissionProfile === undefined,
-        danger: true,
-      });
-      const chosen = await pickOption(
-        ctx,
-        "Permission profile",
-        options,
-        describeCurrent(),
-      );
-      if (chosen === undefined) return;
-      await setPermissionProfile(
-        ctx,
-        chosen === NONE_VALUE ? undefined : chosen,
-      );
-    },
+    handler: runPermissionProfileCommand,
   });
 
+  let unregisterPillActions: Array<() => void> = [];
+
+  const disposePillActions = (): void => {
+    const handles = unregisterPillActions;
+    unregisterPillActions = [];
+    for (const dispose of handles) {
+      try {
+        dispose();
+      } catch {
+        // A failed unregister only affects click enhancement.
+      }
+    }
+  };
+
+  const registerPillActions = (): void => {
+    const api = getStarlinePillApi();
+    if (!api) return;
+    const actions: Array<[string, StarlinePillAction]> = [
+      [ROLE_STATUS_KEYS.role, (context) => runRoleCommand("", context.ctx)],
+      [
+        ROLE_STATUS_KEYS.sandbox,
+        (context) => runSandboxProfileCommand("", context.ctx),
+      ],
+      [
+        ROLE_STATUS_KEYS.permission,
+        (context) => runPermissionProfileCommand("", context.ctx),
+      ],
+    ];
+    for (const [key, action] of actions) {
+      try {
+        const dispose = api.register(key, action);
+        if (typeof dispose === "function") unregisterPillActions.push(dispose);
+      } catch {
+        // A failed registration only loses click enhancement for that key.
+      }
+    }
+  };
+
   pi.on("session_start", async (_event, ctx) => {
+    disposePillActions();
     // Every session starts from none, and any identity an earlier session
     // persisted in the same session file is dropped for the same reason: the
     // selection that produced it no longer exists.
@@ -347,6 +431,11 @@ export default function registerAgentRoleExtension(pi: ExtensionAPI): void {
     }
     clearStaleActiveAgentIdentity(pi, ctx);
     updateStatus(ctx);
+    if (ctx.mode === "tui") registerPillActions();
+  });
+
+  pi.on("session_shutdown", () => {
+    disposePillActions();
   });
 }
 

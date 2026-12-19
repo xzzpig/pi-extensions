@@ -99,24 +99,42 @@ export function isEmptyRole(selection: RoleSelection): boolean {
   );
 }
 
+/** Footer status keys owned by this extension. */
+export const ROLE_STATUS_KEYS = {
+  role: "role",
+  sandbox: "role-sandbox",
+  permission: "role-permission",
+} as const;
+
+export type RoleStatusKey =
+  (typeof ROLE_STATUS_KEYS)[keyof typeof ROLE_STATUS_KEYS];
+
+export type RoleStatusProjection = Record<RoleStatusKey, string | undefined>;
+
 /**
- * Footer text for the current role.
+ * Project the current role onto the three footer status entries.
  *
- * Pi renders only the status *text*, not the key it was registered under, so the
- * label is part of the text. An adopted agent is shown by name alone (its
- * profiles are detail for the picker); with no agent, the hand-picked profiles
- * are what the session runs with, so they are named.
- *
- * Returns undefined when there is no role, which clears the status line.
+ * Each entry carries only its category icon and the selected name, falling back
+ * to `none` when nothing is selected. An adopted agent is shown by name alone:
+ * the two profile entries map to `undefined` so previously published profile
+ * statuses are explicitly withdrawn. Clearing the agent brings all three
+ * entries back, reflecting whatever explicit profiles remain selected.
  */
-export function formatRoleStatus(selection: RoleSelection): string | undefined {
-  if (selection.agentName) return `role: ${selection.agentName}`;
-  const parts: string[] = [];
-  if (selection.sandboxProfile)
-    parts.push(`sandbox ${selection.sandboxProfile}`);
-  if (selection.permissionProfile)
-    parts.push(`perm ${selection.permissionProfile}`);
-  return parts.length > 0 ? `role: ${parts.join(" · ")}` : undefined;
+export function projectRoleStatus(
+  selection: RoleSelection,
+): RoleStatusProjection {
+  if (selection.agentName) {
+    return {
+      [ROLE_STATUS_KEYS.role]: `👤 ${selection.agentName}`,
+      [ROLE_STATUS_KEYS.sandbox]: undefined,
+      [ROLE_STATUS_KEYS.permission]: undefined,
+    };
+  }
+  return {
+    [ROLE_STATUS_KEYS.role]: "👤 none",
+    [ROLE_STATUS_KEYS.sandbox]: `🛡️ ${selection.sandboxProfile ?? "none"}`,
+    [ROLE_STATUS_KEYS.permission]: `🔑 ${selection.permissionProfile ?? "none"}`,
+  };
 }
 
 function withField<K extends keyof RoleSelection>(
