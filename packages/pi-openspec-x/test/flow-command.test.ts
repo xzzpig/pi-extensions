@@ -23,6 +23,7 @@ function fixture(exploring = false) {
   const isActivePlan = vi.fn(
     (_ctx: ExtensionCommandContext, _changeId: string) => false,
   );
+  const replan = vi.fn(async () => false);
   const explore = vi.fn(),
     planNew = vi.fn(),
     plan = vi.fn(),
@@ -41,6 +42,7 @@ function fixture(exploring = false) {
       explore,
       exploring: () => exploring,
       planNew,
+      replan,
       selectChange,
       plan,
       implement,
@@ -69,6 +71,7 @@ function fixture(exploring = false) {
     isActivePlan,
     explore,
     planNew,
+    replan,
     selectChange,
     isIdle,
     plan,
@@ -110,7 +113,7 @@ it("does not turn active exploration into planning or implementation", async () 
   expect(f.status).toHaveBeenCalledOnce();
 });
 
-it("only creates missing targets for explicitly named plain plans", async () => {
+it("creates missing targets only for explicit IDs in both planning modes", async () => {
   const f = fixture();
   await f.run("plan dev-921-top-unit-approval-rules");
   expect(f.planNew).toHaveBeenCalledExactlyOnceWith(
@@ -125,8 +128,11 @@ it("only creates missing targets for explicitly named plain plans", async () => 
     assertCurrent() {},
   });
   await f.run("plan");
-  await f.run("plan --agent missing");
+  await f.run("plan --agent");
   expect(f.planNew).toHaveBeenCalledOnce();
+  await f.run("plan --agent missing");
+  expect(f.planNew).toHaveBeenLastCalledWith(f.ctx, "missing", true);
+  expect(f.implement).not.toHaveBeenCalled();
 });
 
 it("creates after the explicit new selection; an existing ID skips selection", async () => {
@@ -353,7 +359,7 @@ it("reuses the implicit target for planning status, agent planning and both impl
   expect(assertCurrent).toHaveBeenCalledTimes(5);
   expect(f.selectChange.mock.calls.map(([, allowNew]) => allowNew)).toEqual([
     true,
-    false,
+    true,
     false,
     false,
     false,
@@ -437,4 +443,44 @@ it("displays an existing planner's status in headless mode without starting agai
   expect(f.notify).not.toHaveBeenCalled();
   expect(f.status).toHaveBeenCalledExactlyOnceWith(f.ctx, "change-a");
   expect(f.sendMessage).not.toHaveBeenCalled();
+});
+
+it("does not start named agent creation while busy or headless", async () => {
+  const f = fixture();
+  f.isIdle.mockReturnValueOnce(false);
+  await f.run("plan --agent missing");
+  expect(f.plan).not.toHaveBeenCalled();
+  Object.assign(f.ctx, { hasUI: false });
+  await f.run("plan --agent missing");
+  expect(f.planNew).not.toHaveBeenCalled();
+  expect(f.plan).toHaveBeenCalledExactlyOnceWith("missing", f.ctx, true);
+});
+
+it("keeps agent planning out of ordinary replan admission", async () => {
+  const f = fixture();
+  f.replan.mockResolvedValue(true);
+  f.selectChange
+    .mockResolvedValueOnce({ kind: "new", assertCurrent() {} })
+    .mockResolvedValueOnce({
+      kind: "existing",
+      changeId: "change-a",
+      assertCurrent() {},
+    });
+  await f.run("plan --agent");
+  await f.run("plan --agent missing");
+  await f.run("plan --agent");
+  await f.run("plan --agent change-b");
+  expect(f.replan).not.toHaveBeenCalled();
+  expect(f.planNew.mock.calls).toEqual([
+    [f.ctx, undefined, true],
+    [f.ctx, "missing", true],
+  ]);
+  expect(f.plan.mock.calls).toEqual([
+    ["change-a", f.ctx, true],
+    ["change-b", f.ctx, true],
+  ]);
+  await f.run("plan change-b");
+  expect(f.replan).toHaveBeenCalledExactlyOnceWith("change-b", f.ctx);
+  expect(f.plan).toHaveBeenCalledTimes(2);
+  expect(f.implement).not.toHaveBeenCalled();
 });

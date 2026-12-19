@@ -811,11 +811,11 @@ export function registerImplementationEntry(
     return `Goal-X resumed ${durable.changeId} (${durable.mode}).`;
   }
 
-  async function replan(changeId: string, ctx: ExtensionContext) {
+  async function inspectReplan(changeId: string, ctx: ExtensionContext) {
     const id = ctx.sessionManager.getSessionId();
     const file = ctx.sessionManager.getSessionFile();
     const branch = ctx.sessionManager.getBranch().map(({ id }) => id);
-    let active = pending.get(id);
+    const active = pending.get(id);
     const records = projectRecords(ctx.cwd);
     if (!active && !records.hasBindings()) return false;
     const peer = active?.peer ?? (await loadGoalWorkflowControlFacet());
@@ -849,6 +849,31 @@ export function registerImplementationEntry(
         );
       return false;
     }
+    return { id, file, branch, active, records, service, focused, durable };
+  }
+
+  async function assertAgentCreation(changeId: string, ctx: ExtensionContext) {
+    const cwd = ctx.cwd;
+    const state = await inspectReplan(changeId, ctx);
+    if (state) {
+      if (
+        state.durable?.successor?.ready === false ||
+        state.durable?.replan?.successorId
+      )
+        throw new Error(retryPreparedImplementation(state.durable.changeId));
+      throw new Error(
+        "An implementation is bound or pending. Restore the original goal before replanning; cannot create a new change.",
+      );
+    }
+    if (ctx.cwd !== cwd || pending.has(ctx.sessionManager.getSessionId()))
+      throw new Error("OpenSpec creation context changed.");
+  }
+
+  async function replan(changeId: string, ctx: ExtensionContext) {
+    const state = await inspectReplan(changeId, ctx);
+    if (!state) return false;
+    const { id, file, branch, records, service, focused, durable } = state;
+    let { active } = state;
     if (durable?.successor?.ready === false || durable?.replan?.successorId)
       throw new Error(
         `A successor is already prepared. ${retryPreparedImplementation(durable.changeId)}`,
@@ -1315,5 +1340,5 @@ export function registerImplementationEntry(
     };
   }
 
-  return { start, resume, prepareClear, replan };
+  return { start, resume, prepareClear, replan, assertAgentCreation };
 }

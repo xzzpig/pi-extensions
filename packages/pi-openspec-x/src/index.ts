@@ -58,7 +58,11 @@ export default async function piOpenspecX(pi: ExtensionAPI) {
   registerFlowCommand(pi, {
     explore: explore.start,
     exploring: explore.isInProgress,
-    planNew: registerPlanCreate(pi, runtime),
+    planNew: registerPlanCreate(
+      pi,
+      runtime,
+      implementation.assertAgentCreation,
+    ),
     selectChange: registerFlowChangeSelection(
       pi,
       createCurrentChangeReader(pi, runtime),

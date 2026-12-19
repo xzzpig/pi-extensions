@@ -148,6 +148,7 @@ async function createPlanInRun(
   assertRequest: () => void,
   create: CreateChange,
   requirements: string,
+  agentPlanning: boolean,
 ) {
   assertRequest();
   ports.assertCanCreate(ctx);
@@ -157,6 +158,7 @@ async function createPlanInRun(
     root: destination.root,
     changeId,
     mode: "plan",
+    agentPlanning,
     prefix: ctx.sessionManager.getBranch().map(({ id }) => id),
     token: randomUUID(),
     text: "",
@@ -204,6 +206,8 @@ async function createPlanInRun(
     const instructions = renderPlanModeContract(
       changeId,
       entry.transaction?.currentLease()?.expectedPolicy ?? policy,
+      undefined,
+      agentPlanning,
     );
     ports.activate(entry);
     return instructions;
@@ -214,7 +218,7 @@ async function createPlanInRun(
     });
     if (created)
       throw new Error(
-        `Created OpenSpec change ${changeId}, but planning did not activate. Retry with /opsx:flow plan ${changeId}.`,
+        `Created OpenSpec change ${changeId}, but planning did not activate. Retry with /opsx:flow plan${agentPlanning ? " --agent" : ""} ${changeId}.`,
         { cause: error },
       );
     throw error;
@@ -711,6 +715,7 @@ export function registerPlanEntry(
       assertRequest: () => void,
       create: CreateChange,
       requirements: string,
+      agentPlanning = false,
     ) {
       return createPlanInRun(
         { entries, assertCanCreate, acquirePolicy, activate, release },
@@ -719,6 +724,7 @@ export function registerPlanEntry(
         assertRequest,
         create,
         requirements,
+        agentPlanning,
       );
     },
     start(

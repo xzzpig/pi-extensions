@@ -15,20 +15,20 @@
 
 `openspec-explore`、`openspec-propose`、`openspec-apply-change`、`openspec-archive-change`、`openspec-sync-specs` 是根据已安装 CLI 版本和 schema 渲染的骨架，**不是官方 skill 原文**。执行时以当前会话的 `openspec list/status/instructions --json` 为准。缓存经完整校验后发布；缓存损坏会明确提示，缺 CLI 时不注册技能。同名项目技能冲突只提示，不代为删除。
 
-| 子命令（均以 `/opsx:flow` 开头）            | 用途                                                                                                                     |
-| ------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
-| `explore <主题>`                            | 讨论需求、非目标和验收条件，不启动正式流程。                                                                             |
-| `plan [--agent] [change-id]`                | 为当前或选定的 change 规划；普通 `plan` 可指定新 ID 创建，也可无关联时选择新建。`--agent` 额外准备委托编排，不启动实现。 |
-| `implement [--agent\|--direct] [change-id]` | 启动当前独立审查通过的版本；首次实现未指定模式时由用户选择。                                                             |
-| `status [change-id]`                        | 只读显示变更与当前规格的审查结果；不带子命令还显示用法。                                                                 |
-| `resume [change-id]`                        | 确认当前目标绑定与原模式策略后，由 Goal-X 恢复同一目标。                                                                 |
-| `cancel [change-id]`                        | 经 Goal-X 确认并归档当前绑定目标；默认保留工作树，可显式选择备份并回滚。                                                 |
+| 子命令（均以 `/opsx:flow` 开头）            | 用途                                                                                                                       |
+| ------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------- |
+| `explore <主题>`                            | 讨论需求、非目标和验收条件，不启动正式流程。                                                                               |
+| `plan [--agent] [change-id]`                | 为当前或选定的 change 规划；两种规划模式均可指定新 ID 创建，也可无关联时选择新建。`--agent` 额外准备委托编排，不启动实现。 |
+| `implement [--agent\|--direct] [change-id]` | 启动当前独立审查通过的版本；首次实现未指定模式时由用户选择。                                                               |
+| `status [change-id]`                        | 只读显示变更与当前规格的审查结果；不带子命令还显示用法。                                                                   |
+| `resume [change-id]`                        | 确认当前目标绑定与原模式策略后，由 Goal-X 恢复同一目标。                                                                   |
+| `cancel [change-id]`                        | 经 Goal-X 确认并归档当前绑定目标；默认保留工作树，可显式选择备份并回滚。                                                   |
 
 `explore` 需要已生效的 `pi-sandbox` 文件系统隔离和 Sandbox 提供的 Bash，否则不启动。默认的 `opsx-explore` profile 不额外开放工作区写入，可用 Bash 运行 `git diff` 等查询；Sandbox 原生规则仍适用（例如 Bash 可写 `/tmp/agents`，用户定义的同名 profile 优先）。需要额外权限时由 Sandbox 处理；「仅本会话」授权在探索结束后仍有效，但不解锁 OPSX 创建 change、审查、实现、修改目标或委托的入口。探索仍应避免创建 change；如果 Sandbox 允许写入 `openspec/`，OPSX 不阻止普通工具直接写出文件或骨架，也不会把这类写入当作已开始规划或已获准审查、实现。结束时若仍选中 `opsx-explore` 就尝试恢复先前的 profile；若已改选其他名称，则保留新选择。恢复不了时会提示你手动选择 profile。Pi 空闲时，已有 OPSX 流程不会阻止探索；切回原 profile 不会自动接续旧流程，旧流程仍按自己的规则校验策略归属。
 
-若当前聚焦未完成的 Goal-X 目标，`explore` 会先询问是否取消聚焦。只有明确选择「取消聚焦并继续探索」，且仍是同一目标、上下文未变时，才用原主题开启探索。保留焦点或取消不会启动探索；无交互界面时可先运行 `/goal-unfocus` 再重试。目标仍保持开放，不会自动暂停、恢复或重新聚焦。需求未明确时先用 `explore`；如已想好名称，直接执行 `/opsx:flow plan <change-id>`：目录不存在时，插件会在你确认需求全文后按指定 ID 创建；目录已存在时，继续规划该变更。若希望助手拟名，在没有当前关联的空闲会话执行 `/opsx:flow plan`，并选择 `Create a new change`。重名不覆盖；如果新骨架已创建但规划未激活，按提示显式运行 `plan <change-id>`。已有工件齐全时可直接请求独立审查，不必重写。
+若当前聚焦未完成的 Goal-X 目标，`explore` 会先询问是否取消聚焦。只有明确选择「取消聚焦并继续探索」，且仍是同一目标、上下文未变时，才用原主题开启探索。保留焦点或取消不会启动探索；无交互界面时可先运行 `/goal-unfocus` 再重试。目标仍保持开放，不会自动暂停、恢复或重新聚焦。需求未明确时先用 `explore`；如已想好名称，执行 `/opsx:flow plan <change-id>` 或 `/opsx:flow plan --agent <change-id>`：目录不存在时，插件会在你确认需求全文后按指定 ID 创建；目录已存在时，继续规划该变更。若希望助手拟名，在没有当前关联的空闲会话执行 `/opsx:flow plan` 或 `/opsx:flow plan --agent`，并选择 `Create a new change`。重名不覆盖；如果新骨架已创建但规划未激活，按提示以原模式重试，例如 `/opsx:flow plan --agent <change-id>`。已有工件齐全时可直接请求独立审查，不必重写。
 
-`plan`、`plan --agent` 和 `implement` 可以省略 change ID：先用当前会话和分支的 OPSX 活动，再看当前聚焦目标的本项目 OPSX 绑定。没有关联时，弹窗列出本项目未归档的 change，即使只有一个也不代选，Esc 或选择 `Cancel` 不执行操作。只有普通 `plan` 提供 `Create a new change`。不保存上次选择；重开后仍可验证的关联才会继续使用。任何时候都可显式传 ID，绕过 change 选择器但不绕过原有准入；无 UI 且没有当前关联时必须显式传 ID。`status`、`resume`、`cancel` 的行为不变。
+`plan`、`plan --agent` 和 `implement` 可以省略 change ID：先用当前会话和分支的 OPSX 活动，再看当前聚焦目标的本项目 OPSX 绑定。没有关联时，弹窗列出本项目未归档的 change，即使只有一个也不代选，Esc 或选择 `Cancel` 不执行操作。两种规划模式都提供 `Create a new change`，即使列表为空也需明确选择。使用 `--agent` 新建后，同一回合继续准备委托编排并纳入独立审查，不必再发命令。不保存上次选择；重开后仍可验证的关联才会继续使用。任何时候都可显式传 ID，绕过 change 选择器但不绕过原有准入；无 UI 且没有当前关联时必须显式传 ID。`status`、`resume`、`cancel` 的行为不变。
 
 Tab 可补全第一个参数，例如 `/opsx:flow imp`。在 `plan` 或 `implement` 后输入 `-` 可提示模式：`plan` 提供 `--agent`，`implement` 提供 `--agent`、`--direct`，菜单附中文说明；仅输入空格不提示，已选模式后不重复提示。不补全 change ID，不执行命令、不查询 CLI。旧的 `approve`、`accept`、`exit`、`rollback` 不再是独立子命令。取消须在交互会话中确认。保留文件时，终端选择器默认不选任何运行，按 Tab 切换；只请求停止选中的本会话运行。显式回滚需要先确认本会话相关运行已退出，再由 Goal-X 备份并还原该目标执行窗口内的变更。停止请求受理不代表运行已结束。
 
@@ -38,7 +38,7 @@ Tab 可补全第一个参数，例如 `/opsx:flow imp`。在 `plan` 或 `impleme
 
 `opsx-planner` 和 `opsx-agent` 默认把项目内写入限定为 `openspec/**`，`opsx-reviewer` 默认无写路径。扩展以内存注册，并不写用户的 `sandbox.json`；同名用户定义优先。`plannerAllowWrite`、`agentAllowWrite`、`reviewerAllowWrite` 可在 `<agentDir>/pi-openspec-x.json` 或项目 `.pi/pi-openspec-x.json` 配置。模式以实际生效策略为准；插件不擅自开启沙箱。direct 保留用户原有的隔离，仅叠加当前需求文件的临时拒写。
 
-普通规划从选择器新建或指定新 ID 时，确认需求前使用 `opsx-explore` 调研。可用受管 Bash 执行 `git diff` 或组合查询，文件访问由 Sandbox 决定，默认不授予项目写权限。若主会话缺少有效隔离或受管 Bash，请检查 pi-sandbox 配置后重试。恢复规则与 Explore 相同：仍选中 `opsx-explore`（包括重新选择同名策略）时恢复先前策略，保留会话授权；若已切换到其他策略，则不覆盖也不继续创建。调研不授权委派、启动实施、更新 Goal 或自行创建目录；全文批准后才切换规划策略并执行受控创建。
+两种规划模式从选择器新建或指定新 ID 时，确认需求前使用 `opsx-explore` 调研。可用受管 Bash 执行 `git diff` 或组合查询，文件访问由 Sandbox 决定，默认不授予项目写权限。若主会话缺少有效隔离或受管 Bash，请检查 pi-sandbox 配置后重试。恢复规则与 Explore 相同：仍选中 `opsx-explore`（包括重新选择同名策略）时恢复先前策略，保留会话授权；若已切换到其他策略，则不覆盖也不继续创建。调研不授权委派、启动实施、更新 Goal 或自行创建目录；全文批准后才切换规划策略并执行受控创建。
 
 缺口分析、计划审查和最终审计使用 `opsx-reviewer`，可用 Bash 调研，不提供 edit、write 或委派能力。即使用户放宽写入边界，审查角色仍不得修改文件。`opsx-worker` 默认继承操作者的源码写入边界并拒写 `openspec/`。**同名用户配置可以放宽该限制**；需要保持拒写时，请沿用默认定义或显式配置 `denyWrite: ["openspec"]`。
 

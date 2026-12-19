@@ -42,6 +42,7 @@ interface Permit extends ResearchPolicy {
   waitForIdle: () => Promise<void>;
   selecting: boolean;
   requestedId?: string;
+  agentPlanning: boolean;
   token: string;
   root: string;
   sessionFile?: string;
@@ -218,7 +219,14 @@ async function invokeCreation({
 }
 
 /** The caller owns a confirmed planner lease for the entire nested command. */
-export function registerPlanCreate(pi: ExtensionAPI, planner: Planner) {
+export function registerPlanCreate(
+  pi: ExtensionAPI,
+  planner: Planner,
+  assertAgentCreation: (
+    changeId: string,
+    ctx: ExtensionContext,
+  ) => Promise<void>,
+) {
   const permits = new Map<string, Permit>();
   const sid = (ctx: ExtensionContext) => ctx.sessionManager.getSessionId();
   function restore(permit: Permit) {
@@ -356,6 +364,10 @@ export function registerPlanCreate(pi: ExtensionAPI, planner: Planner) {
           );
       };
       assertRequest();
+      if (permit.agentPlanning && !permit.requestedId) {
+        await assertAgentCreation(change, ctx);
+        assertRequest();
+      }
       const refused = await confirmRequirements(ctx, change, requirements);
       assertRequest();
       if (refused) {
@@ -364,6 +376,10 @@ export function registerPlanCreate(pi: ExtensionAPI, planner: Planner) {
           content: [{ type: "text", text: refused }],
           details: { changeId: change },
         };
+      }
+      if (permit.agentPlanning) {
+        await assertAgentCreation(change, ctx);
+        assertRequest();
       }
       assertExplorePolicy(pi, permit);
       if ([...permit.running].some((call) => call !== toolCallId)) {
@@ -393,6 +409,7 @@ export function registerPlanCreate(pi: ExtensionAPI, planner: Planner) {
             markCreated,
           }),
         requirements,
+        permit.agentPlanning,
       );
       permit.activated = true;
       return {
@@ -406,7 +423,11 @@ export function registerPlanCreate(pi: ExtensionAPI, planner: Planner) {
       };
     },
   });
-  return async (ctx: ExtensionCommandContext, requestedId?: string) => {
+  return async (
+    ctx: ExtensionCommandContext,
+    requestedId?: string,
+    agentPlanning = false,
+  ) => {
     if (!ctx.isIdle())
       throw new Error(
         "Pi is busy. Wait, then retry the original /opsx:flow plan command.",
@@ -421,6 +442,7 @@ export function registerPlanCreate(pi: ExtensionAPI, planner: Planner) {
       selecting: true,
       waitForIdle: () => ctx.waitForIdle(),
       requestedId,
+      agentPlanning,
       token: randomUUID(),
       root: resolveProjectRoot(ctx.cwd),
       sessionFile: ctx.sessionManager.getSessionFile(),
@@ -431,6 +453,16 @@ export function registerPlanCreate(pi: ExtensionAPI, planner: Planner) {
     };
     permits.set(id, permit);
     try {
+      if (agentPlanning && requestedId) {
+        await assertAgentCreation(requestedId, ctx);
+        if (
+          !ctx.isIdle() ||
+          sid(ctx) !== id ||
+          !isCurrent(ctx, permit) ||
+          permits.get(id) !== permit
+        )
+          throw new Error("OpenSpec creation context changed.");
+      }
       const service = await loadVersionedSandboxService(id);
       await acquireResearch(pi, permit, service);
       if (

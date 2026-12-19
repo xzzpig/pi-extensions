@@ -24,6 +24,7 @@ import {
   createCurrentChangeReader,
   createProjectFlowStatus,
 } from "../src/project-flow-status.ts";
+import { registerImplementationEntry } from "../src/implementation-entry.ts";
 import { registerFlowCommand } from "../src/flow-command.ts";
 import { getSandboxService } from "../../pi-sandbox/src/service.ts";
 import { buildSandboxProfiles } from "../src/sandbox-profiles.ts";
@@ -157,6 +158,18 @@ test.each([
   "no-isolation",
   "deny-write",
   "activation-lost",
+  "agent-activation-lost",
+  "agent-success",
+  "agent-named-success",
+  "agent-collision",
+  "agent-refuse-body",
+  "agent-stale-handoff",
+  "blocked-focused",
+  "blocked-open",
+  "blocked-handoff",
+  "blocked-unreadable",
+  "blocked-confirm",
+  "blocked-picker",
   "named-create",
   "named-review",
   "cancelled",
@@ -166,7 +179,10 @@ test.each([
   "fixed host creates only within its explicit startup: %s",
   // Real creation now also probes, derives, resolves and validates the CLI schema.
   { timeout: 90_000 },
-  async (scenario) => {
+  async (testCase) => {
+    const agent = testCase.startsWith("agent-");
+    const namedAgent = testCase === "agent-named-success";
+    const scenario = namedAgent ? "success" : testCase.replace(/^agent-/, "");
     const underRuntimeTmp = scenario === "explore-temp-default";
     if (underRuntimeTmp)
       fs.mkdirSync("/tmp/agents", { recursive: true, mode: 0o700 });
@@ -183,6 +199,21 @@ test.each([
       scenario === "explore-bash-missing" ||
       scenario === "explore-foreign-bash";
     const agentDir = path.join(cwd, "agent");
+    const blocked = scenario.startsWith("blocked-");
+    const nativeGoal =
+      scenario === "blocked-focused" || scenario === "blocked-open";
+    const seedBinding = (goalId = "fixture-goal") => {
+      const records = projectRecords(cwd);
+      const binding = {
+        goalId,
+        changeId: "new-change",
+        revisionHash: "a".repeat(64),
+        mode: "direct" as const,
+      };
+      records.bindGoal(binding);
+      if (scenario === "blocked-handoff")
+        records.beginReplan(binding, "previous-session");
+    };
     const focusedExplore = [
       "explore-active",
       "explore-paused",
@@ -205,7 +236,7 @@ test.each([
       "../../pi-goal-x/extensions/goal-tools.ts",
     );
     const registerGoalTools =
-      focusedExplore || grantExplore || research
+      nativeGoal || focusedExplore || grantExplore || research
         ? (await import(/* @vite-ignore */ goalToolsPath)).registerGoalTools
         : undefined;
     const goalDirectory = path.join(cwd, ".pi", "goals");
@@ -237,7 +268,9 @@ test.each([
     const directory = path.join(changes, "new-change");
     const artifacts = {
       "proposal.md": "# Same run\n",
-      "design.md": "Design fixture\n",
+      "design.md": agent
+        ? "## 委托编排\n仅任务 1.1，无前置依赖，串行执行。\n"
+        : "Design fixture\n",
       "tasks.md": "- [ ] 1.1 Task fixture\n",
       "specs/fixture.md": "Specification fixture\n",
     };
@@ -551,7 +584,7 @@ test.each([
         additionalExtensionPaths:
           scenario === "explore-bash-missing" ? [] : [sandboxEntry],
         extensionFactories: [
-          ...(focusedExplore || grantExplore || research
+          ...(nativeGoal || focusedExplore || grantExplore || research
             ? [
                 (
                   pi: import("@earendil-works/pi-coding-agent").ExtensionAPI,
@@ -610,8 +643,9 @@ test.each([
                   await service.setProfile("operator");
                 }
               });
-            if (scenario === "success") {
+            if (scenario === "success")
               pi.on("resources_discover", createResourcesDiscoverHandler(pi));
+            if (scenario === "success" || blocked) {
               pi.on("tool_call", (event) => {
                 if (
                   event.toolName === "bash" &&
@@ -740,7 +774,11 @@ test.each([
             registerFlowCommand(pi, {
               explore: explore.start,
               exploring: explore.isInProgress,
-              planNew: registerPlanCreate(pi, planner),
+              planNew: registerPlanCreate(
+                pi,
+                planner,
+                registerImplementationEntry(pi, planner).assertAgentCreation,
+              ),
               selectChange: registerFlowChangeSelection(
                 pi,
                 createCurrentChangeReader(pi, planner),
@@ -987,6 +1025,7 @@ test.each([
               },
               async select(title, options) {
                 if (title.includes("requirements.md")) {
+                  if (scenario === "blocked-confirm") seedBinding();
                   if (research && calls === 1) return "提供反馈";
                   return scenario === "refuse-body" ? "取消" : "确认写入";
                 }
@@ -1300,11 +1339,47 @@ test.each([
             "pi-openspec-x/plan-create-start",
           );
         }
-        let prompt = "/opsx:flow plan";
+        if (blocked) {
+          if (nativeGoal) {
+            await host.session.prompt("/fixture-focus");
+            const control = getGoalWorkflowControl(manager.getSessionId())!;
+            seedBinding(control.getIdentity()!.goalId);
+            if (scenario === "blocked-open") {
+              await host.session.prompt("/goal-unfocus");
+              expect(control.getIdentity()).toBeFalsy();
+            }
+          } else if (scenario !== "blocked-confirm") seedBinding();
+          const before = snapshot();
+          await host.session.prompt(
+            scenario === "blocked-picker"
+              ? "/opsx:flow plan --agent"
+              : "/opsx:flow plan --agent new-change",
+          );
+          await userDelivery;
+          await host.session.waitForIdle();
+          if (scenario === "blocked-confirm" || scenario === "blocked-picker") {
+            expect(results[0]?.error, JSON.stringify(results)).toBe(true);
+          } else {
+            expect(calls).toBe(0);
+            expect(pickerNotifications.join(" ")).toMatch(
+              scenario === "blocked-unreadable"
+                ? /Cannot verify open Goal-X bindings/
+                : scenario === "blocked-focused"
+                  ? /implementation is bound or pending/
+                  : /Focus the existing OpenSpec goal/,
+            );
+          }
+          expect(snapshot()).toEqual(before);
+          expect(fs.existsSync(directory)).toBe(false);
+          expect(creationCommands).toEqual([]);
+          return;
+        }
+        let prompt = agent ? "/opsx:flow plan --agent" : "/opsx:flow plan";
         if (explores) prompt = "/opsx:flow explore Path  with  spacing?";
         else if (scenario === "ordinary") prompt = "Ordinary discussion.";
         else if (scenario === "named-review" || scenario === "named-create")
           prompt = "/opsx:flow plan new-change";
+        if (namedAgent) prompt += " new-change";
         await host.session.prompt(prompt);
         await userDelivery;
         await host.session.waitForIdle();
@@ -1350,6 +1425,54 @@ test.each([
           expect(sandbox?.getProfile()).toBeUndefined();
           return;
         }
+        async function verifyFailedAgentCleanup() {
+          if (!agent) return;
+          expect(planning?.()).toBeUndefined();
+          requests[calls] = request;
+          const previous = results.length;
+          await host.session.prompt(
+            "Ordinary discussion after failed agent creation.",
+          );
+          await host.session.waitForIdle();
+          expect(results.slice(previous)).toMatchObject([
+            {
+              tool: CREATE_PLAN_CHANGE,
+              error: true,
+              output: expect.stringContaining("No unused explicit"),
+            },
+          ]);
+          const id = "plain-follow-up";
+          const target = path.join(changes, id);
+          fs.mkdirSync(path.join(target, "specs"), { recursive: true });
+          fs.writeFileSync(path.join(target, "requirements.md"), "普通规划");
+          for (const [file, body] of Object.entries(artifacts))
+            fs.writeFileSync(
+              path.join(target, file),
+              file === "design.md" ? "Plain design" : body,
+            );
+          requests[calls] = review;
+          await host.session.prompt(`/opsx:flow plan ${id}`);
+          await userDelivery;
+          await host.session.waitForIdle();
+          expect(planning?.()).toBe(id);
+          const contracts = manager
+            .getBranch()
+            .filter(
+              (row) =>
+                row.type === "custom_message" &&
+                row.customType === "pi-openspec-x/plan-mode-contract",
+            );
+          expect(contracts).toHaveLength(1);
+          expect(JSON.stringify(contracts)).not.toContain("## 委托编排");
+          expect(reviewRequests).toHaveLength(1);
+          expect(reviewRequests[0].task).not.toContain("Required review item:");
+          const record = projectRecords(cwd).readReview(
+            id,
+            readPlanRevision(cwd, id).revisionHash,
+          );
+          expect(record?.verdict).toBe("OKAY");
+          expect(record?.scope).not.toBe("delegation");
+        }
         if (scenario === "research-takeover" || scenario === "stale-handoff") {
           expect(JSON.stringify(manager.getBranch())).toContain(
             scenario === "research-takeover"
@@ -1358,6 +1481,7 @@ test.each([
           );
           expect(fs.existsSync(directory)).toBe(false);
           expect(sandbox?.getProfile()).toBe("operator");
+          await verifyFailedAgentCleanup();
           return;
         }
         if (scenario === "create-restore-refused") {
@@ -1489,6 +1613,22 @@ test.each([
           const { revisionHash } = readPlanRevision(cwd, "new-change");
           expect(reviewRequests).toHaveLength(1);
           expect(reviewRequests[0].task).toContain(revisionHash);
+          expect(reviewRequests[0].task.includes("Required review item:")).toBe(
+            agent,
+          );
+          expect(
+            projectRecords(cwd).readReview("new-change", revisionHash)
+              ?.scope === "delegation",
+          ).toBe(agent);
+          expect(implementationAttempts).toBe(0);
+          expect(delegated).toBe(0);
+          expect(snapshot()).toEqual([]);
+          if (scenario === "success") {
+            const creation = results.find(
+              ({ tool }) => tool === CREATE_PLAN_CHANGE,
+            );
+            expect(creation?.output.includes("## 委托编排")).toBe(agent);
+          }
           expect(
             projectRecords(cwd).readReview("new-change", revisionHash)?.verdict,
           ).toBe("OKAY");
@@ -1524,12 +1664,13 @@ test.each([
             tool: CREATE_PLAN_CHANGE,
             error: true,
             output: expect.stringContaining(
-              "Retry with /opsx:flow plan new-change",
+              `Retry with /opsx:flow plan${agent ? " --agent" : ""} new-change`,
             ),
           });
           expect(fs.existsSync(path.join(directory, ".openspec.yaml"))).toBe(
             true,
           );
+          if (agent) return await verifyFailedAgentCleanup();
           await host.session.prompt("/opsx:flow plan new-change");
           await userDelivery;
           await host.session.waitForIdle();
@@ -1553,6 +1694,7 @@ test.each([
         }
         if (scenario === "refuse-body") {
           expect(creations[0].output).toContain("已取消");
+          await verifyFailedAgentCleanup();
           expect(fs.existsSync(directory)).toBe(false);
           return;
         }
@@ -1667,6 +1809,7 @@ test.each([
           if (scenario === "collision")
             expect(fs.readdirSync(directory)).toEqual(["sentinel"]);
           else expect(fs.existsSync(directory)).toBe(false);
+          if (scenario === "collision") await verifyFailedAgentCleanup();
         }
         if (explores) {
           expect(calls, JSON.stringify(manager.getBranch())).toBeGreaterThan(0);

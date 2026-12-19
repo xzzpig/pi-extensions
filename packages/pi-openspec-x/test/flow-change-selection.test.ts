@@ -169,6 +169,7 @@ test("picker sorts and deduplicates active IDs including unplanned skeletons; ex
   );
   expect(f.select).toHaveBeenCalledWith("Select an OpenSpec change", [
     "Cancel",
+    "Create a new change",
     "change-a",
     "change-z",
   ]);
@@ -192,7 +193,7 @@ test("a single entry still asks; escape or Cancel does not dispatch", async () =
   expect(f.implement).toHaveBeenCalledExactlyOnceWith("change-a", f.ctx);
 });
 
-test("an empty project only offers explicit new for plain plan; no UI requires an ID", async () => {
+test("an empty project offers explicit new for both planning modes; no UI requires an ID", async () => {
   const f = fixture();
   f.query.mockResolvedValue({ root: { path: cwd }, changes: [] });
   f.select.mockResolvedValue("Create a new change");
@@ -566,5 +567,23 @@ test("late CLI rejection after navigating the tree reports only in UI, not the n
   expect(f.notice).not.toHaveBeenCalled();
   expect(messages).toEqual({ newBranch: [], modelContext: [] });
   expect(f.select).not.toHaveBeenCalled();
+  expect(f.implement).not.toHaveBeenCalled();
+});
+
+test("agent creation requires explicit selection even without candidates", async () => {
+  const f = fixture();
+  f.query.mockResolvedValue({ root: { path: cwd }, changes: [] });
+  f.select
+    .mockResolvedValueOnce("Cancel")
+    .mockResolvedValueOnce("Create a new change");
+  await f.run("plan --agent");
+  expect(f.select).toHaveBeenCalledWith("Select an OpenSpec change", [
+    "Cancel",
+    "Create a new change",
+  ]);
+  expect(f.planNew).not.toHaveBeenCalled();
+  await f.run("plan --agent");
+  expect(f.planNew).toHaveBeenCalledExactlyOnceWith(f.ctx, undefined, true);
+  expect(f.plan).not.toHaveBeenCalled();
   expect(f.implement).not.toHaveBeenCalled();
 });

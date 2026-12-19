@@ -18,6 +18,10 @@ flake.lock
 openspec/config.yaml
 # Preserve the user-approved requirements text in this archived change.
 openspec/changes/archive/2026-12-20-complete-opsx-flow-mode-flags/requirements.md
+# Preserve the approved requirements and independently reviewed plan verbatim.
+openspec/changes/archive/2026-12-20-enable-agent-plan-change-creation/requirements.md
+openspec/changes/archive/2026-12-20-enable-agent-plan-change-creation/design.md
+openspec/changes/archive/2026-12-20-enable-agent-plan-change-creation/specs/pi-openspec-x/spec.md
 .pi/skills/openspec-apply-change/SKILL.md
 .pi/skills/openspec-archive-change/SKILL.md
 .pi/skills/openspec-explore/SKILL.md

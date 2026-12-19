@@ -27,6 +27,7 @@ interface FlowActions {
   planNew?(
     ctx: ExtensionCommandContext,
     changeId?: string,
+    agentPlanning?: boolean,
   ): void | Promise<void>;
   selectChange?: ReturnType<typeof registerFlowChangeSelection>;
   isActivePlan?(ctx: ExtensionCommandContext, changeId: string): boolean;
@@ -111,17 +112,17 @@ async function runTargeted(
   show: (text: string, level: "info" | "error") => void,
 ) {
   let { changeId } = command;
+  const agentPlanning = command.kind === "plan" && command.agentPlanning;
+  if (agentPlanning && !ctx.isIdle())
+    throw new Error(
+      "Pi is busy. Wait for the current operation to finish, then retry plan --agent.",
+    );
   if (!changeId) {
-    const agentPlanning = command.kind === "plan" && command.agentPlanning;
-    if (agentPlanning && !ctx.isIdle())
-      throw new Error(
-        "Pi is busy. Wait for the current operation to finish, then retry plan --agent.",
-      );
     if (!actions.selectChange)
       throw new Error(
         "OpenSpec change selection is unavailable. Pass an explicit change ID.",
       );
-    const allowNew = command.kind === "plan" && !agentPlanning;
+    const allowNew = command.kind === "plan";
     let selection;
     try {
       selection = await actions.selectChange(ctx, allowNew);
@@ -137,7 +138,8 @@ async function runTargeted(
     if (selection.kind === "new") {
       if (!allowNew || !actions.planNew)
         throw new Error("OpenSpec change creation is unavailable.");
-      await actions.planNew(ctx);
+      if (agentPlanning) await actions.planNew(ctx, undefined, true);
+      else await actions.planNew(ctx);
       return;
     }
     changeId = selection.changeId;
@@ -153,15 +155,17 @@ async function runTargeted(
   if (command.agentPlanning || !actions.isActivePlan?.(ctx, changeId)) {
     if (!command.agentPlanning) {
       if (await actions.replan?.(changeId, ctx)) return;
-      // A stale selection or inferred binding must never authorize recreation.
-      if (
-        command.changeId &&
-        actions.planNew &&
-        !resolveChangePaths(ctx.cwd, changeId).exists
-      ) {
-        await actions.planNew(ctx, changeId);
-        return;
-      }
+    }
+    // A stale selection or inferred binding must never authorize recreation.
+    if (
+      command.changeId &&
+      (!command.agentPlanning || ctx.hasUI) &&
+      actions.planNew &&
+      !resolveChangePaths(ctx.cwd, changeId).exists
+    ) {
+      if (command.agentPlanning) await actions.planNew(ctx, changeId, true);
+      else await actions.planNew(ctx, changeId);
+      return;
     }
     const started = await actions.plan(changeId, ctx, command.agentPlanning);
     if (started !== false) return;
