@@ -13,6 +13,7 @@
     "./tests/fork-audit-persistence.test.ts",
     "./tests/fork-audit-progress.test.ts",
     "./tests/fork-audit-scope.test.ts",
+    "./tests/fork-built-diff.test.ts",
     "./tests/fork-cache-anchor.test.ts",
     "./tests/fork-confirmation-alt-host.test.ts",
     "./tests/fork-confirmation-host-frame.test.ts",

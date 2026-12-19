@@ -36,7 +36,7 @@ export async function buildDist(out = path.join(root, "dist")) {
 		entryPoints: { shell: path.join(root, "extensions/goal-shell.ts") },
 		outdir: out,
 		bundle: true,
-		external: ["@xzzpig/pi-subagents/*", "@xzzpig/pi-components/diff"],
+		external: ["@xzzpig/pi-subagents/*"],
 		splitting: true,
 		format: "esm",
 		platform: "node",

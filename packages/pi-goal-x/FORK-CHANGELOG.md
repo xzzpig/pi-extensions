@@ -39,6 +39,12 @@ The previous mixed log placed the following fork baseline-capture notes under up
 - The auditor's tool whitelist, its `structured_output` verdict contract, the
   completion transaction, and the dashboard phase semantics are unchanged.
 
+## [0.13.2] - 2026-12-19
+
+### Fork changes
+
+- Fixed `create_goal` failing to load when Pi provides `pi-tui` only through the host. The compiled extension now bundles the shared diff renderer.
+
 ## [0.13.1] - 2026-12-19
 
 ### Fork changes
