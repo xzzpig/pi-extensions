@@ -206,6 +206,38 @@ test("uses independent argv, no shell, and noninteractive flags/env", async () =
   }
 });
 
+test("only payload copyto skips the implicit deadline, not its stat", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "rclone-client-deadline-"));
+  try {
+    const { cli, log } = fakeEnv(dir);
+    const timer = t.mock.method(globalThis, "setTimeout");
+    const delays = () => timer.mock.calls.map((call) => call.arguments[1]);
+    const check = async (
+      client: RcloneClient,
+      options: Parameters<RcloneClient["copyto"]>[2],
+      transfer: number[],
+      stat: number[],
+    ) => {
+      timer.mock.resetCalls();
+      const result = client.copyto("source", "nas:target", options);
+      // run registers its timer synchronously, before the child can exit.
+      const initial = delays();
+      await result;
+      assert.deepEqual(initial, transfer);
+      assert.deepEqual(delays(), [...transfer, ...stat]);
+    };
+    const client = clientFor(cli, log);
+    const explicit = clientFor(cli, log, {}, { timeoutMs: 120_000 });
+    await check(client, {}, [120_000], [120_000]);
+    await check(client, { payload: true }, [], [120_000]);
+    await check(explicit, { payload: true }, [120_000], [120_000]);
+    await check(explicit, { payload: true, timeoutMs: 30_000 }, [30_000], [30_000]);
+    await check(explicit, { payload: true, timeoutMs: 0 }, [], []);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("transfers use rclone default verification without checksum or content readback", async () => {
   const dir = mkdtempSync(join(tmpdir(), "rclone-client-verify-"));
   try {
@@ -376,10 +408,11 @@ test("cancellation and timeout kill and reap the child process group", async () 
       cli,
       log,
       { FAKE_RCLONE_PID_FILE: pidFile },
-      { timeoutMs: 0, killGraceMs: 50 },
+      { killGraceMs: 50 },
     );
     const controller = new AbortController();
-    const running = client.lsjson("nas:pi-sessions", {
+    const running = client.copyto("source", "nas:pi-sessions/file", {
+      payload: true,
       signal: controller.signal,
     });
     await waitFor(() => existsSync(pidFile));

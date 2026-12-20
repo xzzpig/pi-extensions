@@ -4,6 +4,12 @@ Release history for `@xzzpig/pi-sessions`; version headings refer only to this f
 Upstream does not provide CHANGELOG.md at the recorded baseline.
 Current upstream baseline (not a claim about older releases): [0.2.0 / 8e81d7560748](https://github.com/Sion10032/pi-extensions/tree/8e81d75607488466c6c4362f21f8e809ae122a6c).
 
+## [0.3.2] - 2026-12-21
+
+### Fork changes
+
+- 修复大文件仍在传输却被插件在 120 秒时中断的问题。远端归档和恢复的正文、伴生文件不再有默认总时限，沿用 rclone 的 I/O 空闲超时。摘要及远端检查仍默认限时 120 秒。批量归档按 Esc 后仍可能长时间等待当前树结束。
+
 ## [0.3.1] - 2026-12-20
 
 ### Fork changes

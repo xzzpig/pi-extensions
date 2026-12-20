@@ -2117,7 +2117,10 @@ export async function archiveSessionToRemote(
       phase = "upload";
       try {
         verifyApprovedLocalFile(snapshot.jsonl);
-        await client.copyto(sourcePath, layout.jsonlPath, runOptions);
+        await client.copyto(sourcePath, layout.jsonlPath, {
+          ...runOptions,
+          payload: true,
+        });
       } catch (error) {
         report.mark(
           "unconfirmed",
@@ -2139,7 +2142,10 @@ export async function archiveSessionToRemote(
         const remotePath = remotePathFor(layout, entry.relative);
         try {
           verifyApprovedLocalFile(entry);
-          await client.copyto(entry.path, remotePath, runOptions);
+          await client.copyto(entry.path, remotePath, {
+            ...runOptions,
+            payload: true,
+          });
         } catch (error) {
           report.mark(
             "unconfirmed",
@@ -2476,7 +2482,10 @@ export async function restoreSessionFromRemote(
       chmodSync(stagingDir, 0o700);
       const stagingJsonl = join(stagingDir, layout.filename);
       try {
-        await client.copyto(layout.jsonlPath, stagingJsonl, runOptions);
+        await client.copyto(layout.jsonlPath, stagingJsonl, {
+          ...runOptions,
+          payload: true,
+        });
       } catch (error) {
         fail(
           "download",
@@ -2490,7 +2499,10 @@ export async function restoreSessionFromRemote(
         mkdirSync(dirname(stagingPath), { recursive: true });
         const remotePath = remotePathFor(layout, entry.path);
         try {
-          await client.copyto(remotePath, stagingPath, runOptions);
+          await client.copyto(remotePath, stagingPath, {
+            ...runOptions,
+            payload: true,
+          });
         } catch (error) {
           fail(
             "download",

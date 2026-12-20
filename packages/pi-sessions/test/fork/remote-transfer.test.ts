@@ -391,7 +391,7 @@ test("remote layout maps exact paths and rejects unsafe keys and relative paths"
     assert.deepEqual(localSessionLayout(LOCATION, live), layout);
   }));
 
-test("bidirectional remote move preserves companions, summary, and no-overwrite checks", () =>
+test("bidirectional remote move preserves companions, summary, and no-overwrite checks", (t) =>
   withFixture(async (fixture) => {
     const layout = layoutFor(ID);
     const live = layout.localJsonlPath;
@@ -416,7 +416,10 @@ test("bidirectional remote move preserves companions, summary, and no-overwrite 
     const expectedCompanionPaths = [...companionContents.keys()].sort();
 
     const client = makeClient(fixture);
+    const copy = t.mock.method(client, "copyto");
+    const timeoutMs = 30_000;
     const archived = await archiveSessionToRemote(client, LOCATION, live, {
+      timeoutMs,
       now: new Date("2025-02-01T03:04:05.000Z"),
     });
     assert.equal(archived.report.phase, "complete");
@@ -483,12 +486,25 @@ test("bidirectional remote move preserves companions, summary, and no-overwrite 
       2 + expectedCompanionPaths.length,
     );
 
+    for (const { arguments: [, destination, options] } of copy.mock.calls) {
+      assert.deepEqual(
+        options,
+        destination === layout.summaryPath
+          ? { timeoutMs }
+          : { timeoutMs, payload: true },
+      );
+    }
+    copy.mock.resetCalls();
     clearLog(fixture);
     const restored = await restoreSessionFromRemote(
       client,
       LOCATION,
       { slug, filename: layout.filename },
+      { timeoutMs: 0 },
     );
+    for (const { arguments: [, , options] } of copy.mock.calls) {
+      assert.deepEqual(options, { timeoutMs: 0, payload: true });
+    }
     assert.equal(restored.report.phase, "complete");
     assert.deepEqual(restored.report.retained, []);
     assert.deepEqual(restored.report.residual, []);

@@ -269,14 +269,14 @@ export function isRcloneRemotePath(path: string): boolean {
 export class RcloneClient {
   private readonly command: string;
   private readonly env: NodeJS.ProcessEnv;
-  private readonly timeoutMs: number;
+  private readonly timeoutMs: number | undefined;
   private readonly killGraceMs: number;
   private readonly cwd?: string;
 
   constructor(options: RcloneClientOptions = {}) {
     this.command = options.command ?? "rclone";
     this.env = { ...options.env };
-    this.timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+    this.timeoutMs = options.timeoutMs;
     this.killGraceMs = options.killGraceMs ?? DEFAULT_KILL_GRACE_MS;
     this.cwd = options.cwd;
   }
@@ -308,7 +308,7 @@ export class RcloneClient {
         { command },
       );
     const typed = command as RcloneCommand;
-    const timeoutMs = options.timeoutMs ?? this.timeoutMs;
+    const timeoutMs = options.timeoutMs ?? this.timeoutMs ?? DEFAULT_TIMEOUT_MS;
     const signal = options.signal;
     if (signal?.aborted)
       throw new RcloneError(
@@ -583,9 +583,16 @@ export class RcloneClient {
   async copyto(
     source: string,
     destination: string,
-    options: RcloneRunOptions = {},
+    { payload, ...options }: RcloneRunOptions & { payload?: boolean } = {},
   ): Promise<void> {
-    await this.run("copyto", [source, destination], options);
+    // Only the payload subprocess is exempt; verification keeps its own deadline.
+    await this.run(
+      "copyto",
+      [source, destination],
+      payload
+        ? { ...options, timeoutMs: options.timeoutMs ?? this.timeoutMs ?? 0 }
+        : options,
+    );
     await this.assertTargetExists("copyto", destination, true, options);
   }
 
