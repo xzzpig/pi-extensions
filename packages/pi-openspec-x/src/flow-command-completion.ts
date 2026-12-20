@@ -22,18 +22,26 @@ export function completeFlowCommand(argumentPrefix: string) {
   if (!fragment?.startsWith("-")) return null;
   const before = argumentPrefix.slice(0, -fragment.length);
   const [command, ...args] = before.trim().split(/\s+/u);
-  if ((command !== "plan" && command !== "implement") || args.length > 1)
-    return null;
-  if (args.length) {
+  if (command !== "plan" && command !== "implement") return null;
+  const ids =
+    command === "plan" ? args.filter((arg) => arg !== "--agent") : args;
+  const hasAgent = ids.length !== args.length;
+  if (ids.length > 1 || args.length - ids.length > 1) return null;
+  if (ids.length) {
     try {
-      validateChangeId(args[0]);
+      validateChangeId(ids[0]);
     } catch {
       return null;
     }
   }
   const modes =
     command === "plan"
-      ? [{ label: "--agent", description: "规划委托编排" }]
+      ? [
+          ...(hasAgent
+            ? []
+            : [{ label: "--agent", description: "规划委托编排" }]),
+          { label: "--", description: "附加规划消息" },
+        ]
       : [
           { label: "--agent", description: "委托实现" },
           { label: "--direct", description: "在当前会话直接实现" },

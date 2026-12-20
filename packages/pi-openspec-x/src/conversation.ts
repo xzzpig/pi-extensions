@@ -1,3 +1,4 @@
+import { readPlanMessage } from "./plan-message.ts";
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 export const PREFIX = "opsx_query_conversation:";
 export type Query = {
@@ -13,6 +14,10 @@ export function captureConversation(
   branch: ReturnType<ExtensionContext["sessionManager"]["getBranch"]>,
 ) {
   const rows: { id: string; role: string; text: string }[] = [];
+  function addSupplement(id: string, content: string) {
+    const text = readPlanMessage(content);
+    if (text) rows.push({ id, role: "user", text });
+  }
   let explore = -1,
     plan = 0;
   for (const entry of branch) {
@@ -24,8 +29,22 @@ export function captureConversation(
         explore = rows.length;
         rows.push({ id: entry.id, role: "user", text: entry.content });
       }
-      if (entry.customType === "pi-openspec-x/plan-create-start")
+      if (entry.customType === "pi-openspec-x/plan-create-start") {
         plan = rows.length;
+        if (
+          typeof entry.content === "string" &&
+          entry.content.startsWith(
+            "Start formal OpenSpec planning from this conversation.",
+          )
+        )
+          addSupplement(entry.id, entry.content);
+      } else if (
+        entry.customType === "pi-openspec-x/delegation-start" &&
+        typeof entry.content === "string" &&
+        /^\[OPSX PLAN (?:START|SUPPLEMENT) /u.test(entry.content)
+      ) {
+        addSupplement(entry.id, entry.content);
+      }
       continue;
     }
     if (entry.type !== "message") continue;
@@ -52,6 +71,7 @@ export function captureConversation(
     if (!body) continue;
     if (m.role === "user" && body.startsWith("[OPSX PLAN START ")) {
       plan = rows.length;
+      addSupplement(entry.id, body);
       continue;
     }
     rows.push({

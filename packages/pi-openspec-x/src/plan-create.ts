@@ -1,3 +1,4 @@
+import { withPlanMessage } from "./plan-message.ts";
 import { prepareSchema } from "./requirements-schema.ts";
 import { randomUUID } from "node:crypto";
 import type {
@@ -427,6 +428,7 @@ export function registerPlanCreate(
     ctx: ExtensionCommandContext,
     requestedId?: string,
     agentPlanning = false,
+    message?: string,
   ) => {
     if (!ctx.isIdle())
       throw new Error(
@@ -478,9 +480,12 @@ export function registerPlanCreate(
       pi.sendMessage(
         {
           customType: START,
-          content: requestedId
-            ? `${INSTRUCTIONS} The user specified changeId: ${requestedId}. Use exactly this ID.`
-            : INSTRUCTIONS,
+          content: withPlanMessage(
+            requestedId
+              ? `${INSTRUCTIONS} The user specified changeId: ${requestedId}. Use exactly this ID.`
+              : INSTRUCTIONS,
+            message,
+          ),
           display: true,
           details: permit.token,
         },

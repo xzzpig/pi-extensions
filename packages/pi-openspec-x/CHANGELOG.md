@@ -2,8 +2,9 @@
 
 ## 0.4.6 — 2026-12-20
 
+- Append `-- <message>` to `/opsx:flow plan` or `plan --agent` to include notes in the first planning turn without sending a separate message. Notes can span multiple lines and are available to independent reviewers. Existing commands and approval steps are unchanged.
 - `/opsx:flow plan --agent` can now create a change from the picker, even when the list is empty, or use a new ID you provide. After you confirm the full requirements, planning continues in the same turn with delegation instructions and independent review.
-- `/opsx:flow` now suggests `--agent` for `plan` and `--agent` or `--direct` for `implement` when typing `-`, with brief descriptions. Existing change IDs and surrounding input are preserved; completion does not query changes or start a workflow.
+- `/opsx:flow` now suggests `--agent` and `--` for `plan` and `--agent` or `--direct` for `implement` when typing `-`, with brief descriptions. Existing change IDs and surrounding input are preserved; completion does not query changes or start a workflow.
 
 ## 0.4.5 — 2026-12-20
 

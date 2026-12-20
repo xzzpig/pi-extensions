@@ -180,6 +180,7 @@ test.each([
       let reviewDispatches = 0;
       let beforeVerdict = () => {};
       const dispatchedInputs: string[] = [];
+      const inputs: string[] = [];
       const agentCommand = "/opsx:flow plan --agent change-a";
       let inputStarted!: () => void, releaseInput!: () => void;
       const inputEntered = new Promise<void>((resolve) => {
@@ -217,6 +218,7 @@ test.each([
           context: { messages: unknown[] },
         ) {
           calls++;
+          inputs.push(JSON.stringify(context.messages));
           const firstBusyTurn =
             (scenario === "busy" || coldBusy) && calls === 1;
           const directTurn = coldDirect && calls === 2;
@@ -495,12 +497,14 @@ test.each([
                   observed?.mode === "plan" && observed.changeId === changeId
                 );
               },
-              plan: async (id, ctx, agentPlanning) => {
+              plan: async (id, ctx, agentPlanning, message) => {
                 const result = await plan.start(
                   id,
                   ctx,
                   undefined,
                   agentPlanning,
+                  undefined,
+                  message,
                 );
                 startResults.push(result);
                 return result;
@@ -620,7 +624,8 @@ test.each([
           const beforeProfiles = [...selectedProfiles];
           const beforePending = session.pendingMessageCount;
           const beforeResults = [...startResults];
-          for (let i = 0; i < 2; i++) await session.prompt(agentCommand);
+          for (let i = 0; i < 2; i++)
+            await session.prompt(agentCommand + " -- BUSY_REJECTED");
           expect(notices.splice(0)).toEqual([
             expect.stringContaining(
               "Pi is busy. Wait for the current operation to finish",
@@ -1001,8 +1006,10 @@ test.each([
             await vi.waitFor(() => expect(calls).toBe(1));
             await session.waitForIdle();
           }
-          await session.prompt(agentCommand);
+          await session.prompt(agentCommand + " -- REVIEWED_NOTE");
           await session.waitForIdle();
+          expect(inputs.at(-1)).toContain("REVIEWED_NOTE");
+          expect(inputs.at(-1)).toContain("add or revise only this section");
           expect(calls).toBe(warm ? 2 : 1);
           expect(delegationStarts).toBe(1);
           expect(selectedProfiles).toEqual(["opsx-planner"]);
@@ -1162,7 +1169,7 @@ test.each([
           const first = session.prompt("Already running.");
           await firstStarted;
           try {
-            await session.prompt("/fixture-plan");
+            await session.prompt("/opsx:flow plan change-a -- PLAN_NOTE");
           } finally {
             done();
           }
@@ -1170,8 +1177,10 @@ test.each([
         } else
           await session.prompt(
             scenario === "agent-plan"
-              ? "/fixture-plan --agent"
-              : "/fixture-plan",
+              ? agentCommand + " -- PLAN_NOTE"
+              : scenario === "idle" || scenario === "replaced"
+                ? "/opsx:flow plan change-a -- PLAN_NOTE"
+                : "/fixture-plan",
           );
         // sendUserMessage returns before input hooks and prompt preflight finish;
         // waitForIdle alone can observe the idle gap before the run starts.
@@ -1248,7 +1257,7 @@ test.each([
             await retryAfterNativeAuthFailure(1);
             return;
           } else {
-            await session.prompt(agentCommand);
+            await session.prompt(agentCommand + " -- PLAN_NOTE");
             await vi.waitFor(() => expect(calls).toBe(2));
           }
           await session.waitForIdle();
@@ -1278,7 +1287,14 @@ test.each([
         ) {
           planCalls = 2;
         }
+        expect(inputs.join("")).not.toContain("BUSY_REJECTED");
         expect(calls).toBe(planCalls + Number(scenario === "busy"));
+        if (
+          ["busy", "idle", "agent-plan", "supplement-idle"].includes(scenario)
+        ) {
+          expect(inputs.at(-1)?.split("PLAN_NOTE")).toHaveLength(2);
+          expect(inputs.slice(0, -1).join("")).not.toContain("PLAN_NOTE");
+        }
         expect(policyChangedCalls).toBe(planCalls);
         expect(
           admitted.filter((event) => event.includes("plan_started")),
@@ -1496,6 +1512,7 @@ test.each([
       let shouldDefer: ((goalId: string) => boolean) | undefined;
       let fixtureVeto = true;
       let nativeWorkActive = false;
+      let firstReplanInput = "";
       let planningReplan = false,
         refusePlanner = false,
         refuseAgent = false,
@@ -1531,6 +1548,8 @@ test.each([
         ],
         streamSimple(model, context) {
           calls++;
+          if (planningReplan && !firstReplanInput)
+            firstReplanInput = JSON.stringify(context.messages);
           const planning =
             planningReplan ||
             calls <= planTurns ||
@@ -1914,14 +1933,21 @@ test.each([
                   pi,
                   createCurrentChangeReader(pi, entry),
                 ),
-                async plan(id, ctx, agentPlanning) {
+                async plan(id, ctx, agentPlanning, message) {
                   if (
                     inventory &&
                     !agentPlanning &&
-                    (await implementation.replan(id, ctx))
+                    (await implementation.replan(id, ctx, message))
                   )
                     return;
-                  return entry.start(id, ctx, undefined, agentPlanning);
+                  return entry.start(
+                    id,
+                    ctx,
+                    undefined,
+                    agentPlanning,
+                    undefined,
+                    message,
+                  );
                 },
                 implement: implementation.start,
                 status: readStatus,
@@ -2278,7 +2304,8 @@ test.each([
             });
             expect(fs.readFileSync(file)).toEqual(baseline);
             await session.prompt("/fixture-unfocus");
-            await session.prompt("/opsx:flow plan change-a");
+            await session.prompt("/opsx:flow plan change-a -- REFUSED_NOTE");
+            expect(transcript()).not.toContain("REFUSED_NOTE");
             expect(transcript()).toContain(
               "Focus the current session's bound implementation",
             );
@@ -2614,8 +2641,9 @@ test.each([
             expect(profile).toBe("operator");
             expect(shouldDefer?.(goalId)).toBe(true);
             refusePlanner = false;
-            await session.prompt("/opsx:flow plan change-a");
+            await session.prompt("/opsx:flow plan change-a -- REPLAN_NOTE");
             await session.waitForIdle();
+            expect(firstReplanInput.split("REPLAN_NOTE")).toHaveLength(2);
             expect(profile).toBe("opsx-planner");
             expect(control.getIdentity()).toMatchObject({
               goalId,

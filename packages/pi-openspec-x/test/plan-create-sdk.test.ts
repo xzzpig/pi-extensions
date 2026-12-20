@@ -182,6 +182,15 @@ test.each([
   async (testCase) => {
     const agent = testCase.startsWith("agent-");
     const namedAgent = testCase === "agent-named-success";
+    const note = [
+      "success",
+      "agent-success",
+      "agent-named-success",
+      "named-create",
+    ].includes(testCase)
+      ? "CREATE_NOTE -- 约束"
+      : undefined;
+    let firstInput = "";
     const scenario = namedAgent ? "success" : testCase.replace(/^agent-/, "");
     const underRuntimeTmp = scenario === "explore-temp-default";
     if (underRuntimeTmp)
@@ -480,6 +489,7 @@ test.each([
           },
         ],
         streamSimple(model, context) {
+          if (!calls) firstInput = JSON.stringify(context.messages);
           if (scenario === "explore" && calls === 0) {
             const instruction =
               "Do not create an OpenSpec change during exploration, even if Sandbox permits writing to openspec/.";
@@ -1380,9 +1390,19 @@ test.each([
         else if (scenario === "named-review" || scenario === "named-create")
           prompt = "/opsx:flow plan new-change";
         if (namedAgent) prompt += " new-change";
+        if (note) prompt += ` -- ${note}`;
         await host.session.prompt(prompt);
         await userDelivery;
         await host.session.waitForIdle();
+        if (note) {
+          expect(firstInput).toContain(note);
+          expect(starts.filter((start) => start.includes(note))).toHaveLength(
+            1,
+          );
+          expect(JSON.stringify(manager.getBranch()).split(note)).toHaveLength(
+            2,
+          );
+        }
         if (scenario === "no-isolation" || scenario === "create-foreign-bash") {
           expect(calls).toBe(0);
           expect(starts).toEqual([]);

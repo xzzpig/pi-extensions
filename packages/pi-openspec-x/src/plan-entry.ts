@@ -1,3 +1,4 @@
+import { withPlanMessage } from "./plan-message.ts";
 import { protectRequirements } from "./sandbox-profiles.ts";
 import { writeInitialRequirements } from "./requirements.ts";
 import { randomUUID } from "node:crypto";
@@ -503,11 +504,14 @@ export function registerPlanEntry(
       throw new Error("The active planning policy or ownership changed.");
   }
 
-  function startSupplement(entry: Entry, ctx: PlanContext) {
+  function startSupplement(entry: Entry, ctx: PlanContext, message?: string) {
     assertSupplementOwner(entry, ctx);
     if (entry.supplement) return false;
     const prefix = ctx.sessionManager.getBranch().map(({ id }) => id);
-    const text = `[OPSX PLAN SUPPLEMENT ${randomUUID()}]\nSupplement the plan for ${entry.changeId} only after this request receives its committed planning instructions.`;
+    const text = withPlanMessage(
+      `[OPSX PLAN SUPPLEMENT ${randomUUID()}]\nSupplement the plan for ${entry.changeId} only after this request receives its committed planning instructions.`,
+      message,
+    );
     entry.supplement = {
       text,
       prefix,
@@ -733,6 +737,7 @@ export function registerPlanEntry(
       implementation?: ImplementationStart,
       agentPlanning = false,
       replan?: Replanning,
+      message?: string,
     ) {
       if (agentPlanning) assertIdleForDelegation(ctx);
       const root = resolveChangePaths(ctx.cwd, changeId).projectRoot;
@@ -763,7 +768,7 @@ export function registerPlanEntry(
         prior.root === root
       ) {
         if (prior.state === "queued" && prior.agentPlanning) return false;
-        return startSupplement(prior, ctx);
+        return startSupplement(prior, ctx, message);
       }
       const previousPlan =
         implementation &&
@@ -779,7 +784,10 @@ export function registerPlanEntry(
       const token = randomUUID();
       const text = implementation
         ? `[OPSX IMPLEMENT START ${token}]\nImplement ${changeId} only after this request receives its committed startup instructions.`
-        : `[OPSX PLAN START ${token}]\nPrepare the OpenSpec plan for ${changeId} using the applied planning instructions.`;
+        : withPlanMessage(
+            `[OPSX PLAN START ${token}]\nPrepare the OpenSpec plan for ${changeId} using the applied planning instructions.`,
+            message,
+          );
       const entry: Entry = {
         id,
         root,

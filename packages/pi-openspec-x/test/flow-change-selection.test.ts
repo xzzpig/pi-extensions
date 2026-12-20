@@ -587,3 +587,29 @@ test("agent creation requires explicit selection even without candidates", async
   expect(f.plan).not.toHaveBeenCalled();
   expect(f.implement).not.toHaveBeenCalled();
 });
+
+test("supplement follows only the selected or associated request", async () => {
+  const f = fixture();
+  f.select
+    .mockResolvedValueOnce("Cancel")
+    .mockResolvedValueOnce("change-a")
+    .mockResolvedValueOnce("Create a new change");
+  await f.run("plan -- cancelled");
+  await f.run("plan -- selected");
+  await f.run("plan --agent -- new");
+  expect(f.plan).toHaveBeenCalledExactlyOnceWith(
+    "change-a",
+    f.ctx,
+    false,
+    "selected",
+  );
+  expect(f.planNew).toHaveBeenCalledExactlyOnceWith(
+    f.ctx,
+    undefined,
+    true,
+    "new",
+  );
+  f.current.mockReturnValue(active);
+  await f.run("plan -- current");
+  expect(f.plan).toHaveBeenLastCalledWith("change-a", f.ctx, false, "current");
+});

@@ -59,6 +59,7 @@
     "src/plan-create.ts",
     "src/plan-entry.ts",
     "src/plan-flow.ts",
+    "src/plan-message.ts",
     "src/plan-review-supervisor.ts",
     "src/plan-review-tool.ts",
     "src/plan-revision.ts",

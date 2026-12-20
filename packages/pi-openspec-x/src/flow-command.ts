@@ -23,11 +23,16 @@ type ReadOrManage = (
 interface FlowActions {
   exploring?(ctx: ExtensionCommandContext): boolean;
   explore?(topic: string, ctx: ExtensionCommandContext): void | Promise<void>;
-  replan?(changeId: string, ctx: ExtensionCommandContext): Promise<boolean>;
+  replan?(
+    changeId: string,
+    ctx: ExtensionCommandContext,
+    message?: string,
+  ): Promise<boolean>;
   planNew?(
     ctx: ExtensionCommandContext,
     changeId?: string,
     agentPlanning?: boolean,
+    message?: string,
   ): void | Promise<void>;
   selectChange?: ReturnType<typeof registerFlowChangeSelection>;
   isActivePlan?(ctx: ExtensionCommandContext, changeId: string): boolean;
@@ -35,6 +40,7 @@ interface FlowActions {
     changeId: string,
     ctx: ExtensionCommandContext,
     agentPlanning: boolean,
+    message?: string,
   ): void | boolean | Promise<void | boolean>;
   implement(args: string, ctx: ExtensionCommandContext): void | Promise<void>;
   status?: ReadOrManage;
@@ -50,18 +56,26 @@ function parseFlowCommand(args: string) {
     if (!body?.trim()) throw new Error("Usage: /opsx:flow explore <topic>");
     return { kind, topic: body } as const;
   }
-  const rest = body?.trim().split(/\s+/u).filter(Boolean) ?? [];
+  const separator =
+    kind === "plan" && body ? /(?:^|\s)--(?=\s|$)/u.exec(body) : null;
+  const prefix = separator ? body!.slice(0, separator.index) : body;
+  const rest = prefix?.trim().split(/\s+/u).filter(Boolean) ?? [];
   const [id] = rest;
   if (kind === "plan") {
     const ids = rest.filter((value) => value !== "--agent");
     const flagCount = rest.length - ids.length;
-    const usage = "Usage: /opsx:flow plan [--agent] [change-id]";
+    const usage = "Usage: /opsx:flow plan [--agent] [change-id] [-- <消息>]";
+    const message = separator
+      ? body!.slice(separator.index + separator[0].length).trim()
+      : undefined;
+    if (message === "") throw new Error(usage);
     if (ids.length > 1 || flagCount > 1) throw new Error(usage);
     try {
       return {
         kind,
         changeId: ids.length ? validateChangeId(ids[0]) : undefined,
         agentPlanning: flagCount === 1,
+        message,
       } as const;
     } catch (error) {
       throw new Error(`${describeError(error)} ${usage}`);
@@ -112,6 +126,8 @@ async function runTargeted(
   show: (text: string, level: "info" | "error") => void,
 ) {
   let { changeId } = command;
+  const extra: [] | [string] =
+    command.kind === "plan" && command.message ? [command.message] : [];
   const agentPlanning = command.kind === "plan" && command.agentPlanning;
   if (agentPlanning && !ctx.isIdle())
     throw new Error(
@@ -138,7 +154,8 @@ async function runTargeted(
     if (selection.kind === "new") {
       if (!allowNew || !actions.planNew)
         throw new Error("OpenSpec change creation is unavailable.");
-      if (agentPlanning) await actions.planNew(ctx, undefined, true);
+      if (agentPlanning || extra.length)
+        await actions.planNew(ctx, undefined, agentPlanning, ...extra);
       else await actions.planNew(ctx);
       return;
     }
@@ -154,7 +171,7 @@ async function runTargeted(
   }
   if (command.agentPlanning || !actions.isActivePlan?.(ctx, changeId)) {
     if (!command.agentPlanning) {
-      if (await actions.replan?.(changeId, ctx)) return;
+      if (await actions.replan?.(changeId, ctx, ...extra)) return;
     }
     // A stale selection or inferred binding must never authorize recreation.
     if (
@@ -163,11 +180,17 @@ async function runTargeted(
       actions.planNew &&
       !resolveChangePaths(ctx.cwd, changeId).exists
     ) {
-      if (command.agentPlanning) await actions.planNew(ctx, changeId, true);
+      if (agentPlanning || extra.length)
+        await actions.planNew(ctx, changeId, agentPlanning, ...extra);
       else await actions.planNew(ctx, changeId);
       return;
     }
-    const started = await actions.plan(changeId, ctx, command.agentPlanning);
+    const started = await actions.plan(
+      changeId,
+      ctx,
+      command.agentPlanning,
+      ...extra,
+    );
     if (started !== false) return;
   }
   show(await readStatus(actions, ctx, changeId), "info");

@@ -484,3 +484,42 @@ it("keeps agent planning out of ordinary replan admission", async () => {
   expect(f.plan).toHaveBeenCalledTimes(2);
   expect(f.implement).not.toHaveBeenCalled();
 });
+
+it("routes literal suffixes without interpreting flags or restarting active plans", async () => {
+  const f = fixture();
+  const text = '"A  B"\n--agent -- x--y';
+  for (const prefix of ["change-a --agent", "--agent change-a", "change-a"]) {
+    await f.run(`plan ${prefix}\t--   ${text}  `);
+    expect(f.plan).toHaveBeenLastCalledWith(
+      "change-a",
+      f.ctx,
+      prefix.includes("--agent"),
+      text,
+    );
+  }
+  expect(f.replan).toHaveBeenCalledWith("change-a", f.ctx, text);
+  await f.run("plan change-b -- x--y");
+  expect(f.plan).toHaveBeenLastCalledWith("change-b", f.ctx, false, "x--y");
+  await f.run("plan missing -- note");
+  expect(f.planNew).toHaveBeenCalledWith(f.ctx, "missing", false, "note");
+  f.isActivePlan.mockReturnValue(true);
+  await f.run("plan change-a -- ignored");
+  expect(f.plan).toHaveBeenCalledTimes(4);
+  await f.run("explore topic -- literal");
+  expect(f.explore).toHaveBeenCalledWith("topic -- literal", f.ctx);
+});
+it.each([
+  "plan --",
+  "plan change-a -- \n ",
+  "plan a b -- x",
+  "plan --agent --agent -- x",
+  "plan --message x",
+  "plan change-a-- note",
+  "implement change-a -- x",
+])("rejects %s before routing", async (args) => {
+  const f = fixture();
+  await f.run(args);
+  for (const fn of [f.plan, f.planNew, f.selectChange, f.replan, f.implement])
+    expect(fn).not.toHaveBeenCalled();
+  expect(f.sendMessage).toHaveBeenCalledOnce();
+});

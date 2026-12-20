@@ -72,8 +72,15 @@ export default async function piOpenspecX(pi: ExtensionAPI) {
       return observed?.mode === "plan" && observed.changeId === changeId;
     },
     replan: implementation.replan,
-    plan(changeId, ctx, agentPlanning) {
-      return runtime.start(changeId, ctx, undefined, agentPlanning);
+    plan(changeId, ctx, agentPlanning, message) {
+      return runtime.start(
+        changeId,
+        ctx,
+        undefined,
+        agentPlanning,
+        undefined,
+        message,
+      );
     },
     implement: (args, ctx) => implementation.start(args, ctx),
     status: createProjectFlowStatus(runtime),

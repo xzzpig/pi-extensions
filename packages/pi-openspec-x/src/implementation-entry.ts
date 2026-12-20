@@ -869,7 +869,11 @@ export function registerImplementationEntry(
       throw new Error("OpenSpec creation context changed.");
   }
 
-  async function replan(changeId: string, ctx: ExtensionContext) {
+  async function replan(
+    changeId: string,
+    ctx: ExtensionContext,
+    message?: string,
+  ) {
     const state = await inspectReplan(changeId, ctx);
     if (!state) return false;
     const { id, file, branch, records, service, focused, durable } = state;
@@ -960,14 +964,21 @@ export function registerImplementationEntry(
     active = undefined;
     const replan = expected.replan;
     if (!replan) throw new Error("The paused replan could not be confirmed.");
-    entry.start(changeId, ctx, undefined, false, {
-      id: replan.id,
-      assertPaused() {
-        work.assertUnchanged();
-        if (assertContext().status !== "paused")
-          throw new Error("The original goal is no longer paused.");
+    entry.start(
+      changeId,
+      ctx,
+      undefined,
+      false,
+      {
+        id: replan.id,
+        assertPaused() {
+          work.assertUnchanged();
+          if (assertContext().status !== "paused")
+            throw new Error("The original goal is no longer paused.");
+        },
       },
-    });
+      message,
+    );
     return true;
   }
 
