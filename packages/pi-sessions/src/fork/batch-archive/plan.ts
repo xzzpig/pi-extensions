@@ -1,5 +1,5 @@
 import { existsSync, realpathSync, statSync } from "node:fs";
-import { join, relative } from "node:path";
+import { dirname, join, relative, resolve } from "node:path";
 import { cwdDirName, sessionsRoot } from "../../paths.ts";
 import { fileIdentity, regularSession, sameFile } from "../file-identity.ts";
 import { verifiedDirectoryEntries } from "../session-catalog.ts";
@@ -16,10 +16,21 @@ import { planSubtree } from "../subtree-plan.ts";
 import {
   resolveArchiveLocation,
   resolvedProspective,
+  type ArchiveLocation,
+  type RcloneArchiveLocation,
 } from "../storage/config.ts";
 import { createRcloneClient } from "../rclone/client.ts";
 import { ambiguousRemoteParentKeys } from "../remote-parent-safety.ts";
 import { preflightRemoteArchiveSources } from "../remote-operations.ts";
+import {
+  emitBatchProgress,
+  type BatchAction,
+  type BatchPhase,
+  type BatchProgressEvent,
+  type BatchProgressListener,
+  type HostSnapshotCheckpoint,
+  type HostSnapshotProvider,
+} from "./protocol.ts";
 
 export type Request = {
   cwd: string;
@@ -27,6 +38,39 @@ export type Request = {
   all: boolean;
   cutoff: number;
 };
+export interface IndexedActivity {
+  fingerprint: string;
+  parent?: string;
+  activity?: number;
+  activitySource?: "message" | "header" | "mtime";
+}
+export interface BatchIndex {
+  entries: Map<string, IndexedActivity>;
+}
+export function createBatchIndex(): BatchIndex {
+  return { entries: new Map() };
+}
+export function releaseBatchIndex(index: BatchIndex | undefined): void {
+  index?.entries.clear();
+}
+export function createLocalHost(req: Request): HostSnapshotProvider {
+  return {
+    snapshot(_checkpoint?: HostSnapshotCheckpoint) {
+      const archiveConfig = process.env.PI_SESSIONS_ARCHIVE_DIR;
+      const location = resolveArchiveLocation();
+      const resolvedPath =
+        location.kind === "local"
+          ? resolvedProspective(location.root)
+          : location.target;
+      return {
+        current: req.current(),
+        archiveConfig,
+        location,
+        resolvedPath,
+      };
+    },
+  };
+}
 export function fingerprint(path: string) {
   const s = statSync(path, { bigint: true });
   return [realpathSync(path), s.dev, s.ino, s.size, s.mtimeNs, s.ctimeNs].join(
@@ -60,43 +104,96 @@ export function directories(req: Request) {
   }
   return [...dirs.values()].sort();
 }
-export function scan(dir: string, req: Request) {
+export interface ScanOptions {
+  current?: string;
+  onProgress?: BatchProgressListener;
+  phase?: BatchPhase;
+}
+export function scan(
+  dir: string,
+  req: Request,
+  index: BatchIndex = createBatchIndex(),
+  options: ScanOptions = {},
+) {
   const root = sessionsRoot();
-  const current = req.current();
+  const current = "current" in options ? options.current : req.current();
   const paths = verifiedDirectoryEntries(dir, root)
     .filter((e) => isSessionName(e.name))
     .map((e) => join(dir, e.name))
     .filter((p) => regularSession(p, root))
     .sort();
-  forgetScanCache(paths);
+  const dirKey = resolve(dir);
+  const pathKeys = new Set(paths.map((path) => resolve(path)));
+  for (const key of [...index.entries.keys()]) {
+    if (dirname(key) === dirKey && !pathKeys.has(key))
+      index.entries.delete(key);
+  }
+  const phase = options.phase ?? "preview";
+  emitBatchProgress(options.onProgress, {
+    phase,
+    action: "scan",
+    unit: "file",
+    completed: 0,
+    total: paths.length,
+  });
+  let processed = 0;
   const members = paths.map((path) => {
+    const key = resolve(path);
     const stamp = fingerprint(path);
-    // Keep the verified header edge even if later entries invalidate activity.
-    let parent: string | undefined;
-    const info = readLiteSessionInfoSync(path, root, {
-      strictIO: true,
-      onParent: (value) => {
-        parent = value;
-      },
-    });
+    const cached = index.entries.get(key);
+    let entry: IndexedActivity;
+    let stable = true;
+    if (cached && cached.fingerprint === stamp) {
+      entry = cached;
+    } else {
+      // Only paths that need a full read invalidate the shared scan cache.
+      forgetScanCache([path]);
+      // Keep the verified header edge even if later entries invalidate activity.
+      let parent: string | undefined;
+      const info = readLiteSessionInfoSync(path, root, {
+        strictIO: true,
+        onParent: (value) => {
+          parent = value;
+        },
+      });
+      stable = fingerprint(path) === stamp;
+      entry = {
+        fingerprint: stamp,
+        parent,
+        activity: info?.modified.getTime(),
+        activitySource: info?.activitySource,
+      };
+      if (stable) index.entries.set(key, entry);
+      else index.entries.delete(key);
+    }
+    const activity = entry.activity;
     const reason =
       current && sameFile(path, current)
         ? "current session"
-        : !info ||
-            info.activitySource === "mtime" ||
-            !Number.isFinite(info.modified.getTime())
+        : entry.activitySource === undefined ||
+            entry.activitySource === "mtime" ||
+            !Number.isFinite(activity)
           ? "unknown activity"
-          : info.modified.getTime() >= req.cutoff
+          : activity! >= req.cutoff
             ? "recent activity"
-            : stamp !== fingerprint(path)
+            : !stable
               ? "changed during scan"
               : undefined;
+    processed++;
+    emitBatchProgress(options.onProgress, {
+      phase,
+      action: "scan",
+      unit: "file",
+      completed: processed,
+      total: paths.length,
+      path,
+    });
     return {
       path,
       stamp,
-      parent,
+      parent: entry.parent,
       keys: new Set(parentCandidatePaths(path)),
-      activity: info?.modified.getTime(),
+      activity,
       reason,
     };
   });
@@ -136,6 +233,7 @@ export function scan(dir: string, req: Request) {
     groups.push({
       root: roots[0] ?? path,
       reason,
+      members: group.map((member) => member.path),
       snapshot,
       key: JSON.stringify(
         group.map(({ path, parent, activity, stamp }) => [
@@ -152,36 +250,86 @@ export function scan(dir: string, req: Request) {
   );
 }
 export type Tree = ReturnType<typeof scan>[number];
-export async function prepare(
-  tree: Tree,
-  req: Request,
-  location: ReturnType<typeof resolveArchiveLocation>,
-) {
+export interface PrepareOptions {
+  host?: HostSnapshotProvider;
+  progress?: BatchProgressListener;
+  progressContext?: {
+    phase: BatchPhase;
+    treeIndex: number;
+    treeTotal: number;
+    completed: number;
+  };
+}
+function localCheck(tree: Tree, current: string | undefined) {
   const id = fileIdentity(tree.root);
-  const client = location.kind === "rclone" ? createRcloneClient() : undefined;
-  const ambiguous =
-    client && location.kind === "rclone"
-      ? await ambiguousRemoteParentKeys(client, location, tree.root)
-      : undefined;
-  // A remote listing can yield while an approved source is replaced.
   if (!unchanged([...tree.snapshot.keys()], tree.snapshot))
     return { reason: "changed or ambiguous" };
-  const current = req.current();
   const protect = current ? [current] : [];
-  const plan = planSubtree(
-    tree.root,
-    "archive",
-    protect,
-    current,
-    id,
-    ambiguous,
-  );
+  const plan = planSubtree(tree.root, "archive", protect, current, id);
   if (plan.kind !== "ok")
     return { reason: plan.kind === "refused" ? plan.reason : plan.kind };
   if (!unchanged(plan.paths, tree.snapshot))
     return { reason: "changed or ambiguous" };
-  let remote;
+  return { paths: plan.paths, protect, id };
+}
+function prepareProgress(
+  options: PrepareOptions,
+  action: BatchAction,
+  root: string,
+): BatchProgressEvent {
+  const context = options.progressContext;
+  return {
+    phase: context?.phase ?? "execute",
+    action,
+    unit: "tree",
+    completed: context?.completed ?? 0,
+    ...(context === undefined ? {} : { total: context.treeTotal }),
+    ...(context === undefined
+      ? {}
+      : { treeIndex: context.treeIndex, treeTotal: context.treeTotal }),
+    path: root,
+  };
+}
+export async function prepare(
+  tree: Tree,
+  req: Request,
+  location: ArchiveLocation,
+  options: PrepareOptions = {},
+) {
+  const id = fileIdentity(tree.root);
+  const client = location.kind === "rclone" ? createRcloneClient() : undefined;
+  let ambiguous: Set<string> | undefined;
   if (client && location.kind === "rclone") {
+    emitBatchProgress(
+      options.progress,
+      prepareProgress(options, "remote-parents", tree.root),
+    );
+    ambiguous = await ambiguousRemoteParentKeys(client, location, tree.root, {
+      members: tree.members,
+    });
+  }
+  // A remote listing can yield while an approved source is replaced.
+  if (!unchanged([...tree.snapshot.keys()], tree.snapshot))
+    return { reason: "changed or ambiguous" };
+  const current = (options.host ?? createLocalHost(req)).snapshot("current").current;
+  const protect = current ? [current] : [];
+  const plan = planSubtree(tree.root, "archive", protect, current, id, ambiguous);
+  if (plan.kind !== "ok")
+    return { reason: plan.kind === "refused" ? plan.reason : plan.kind };
+  if (!unchanged(plan.paths, tree.snapshot))
+    return { reason: "changed or ambiguous" };
+  let remote:
+    | {
+        client: ReturnType<typeof createRcloneClient>;
+        location: RcloneArchiveLocation;
+        plans: Awaited<ReturnType<typeof preflightRemoteArchiveSources>>;
+      }
+    | undefined;
+  if (client && location.kind === "rclone") {
+    emitBatchProgress(
+      options.progress,
+      prepareProgress(options, "preflight", tree.root),
+    );
     // A previous target probe may have yielded while a later source changed.
     // Do not reinterpret a transport error as a source change.
     const drift = new Error("Source changed during preflight");
@@ -211,23 +359,89 @@ export async function prepare(
   }
   return { paths: plan.paths, remote, protect, id };
 }
-export async function preview(req: Request) {
-  const location = resolveArchiveLocation();
-  const target =
-    location.kind === "local"
-      ? resolvedProspective(location.root)
-      : location.target;
-  const trees: Tree[] = [];
-  const skipped: string[] = [];
-  for (const dir of directories(req))
-    for (const tree of scan(dir, req)) {
-      if (tree.reason) {
-        skipped.push(tree.reason);
-        continue;
+export interface PreviewOptions {
+  host?: HostSnapshotProvider;
+  progress?: BatchProgressListener;
+}
+export async function preview(req: Request, options: PreviewOptions = {}) {
+  const index = createBatchIndex();
+  const host = options.host ?? createLocalHost(req);
+  try {
+    const snapshot = host.snapshot("preview");
+    const location = snapshot.location;
+    const target = snapshot.resolvedPath;
+    const trees: Tree[] = [];
+    const skipped: string[] = [];
+    const dirs = directories(req);
+    for (const [dirIndex, dir] of dirs.entries()) {
+      emitBatchProgress(options.progress, {
+        phase: "preview",
+        action: "scan",
+        unit: "directory",
+        completed: dirIndex,
+        total: dirs.length,
+        path: dir,
+      });
+      const scanned = scan(dir, req, index, {
+        current: host.snapshot("current").current,
+        onProgress: options.progress,
+        phase: "preview",
+      });
+      // Know the directory's check total before emitting any verify progress;
+      // trees skipped by scan (activity/scope/parent) are never checked.
+      const eligible = scanned.filter((tree) => !tree.reason);
+      let checked = 0;
+      for (const tree of scanned) {
+        if (tree.reason) {
+          skipped.push(tree.reason);
+          continue;
+        }
+        emitBatchProgress(options.progress, {
+          phase: "preview",
+          action: "verify",
+          unit: "tree",
+          completed: checked,
+          total: eligible.length,
+          treeIndex: checked + 1,
+          treeTotal: eligible.length,
+          path: dir,
+        });
+        const local = localCheck(tree, host.snapshot("current").current);
+        checked++;
+        if (!local.paths) skipped.push(local.reason);
+        else trees.push(tree);
       }
-      const prepared = await prepare(tree, req, location);
-      if (!prepared.paths) skipped.push(prepared.reason);
-      else trees.push(tree);
+      if (eligible.length > 0)
+        emitBatchProgress(options.progress, {
+          phase: "preview",
+          action: "verify",
+          unit: "tree",
+          completed: eligible.length,
+          total: eligible.length,
+          treeIndex: eligible.length,
+          treeTotal: eligible.length,
+          path: dir,
+        });
+      emitBatchProgress(options.progress, {
+        phase: "preview",
+        action: "scan",
+        unit: "directory",
+        completed: dirIndex + 1,
+        total: dirs.length,
+        path: dir,
+      });
     }
-  return { req, location, trees, skipped, target };
+    return {
+      req,
+      location,
+      trees,
+      skipped,
+      target,
+      archiveConfig: snapshot.archiveConfig,
+      index,
+    };
+  } catch (error) {
+    releaseBatchIndex(index);
+    throw error;
+  }
 }

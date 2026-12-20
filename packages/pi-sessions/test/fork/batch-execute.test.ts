@@ -1,17 +1,38 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { fixture } from "./batch-fixture.ts";
-import { preview } from "../../src/fork/batch-archive/plan.ts";
-import { execute } from "../../src/fork/batch-archive/execute.ts";
 import {
-  renameSync,
+  createLocalHost,
+  preview,
+} from "../../src/fork/batch-archive/plan.ts";
+import { execute } from "../../src/fork/batch-archive/execute.ts";
+import type { BatchProgressEvent } from "../../src/fork/batch-archive/protocol.ts";
+import {
   appendFileSync,
-  unlinkSync,
+  chmodSync,
+  copyFileSync,
   existsSync,
   mkdirSync,
+  readFileSync,
+  renameSync,
+  symlinkSync,
+  unlinkSync,
+  writeFileSync,
 } from "node:fs";
-import { join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { sidecarPath } from "../../src/fork/archive-sidecar.ts";
+import { setGuardProbe } from "../../src/fork/guard-probe.ts";
+import { setReadProbe } from "../../src/fork/io-probe.ts";
+import { RcloneClient } from "../../src/fork/rclone/client.ts";
+import { setPending } from "../../src/state.ts";
+import { cwdDirName } from "../../src/paths.ts";
+import {
+  REMOTE_SUMMARY_VERSION,
+  remoteSessionLayout,
+  serializeRemoteSummary,
+  type RemoteSummary,
+} from "../../src/fork/storage/remote.ts";
+import type { RcloneArchiveLocation } from "../../src/fork/storage/config.ts";
 test("changed trees never expand the approved set", async (t) => {
   const { add, req, dir } = fixture(t);
   const a = add("a"),
@@ -49,8 +70,6 @@ test("changed trees never expand the approved set", async (t) => {
   process.env.PI_SESSIONS_ARCHIVE_DIR = join(dir, "other");
   assert.equal((await execute(next)).remaining, next.trees.length);
 });
-import { copyFileSync, chmodSync } from "node:fs";
-import { setGuardProbe } from "../../src/fork/guard-probe.ts";
 test("partial companion stops next tree", async (t) => {
   const { add, req } = fixture(t);
   const a = add("a");
@@ -90,8 +109,6 @@ test("remote stops after partial tree", async (t) => {
     !existsSync(a) && !existsSync(b) && existsSync(child) && existsSync(c),
   );
 });
-import { readFileSync, symlinkSync } from "node:fs";
-import { setReadProbe } from "../../src/fork/io-probe.ts";
 test("root and slug aliases preserve the approved members", async (t) => {
   const { dir, add, req } = fixture(t);
   const a = add("a");
@@ -122,19 +139,23 @@ test("revalidation read failure stops further trees", async (t) => {
   const a = add("a"),
     b = add("b");
   const p = await preview(req);
+  appendFileSync(a, "\n");
+  let hits = 0;
   t.after(
     setReadProbe((e) => {
-      if (e.kind === "readStart" && e.path === a)
+      if (e.kind === "readStart" && e.path === a) {
+        hits++;
         throw new Error("read failure");
+      }
     }),
   );
   const r = await execute(p);
+  assert.equal(hits, 1);
   assert.equal(r.failed, 1);
   assert.equal(r.remaining, 1);
   assert.match(r.error, /read failure/);
   assert.ok(existsSync(a) && existsSync(b));
 });
-import { RcloneClient } from "../../src/fork/rclone/client.ts";
 test("replacement during remote listing skips changed root and continues", async (t) => {
   const { dir, add, req } = fixture(t);
   fakeRemote(dir);
@@ -173,7 +194,6 @@ function fakeRemote(dir: string) {
   });
   mkdirSync(process.env.FAKE_RCLONE_ROOT!);
 }
-import { setPending } from "../../src/state.ts";
 test("replacement of later child during target stat skips tree before upload", async (t) => {
   const { add, dir, req } = fixture(t);
   fakeRemote(dir);
@@ -276,4 +296,681 @@ test("local source vanishes at handoff after preparation", async (t) => {
   const { skipped, completed, failed, remaining } = await running;
   assert.deepEqual([skipped, completed, failed, remaining], [1, 1, 0, 0]);
   assert.ok(existsSync(b.replace("/sessions/", "/sessions-archive/")));
+});
+
+const REMOTE_LOCATION: RcloneArchiveLocation = {
+  kind: "rclone",
+  remote: "nas",
+  directory: "test",
+  target: "nas:test",
+};
+function readInvocations(dir: string) {
+  const log = join(dir, "log");
+  if (!existsSync(log)) return [];
+  const text = readFileSync(log, "utf8").trim();
+  if (!text) return [];
+  return text
+    .split("\n")
+    .filter(Boolean)
+    .map(
+      (line) =>
+        JSON.parse(line) as {
+          command: string;
+          args: string[];
+          argv: string[];
+        },
+    );
+}
+function remoteLocalPath(dir: string, remotePath: string) {
+  const index = remotePath.indexOf(":");
+  assert.ok(index > 0, `not a remote path: ${remotePath}`);
+  return join(dir, "remote", remotePath.slice(index + 1));
+}
+function seedRemote(
+  dir: string,
+  options: {
+    slug: string;
+    filename: string;
+    id: string;
+    writeSummary?: boolean;
+  },
+) {
+  const layout = remoteSessionLayout(REMOTE_LOCATION, {
+    slug: options.slug,
+    filename: options.filename,
+  });
+  const bodyPath = remoteLocalPath(dir, layout.jsonlPath);
+  mkdirSync(dirname(bodyPath), { recursive: true });
+  const body =
+    JSON.stringify({
+      type: "session",
+      version: 3,
+      id: options.id,
+      cwd: "/example",
+      timestamp: "2020-01-01T00:00:00Z",
+    }) + "\n";
+  writeFileSync(bodyPath, body);
+  if (options.writeSummary === false) return;
+  const summary: RemoteSummary = {
+    version: REMOTE_SUMMARY_VERSION,
+    id: options.id,
+    idPresent: true,
+    idNegativeZero: false,
+    name: null,
+    cwd: "/example",
+    parentSessionPath: null,
+    parentPresent: false,
+    firstEntryId: null,
+    firstMessage: null,
+    created: "2020-01-01T00:00:00.000Z",
+    modified: "2020-01-01T00:00:00.000Z",
+    archivedAt: "2020-01-01T00:00:00.000Z",
+    messageCount: 0,
+    jsonl: { path: layout.jsonlRelative, size: Buffer.byteLength(body) },
+    companions: [],
+  };
+  writeFileSync(
+    remoteLocalPath(dir, layout.summaryPath),
+    serializeRemoteSummary(summary),
+  );
+}
+
+test("preview is local-only and execute orders per-tree rclone requests", async (t) => {
+  const { dir, add, req } = fixture(t);
+  fakeRemote(dir);
+  const a = add("a");
+  const b = add("b");
+  const p = await preview(req);
+  assert.deepEqual(
+    p.trees.map((tree) => tree.root),
+    [a, b],
+  );
+  assert.equal(p.location.kind, "rclone");
+  assert.equal(existsSync(join(dir, "log")), false);
+  process.env.FAKE_RCLONE_FAIL_AUTH = "1";
+  const unreachable = await preview(req);
+  assert.deepEqual(
+    unreachable.trees.map((tree) => tree.root),
+    [a, b],
+  );
+  assert.equal(existsSync(join(dir, "log")), false);
+  delete process.env.FAKE_RCLONE_FAIL_AUTH;
+  const events: BatchProgressEvent[] = [];
+  const r = await execute(p, { progress: (event) => events.push(event) });
+  assert.equal(r.completed, 2, r.error);
+  for (const action of ["remote-parents", "preflight", "upload"] as const)
+    assert.ok(
+      events.some(
+        (event) =>
+          event.phase === "execute" &&
+          event.action === action &&
+          event.treeIndex === 1,
+      ),
+    );
+  const calls = readInvocations(dir);
+  const recursive = calls
+    .map((call, index) => ({ call, index }))
+    .filter(
+      ({ call }) =>
+        call.command === "lsjson" && call.args.includes("--recursive"),
+    );
+  assert.equal(recursive.length, 2);
+  assert.equal(recursive[0]!.index, 0);
+  const copyto = calls
+    .map((call, index) => ({ call, index }))
+    .filter(({ call }) => call.command === "copyto");
+  const aCopies = copyto.filter(({ call }) =>
+    call.args.some((arg) => arg.includes(basename(a))),
+  );
+  const bCopies = copyto.filter(({ call }) =>
+    call.args.some((arg) => arg.includes(basename(b))),
+  );
+  assert.ok(aCopies.length > 0 && bCopies.length > 0);
+  assert.ok(aCopies.every(({ index }) => index < recursive[1]!.index));
+  assert.ok(bCopies.every(({ index }) => index > recursive[1]!.index));
+});
+
+test("per-tree remote parent scope keeps a later tree's missing summary from blocking earlier trees", async (t) => {
+  const { dir, add, req } = fixture(t);
+  fakeRemote(dir);
+  const a = add("a"),
+    b = add("b"),
+    c = add("c");
+  const batch = await preview(req);
+  assert.deepEqual(
+    batch.trees.map((tree) => tree.root),
+    [a, b, c],
+  );
+  assert.equal(existsSync(join(dir, "log")), false);
+  seedRemote(dir, {
+    slug: cwdDirName(req.cwd),
+    filename: basename(b),
+    id: "b",
+    writeSummary: false,
+  });
+  const requests: number[] = [];
+  const r = await execute(batch, {
+    permits: {
+      acquire: async (request) => {
+        requests.push(request.treeIndex);
+        return { allowed: true };
+      },
+    },
+  });
+  assert.equal(r.completed, 1, r.error);
+  assert.equal(r.failed, 1, r.error);
+  assert.equal(r.remaining, 1);
+  assert.match(r.error, /Missing remote summary/);
+  assert.deepEqual(requests, [1, 2]);
+  const calls = readInvocations(dir);
+  assert.ok(
+    calls.some(
+      (call) =>
+        call.command === "copyto" &&
+        call.args.some((arg) => arg.includes(basename(a))),
+    ),
+  );
+  assert.ok(
+    !calls.some(
+      (call) =>
+        call.command === "copyto" &&
+        call.args.some(
+          (arg) => arg.includes(basename(b)) || arg.includes(basename(c)),
+        ),
+    ),
+  );
+  assert.ok(!existsSync(a) && existsSync(b) && existsSync(c));
+});
+
+test("remote parent ambiguity skips the whole tree and continues", async (t) => {
+  const { dir, add, req } = fixture(t);
+  fakeRemote(dir);
+  const a = add("a");
+  const child = add(
+    "child",
+    `/foreign/sessions/${cwdDirName(req.cwd)}/${basename(a)}`,
+  );
+  const b = add("b");
+  const batch = await preview(req);
+  assert.deepEqual(
+    batch.trees.map((tree) => [tree.root, tree.snapshot.size]),
+    [
+      [a, 2],
+      [b, 1],
+    ],
+  );
+  seedRemote(dir, {
+    slug: cwdDirName(req.cwd),
+    filename: basename(a),
+    id: "different",
+  });
+  const r = await execute(batch);
+  assert.equal(r.skipped, 1, r.error);
+  assert.equal(r.completed, 1, r.error);
+  assert.equal(r.failed, 0);
+  assert.equal(r.remaining, 0);
+  assert.ok(r.reasons.has("changed or ambiguous"));
+  const calls = readInvocations(dir);
+  assert.ok(
+    !calls.some(
+      (call) =>
+        call.command === "copyto" &&
+        call.args.some(
+          (arg) => arg.includes(basename(a)) || arg.includes(basename(child)),
+        ),
+    ),
+  );
+  assert.ok(
+    calls.some(
+      (call) =>
+        call.command === "copyto" &&
+        call.args.some((arg) => arg.includes(basename(b))),
+    ),
+  );
+  assert.ok(existsSync(a) && existsSync(child) && !existsSync(b));
+});
+
+test("per-tree remote parent scope includes logical and physical slug aliases", async (t) => {
+  const { dir, add, req } = fixture(t);
+  fakeRemote(dir);
+  const a = add("a");
+  const child = add(
+    "child",
+    `/foreign/sessions/${cwdDirName(req.cwd)}/${basename(a)}`,
+  );
+  renameSync(join(dir, "sessions"), join(dir, "live"));
+  symlinkSync("live", join(dir, "sessions"));
+  symlinkSync("--example--", join(dir, "live", "--alias--"));
+  const batch = await preview({ ...req, cwd: "/alias" });
+  assert.equal(batch.trees.length, 1);
+  assert.equal(batch.trees[0]!.snapshot.size, 2);
+  seedRemote(dir, {
+    slug: cwdDirName(req.cwd),
+    filename: basename(a),
+    id: "different",
+  });
+  const r = await execute(batch);
+  assert.equal(r.skipped, 1, r.error);
+  assert.equal(r.completed, 0);
+  assert.ok(r.reasons.has("changed or ambiguous"));
+  const calls = readInvocations(dir);
+  assert.ok(
+    calls.some(
+      (call) =>
+        call.command === "cat" &&
+        call.args.some(
+          (arg) =>
+            arg.includes("--example--") &&
+            arg.includes(basename(a).replace(/\.jsonl$/, ".meta.json")),
+        ),
+    ),
+  );
+  assert.ok(!calls.some((call) => call.command === "copyto"));
+  assert.ok(existsSync(a) && existsSync(child));
+});
+
+test("remote target conflict stops later trees", async (t) => {
+  const { dir, add, req } = fixture(t);
+  fakeRemote(dir);
+  const a = add("a"),
+    b = add("b");
+  const batch = await preview(req);
+  assert.equal(existsSync(join(dir, "log")), false);
+  const layout = remoteSessionLayout(REMOTE_LOCATION, {
+    slug: cwdDirName(req.cwd),
+    filename: basename(a),
+  });
+  const summaryPath = remoteLocalPath(dir, layout.summaryPath);
+  mkdirSync(dirname(summaryPath), { recursive: true });
+  writeFileSync(summaryPath, "{}");
+  const requests: number[] = [];
+  const r = await execute(batch, {
+    permits: {
+      acquire: async (request) => {
+        requests.push(request.treeIndex);
+        return { allowed: true };
+      },
+    },
+  });
+  assert.equal(r.failed, 1, r.error);
+  assert.equal(r.remaining, 1);
+  assert.equal(r.completed, 0);
+  assert.match(r.error, /already exists|conflict/i);
+  assert.deepEqual(requests, [1]);
+  assert.ok(!readInvocations(dir).some((call) => call.command === "copyto"));
+  assert.ok(existsSync(a) && existsSync(b));
+});
+
+test("remote query failure fails the current tree and stops later trees", async (t) => {
+  const { dir, add, req } = fixture(t);
+  fakeRemote(dir);
+  const a = add("a"),
+    b = add("b");
+  const batch = await preview(req);
+  process.env.FAKE_RCLONE_FAIL_COMMAND = "lsjson";
+  const r = await execute(batch);
+  assert.equal(r.failed, 1, r.error);
+  assert.equal(r.remaining, 1);
+  assert.equal(r.completed, 0);
+  assert.equal(r.skipped, 0);
+  assert.match(r.error, /simulated lsjson failure/);
+  assert.ok(!readInvocations(dir).some((call) => call.command === "copyto"));
+  assert.ok(existsSync(a) && existsSync(b));
+});
+
+test("target drift before permit leaves current and later trees remaining", async (t) => {
+  const { add, req, dir } = fixture(t);
+  const a = add("a"),
+    b = add("b");
+  const batch = await preview(req);
+  process.env.PI_SESSIONS_ARCHIVE_DIR = join(dir, "other");
+  const requests: number[] = [];
+  const r = await execute(batch, {
+    permits: {
+      acquire: async (request) => {
+        requests.push(request.treeIndex);
+        return { allowed: true };
+      },
+    },
+  });
+  assert.deepEqual(requests, []);
+  assert.equal(r.failed, 0);
+  assert.equal(r.completed, 0);
+  assert.equal(r.skipped, 0);
+  assert.equal(r.remaining, 2);
+  assert.match(r.error, /Archive target changed/);
+  assert.ok(existsSync(a) && existsSync(b));
+  assert.ok(!existsSync(join(dir, "other")));
+});
+
+test("target drift after permit fails the started tree and leaves later trees remaining", async (t) => {
+  const { add, req, dir } = fixture(t);
+  const a = add("a"),
+    b = add("b");
+  const batch = await preview(req);
+  const requests: number[] = [];
+  const r = await execute(batch, {
+    permits: {
+      acquire: async (request) => {
+        requests.push(request.treeIndex);
+        process.env.PI_SESSIONS_ARCHIVE_DIR = join(dir, "other");
+        return { allowed: true };
+      },
+    },
+  });
+  assert.deepEqual(requests, [1]);
+  assert.equal(r.failed, 1, r.error);
+  assert.equal(r.completed, 0);
+  assert.equal(r.skipped, 0);
+  assert.equal(r.remaining, 1);
+  assert.match(r.error, /Archive target changed/);
+  assert.ok(existsSync(a) && existsSync(b));
+  assert.ok(!existsSync(join(dir, "other")));
+});
+
+test("unavailable host snapshot prevents starting any tree", async (t) => {
+  const { add, req } = fixture(t);
+  const a = add("a"),
+    b = add("b");
+  const batch = await preview(req);
+  const requests: number[] = [];
+  const r = await execute(batch, {
+    host: {
+      snapshot() {
+        throw new Error("host unavailable");
+      },
+    },
+    permits: {
+      acquire: async (request) => {
+        requests.push(request.treeIndex);
+        return { allowed: true };
+      },
+    },
+  });
+  assert.deepEqual(requests, []);
+  assert.equal(r.failed, 0);
+  assert.equal(r.completed, 0);
+  assert.equal(r.remaining, 2);
+  assert.match(r.error, /host unavailable/);
+  assert.ok(existsSync(a) && existsSync(b));
+});
+
+test("per-tree permits stop before starting later trees", async (t) => {
+  const { add, req } = fixture(t);
+  const a = add("a"),
+    b = add("b");
+  const batch = await preview(req);
+  const requests: Array<[number, number, string]> = [];
+  const r = await execute(batch, {
+    permits: {
+      acquire: async (request) => {
+        requests.push([request.treeIndex, request.treeTotal, request.root]);
+        return request.treeIndex === 1
+          ? { allowed: true }
+          : { allowed: false, reason: "stopped" };
+      },
+    },
+  });
+  assert.deepEqual(requests, [
+    [1, 2, a],
+    [2, 2, b],
+  ]);
+  assert.equal(r.completed, 1);
+  assert.equal(r.remaining, 1);
+  assert.equal(r.failed, 0);
+  assert.equal(r.error, "");
+  assert.ok(!existsSync(a) && existsSync(b));
+});
+
+test("local beforeWrite re-reads current and skips the tree on protection drift", async (t) => {
+  const { add, req } = fixture(t);
+  const a = add("a");
+  const folder = a.slice(0, -6);
+  mkdirSync(folder);
+  const nested = join(folder, "nested.jsonl");
+  copyFileSync(a, nested);
+  const batch = await preview(req);
+  assert.equal(batch.trees.length, 1);
+  let current: string | undefined;
+  const local = createLocalHost(req);
+  const host = { snapshot: () => ({ ...local.snapshot(), current }) };
+  let opens = 0;
+  t.after(
+    setGuardProbe((event) => {
+      if (event.kind === "header-before-open" && event.path === a) {
+        opens++;
+        if (opens === 2) current = nested;
+      }
+    }),
+  );
+  const r = await execute(batch, { host });
+  assert.equal(opens, 2);
+  assert.equal(r.skipped, 1);
+  assert.equal(r.failed, 0);
+  assert.equal(r.completed, 0);
+  assert.ok(r.reasons.has("protected"));
+  assert.ok(existsSync(a) && existsSync(nested));
+  assert.ok(!existsSync(a.replace("/sessions/", "/sessions-archive/")));
+});
+
+test("local write keeps local-archive as the last action at handoff", async (t) => {
+  const { add, req } = fixture(t);
+  const a = add("a");
+  const batch = await preview(req);
+  const events: BatchProgressEvent[] = [];
+  let lastDuringWrite: BatchProgressEvent | undefined;
+  t.after(
+    setGuardProbe((event) => {
+      if (event.kind === "before-move" && event.path === a)
+        lastDuringWrite = events.at(-1);
+    }),
+  );
+  const r = await execute(batch, {
+    progress: (event) => events.push(event),
+  });
+  assert.equal(r.completed, 1, r.error);
+  assert.equal(lastDuringWrite?.phase, "execute");
+  assert.equal(lastDuringWrite?.action, "local-archive");
+  assert.equal(lastDuringWrite?.treeIndex, 1);
+  const executeEvents = events.filter((event) => event.phase === "execute");
+  const lastBeforeComplete = executeEvents
+    .filter((event) => event.action !== "tree-complete")
+    .at(-1);
+  assert.equal(lastBeforeComplete?.action, "local-archive");
+  const lastIndex = (action: BatchProgressEvent["action"]) => {
+    for (let index = executeEvents.length - 1; index >= 0; index--)
+      if (executeEvents[index]!.action === action) return index;
+    return -1;
+  };
+  assert.ok(lastIndex("local-archive") > lastIndex("verify"));
+  assert.ok(lastIndex("local-archive") > lastIndex("target-check"));
+});
+
+test("preview verify reports eligible totals, ordinals and terminal before directory end", async (t) => {
+  const { add, req } = fixture(t);
+  const a = add("a");
+  const b = add("b");
+  add("recent", undefined, "2026-01-01T00:00:00Z");
+  const dest = b.replace("/sessions/", "/sessions-archive/");
+  mkdirSync(dest, { recursive: true });
+  const events: BatchProgressEvent[] = [];
+  const batch = await preview(req, {
+    progress: (event) => events.push(event),
+  });
+  assert.deepEqual(
+    batch.trees.map((tree) => tree.root),
+    [a],
+  );
+  assert.ok(batch.skipped.includes("recent activity"));
+  assert.ok(batch.skipped.includes("invalid-destination"));
+  const dir = dirname(a);
+  const verify = events.filter(
+    (event) =>
+      event.phase === "preview" &&
+      event.action === "verify" &&
+      event.unit === "tree",
+  );
+  assert.deepEqual(
+    verify.map((event) => [
+      event.completed,
+      event.total,
+      event.treeIndex,
+      event.treeTotal,
+      event.path,
+    ]),
+    [
+      [0, 2, 1, 2, dir],
+      [1, 2, 2, 2, dir],
+      [2, 2, 2, 2, dir],
+    ],
+  );
+  const terminalIndex = events.findIndex(
+    (event) =>
+      event.phase === "preview" &&
+      event.action === "verify" &&
+      event.completed === 2 &&
+      event.total === 2,
+  );
+  const dirEndIndex = events.findIndex(
+    (event) =>
+      event.phase === "preview" &&
+      event.action === "scan" &&
+      event.unit === "directory" &&
+      event.completed === 1 &&
+      event.total === 1,
+  );
+  assert.ok(terminalIndex >= 0 && dirEndIndex > terminalIndex);
+});
+
+test("preview verify reports per-directory totals and terminal before switching directories", async (t) => {
+  const { add, req } = fixture(t);
+  const a = add("a");
+  add("b");
+  const other = add("other", undefined, undefined, "/other");
+  add("other-recent", undefined, "2026-01-01T00:00:00Z", "/other");
+  const events: BatchProgressEvent[] = [];
+  const batch = await preview(
+    { ...req, all: true },
+    { progress: (event) => events.push(event) },
+  );
+  assert.equal(batch.trees.length, 3);
+  const dirExample = dirname(a);
+  const dirOther = dirname(other);
+  const verify = events.filter(
+    (event) =>
+      event.phase === "preview" &&
+      event.action === "verify" &&
+      event.unit === "tree",
+  );
+  assert.deepEqual(
+    verify.map((event) => [
+      event.completed,
+      event.total,
+      event.treeIndex,
+      event.treeTotal,
+      event.path,
+    ]),
+    [
+      [0, 2, 1, 2, dirExample],
+      [1, 2, 2, 2, dirExample],
+      [2, 2, 2, 2, dirExample],
+      [0, 1, 1, 1, dirOther],
+      [1, 1, 1, 1, dirOther],
+    ],
+  );
+  const firstTerminal = events.findIndex(
+    (event) =>
+      event.phase === "preview" &&
+      event.action === "verify" &&
+      event.path === dirExample &&
+      event.completed === 2 &&
+      event.total === 2,
+  );
+  const firstDirEnd = events.findIndex(
+    (event) =>
+      event.phase === "preview" &&
+      event.action === "scan" &&
+      event.unit === "directory" &&
+      event.path === dirExample &&
+      event.completed === 1 &&
+      event.total === 2,
+  );
+  const secondDirStart = events.findIndex(
+    (event) =>
+      event.phase === "preview" &&
+      event.action === "scan" &&
+      event.unit === "directory" &&
+      event.path === dirOther &&
+      event.completed === 1 &&
+      event.total === 2,
+  );
+  assert.ok(firstTerminal >= 0);
+  assert.ok(firstDirEnd > firstTerminal);
+  assert.ok(secondDirStart > firstDirEnd);
+});
+
+test("progress events report preview scan counts and execute tree actions", async (t) => {
+  const { add, req } = fixture(t);
+  add("a");
+  add("b");
+  const previewEvents: BatchProgressEvent[] = [];
+  const batch = await preview(req, {
+    progress: (event) => previewEvents.push(event),
+  });
+  assert.ok(
+    previewEvents.some(
+      (event) =>
+        event.phase === "preview" &&
+        event.action === "scan" &&
+        event.unit === "directory" &&
+        event.total === 1 &&
+        event.completed === 1,
+    ),
+  );
+  assert.ok(
+    previewEvents.some(
+      (event) =>
+        event.phase === "preview" &&
+        event.action === "scan" &&
+        event.unit === "file" &&
+        event.total === 2 &&
+        event.completed === 2,
+    ),
+  );
+  assert.ok(
+    previewEvents.some(
+      (event) => event.phase === "preview" && event.action === "verify",
+    ),
+  );
+  const executeEvents: BatchProgressEvent[] = [];
+  const r = await execute(batch, {
+    progress: (event) => executeEvents.push(event),
+  });
+  assert.equal(r.completed, 2, r.error);
+  for (const action of [
+    "target-check",
+    "verify",
+    "local-archive",
+    "tree-complete",
+  ] as const)
+    assert.ok(
+      executeEvents.some(
+        (event) =>
+          event.phase === "execute" &&
+          event.action === action &&
+          event.treeIndex === 1,
+      ),
+    );
+  assert.ok(
+    executeEvents.some(
+      (event) =>
+        event.action === "tree-complete" &&
+        event.completed === 2 &&
+        event.total === 2 &&
+        event.treeIndex === 2,
+    ),
+  );
+  assert.ok(
+    executeEvents.every((event) => event.unit === "tree" && event.total === 2),
+  );
 });

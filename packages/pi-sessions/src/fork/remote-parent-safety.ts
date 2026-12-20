@@ -30,11 +30,17 @@ export function eligibleRemoteParentSlugs(file: string): string[] {
   return [...slugs];
 }
 
+export interface AmbiguousRemoteParentOptions {
+  /** Restrict slug keys and summary reads to the current tree's members. */
+  members?: readonly string[];
+}
+
 /** Relative parent keys ambiguous when live and remote identities are considered together. */
 export async function ambiguousRemoteParentKeys(
   client: RcloneClient,
   location: RcloneArchiveLocation,
   file: string,
+  options: AmbiguousRemoteParentOptions = {},
 ): Promise<Set<string>> {
   const root = sessionsRoot();
   const ambiguous = new Set<string>();
@@ -42,8 +48,26 @@ export async function ambiguousRemoteParentKeys(
     string,
     ReturnType<typeof hasSessionHeader>
   >();
-  const slugs = eligibleRemoteParentSlugs(file);
+  const allowedBySlug = new Map<string, Set<string>>();
+  let slugs: string[];
+  if (options.members !== undefined) {
+    for (const member of options.members) {
+      const filename = basename(member);
+      for (const slug of eligibleRemoteParentSlugs(member)) {
+        let filenames = allowedBySlug.get(slug);
+        if (!filenames) {
+          filenames = new Set();
+          allowedBySlug.set(slug, filenames);
+        }
+        filenames.add(filename);
+      }
+    }
+    slugs = [...allowedBySlug.keys()];
+  } else {
+    slugs = eligibleRemoteParentSlugs(file);
+  }
   for (const slug of slugs) {
+    const allowed = allowedBySlug.get(slug);
     const local = new Map<string, string>();
     const liveDir = join(root, slug);
     for (const entry of verifiedDirectoryEntries(liveDir, root)) {
@@ -52,12 +76,14 @@ export async function ambiguousRemoteParentKeys(
         !isSessionName(entry.name)
       )
         continue;
+      if (allowed && !allowed.has(entry.name)) continue;
       const path = join(liveDir, entry.name);
       if (!readOnlyManagedSessionPath(path, root)) continue;
       local.set(entry.name, path);
     }
     const remoteEntries = await listRemoteSessions(client, location, slug, {
-      includeSession: (filename) => local.has(filename),
+      includeSession: (filename) =>
+        local.has(filename) && (allowed === undefined || allowed.has(filename)),
     });
     for (const entry of remoteEntries) {
       if (!entry.summary || entry.error)

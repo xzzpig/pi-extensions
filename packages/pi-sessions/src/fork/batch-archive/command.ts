@@ -1,7 +1,39 @@
 import type { ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
 import { parseBatch } from "./time.ts";
-import { preview } from "./plan.ts";
-import { execute } from "./execute.ts";
+import { createLocalHost } from "./plan.ts";
+import { BatchUiController } from "./progress.ts";
+import type { BatchPreviewSummary } from "./protocol.ts";
+
+function confirmationMessage(
+  ctx: ExtensionCommandContext,
+  summary: BatchPreviewSummary,
+  all: boolean,
+  cutoff: number,
+): string {
+  const reasons = summary.skipped.length
+    ? `Skipped ${summary.skipped.length}: ${[...new Set(summary.skipped)].join(", ")}`
+    : "";
+  const target =
+    summary.location.kind === "local"
+      ? summary.target
+      : `rclone://${summary.location.remote}/${summary.location.directory}`;
+  const lines = [
+    `Scope: ${all ? "all" : ctx.cwd}`,
+    `Before: ${new Date(cutoff).toString()}`,
+    `Archive: ${target}`,
+    `${summary.treeCount} trees, ${summary.sessionCount} sessions`,
+  ];
+  if (summary.location.kind === "rclone")
+    lines.push(
+      "Remote archive target is not verified yet; the counts above are a local candidate upper bound. Remote parent relations and target conflicts are checked per tree after confirmation, so the actual archived count may be lower.",
+    );
+  lines.push(reasons);
+  lines.push(
+    "Other Pi instances may have idle sessions open. Coordinate before archiving. Writes can race after the final check; this is not transactional and partial moves are not rolled back.",
+  );
+  return lines.filter(Boolean).join("\n");
+}
+
 export async function batchCommand(
   ctx: ExtensionCommandContext,
   args: string,
@@ -14,36 +46,45 @@ export async function batchCommand(
     if (!ctx.hasUI || typeof ctx.ui.confirm !== "function")
       throw new Error("Interactive confirmation required");
     const all = pickerAll ?? parsed.all;
-    const batch = await preview({
+    const cutoff = parsed.cutoff;
+    const host = createLocalHost({
       cwd: ctx.cwd,
       current: () => ctx.sessionManager.getSessionFile(),
-      cutoff: parsed.cutoff,
       all,
+      cutoff,
     });
-    const { trees, location, skipped } = batch;
-    const reasons = skipped.length
-      ? `Skipped ${skipped.length}: ${[...new Set(skipped)].join(", ")}`
-      : "";
-    if (!trees.length) {
-      ctx.ui.notify(`No matching sessions. ${reasons}`, "info");
-      return;
+    const controller = new BatchUiController({
+      ctx,
+      request: { cwd: ctx.cwd, all, cutoff },
+      host,
+    });
+    try {
+      const summary = await controller.preview();
+      if (!summary) return;
+      const { skipped } = summary;
+      const reasons = skipped.length
+        ? `Skipped ${skipped.length}: ${[...new Set(skipped)].join(", ")}`
+        : "";
+      if (!summary.treeCount) {
+        ctx.ui.notify(`No matching sessions. ${reasons}`, "info");
+        return;
+      }
+      if (
+        !(await ctx.ui.confirm(
+          "Archive sessions?",
+          confirmationMessage(ctx, summary, all, cutoff),
+        ))
+      )
+        return;
+      const r = await controller.execute();
+      if (!r) return;
+      ctx.ui.notify(
+        `Trees: completed ${r.completed}, skipped ${r.skipped}, failed ${r.failed}, not attempted ${r.remaining}. ${r.reasons.join(", ")} ${r.error}`,
+        r.error ? "error" : "info",
+      );
+    } finally {
+      await controller.close();
     }
-    const message = [
-      `Scope: ${all ? "all" : ctx.cwd}`,
-      `Before: ${new Date(parsed.cutoff).toString()}`,
-      `Archive: ${location.kind === "local" ? batch.target : "rclone://" + location.remote + "/" + location.directory}`,
-      `${trees.length} trees, ${trees.reduce((n, t) => n + t.snapshot.size, 0)} sessions`,
-      reasons,
-      "Other Pi instances may have idle sessions open. Coordinate before archiving. Writes can race after the final check; this is not transactional and partial moves are not rolled back.",
-    ]
-      .filter(Boolean)
-      .join("\n");
-    if (!(await ctx.ui.confirm("Archive sessions?", message))) return;
-    const r = await execute(batch);
-    ctx.ui.notify(
-      `Trees: completed ${r.completed}, skipped ${r.skipped}, failed ${r.failed}, not attempted ${r.remaining}. ${[...r.reasons].join(", ")} ${r.error}`,
-      r.error ? "error" : "info",
-    );
   } catch (error) {
     ctx.ui.notify(String(error), "error");
   }

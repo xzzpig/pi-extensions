@@ -4,6 +4,18 @@ Release history for `@xzzpig/pi-sessions`; version headings refer only to this f
 Upstream does not provide CHANGELOG.md at the recorded baseline.
 Current upstream baseline (not a claim about older releases): [0.2.0 / 8e81d7560748](https://github.com/Sion10032/pi-extensions/tree/8e81d75607488466c6c4362f21f8e809ae122a6c).
 
+## [0.3.1] - 2026-12-20
+
+### Fork changes
+
+- `/archive <时间>` 和会话列表 `Ctrl+B` 在扫描、复核和归档时实时显示当前动作、计数和耗时。大文件处理不再阻塞界面，窄终端自动分行显示。
+- 准备时按 Esc 取消；执行时按 Esc 让当前树安全结束，不再启动后续树，并报告未尝试数量。RPC 保留一次确认和阶段通知。
+- 同一批次复用未变化会话的解析结果，仍在每棵树写入前复核成员、保护条件和目标库。
+
+### Upgrade notes
+
+- rclone 预览不再访问远端。确认数是本地候选上限，确认后逐树核验远端关系和目标冲突。关系有歧义时跳过整树；目标冲突、网络错误或部分失败会停止后续归档，不回滚已完成的树。
+
 ## [0.3.0] - 2026-12-20
 
 ### Fork changes
