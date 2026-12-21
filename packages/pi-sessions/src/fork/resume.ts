@@ -37,6 +37,7 @@ async function resumeRemote(
   ctx: ExtensionCommandContext,
   record: SessionRecord,
   onMutation?: (result: MutationResult) => void,
+  interactive = false,
 ): Promise<void> {
   const mutation = beginMutation();
   let notifyContext: ExtensionCommandContext = ctx;
@@ -59,15 +60,11 @@ async function resumeRemote(
     const currentFile = ctx.sessionManager.getSessionFile();
     let outcome;
     try {
-      outcome = await restoreRemoteSubtree(
-        client,
-        remote.location,
-        key,
-        {
-          expected: remote,
-          ...(currentFile === undefined ? {} : { protect: [currentFile] }),
-        },
-      );
+      outcome = await restoreRemoteSubtree(client, remote.location, key, {
+        expected: remote,
+        interactive: interactive ? {} : undefined,
+        ...(currentFile === undefined ? {} : { protect: [currentFile] }),
+      });
     } catch (error) {
       if (error instanceof RemoteRestoreError) {
         pendingCleanupFailures = recordRemoteRestoreProgress(mutation, error.partial, error.report);
@@ -199,9 +196,10 @@ export async function resume(
   ctx: ExtensionCommandContext,
   record: SessionRecord,
   onMutation?: (result: MutationResult) => void,
+  interactive = false,
 ): Promise<void> {
   if (record.remote) {
-    await resumeRemote(ctx, record, onMutation);
+    await resumeRemote(ctx, record, onMutation, interactive);
     return;
   }
   if (!existsSync(record.info.path)) {

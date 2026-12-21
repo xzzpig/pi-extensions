@@ -1,4 +1,10 @@
 import {
+  beginInteractiveWrite,
+  comparableSize,
+  CompanionFailure,
+  type InteractiveCheck,
+} from "./remote-companion-check.ts";
+import {
   chmodSync,
   linkSync,
   lstatSync,
@@ -200,6 +206,7 @@ export interface ObservedRemoteSummary {
 }
 
 export interface RemoteRestoreOptions extends RemoteTransferOptions {
+  interactive?: InteractiveCheck | undefined;
   expected?: RemoteExpectedIdentity;
 }
 
@@ -907,6 +914,7 @@ async function assertSubagentManifestOwnership(
   layout: RemoteSessionLayout,
   summary: RemoteSummary,
   readMetadata: (relativePath: string) => Promise<string>,
+  check?: InteractiveCheck,
 ): Promise<void> {
   assertSubagentManifestComplete(summary);
   const runs = new Set<string>();
@@ -926,6 +934,17 @@ async function assertSubagentManifestOwnership(
     try {
       text = await readMetadata(metadataRelative);
     } catch (error) {
+      if (check) {
+        const missing = error instanceof RcloneError && error.kind === "not-found";
+        check.failure = new CompanionFailure(
+          check.inspecting ?? { layout, summary },
+          missing
+            ? `Missing remote payload: ${metadataRelative}`
+            : `Cannot verify ${metadataRelative}: ${errorMessage(error)}`,
+          missing,
+        );
+        throw check.failure;
+      }
       if (error instanceof RcloneError && error.kind === "not-found")
         throw new RemoteSummaryError(
           `Remote subagent metadata is missing: ${metadataRelative}`,
@@ -950,9 +969,13 @@ export async function assertRemoteCompanionOwnership(
   layout: RemoteSessionLayout,
   summary: RemoteSummary,
   options: RcloneRunOptions = {},
+  check?: InteractiveCheck,
 ): Promise<void> {
-  await assertSubagentManifestOwnership(layout, summary, (relativePath) =>
-    client.cat(remotePathFor(layout, relativePath), options),
+  await assertSubagentManifestOwnership(
+    layout,
+    summary,
+    (relativePath) => client.cat(remotePathFor(layout, relativePath), options),
+    check,
   );
 }
 
@@ -1591,6 +1614,8 @@ async function snapshotRemoteSource(
   summary: RemoteSummary,
   options: RcloneRunOptions,
   report: ReportBuilder,
+  check?: InteractiveCheck,
+  verifyIdentity?: (summary: RemoteSourceSnapshot, body: RemoteSourceSnapshot) => void,
 ): Promise<RemoteSourceSnapshot[]> {
   const entries: Array<{ remotePath: string; role: RemoteTransferRole }> = [
     { remotePath: layout.summaryPath, role: "summary" },
@@ -1618,6 +1643,10 @@ async function snapshotRemoteSource(
     try {
       value = await client.stat(entry.remotePath, options);
     } catch (error) {
+      if (check && entry.role === "companion")
+        check.failure ??= new CompanionFailure(
+          { layout, summary }, `Cannot verify ${entry.remotePath}`, false,
+        );
       markRemoteObservation(
         report,
         entry.remotePath,
@@ -1633,6 +1662,21 @@ async function snapshotRemoteSource(
         `Remote source stat failed: ${entry.remotePath}: ${errorMessage(error)}`,
         { cause: error },
       );
+    }
+    // Keep the first definite observation even if a later stat fails. The
+    // transfer report still records every observed and uninspected path.
+    if (check && entry.role === "companion" && !check.failure?.definite) {
+      const companion = summary.companions[index - 2]!;
+      const target = check.inspecting ?? { layout, summary };
+      if (!value || value.IsDir)
+        check.failure = new CompanionFailure(target, `Missing remote payload: ${companion.path}`);
+      else if (!comparableSize(value.Size)) {
+        check.failure = new CompanionFailure(target, `Cannot verify size: ${companion.path}`, false);
+        markRemoteObservation(report, entry.remotePath, entry.role, "unconfirmed", check.failure.reason);
+        markUninspected(index + 1, "not inspected after an earlier restore preflight failure");
+        throw check.failure;
+      } else if (value.Size !== companion.size)
+        check.failure = new CompanionFailure(target, `Remote payload size mismatch: ${companion.path}`);
     }
     if (!value) {
       markRemoteObservation(
@@ -1691,6 +1735,9 @@ async function snapshotRemoteSource(
       role: entry.role,
       ...attributes,
     });
+    // A stale body must not turn an obsolete companion path into a cached anomaly.
+    if (entry.role === "jsonl" && check)
+      verifyIdentity?.(snapshots[0]!, snapshots[1]!);
   }
   // Successful observations follow the manifest order: summary, body, companions.
   // Validate sizes only after every stat, so failures still report uninspected paths.
@@ -2390,6 +2437,7 @@ export async function restoreSessionFromRemote(
           layout,
           summary,
           runOptions,
+          options.interactive,
         );
       } catch (error) {
         fail(
@@ -2423,6 +2471,22 @@ export async function restoreSessionFromRemote(
       }
 
       phase = "preflight";
+      const verifyIdentity = (
+        snapshotSummary: RemoteSourceSnapshot,
+        body: RemoteSourceSnapshot,
+      ) => {
+        if (!sameObservedAttributes(summaryFile, snapshotSummary))
+          throw new Error(
+            `Remote summary changed after it was read: ${layout.summaryPath}`,
+          );
+        if (
+          options.expected?.jsonl &&
+          !matchesPlannedAttributes(options.expected.jsonl, body)
+        )
+          throw new Error(
+            `Remote session body changed since planning: ${layout.jsonlPath}`,
+          );
+      };
       let remoteSnapshots: RemoteSourceSnapshot[];
       try {
         remoteSnapshots = await snapshotRemoteSource(
@@ -2431,19 +2495,11 @@ export async function restoreSessionFromRemote(
           summary,
           runOptions,
           report,
+          options.interactive,
+          verifyIdentity,
         );
-        const [snapshotSummary, body] = remoteSnapshots;
-        if (!sameObservedAttributes(summaryFile, snapshotSummary!))
-          throw new Error(
-            `Remote summary changed after it was read: ${layout.summaryPath}`,
-          );
-        if (
-          options.expected?.jsonl &&
-          !matchesPlannedAttributes(options.expected.jsonl, body!)
-        )
-          throw new Error(
-            `Remote session body changed since planning: ${layout.jsonlPath}`,
-          );
+        if (!options.interactive)
+          verifyIdentity(remoteSnapshots[0]!, remoteSnapshots[1]!);
       } catch (error) {
         fail(
           "preflight",
@@ -2452,6 +2508,7 @@ export async function restoreSessionFromRemote(
         );
       }
 
+      beginInteractiveWrite(options.interactive, { layout, summary });
       phase = "install";
       const liveDir = layout.localDir;
       const liveDirState = inspectLocalTarget(liveDir, sessionsRoot());

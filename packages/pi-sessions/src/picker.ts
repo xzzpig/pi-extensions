@@ -75,7 +75,7 @@ export interface SessionPickerProps {
 	tui: TUI;
 	keybindings: KeybindingsManager;
 	/** Resume the selected session, restoring it first when needed. */
-	onResume(record: SessionRecord): void;
+	onResume(record: SessionRecord): PickerActionResult;
 	/**
 	 * Rename the record; the owner writes the name and refreshes the rows.
 	 * Optional so a caller that cannot rename simply gets no `ctrl+r`, the same
@@ -97,10 +97,13 @@ export interface SessionPickerProps {
 	onCancel(): void;
 	/** Called on a host-scheduled frame, including the initial mounted render. */
 	onRender?(): void;
+	remoteLabel?(record: SessionRecord): string | undefined;
+	scanningRemote?(): boolean;
 	canAct?(record: SessionRecord): boolean;
 	canRename?(record: SessionRecord): boolean;
 	onRenameRefused?(record: SessionRecord): void;
 	onPlanRefused?(reason: Extract<SubtreePlan, { kind: "refused" }>["reason"]): void;
+	planCurrent?(record: SessionRecord): boolean;
 	onPlanError?(error: unknown): void;
 	onLoadingAction?(): void;
 	/** Text mode and query lifecycle are owned by the command layer. */
@@ -183,6 +186,7 @@ export class SessionPicker implements Component {
 				],
 			rows: () => state.rows().map((row): ListRow => {
 				const { info } = row.record;
+				if (row.record.remote?.error) return { key: rowKey(row), label: displayTitle(info) };
 				const rightParts: string[] = [];
 				if (row.record.archived) rightParts.push("[archived]");
 				if (state.showPath) rightParts.unshift(info.path);
@@ -190,7 +194,7 @@ export class SessionPicker implements Component {
 				rightParts.push(relativeTime(row.record.archived ? row.record.archiveDate : info.modified));
 				return {
 					key: rowKey(row),
-					label: displayTitle(info),
+					label: props.remoteLabel?.(row.record) ?? displayTitle(info),
 					color: state.isCurrent(row.record) ? "accent" : hasName(info) ? "warning" : undefined,
 					badge: row.descendantCount > 0 ? `↳${row.descendantCount}` : undefined,
 					right: rightParts,
@@ -206,7 +210,7 @@ export class SessionPicker implements Component {
 			onMove: (delta) => state.move(delta),
 			onOpen: (row) => {
 				const record = state.rows().find((candidate) => rowKey(candidate) === row.key)?.record;
-				if (record !== undefined) props.onResume(record);
+				if (record !== undefined) this.runConfirmedAction(record, () => props.onResume(record));
 			},
 			onCancel: () => props.onCancel(),
 			search: {
@@ -422,6 +426,7 @@ export class SessionPicker implements Component {
 
 	private loadingText(): string {
 		const { state } = this.props;
+		if (this.props.scanningRemote?.()) return "Loading archived sessions… scanning remote directory";
 		if (state.loadingPhase === "archive" && state.loadingTotal > 0) {
 			return `Loading archived sessions… ${state.loadingLoaded}/${state.loadingTotal}`;
 		}
@@ -539,13 +544,14 @@ export class SessionPicker implements Component {
 		promise.then((plan) => {
 			if (this.planning?.token !== token) return;
 			this.planning = undefined;
+			if (this.props.planCurrent?.(record) === false) { this.props.tui.requestRender(); return; }
 			if (kind === "delete") this.openDeleteConfirmation(record, plan);
 			else this.openArchiveConfirmation(record, plan);
 			this.props.tui.requestRender();
 		}, (error) => {
 			if (this.planning?.token !== token) return;
 			this.planning = undefined;
-			this.props.onPlanError?.(error);
+			if (this.props.planCurrent?.(record) !== false) this.props.onPlanError?.(error);
 			this.props.tui.requestRender();
 		});
 		this.props.tui.requestRender();

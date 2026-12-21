@@ -1,3 +1,5 @@
+import { publishMutation } from "../../src/fork/mutation-events.ts";
+import { MutationScope } from "../../src/fork/mutation-log.ts";
 import { setReadProbe } from "../../src/fork/io-probe.ts";
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -26,7 +28,7 @@ import { runSessions } from "../../src/commands.ts";
 import { readPending, setPending } from "../../src/state.ts";
 import { SessionCatalog } from "../../src/fork/session-catalog.ts";
 import { deleteRemoteSession } from "../../src/fork/delete-with-mutation.ts";
-import { createRcloneClient } from "../../src/fork/rclone/client.ts";
+import { createRcloneClient, RcloneClient } from "../../src/fork/rclone/client.ts";
 import {
   REMOTE_SUMMARY_VERSION,
   remotePathFor,
@@ -282,6 +284,7 @@ const theme = {
 const keybindings = {
   matches: (data: string, action: string) =>
     (action === "tui.select.cancel" && data === "\u001b") ||
+    (action === "tui.input.tab" && data === "\t") ||
     (action === "tui.select.confirm" && data === "\r") ||
     (action === "app.session.delete" && data === "\u0004") ||
     (action === "app.session.rename" && data === "\u0012") ||
@@ -2015,8 +2018,9 @@ test("Ctrl+D on a symlinked live directory leaves an ambiguous remote child and 
     assert.equal(existsSync(parentRemote.summaryPath), true);
   }));
 
-test("Ctrl+A preserves a true partial remote restore failure notification", () =>
+test("Ctrl+A preserves a true partial remote restore failure notification", (t) =>
   withFixture(async (fixture) => {
+    const drain = t.mock.method(MutationScope.prototype, "endMutation");
     const parent = seedRemoteSession(fixture, {
       filename: "a_toggle_partial_parent.jsonl",
       id: "toggle-partial-parent",
@@ -2043,7 +2047,7 @@ test("Ctrl+A preserves a true partial remote restore failure notification", () =
         } else if (stage === 1 && frame.includes("Unarchive 2 sessions?")) {
           stage = 2;
           picker.handleInput("\r");
-        } else if (stage === 2 && notices.some((message) => message.startsWith("Failed to restore session after partial changes:"))) {
+        } else if (stage === 2 && !frame.includes("Loading") && !frame.includes("toggle partial parent") && notices.some((message) => message.startsWith("Failed to restore session after partial changes:"))) {
           stage = 3;
           picker.handleInput("\u001b");
         }
@@ -2056,6 +2060,10 @@ test("Ctrl+A preserves a true partial remote restore failure notification", () =
       delete process.env.FAKE_RCLONE_HOOK_CONTENT;
     }
     assert.equal(stage, 3, JSON.stringify(run.notices));
+    const mutation = drain.mock.calls.at(-1)?.result;
+    assert.ok(mutation?.performed && mutation.partial);
+    assert.ok(mutation.touched.includes(parent.layout.localJsonlPath));
+    assert.equal(readInvocations(fixture).filter(c => c.command === "lsjson" && c.args.includes(parent.layout.directory) && !c.argv.includes("--recursive")).length, 2);
     const failures = run.notices.filter((message) => message.startsWith("Failed to restore session after partial changes:"));
     assert.equal(failures.length, 1, JSON.stringify(run.notices));
     assert.match(failures[0]!, /completed 1 session/);
@@ -2960,4 +2968,1129 @@ test("remote picker rejects forged subagent metadata for restore and delete with
       for (const [path, bytes] of remoteSnapshot)
         assert.deepEqual(readFileSync(path), bytes, `${action}: ${path}`);
     }
+  }));
+
+test("picker frames precede remote requests and count hidden batches, cached and mixed scopes", async () => {
+  await withFixture(async (f) => {
+    for (let i = 0; i < 11; i++) {
+      const filename = `t${i}.jsonl`,
+        id = `twin-${i}`;
+      seedLive(filename, id, ["live title"]);
+      seedRemoteSession(f, { filename, id });
+    }
+    const other = { slug: cwdDirName("/else"), cwd: "/else" };
+    seedRemoteSession(f, {
+      ...other,
+      filename: "a.jsonl",
+      companions: { "a/n": "x" },
+      messages: ["with note"],
+    });
+    seedRemoteSession(f, {
+      ...other,
+      filename: "b.jsonl",
+      messages: ["plain title"],
+    });
+    seedRemoteSession(f, {
+      ...other,
+      filename: "c.jsonl",
+      writeSummary: false,
+    });
+    let stage = 0;
+    const frames: string[] = [];
+    await runTui("archived", ({ frame, picker }) => {
+      frames.push(frame);
+      if (stage === 0 && frame.includes("scanning remote"))
+        assert.equal(readInvocations(f).length, 0);
+      if (stage === 0 && frame.includes("0/11") && !frame.includes("10/11"))
+        assert.equal(readInvocations(f).length, 1);
+      if (frame.includes("Loading")) return;
+      if (stage++ === 0) picker.handleInput("\t");
+      else picker.handleInput("\x1b");
+    });
+    const output = frames.join("\n");
+    assert.match(
+      output,
+      /scanning remote[\s\S]* 0\/11[\s\S]* 10\/11[\s\S]* 11\/11/,
+    );
+    assert.match(output, / 0\/3[\s\S]* 3\/3/);
+    assert.match(output, /companions unchecked.*with note/);
+    assert.match(output, /plain title/);
+    assert.doesNotMatch(output, /unchecked.*plain title/);
+    assert.match(
+      output,
+      /c.jsonl — Missing remote summary metadata:.*?\.json\s*$/m,
+    );
+    assert.equal(
+      readInvocations(f).filter((c) => c.command === "cat").length,
+      13,
+    );
+    clearLog(f);
+    await runTui("active", ({ frame, picker }) => {
+      if (!frame.includes("Loading")) picker.handleInput("\x1b");
+    });
+    assert.equal(readInvocations(f).length, 0);
+    let cancelled = false;
+    await runTui("all", ({ frame, picker }) => {
+      if (frame.includes("scanning remote")) {
+        assert.match(frame, /live title/);
+        cancelled = true;
+        picker.handleInput("\x1b");
+      }
+    });
+    assert.ok(cancelled);
+    assert.equal(readInvocations(f).length, 0);
+  });
+});
+
+const checkedSeed = (f: Fixture) =>
+  seedRemoteSession(f, {
+    filename: "a.jsonl",
+    messages: ["sample title"],
+    companions: { "a/n": "ok" },
+  });
+
+for (const key of ["\r", "\x01", "\x04", "\x0f"])
+  test(`on-demand missing companion blocks key ${key.charCodeAt(0)} through cache replay`, () =>
+    withFixture(async (f) => {
+      const a = checkedSeed(f);
+      rmSync(a.companionPaths["a/n"]!);
+      let phase = 0;
+      const result = await runTui(
+        "archived",
+        ({ picker, frame }) => {
+          if (frame.includes("Loading")) return;
+          assert.doesNotMatch(frame, /enter confirm/);
+          if (!phase && frame.includes("sample title")) {
+            phase++;
+            picker.handleInput(key);
+            return;
+          }
+          if (!frame.includes("Missing remote payload")) return;
+          assert.match(frame, /a.jsonl — Missing remote payload: a\/n\s*$/m);
+          assert.doesNotMatch(frame, /sample title|companions unchecked/);
+          if (phase++ === 1) picker.handleInput("\t");
+          else picker.handleInput("\x1b");
+        },
+        { timeoutMs: 3500 },
+      );
+      assert.equal(phase, 3, JSON.stringify(result.notices));
+      assertNoRemoteMutation(f);
+      assert.ok(
+        !readInvocations(f).some(
+          (c) => c.command === "cat" && c.args.includes(a.layout.jsonlPath),
+        ),
+      );
+    }));
+
+for (const key of ["\x01", "\x04"])
+  for (const failure of ["missing", "size", "offline"])
+    test(`confirmed ${key.charCodeAt(0)} rejects ${failure} without losing snapshot`, (t) =>
+      withFixture(async (f) => {
+        const a = checkedSeed(f);
+        let phase = 0;
+        const original = RcloneClient.prototype.lsjson;
+        t.mock.method(
+          RcloneClient.prototype,
+          "lsjson",
+          async function (
+            this: RcloneClient,
+            ...args: Parameters<typeof original>
+          ) {
+            const rows = await original.apply(this, args);
+            if (phase >= 2 && failure === "offline")
+              for (const r of rows) if (r.Path === "a/n") delete r.Size;
+            return rows;
+          },
+        );
+        const result = await runTui(
+          "archived",
+          ({ picker, frame, notices }) => {
+            if (frame.includes("Loading")) return;
+            if (!phase && frame.includes("sample title")) {
+              phase++;
+              picker.handleInput(key);
+            } else if (phase === 1 && frame.includes("session?")) {
+              phase++;
+              const path = a.companionPaths["a/n"]!;
+              if (failure === "offline")
+                t.mock.method(RcloneClient.prototype, "stat", async () => {
+                  throw new Error("offline");
+                });
+              else if (failure === "size") writeFileSync(path, "wrong");
+              else rmSync(path);
+              picker.handleInput("\r");
+            } else if (phase >= 2 && notices.length) {
+              if (failure === "offline") {
+                assert.match(frame, /sample title/);
+                assert.doesNotMatch(frame, /Missing remote/);
+                assert.match(notices.join(" "), /offline/);
+              } else {
+                if (
+                  !frame.includes("remote payload") &&
+                  !frame.includes("size mismatch")
+                )
+                  return;
+                assert.doesNotMatch(frame, /sample title/);
+              }
+              if (phase++ === 2) picker.handleInput("\t");
+              else picker.handleInput("\x1b");
+            }
+          },
+          { timeoutMs: 3500 },
+        );
+        assert.equal(phase, 4, JSON.stringify(result.notices));
+        assertNoRemoteMutation(f);
+      }));
+
+test("late Full success cannot override confirmed missing companion", (t) =>
+  withFixture(async (f) => {
+    const a = checkedSeed(f);
+    rmSync(a.companionPaths["a/n"]!);
+    let release!: () => void;
+    const gate = new Promise<void>((r) => {
+      release = r;
+    });
+    let phase = 0;
+    t.mock.method(RcloneClient.prototype, "stat", async () => {
+      await gate;
+      return { Size: 2 };
+    });
+    await runTui(
+      "archived",
+      ({ picker, frame }) => {
+        if (frame.includes("Loading")) return;
+        if (!phase && frame.includes("sample title")) {
+          phase++;
+          picker.handleInput("\x0f");
+        } else if (phase === 1 && frame.includes("Text: Full")) {
+          phase++;
+          picker.handleInput("\x04");
+        } else if (phase === 2 && frame.includes("Missing remote payload")) {
+          phase++;
+          release();
+          setTimeout(() => picker.handleInput("\t"), 80);
+        } else if (phase === 3 && frame.includes("Sessions (All)")) {
+          assert.match(frame, /Missing remote payload/);
+          phase++;
+          picker.handleInput("\x1b");
+        }
+      },
+      { timeoutMs: 3500 },
+    );
+    release();
+    assert.equal(phase, 4);
+    assert.ok(
+      !readInvocations(f).some(
+        (c) => c.command === "cat" && c.args.includes(a.layout.jsonlPath),
+      ),
+    );
+  }));
+
+test("unknown size blocks interactive Enter but not the original non-interactive restore", (t) =>
+  withFixture(async (f) => {
+    const a = checkedSeed(f);
+    const stat = RcloneClient.prototype.stat;
+    t.mock.method(
+      RcloneClient.prototype,
+      "stat",
+      async function (this: RcloneClient, ...args: Parameters<typeof stat>) {
+        const entry = await stat.apply(this, args);
+        if (entry && args[0].endsWith("/a/n")) delete entry.Size;
+        return entry;
+      },
+    );
+    let phase = 0;
+    await runTui(
+      "archived",
+      ({ frame, picker, notices }) => {
+        if (frame.includes("Loading")) return;
+        if (!phase) {
+          phase++;
+          picker.handleInput("\r");
+        } else if (notices.some((n) => n.includes("Cannot verify size"))) {
+          phase++;
+          picker.handleInput("\x1b");
+        }
+      },
+      { timeoutMs: 3000 },
+    );
+    assert.equal(phase, 2);
+    assertNoRemoteMutation(f);
+    clearLog(f);
+    const run = fakePrintCtx((labels) => labels[0]);
+    await runSessions({} as ExtensionAPI, run.ctx, "archived");
+    // Only the original pre-download and cleanup recheck stats, no picker probe.
+    const stats = readInvocations(f).filter(
+      (c) =>
+        c.argv.includes("--stat") &&
+        c.args.includes(a.layout.directory + "/a/n"),
+    );
+    assert.equal(stats.length, 2);
+    assert.ok(existsSync(a.layout.localJsonlPath), JSON.stringify(run.notices));
+  }));
+
+for (const key of ["\x0f", "\t"])
+  test(`cancel Full companion checks on key ${key.charCodeAt(0)}`, (t) =>
+    withFixture(async (f) => {
+      const a = checkedSeed(f);
+      let phase = 0,
+        aborted = false;
+      t.mock.method(
+        RcloneClient.prototype,
+        "stat",
+        async (_path: string, opts: { signal: AbortSignal }) => {
+          await new Promise<void>((resolve) =>
+            opts.signal.addEventListener("abort", () => {
+              aborted = true;
+              resolve();
+            }),
+          );
+          return { Size: 2 };
+        },
+      );
+      await runTui(
+        "archived",
+        ({ frame, picker }) => {
+          if (frame.includes("Loading")) return;
+          if (!phase) {
+            phase++;
+            picker.handleInput("\x0f");
+          } else if (phase === 1) {
+            phase++;
+            picker.handleInput(key);
+          } else if (aborted) {
+            phase++;
+            picker.handleInput("\x1b");
+          }
+        },
+        { timeoutMs: 3000 },
+      );
+      assert.ok(aborted);
+      assert.equal(phase, 3);
+      assert.ok(
+        !readInvocations(f).some(
+          (c) => c.command === "cat" && c.args.includes(a.layout.jsonlPath),
+        ),
+      );
+    }));
+
+for (const key of ["\x01", "\x04"]) {
+  for (const stale of ["removed", "replaced"])
+    test(`old companion does not mask ${stale} target ${key.charCodeAt(0)}`, () =>
+      withFixture(async (f) => {
+        const a = checkedSeed(f);
+        let phase = 0;
+        const result = await runTui(
+          "archived",
+          ({ picker, frame, notices }) => {
+            if (frame.includes("Loading")) return;
+            if (!phase) {
+              phase++;
+              rmSync(a.companionPaths["a/n"]!);
+              rmSync(a.bodyPath);
+              if (stale === "replaced")
+                seedRemoteSession(f, {
+                  filename: "a.jsonl",
+                  messages: ["different"],
+                });
+              picker.handleInput(key);
+            } else if (notices.length && !frame.includes("sample title")) {
+              assert.doesNotMatch(frame, /Missing remote payload/);
+              phase++;
+              picker.handleInput("\x1b");
+            }
+          },
+          { timeoutMs: 4000 },
+        );
+        assert.equal(phase, 2, JSON.stringify(result.notices));
+        assertNoRemoteMutation(f);
+      }));
+  for (const mode of ["listed", "stat", "detached", "removed", "version"])
+    test(`confirmed child ${mode} at execution ${key.charCodeAt(0)}`, (t) =>
+      withFixture(async (f) => {
+        const parent = seedRemoteSession(f, {
+          filename: "a.jsonl",
+          messages: ["parent title"],
+        });
+        const child = seedRemoteSession(f, {
+          filename: "b.jsonl",
+          parentSessionPath: parent.layout.jsonlPath,
+          companions: { "b/n": "ok" },
+        });
+        let phase = 0;
+        const stop = mode === "listed" || mode === "stat" || mode === "version";
+        const original = RcloneClient.prototype.lsjson;
+        t.mock.method(
+          RcloneClient.prototype,
+          "lsjson",
+          async function (
+            this: RcloneClient,
+            ...args: Parameters<typeof original>
+          ) {
+            const rows = await original.apply(this, args);
+            if (phase >= 2 && mode === "stat")
+              for (const row of rows) if (row.Path === "b/n") delete row.Size;
+            return rows;
+          },
+        );
+        const result = await runTui(
+          "archived",
+          ({ picker, frame, notices }) => {
+            if (frame.includes("Loading")) return;
+            if (!phase) {
+              phase++;
+              if (mode === "version") {
+                picker.handleInput("\x05");
+                writeFileSync(child.bodyPath + ".next", child.body);
+                renameSync(child.bodyPath + ".next", child.bodyPath);
+              }
+              picker.handleInput(key);
+            } else if (phase === 1 && frame.includes("2 sessions?")) {
+              phase++;
+              if (mode === "listed" || mode === "version")
+                rmSync(child.companionPaths["b/n"]!);
+              if (mode === "stat")
+                writeFileSync(child.companionPaths["b/n"]!, "changed");
+              if (mode === "removed") rmSync(child.bodyPath);
+              if (mode === "detached")
+                seedRemoteSession(f, { filename: "b.jsonl" });
+              picker.handleInput("\r");
+            } else if (phase >= 2 && notices.length) {
+              if (!stop) {
+                phase++;
+                picker.handleInput("\x1b");
+                return;
+              }
+              if (mode === "version") {
+                assert.doesNotMatch(frame, /b.jsonl —/);
+                assert.match(frame, /companions unchecked/);
+              } else {
+                if (!frame.includes("b.jsonl —")) return;
+                assert.match(frame, /payload/i);
+              }
+              assert.match(notices.join(" "), /b.jsonl/);
+              if (phase++ === 2) picker.handleInput("\t");
+              else picker.handleInput("\x1b");
+            }
+          },
+          { timeoutMs: 5000 },
+        );
+        assert.equal(phase, stop ? 4 : 3, JSON.stringify(result.notices));
+        if (stop) assertNoRemoteMutation(f);
+        assert.equal(existsSync(parent.bodyPath), stop);
+        assert.equal(existsSync(child.bodyPath), mode !== "removed");
+      }));
+}
+
+for (const mode of [
+  "missing",
+  "size",
+  "metadata",
+  "delete-meta",
+  "offline",
+  "size-offline",
+  "null-size",
+])
+  test(`restore read-only preflight ${mode} after strict plan preserves anomaly`, (t) =>
+    withFixture(async (f) => {
+      const drain = t.mock.method(MutationScope.prototype, "endMutation");
+      const deleting = mode === "delete-meta";
+      const metadata = "subagent-artifacts/run_meta.json";
+      const a = seedRemoteSession(f, {
+        filename: "a.jsonl",
+        id: "a",
+        companions:
+          mode === "metadata" || deleting
+            ? { [metadata]: JSON.stringify({ parentSessionId: "a" }) }
+            : { "a/a": "a", "a/b": "b", "a/c": "c" },
+      });
+      let phase = 0,
+        reads = 0;
+      const stat = RcloneClient.prototype.stat,
+        cat = RcloneClient.prototype.cat;
+      t.mock.method(
+        RcloneClient.prototype,
+        "stat",
+        async function (this: RcloneClient, ...args: Parameters<typeof stat>) {
+          if (
+            phase >= 2 &&
+            mode.endsWith("offline") &&
+            args[0].endsWith("/a/c")
+          )
+            throw new Error("offline");
+          if (phase >= 2 && mode !== "offline" && args[0].endsWith("/a/b")) {
+            reads++;
+            if (mode === "missing") return undefined;
+            if (mode === "null-size") return { Size: null };
+            return { Size: 999 };
+          }
+          return stat.apply(this, args);
+        },
+      );
+      t.mock.method(
+        RcloneClient.prototype,
+        "cat",
+        async function (this: RcloneClient, ...args: Parameters<typeof cat>) {
+          if (
+            phase >= 2 &&
+            args[0].endsWith(metadata) &&
+            ++reads === (deleting ? 1 : 2)
+          )
+            rmSync(a.companionPaths[metadata]!);
+          return cat.apply(this, args);
+        },
+      );
+      const result = await runTui(
+        "archived",
+        ({ picker, frame, notices }) => {
+          if (frame.includes("Loading")) return;
+          if (!phase) {
+            phase++;
+            picker.handleInput(deleting ? "\x04" : "\x01");
+          } else if (phase === 1 && frame.includes("1 session?")) {
+            phase++;
+            picker.handleInput("\r");
+          } else if (
+            phase >= 2 &&
+            notices.length &&
+            frame.includes(
+              mode === "offline" || mode === "null-size"
+                ? "companions unchecked"
+                : "a.jsonl —",
+            )
+          ) {
+            if (phase++ === 2) picker.handleInput("\t");
+            else picker.handleInput("\x1b");
+          }
+        },
+        { timeoutMs: 4000 },
+      );
+      assert.equal(phase, 4, JSON.stringify(result.notices));
+      assertNoRemoteMutation(f);
+      const mutation = drain.mock.calls.at(-1)?.result;
+      assert.deepEqual(mutation?.touched, []);
+      assert.deepEqual(mutation?.writeIntents, []);
+      assert.equal(mutation?.mutationUncertain, false);
+      assert.equal(mutation?.performed, false);
+      if (mode.endsWith("offline"))
+        assert.match(result.notices.join(" "), /offline/);
+      if (mode === "missing")
+        assert.match(result.notices.join(" "), /unconfirmed: [^;]*a\/c/);
+      assert.equal(
+        readInvocations(f).filter(
+          (c) =>
+            c.command === "lsjson" &&
+            c.args.includes(a.layout.directory) &&
+            !c.argv.includes("--recursive") &&
+            !c.argv.includes("--stat"),
+        ).length,
+        1,
+      );
+    }));
+
+test("restore refreshes changed body identity before classifying a missing companion", (t) =>
+  withFixture(async (f) => {
+    const a = checkedSeed(f);
+    let phase = 0;
+    const stat = RcloneClient.prototype.stat;
+    t.mock.method(
+      RcloneClient.prototype,
+      "stat",
+      async function (this: RcloneClient, ...args: Parameters<typeof stat>) {
+        if (phase === 2 && args[0] === a.layout.jsonlPath) {
+          phase++;
+          writeFileSync(
+            a.bodyPath + ".next",
+            a.body.replace("sample title", "edited title"),
+          );
+          renameSync(a.bodyPath + ".next", a.bodyPath);
+          rmSync(a.companionPaths["a/n"]!);
+          writeFileSync(
+            a.summaryPath,
+            serializeRemoteSummary({
+              ...a.summary,
+              firstMessage: "edited title",
+              companions: [],
+            }),
+          );
+        }
+        return stat.apply(this, args);
+      },
+    );
+    const result = await runTui(
+      "archived",
+      ({ picker, frame, notices }) => {
+        if (frame.includes("Loading")) return;
+        if (!phase) {
+          phase++;
+          picker.handleInput("\x01");
+        } else if (phase === 1 && frame.includes("Unarchive 1 session?")) {
+          phase++;
+          picker.handleInput("\r");
+        } else if (
+          phase === 3 &&
+          notices.length &&
+          frame.includes("edited title")
+        ) {
+          phase++;
+          assert.doesNotMatch(frame, /Missing remote payload/);
+          picker.handleInput("\x1b");
+        }
+      },
+      { timeoutMs: 4000 },
+    );
+    assert.equal(phase, 4, JSON.stringify(result.notices));
+    assert.match(result.notices.join(" "), /body changed since planning/);
+    assertNoRemoteMutation(f);
+  }));
+
+test("Full retries only superseded snapshots when an unrelated stale plan reloads", (t) =>
+  withFixture(async (f) => {
+    const b = seedRemoteSession(f, {
+      filename: "a.jsonl",
+      messages: ["selected title"],
+    });
+    const a = seedRemoteSession(f, {
+      filename: "b.jsonl",
+      messages: ["waiting title", "selectedneedle"],
+      companions: { "b/n": "ok" },
+    });
+    const stat = RcloneClient.prototype.stat;
+    let release!: () => void;
+    const gate = new Promise<void>((r) => {
+      release = r;
+    });
+    let phase = 0,
+      attempts = 0;
+    t.mock.method(
+      RcloneClient.prototype,
+      "stat",
+      async function (this: RcloneClient, ...args: Parameters<typeof stat>) {
+        if (args[0].endsWith("/b/n") && ++attempts === 1) await gate;
+        return stat.apply(this, args);
+      },
+    );
+    const run = await runTui(
+      "archived",
+      ({ picker, frame, notices }) => {
+        if (frame.includes("Loading")) return;
+        if (!phase) {
+          phase++;
+          picker.handleInput("selected");
+          picker.handleInput("\x0f");
+        } else if (
+          phase === 1 &&
+          attempts === 1 &&
+          frame.includes("selected title")
+        ) {
+          phase++;
+          rmSync(b.bodyPath);
+          picker.handleInput("\x04");
+        } else if (
+          phase === 2 &&
+          notices.length &&
+          !frame.includes("selected title")
+        ) {
+          phase++;
+          release();
+          picker.handleInput("needle");
+        } else if (phase === 3 && frame.includes("waiting title")) {
+          phase++;
+          picker.handleInput("\x1b");
+        }
+      },
+      { timeoutMs: 5000 },
+    );
+    release();
+    assert.equal(attempts, 2, JSON.stringify(run.notices));
+    assert.equal(phase, 4);
+    assert.ok(
+      readInvocations(f).some(
+        (c) => c.command === "cat" && c.args.includes(a.layout.jsonlPath),
+      ),
+    );
+  }));
+
+for (const key of ["\r", "\x0f", "\x01", "\x04"])
+  test(`transient failure and successful retry key ${key.charCodeAt(0)}`, (t) =>
+    withFixture(async (f) => {
+      const a = seedRemoteSession(f, {
+        filename: "a.jsonl",
+        messages: ["retry title", "deepneedle"],
+        companions: { "a/n": "ok" },
+      });
+      const full = key === "\x0f",
+        plan = key === "\x01" || key === "\x04";
+      const other = full
+        ? seedRemoteSession(f, {
+            filename: "b.jsonl",
+            messages: ["other title", "deepneedle"],
+          })
+        : undefined;
+      const stat = RcloneClient.prototype.stat,
+        list = RcloneClient.prototype.lsjson;
+      let attempts = 0,
+        phase = 0;
+      t.mock.method(
+        RcloneClient.prototype,
+        "lsjson",
+        async function (this: RcloneClient, ...args: Parameters<typeof list>) {
+          const rows = await list.apply(this, args);
+          if (plan)
+            for (const row of rows) if (row.Path === "a/n") delete row.Size;
+          return rows;
+        },
+      );
+      t.mock.method(
+        RcloneClient.prototype,
+        "stat",
+        async function (this: RcloneClient, ...args: Parameters<typeof stat>) {
+          if (args[0].endsWith("/a/n") && ++attempts === 1)
+            throw new Error("transient offline");
+          return stat.apply(this, args);
+        },
+      );
+      const run = await runTui(
+        "archived",
+        ({ frame, picker, notices }) => {
+          if (frame.includes("Loading")) return;
+          if (!phase) {
+            phase++;
+            if (full) picker.handleInput("deepneedle");
+            picker.handleInput(key);
+            return;
+          }
+          if (
+            phase === 1 &&
+            notices.some((n) => n.includes("transient offline")) &&
+            (!full || frame.includes("other title"))
+          ) {
+            assert.equal(attempts, 1);
+            assertNoRemoteMutation(f);
+            assert.doesNotMatch(frame, /Missing remote payload/);
+            const cats = readInvocations(f).filter((c) => c.command === "cat");
+            assert.ok(!cats.some((c) => c.args.includes(a.layout.jsonlPath)));
+            if (other)
+              assert.ok(
+                cats.some((c) => c.args.includes(other.layout.jsonlPath)),
+              );
+            phase++;
+            if (full) picker.handleInput(key);
+            picker.handleInput(key);
+            return;
+          }
+          if (phase === 2 && full && frame.includes("retry title")) {
+            phase++;
+            picker.handleInput("\x1b");
+            return;
+          }
+          if (phase === 2 && plan && frame.includes("1 session?")) {
+            phase++;
+            picker.handleInput("\r");
+            return;
+          }
+          if (phase === 3 && notices.length > 1) picker.handleInput("\x1b");
+        },
+        { timeoutMs: 5500 },
+      );
+      assert.ok(attempts >= 2, JSON.stringify(run.notices));
+      assert.equal(phase, full || plan ? 3 : 2, JSON.stringify(run.notices));
+      if (!full) {
+        assert.ok(!existsSync(a.bodyPath), JSON.stringify(run.notices));
+        assert.equal(existsSync(a.layout.localJsonlPath), key !== "\x04");
+      }
+    }));
+
+test("live session opens while the mixed remote listing is still pending", (t) =>
+  withFixture(async () => {
+    const live = seedLive("live.jsonl", "live", ["live title"]);
+    let opened = false,
+      aborted = false;
+    let handle: PickerHandle;
+    t.mock.method(
+      RcloneClient.prototype,
+      "lsjson",
+      async (_path: string, options: { signal: AbortSignal }) => {
+        const frame = handle.render(120).join("\n");
+        assert.match(frame, /scanning remote directory/);
+        assert.match(frame, /live title/);
+        options.signal.addEventListener("abort", () => {
+          aborted = true;
+        });
+        handle.handleInput("\r");
+        opened = aborted;
+        return [];
+      },
+    );
+    const run = await runTui(
+      "all",
+      ({ picker }) => {
+        handle = picker;
+      },
+      { timeoutMs: 3000 },
+    );
+    assert.ok(opened);
+    assert.deepEqual(run.switched, [live]);
+  }));
+
+for (const late of ["pass", "fail"])
+  test(`opening discards late ${late} after snapshot replacement`, (t) =>
+    withFixture(async (f) => {
+      const a = checkedSeed(f);
+      let phase = 0;
+      let release!: () => void;
+      const gate = new Promise<void>((r) => {
+        release = r;
+      });
+      t.mock.method(RcloneClient.prototype, "stat", async () => {
+        if (phase === 1) {
+          phase++;
+          writeFileSync(
+            a.bodyPath + ".next",
+            a.body.replace("sample title", "edited title"),
+          );
+          renameSync(a.bodyPath + ".next", a.bodyPath);
+          const mutation = new MutationScope();
+          mutation.recordTouched(a.layout.jsonlPath);
+          publishMutation(mutation.endMutation());
+          await gate;
+        }
+        return late === "pass" ? { Size: 2 } : undefined;
+      });
+      const result = await runTui(
+        "archived",
+        ({ picker, frame }) => {
+          if (frame.includes("Loading")) return;
+          if (!phase) {
+            phase++;
+            picker.handleInput("\r");
+          } else if (phase === 2 && frame.includes("sample title")) {
+            phase++;
+            release();
+          } else if (phase === 3) {
+            phase++;
+            assert.match(frame, /companions unchecked/);
+            assert.doesNotMatch(frame, /Missing remote payload/);
+            picker.handleInput("\x1b");
+          }
+        },
+        { timeoutMs: 3500 },
+      );
+      release();
+      assert.equal(phase, 4);
+      assert.deepEqual(result.switched, []);
+      assert.deepEqual(result.notices, []);
+      assertNoRemoteMutation(f);
+    }));
+
+for (const key of ["\x01", "\x04"])
+  for (const at of ["plan", "execution", "execution-success"])
+    test(`discard superseded companion failure at ${at} ${key.charCodeAt(0)}`, (t) =>
+      withFixture(async (f) => {
+        const a = checkedSeed(f);
+        let phase = 0;
+        let release!: () => void;
+        const gate = new Promise<void>((r) => {
+          release = r;
+        });
+        const list = RcloneClient.prototype.lsjson;
+        t.mock.method(
+          RcloneClient.prototype,
+          "lsjson",
+          async function (
+            this: RcloneClient,
+            ...args: Parameters<typeof list>
+          ) {
+            const rows = await list.apply(this, args);
+            if (phase === 2)
+              for (const row of rows) if (row.Path === "a/n") delete row.Size;
+            return rows;
+          },
+        );
+        const stat = RcloneClient.prototype.stat;
+        t.mock.method(
+          RcloneClient.prototype,
+          "stat",
+          async function (
+            this: RcloneClient,
+            ...args: Parameters<typeof stat>
+          ) {
+            if (phase !== 2) return stat.apply(this, args);
+            if (phase === 2) {
+              phase++;
+              writeFileSync(
+                a.bodyPath + ".next",
+                a.body.replace("sample title", "edited title"),
+              );
+              renameSync(a.bodyPath + ".next", a.bodyPath);
+              const mutation = new MutationScope();
+              mutation.recordTouched(a.layout.jsonlPath);
+              publishMutation(mutation.endMutation());
+              await gate;
+            }
+            return at === "execution-success" ? { Size: 2 } : undefined;
+          },
+        );
+        const run = await runTui(
+          "archived",
+          ({ picker, frame }) => {
+            if (frame.includes("Loading")) return;
+            if (!phase) {
+              phase = at === "plan" ? 2 : 1;
+              picker.handleInput(key);
+            } else if (phase === 1 && frame.includes("1 session?")) {
+              phase++;
+              picker.handleInput("\r");
+            } else if (phase === 3 && frame.includes("sample title")) {
+              phase++;
+              release();
+            } else if (phase >= 4) {
+              assert.match(frame, /companions unchecked.*sample title/);
+              assert.doesNotMatch(frame, /Missing remote payload/);
+              if (phase++ === 4) picker.handleInput("\t");
+              else picker.handleInput("\x1b");
+            }
+          },
+          { timeoutMs: 4500 },
+        );
+        release();
+        assert.equal(phase, 6, JSON.stringify(run.notices));
+        assertNoRemoteMutation(f);
+      }));
+
+for (const key of ["\x01", "\x04"])
+  test(`Full anomaly wins before first write ${key.charCodeAt(0)}`, (t) =>
+    withFixture(async (f) => {
+      const a = checkedSeed(f);
+      let phase = 0;
+      const list = RcloneClient.prototype.lsjson,
+        stat = RcloneClient.prototype.stat;
+      let releaseFull!: () => void, releasePlan!: () => void;
+      const full = new Promise<void>((r) => {
+          releaseFull = r;
+        }),
+        plan = new Promise<void>((r) => {
+          releasePlan = r;
+        });
+      t.mock.method(
+        RcloneClient.prototype,
+        "lsjson",
+        async function (this: RcloneClient, ...args: Parameters<typeof list>) {
+          const rows = await list.apply(this, args);
+          if (phase === 3)
+            for (const row of rows) if (row.Path === "a/n") delete row.Size;
+          return rows;
+        },
+      );
+      t.mock.method(
+        RcloneClient.prototype,
+        "stat",
+        async function (this: RcloneClient, ...args: Parameters<typeof stat>) {
+          if (phase === 1) {
+            await full;
+            return undefined;
+          }
+          if (phase === 3) {
+            phase++;
+            releaseFull();
+            await plan;
+            return { Size: 2 };
+          }
+          return stat.apply(this, args);
+        },
+      );
+      const result = await runTui(
+        "archived",
+        ({ frame, picker, notices }) => {
+          if (frame.includes("Loading")) return;
+          if (!phase) {
+            phase++;
+            picker.handleInput("\x0f");
+          } else if (phase === 1 && frame.includes("Text: Full")) {
+            phase++;
+            picker.handleInput(key);
+          } else if (phase === 2 && frame.includes("1 session?")) {
+            phase++;
+            picker.handleInput("\r");
+          } else if (phase === 4 && notices.length) {
+            phase++;
+            releasePlan();
+          } else if (phase === 5 && notices.length >= 2) {
+            assert.match(frame, /Missing remote payload/);
+            phase++;
+            picker.handleInput("\x1b");
+          }
+        },
+        { timeoutMs: 5000 },
+      );
+      releaseFull();
+      releasePlan();
+      assert.equal(phase, 6, JSON.stringify(result.notices));
+      assertNoRemoteMutation(f);
+      assert.ok(existsSync(a.bodyPath));
+    }));
+
+for (const outcome of ["pass", "missing", "offline"])
+  test(`Full resumes temporarily omitted cached rows after live-only progress: ${outcome}`, (t) =>
+    withFixture(async (f) => {
+      const live = seedLive("live.jsonl", "live");
+      const remote = seedRemoteSession(f, {
+        filename: "a.jsonl",
+        messages: ["remote title", "bodyneedle"],
+        companions: { "a/n": "ok" },
+      });
+      let startReload!: () => void, releaseRetry!: () => void;
+      const retry = new Promise<void>((resolve) => {
+        releaseRetry = resolve;
+      });
+      const reloading = new Promise<void>((resolve) => {
+        startReload = resolve;
+      });
+      let attempts = 0,
+        loads = 0,
+        phase = 0;
+      t.mock.method(RcloneClient.prototype, "stat", async () => {
+        attempts++;
+        if (attempts === 1) await reloading;
+        if (attempts === 2) {
+          await retry;
+          if (outcome === "missing") return undefined;
+          if (outcome === "offline") throw new Error("offline");
+        }
+        return { Size: 2 };
+      });
+      const load = SessionCatalog.prototype.load;
+      t.mock.method(
+        SessionCatalog.prototype,
+        "load",
+        async function (
+          this: SessionCatalog,
+          ...args: Parameters<typeof load>
+        ) {
+          if (++loads === 2) {
+            startReload();
+            await new Promise<void>((resolve) => setImmediate(resolve));
+          }
+          return load.apply(this, args);
+        },
+      );
+      const result = await runTui(
+        "all",
+        ({ frame, picker, notices }) => {
+          if (!phase && !frame.includes("Loading")) {
+            phase++;
+            if (outcome === "pass") picker.handleInput("bodyneedle");
+            picker.handleInput("\x0f");
+          } else if (phase === 1 && attempts === 1) {
+            phase++;
+            const mutation = new MutationScope();
+            mutation.recordTouched(live);
+            publishMutation(mutation.endMutation());
+          } else if (phase === 2 && frame.includes("Loading sessions… 1/1")) {
+            phase++;
+            releaseRetry();
+          } else if (
+            phase === 3 &&
+            outcome !== "pass" &&
+            !frame.includes("Loading")
+          ) {
+            assert.equal(attempts, 2);
+            assert.equal(notices.length, 1);
+            if (outcome === "missing") {
+              assert.match(frame, /a.jsonl — Missing remote payload/);
+              assert.doesNotMatch(frame, /remote title/);
+              phase++;
+              picker.handleInput("\x1b");
+            } else {
+              assert.match(notices[0]!, /offline/);
+              assert.match(frame, /companions unchecked.*remote title/);
+              phase++;
+              picker.handleInput("\x0f");
+              picker.handleInput("bodyneedle");
+              picker.handleInput("\x0f");
+            }
+          } else if (
+            ((phase === 3 && outcome === "pass") ||
+              (phase === 4 && outcome === "offline")) &&
+            frame.includes("remote title")
+          ) {
+            phase++;
+            picker.handleInput("\x1b");
+          }
+        },
+        { timeoutMs: 3500 },
+      );
+      assert.equal(
+        phase,
+        outcome === "offline" ? 5 : 4,
+        JSON.stringify({ attempts, loads, notices: result.notices }),
+      );
+      const calls = readInvocations(f);
+      assert.equal(calls.filter((c) => c.command === "lsjson").length, 1);
+      assert.equal(
+        calls.filter(
+          (c) =>
+            c.command === "cat" && c.args.includes(remote.layout.jsonlPath),
+        ).length,
+        outcome === "missing" ? 0 : 1,
+      );
+    }));
+
+test("a missing companion during live-only progress leaves unrelated Full hits warm", (t) =>
+  withFixture(async (f) => {
+    const live = seedLive("live.jsonl", "live");
+    const warm = seedRemoteSession(f, {
+      filename: "a.jsonl",
+      messages: ["warm title", "bodyneedle"],
+    });
+    seedRemoteSession(f, {
+      filename: "b.jsonl",
+      messages: ["blocked title"],
+      companions: { "b/n": "ok" },
+    });
+    let release!: () => void;
+    const gate = new Promise<void>((r) => {
+      release = r;
+    });
+    let phase = 0;
+    t.mock.method(RcloneClient.prototype, "stat", async () => {
+      await gate;
+      return undefined;
+    });
+    const result = await runTui(
+      "all",
+      ({ frame, picker, notices }) => {
+        if (!phase && !frame.includes("Loading")) {
+          phase++;
+          picker.handleInput("bodyneedle");
+          picker.handleInput("\x0f");
+        } else if (phase === 1 && frame.includes("warm title")) {
+          phase++;
+          const mutation = new MutationScope();
+          mutation.recordTouched(dirname(live));
+          publishMutation(mutation.endMutation());
+        } else if (phase === 2 && frame.includes("Loading sessions… 1/1")) {
+          phase++;
+          release();
+        } else if (
+          phase === 3 &&
+          !frame.includes("Loading") &&
+          notices.length
+        ) {
+          phase++;
+          assert.match(frame, /warm title/);
+          picker.handleInput("\x1b");
+        }
+      },
+      { timeoutMs: 4000 },
+    );
+    release();
+    assert.equal(phase, 4);
+    assert.match(result.notices.join(" "), /Missing remote payload/);
+    assert.equal(
+      readInvocations(f).filter(
+        (c) => c.command === "cat" && c.args.includes(warm.layout.jsonlPath),
+      ).length,
+      1,
+    );
   }));

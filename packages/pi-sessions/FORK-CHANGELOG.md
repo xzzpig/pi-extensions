@@ -9,6 +9,11 @@ Current upstream baseline (not a claim about older releases): [0.2.0 / 8e81d7560
 ### Fork changes
 
 - 修复大文件仍在传输却被插件在 120 秒时中断的问题。远端归档和恢复的正文、伴生文件不再有默认总时限，沿用 rclone 的 I/O 空闲超时。摘要及远端检查仍默认限时 120 秒。批量归档按 Esc 后仍可能长时间等待当前树结束。
+- `/sessions` 交互浏览远端归档时先提示扫描，按目录显示 `0/N` 和分批进度；不再为显示摘要遍历伴生目录。
+
+### Upgrade notes
+
+- `[companions unchecked]` 表示伴生文件尚未核验。打开、恢复、删除或 Full 读取时才检查，可能增加等待时间；已确认缺件的行不再可用。非交互恢复不变。
 
 ## [0.3.1] - 2026-12-20
 

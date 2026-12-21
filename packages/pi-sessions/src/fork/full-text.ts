@@ -1,3 +1,4 @@
+import { checkCompanions } from "./storage/remote-companion-check.ts";
 import {
   constants,
   closeSync,
@@ -34,6 +35,7 @@ interface TextEntry {
   remoteFingerprint?: string;
 }
 export interface FullTextScanOptions {
+  acceptRemote?: () => boolean;
   signal?: AbortSignal;
   requestId?: string;
   readBlock?: (read: () => Promise<number>) => Promise<number>;
@@ -56,7 +58,11 @@ function recordKey(record: SessionRecord): string {
 export function remoteFingerprint(record: SessionRecord): string | undefined {
   const remote = record.remote;
   if (!remote?.summary || record.actionable === false) return undefined;
-  const summary = remote.summary;
+  return fingerprintForRemote(remote);
+}
+
+function fingerprintForRemote(remote: NonNullable<SessionRecord["remote"]>): string {
+  const summary = remote.summary!;
   return [
     remote.layout.location.target,
     remote.layout.jsonlPath,
@@ -271,6 +277,10 @@ export class FullTextStore {
       return { ...record, info: { ...record.info, allMessagesText: text } };
     });
   }
+  forgetRemoteBody(remote: NonNullable<SessionRecord["remote"]>): void {
+    if (remote.summary)
+      this.bodies.delete(`${remote.layout.jsonlPath}\0${fingerprintForRemote(remote)}`);
+  }
   prune(records: readonly SessionRecord[]): void {
     const keys = new Set(records.map(recordKey));
     for (const key of this.bodies.keys())
@@ -482,6 +492,12 @@ export class FullTextStore {
     const summary = remote.summary;
     const key = recordKey(record);
     const epoch = this.epochValue;
+    if (options.acceptRemote) {
+      await checkCompanions(client, { layout, summary }, options.signal);
+      options.signal?.throwIfAborted();
+      if (epoch !== this.epochValue || !options.acceptRemote())
+        return undefined;
+    }
     const expectedSize = summary.jsonl.size;
     const decoder = new TextDecoder("utf-8", { ignoreBOM: true });
     const parts: string[] = [];
@@ -513,6 +529,7 @@ export class FullTextStore {
       }
       options.signal?.throwIfAborted();
       if (epoch !== this.epochValue) return undefined;
+      if (options.acceptRemote && !options.acceptRemote()) return undefined;
       const text = parts.join(" ");
       this.bodies.set(key, {
         size: expectedSize,

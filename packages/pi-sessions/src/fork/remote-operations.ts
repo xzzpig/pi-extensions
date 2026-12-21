@@ -1,3 +1,4 @@
+import type { InteractiveCheck } from "./storage/remote-companion-check.ts";
 import { forgetScanCache } from "./lite-session-info.ts";
 import { dirname, resolve } from "node:path";
 import { statSync } from "node:fs";
@@ -121,6 +122,7 @@ export async function toggleRemoteArchive(
   record: SessionRecord,
   mutation: MutationScope,
   deferCurrent: () => boolean,
+  interactive?: InteractiveCheck,
 ): Promise<RemoteArchiveResult | undefined> {
   let archiveLocation: RcloneArchiveLocation | undefined;
   if (!record.remote) {
@@ -151,12 +153,24 @@ export async function toggleRemoteArchive(
         },
         {
           expected: remote,
+          interactive,
           ...(protect.length === 0 ? {} : { protect }),
         },
       );
     } catch (error) {
       if (error instanceof RemoteRestoreError) {
-        pendingFailures = recordRemoteRestoreProgress(mutation, error.partial, error.report);
+        // Uninspected sources in a read-only preflight report are not writes.
+        if (
+          interactive?.failure &&
+          !interactive.writing &&
+          !error.partial.results.length
+        )
+          throw error;
+        pendingFailures = recordRemoteRestoreProgress(
+          mutation,
+          error.partial,
+          error.report,
+        );
         mutation.markPartial();
         if (pendingFailures.length > 0)
           throw new Error(`${errorMessage(error)}; pending archive marker was not cleared for completed restore paths: ${pendingFailures.join(", ")}`, { cause: error });

@@ -1,3 +1,5 @@
+import type { CompanionFailure, CompanionTarget } from "./storage/remote-companion-check.ts";
+import { matchesPlannedAttributes, sameRemoteSummary } from "./storage/remote.ts";
 import {
   type Dirent,
   constants,
@@ -388,6 +390,81 @@ function remoteCatalogInfo(entry: RemoteCatalogEntry): RemoteCatalogInfo {
 }
 
 export class SessionCatalog {
+  private readonly interactive: boolean;
+
+  constructor({ interactive = false } = {}) {
+    this.interactive = interactive;
+  }
+
+  private readonly invalid = new WeakMap<RemoteSessionRef, RemoteCatalogInfo>();
+  private readonly checked = new WeakSet<RemoteSessionRef>();
+
+  /** Live batches may temporarily omit an unchanged remote snapshot. */
+  retains(remote: RemoteSessionRef): boolean {
+    const items = this.entries.get(`archive\0${remote.layout.slug}`);
+    return !this.invalid.has(remote) && !!items?.some(
+      (item) => isRemoteCatalogInfo(item) && item.remote === remote,
+    );
+  }
+
+  needsCheck(remote: RemoteSessionRef): boolean {
+    return !!remote.summary?.companions.length && !this.checked.has(remote);
+  }
+
+  acceptCheck(remote: RemoteSessionRef): boolean {
+    if (this.invalid.has(remote)) return false;
+    this.checked.add(remote);
+    return true;
+  }
+
+  private matchesSnapshot(remote: RemoteSessionRef, target: CompanionTarget): boolean {
+    const { layout, summary, jsonl, summaryFile } = target;
+    return remote.layout.jsonlPath === layout.jsonlPath &&
+      !!remote.summary && sameRemoteSummary(remote.summary, summary) &&
+      (!jsonl || !remote.jsonl || matchesPlannedAttributes(remote.jsonl, jsonl)) &&
+      (!summaryFile || !remote.summaryFile || matchesPlannedAttributes(remote.summaryFile, summaryFile));
+  }
+
+  hasKnownFailure(targets: readonly CompanionTarget[]): boolean {
+    const byPath = new Map(targets.map(target => [target.layout.jsonlPath, target]));
+    const slugs = new Set(targets.map(target => target.layout.slug));
+    for (const slug of slugs) {
+      for (const item of this.entries.get(`archive\0${slug}`) ?? []) {
+        if (!isRemoteCatalogInfo(item) || !this.invalid.has(item.remote)) continue;
+        const target = byPath.get(item.path);
+        if (target && this.matchesSnapshot(item.remote, target)) return true;
+      }
+    }
+    return false;
+  }
+
+  rejectCheck(error: CompanionFailure, rows: SessionRecord[]): Set<RemoteSessionRef> {
+    const affected = new Set<RemoteSessionRef>();
+    if (!error.definite) return affected;
+    const { layout } = error.target;
+    const mark = (remote?: RemoteSessionRef) => {
+      if (!remote || !this.matchesSnapshot(remote, error.target)) return;
+      affected.add(remote);
+      this.invalid.set(
+        remote,
+        remoteCatalogInfo({
+          layout,
+          jsonl: remote.jsonl ?? {},
+          error: error.reason,
+        }),
+      );
+    };
+    for (const row of rows) mark(row.remote);
+    for (const item of this.entries.get(`archive\0${layout.slug}`) ?? [])
+      if (isRemoteCatalogInfo(item)) mark(item.remote);
+    return affected;
+  }
+
+  projectCheck(row: SessionRecord): SessionRecord {
+    const invalid = row.remote && this.invalid.get(row.remote);
+    return invalid ? toRecord(invalid, true, undefined) : row;
+  }
+
   private readonly entries = new Map<string, CatalogInfo[]>();
   private readonly membership = new Map<Tree, string[]>();
   private readonly pendingWrites = new Set<string>();
@@ -587,6 +664,16 @@ export class SessionCatalog {
       completedKeys,
       infos,
     } = args;
+    const announce = async (total: number) => {
+      await options.onProgress?.(infos(), {
+        loaded: 0,
+        total,
+        phase: "archive",
+      });
+      options.signal?.throwIfAborted();
+    };
+    if (this.interactive && scope === "all" && !this.membership.has("archive"))
+      await announce(0);
     const slugs =
       scope === "current"
         ? [cwdDirName(cwd)]
@@ -624,7 +711,9 @@ export class SessionCatalog {
         continue;
       }
       const items: CatalogInfo[] = [];
+      if (this.interactive) await announce(0);
       const listOptions = {
+        ...(this.interactive ? { onBrowseCount: announce } : {}),
         ...(options.signal === undefined ? {} : { signal: options.signal }),
         ...(options.remoteBatchSize === undefined
           ? {}
@@ -979,10 +1068,16 @@ export class SessionCatalog {
     localArchiveRoot: string | undefined,
     allowExternalNativeParents: boolean,
   ): CatalogRecord[] {
-    const ordered = [...rows].sort((a, b) => {
-      if (a.tree !== b.tree) return a.tree === "live" ? -1 : 1;
-      return lexical(a.slug, b.slug) || compareInfo(a.info, b.info);
-    });
+    const ordered = rows
+      .map((row) => {
+        const invalid =
+          isRemoteCatalogInfo(row.info) && this.invalid.get(row.info.remote);
+        return invalid ? { ...row, info: invalid } : row;
+      })
+      .sort((a, b) => {
+        if (a.tree !== b.tree) return a.tree === "live" ? -1 : 1;
+        return lexical(a.slug, b.slug) || compareInfo(a.info, b.info);
+      });
     const facts = new Map<string, CatalogInfo>();
     for (const row of ordered) {
       const key = isRemoteCatalogInfo(row.info)

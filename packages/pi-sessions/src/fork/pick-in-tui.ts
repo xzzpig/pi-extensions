@@ -1,3 +1,8 @@
+import {
+  checkCompanions,
+  CompanionFailure,
+  type InteractiveCheck,
+} from "./storage/remote-companion-check.ts";
 import { matchesKey } from "@earendil-works/pi-tui";
 import { batchCommand } from "./batch-archive/command.ts";
 import type {
@@ -5,7 +10,7 @@ import type {
   ExtensionCommandContext,
 } from "@earendil-works/pi-coding-agent";
 import type { ArchiveFilter, Scope, SessionRecord } from "../types.ts";
-import { archiveRoot, sessionsRoot } from "../paths.ts";
+import { archiveRoot, displayTitle, sessionsRoot } from "../paths.ts";
 import { loadSessions } from "../sessions.ts";
 import { PickerState } from "../picker-state.ts";
 import { MoveDialog, moveKey } from "./move/ui.ts";
@@ -74,6 +79,15 @@ export async function pickInTui(
   let confirmed: Prepared | undefined;
   const result = await ctx.ui.custom<SessionRecord | null>(
     (tui, theme, keybindings, done) => {
+      const lifetime = new AbortController();
+      type PickerCheck = InteractiveCheck & { current: () => boolean };
+      const plans = new WeakMap<SessionRecord, PickerCheck>();
+      const bindSnapshot = (record: SessionRecord) => {
+        const generation = loadToken;
+        return () => !closed && generation === loadToken &&
+          publishedRecords.some((row) => row.remote === record.remote) &&
+          catalog.projectCheck(record) === record;
+      };
       const state = new PickerState(
         records,
         ctx.sessionManager.getSessionFile(),
@@ -148,6 +162,11 @@ export async function pickInTui(
               kind: "refused" as const,
               reason: "invalid-destination" as const,
             });
+          const interactive: PickerCheck = {
+            current: bindSnapshot(record),
+            hasKnownFailure: (targets) => catalog.hasKnownFailure(targets),
+          };
+          plans.set(record, interactive);
           const client = createRcloneClient();
           const key = {
             slug: remote.layout.slug,
@@ -156,6 +175,8 @@ export async function pickInTui(
           if (kind === "delete")
             return planRemoteDelete(client, remote.location, key, {
               expected: remote,
+              interactive,
+              signal: lifetime.signal,
             }).then((plan) => ({
               kind: "ok" as const,
               sessions: plan.sessions,
@@ -166,6 +187,8 @@ export async function pickInTui(
             const current = ctx.sessionManager.getSessionFile();
             return planRemoteRestore(client, remote.location, key, {
               expected: remote,
+              interactive,
+              signal: lifetime.signal,
               ...(current === undefined ? {} : { protect: [current] }),
             }).then((plan) =>
               plan.kind === "ok"
@@ -186,7 +209,10 @@ export async function pickInTui(
       );
       if (filter !== undefined) state.setArchiveFilter(filter);
       state.beginLoading();
-      const catalog = new SessionCatalog();
+      const catalog = new SessionCatalog({ interactive: true });
+      const remoteProgress = () =>
+        state.loadingPhase === "archive" &&
+        process.env.PI_SESSIONS_ARCHIVE_DIR?.startsWith("rclone://") === true;
       const texts = new FullTextStore();
       let picker: SessionPicker | undefined;
       let publishedRecords = records;
@@ -199,7 +225,8 @@ export async function pickInTui(
       let textProjectionTimer: ReturnType<typeof setTimeout> | undefined;
       let currentRange = `${state.scope}:${state.archiveFilter}`;
       const inFlight = new Set<string>();
-      const attempted = new Set<string>();
+      // A stale-plan reload can replace the remote snapshot without changing its fingerprint.
+      const attempted = new Map<string, SessionRecord["remote"]>();
       const textKey = (record: SessionRecord): string => {
         if (record.remote !== undefined)
           return `${record.info.path}\0${remoteFingerprint(record) ?? ""}`;
@@ -208,6 +235,21 @@ export async function pickInTui(
       };
       const project = (): void => {
         state.setRecords(texts.project(publishedRecords, state.fullText));
+      };
+      const rejectCheck = (error: CompanionFailure) => {
+        if (closed || !error.definite) return;
+        for (const remote of catalog.rejectCheck(error, publishedRecords))
+          texts.forgetRemoteBody(remote);
+        publishedRecords = publishedRecords.map((row) =>
+          catalog.projectCheck(row),
+        );
+        project();
+        tui.requestRender();
+      };
+      const failedBeforeWrite = (check?: PickerCheck) => {
+        if (!check?.failure || check.writing) return false;
+        if (check.current()) rejectCheck(check.failure);
+        return true;
       };
       const scheduleTextProjection = (
         token: number,
@@ -258,18 +300,35 @@ export async function pickInTui(
         for (const record of publishedRecords) {
           if (inFlight.size >= 10) break;
           const key = textKey(record);
-          if (inFlight.has(key) || attempted.has(key)) continue;
+          if (inFlight.has(key)) continue;
+          if (attempted.has(key) && attempted.get(key) === record.remote) continue;
           if (texts.has(record)) continue;
           inFlight.add(key);
-          attempted.add(key);
+          attempted.set(key, record.remote);
           const token = textToken,
             stableLoad = catalogComplete ? loadToken : undefined,
             controller = textController,
             epoch = texts.epoch;
+          let omitted = false;
+          const current = () =>
+            !closed &&
+            token === textToken &&
+            !controller.signal.aborted &&
+            epoch === texts.epoch &&
+            publishedRecords.some((row) => row.remote === record.remote);
           void texts
             .scan(record, {
               signal: controller.signal,
               requestId: `picker-text-${token}`,
+              acceptRemote: () => {
+                // A mixed reload publishes live rows before replaying the same
+                // remote references. A discarded scan is not a failed attempt.
+                if (!current()) {
+                  omitted = true;
+                  return false;
+                }
+                return !!record.remote && catalog.acceptCheck(record.remote);
+              },
             })
             .then(() => {
               if (
@@ -291,6 +350,13 @@ export async function pickInTui(
                 token === textToken &&
                 !controller.signal.aborted
               ) {
+                if (error instanceof CompanionFailure) {
+                  // A failure still belongs to a temporarily hidden cached row.
+                  // Do not reissue a failed request just because it is replayed.
+                  if (epoch !== texts.epoch || !record.remote) return;
+                  if (!current() && !catalog.retains(record.remote)) return;
+                  rejectCheck(error);
+                }
                 ctx.ui.notify(
                   `Full-text search failed: ${errorMessage(error)}`,
                   "warning",
@@ -305,7 +371,7 @@ export async function pickInTui(
             .finally(() => {
               if (token !== textToken) return;
               inFlight.delete(key);
-              if (epoch !== texts.epoch) attempted.delete(key);
+              if (omitted || epoch !== texts.epoch) attempted.delete(key);
               pumpText();
             });
         }
@@ -391,9 +457,10 @@ export async function pickInTui(
             );
             // Progress is per slug, so even a locally complete batch can be
             // intermediate for the overall multi-slug request.
-            const frame = next.length
-              ? waitForFrame(controller.signal)
-              : undefined;
+            const frame =
+              next.length || remoteProgress()
+                ? waitForFrame(controller.signal)
+                : undefined;
             tui.requestRender();
             if (frame) await frame;
           },
@@ -421,6 +488,7 @@ export async function pickInTui(
         // Invalidate the in-flight load before aborting so its rejection does
         // not surface as an error after the picker has closed.
         closed = true;
+        lifetime.abort();
         unsubscribeMutations();
         stopText();
         loadToken++;
@@ -438,6 +506,11 @@ export async function pickInTui(
 
       let dialog: MoveDialog | undefined;
       picker = new SessionPicker({
+        scanningRemote: () => remoteProgress() && !state.loadingTotal,
+        remoteLabel: (row) =>
+          row.remote && catalog.needsCheck(row.remote)
+            ? `[companions unchecked] ${displayTitle(row.info)}`
+            : undefined,
         moveDialog: () => dialog,
         onMove(data) {
           if (matchesKey(data, "ctrl+b")) {
@@ -507,7 +580,34 @@ export async function pickInTui(
             });
           }
         },
-        onResume: (record) => finish(record),
+        onResume: async (record) => {
+          const remote = record.remote;
+          if (!remote) return finish(record);
+          if (
+            !remote.summary ||
+            !record.actionable ||
+            catalog.projectCheck(record) !== record
+          ) {
+            ctx.ui.notify(
+              remote.error ?? "Invalid session destination",
+              "warning",
+            );
+            return;
+          }
+          const current = bindSnapshot(record);
+          try {
+            await checkCompanions(
+              createRcloneClient(),
+              { layout: remote.layout, summary: remote.summary },
+              lifetime.signal,
+            );
+            if (current() && catalog.acceptCheck(remote)) finish(record);
+          } catch (error) {
+            if (!current()) return;
+            if (error instanceof CompanionFailure) rejectCheck(error);
+            ctx.ui.notify(errorMessage(error), "warning");
+          }
+        },
         onCancel: () => finish(null),
         waitForAction: (record) => {
           if (record.remote !== undefined) return true;
@@ -548,13 +648,23 @@ export async function pickInTui(
           if (state.fullText) pumpText();
         },
         onToggleArchive: (record) => {
+          const check = plans.get(record);
+          if (record.remote && !check?.current()) return;
           const physical = capturedPaths(record);
           let changed = false;
-          return toggleArchive(pi, ctx, record, (result) => {
-            changed = result.performed || result.mutationUncertain;
-            consumeMutation(result, physical);
-          })
+          return toggleArchive(
+            pi,
+            ctx,
+            record,
+            (result) => {
+              changed = result.performed || result.mutationUncertain;
+              if (!check?.failure || check.writing)
+                consumeMutation(result, physical);
+            },
+            check,
+          )
             .then(() => {
+              if (failedBeforeWrite(check)) return;
               if (record.remote) catalog.forgetRemote();
               if (changed || record.remote) reload(state.scope);
             })
@@ -590,10 +700,19 @@ export async function pickInTui(
         onDelete: (record) => {
           const physical = capturedPaths(record);
           if (record.remote !== undefined) {
-            return deleteRemoteSession(ctx, record, (result) => {
-              consumeMutation(result, physical);
-            })
+            const check = plans.get(record);
+            if (!check?.current()) return;
+            return deleteRemoteSession(
+              ctx,
+              record,
+              (result) => {
+                if (!check?.failure || check.writing)
+                  consumeMutation(result, physical);
+              },
+              check,
+            )
               .then(() => {
+                if (failedBeforeWrite(check)) return;
                 catalog.forgetRemote();
                 reload(state.scope);
               })
@@ -651,7 +770,13 @@ export async function pickInTui(
           ),
         onPlanRefused: (reason) =>
           ctx.ui.notify(planRefusedMessage(reason), "warning"),
+        planCurrent: (record) => !record.remote || plans.get(record)?.current() === true,
         onPlanError: (error) => {
+          if (error instanceof CompanionFailure) {
+            rejectCheck(error);
+            ctx.ui.notify(error.message, "warning");
+            return;
+          }
           catalog.forgetRemote();
           ctx.ui.notify(
             `Failed to check session operation: ${errorMessage(error)}`,

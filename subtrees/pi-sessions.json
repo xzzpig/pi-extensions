@@ -12,6 +12,7 @@
   "lastSyncedAt": "2026-12-17T01:45:00+08:00",
   "notes": "Session browser/archive plugin. Fork adds a per-archived-session sidecar metadata file, configurable archive storage (local PI_SESSIONS_ARCHIVE_DIR root or rclone remote with noninteractive CLI transport), and progressive, on-demand session loading so the picker never scans a JSONL body it does not need. Local session relocation via /move-session and picker Ctrl+G supports single sessions and families. Behaviour contracts live in openspec/specs/session-catalog/ and openspec/specs/session-relocation/.",
   "reapplyOnSync": [
+    "src/picker.ts 保留远端扫描提示、未核验标签、异常行仅显示文件名和原因、异步打开互斥及旧快照计划结果拦截；src/commands.ts 透传交互恢复与确认操作的核验上下文。",
     "src/index.ts delegates nonempty /archive arguments to fork/batch-archive/command.ts; keep Ctrl+B in fork/pick-in-tui.ts and final local beforeWrite guard.",
     "src/index.ts 注册 fork/move/command.ts；src/picker.ts 保留局部 Ctrl+G、对话框输入/渲染与鼠标保护、提示接缝；test/lifecycle.test.ts 在精确命令清单加入 move-session。THIRD_PARTY_NOTICES.md 保留 pi-move-session 许可。",
     "package.json keeps the scoped @xzzpig/pi-sessions identity, FORK-CHANGELOG.md route, FORK.md files allowlist, pinned SDK 1.4.0 and test:oracle/setup-baseline entry point.",
@@ -29,6 +30,7 @@
     "Keep the ListView adapter releaseRenderedRows invalidation silent to avoid rescheduling a closed picker. Keep tsx for Node tests and bench while the kit exports raw TypeScript under node_modules."
   ],
   "doNotReintroduce": [
+    "交互浏览远端目录不得递归或后台核验伴生文件，不得以顶层快照替代严格操作预检，不给非交互恢复增加核验限制。",
     "Never ignore invalid /archive arguments and schedule the current session; do not batch from visible rows or mtime-only timestamps.",
     "迁移不得依赖 trash、查询归档、将嵌套会话提升至顶层或在目标校验及必要的进程交接之前删除原件。",
     "Never derive archive state from the sidecar files: a session is archived iff its JSONL lives under the configured archive root.",

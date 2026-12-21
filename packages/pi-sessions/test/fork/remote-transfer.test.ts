@@ -1643,6 +1643,14 @@ test("restore preflight reports missing and uninspectable companion states", () 
         filename: missing.layout.filename,
       }),
     );
+    const interactiveError = await captureTransferError(() =>
+      restoreSessionFromRemote(makeClient(fixture), LOCATION, {
+        slug,
+        filename: missing.layout.filename,
+      }, { interactive: {} }),
+    );
+    assert.ok(includesItem(interactiveError.report.unconfirmed, "remote", missing.paths[2]!));
+    assert.ok(includesItem(interactiveError.report.missing, "remote", missing.paths[1]!));
     assert.equal(missingError.phase, "preflight");
     assert.ok(includesItem(missingError.report.retained, "remote", missing.layout.summaryPath));
     assert.ok(includesItem(missingError.report.retained, "remote", missing.layout.jsonlPath));
@@ -2717,4 +2725,63 @@ test("restore cleanup reports unconfirmed removal when a failed delete cannot be
     assert.equal(existsSync(remoteLocal(fixture, layout.jsonlPath)), true);
     assert.equal(existsSync(remoteLocal(fixture, layout.summaryPath)), true);
     assertNoStaging();
+  }));
+
+test("interactive plans supplement unknown child sizes before restore or deletion, including new descendants", () =>
+  withFixture(async (f) => {
+    const { planRemoteDelete, planRemoteRestore } = await import(
+      "../../src/fork/storage/remote-actions.ts"
+    );
+    const parent = liveFile(ID),
+      child = liveFile(ID2),
+      key = { slug, filename: basename(parent) };
+    const c = makeClient(f);
+    seedSession(parent, ID);
+    await archiveSessionToRemote(c, LOCATION, parent);
+    const before = await planRemoteDelete(c, LOCATION, key, {
+      interactive: {},
+    });
+    assert.equal(before.sessions, 1);
+    seedSession(child, ID2, ["child"], { parent });
+    const note = join(dirname(child), basename(child, ".jsonl"), "note");
+    mkdirSync(dirname(note), { recursive: true });
+    writeFileSync(note, "ok");
+    await archiveSessionToRemote(c, LOCATION, child);
+    const list = c.lsjson.bind(c),
+      stat = c.stat.bind(c);
+    c.lsjson = async (...args) => {
+      const rows = await list(...args);
+      for (const row of rows) if (row.Path?.endsWith("/note")) delete row.Size;
+      return rows;
+    };
+    let unknown = true;
+    c.stat = async (...args) => {
+      const entry = await stat(...args);
+      if (entry && unknown && args[0].endsWith("/note")) delete entry.Size;
+      return entry;
+    };
+    const start = readInvocations(f).length;
+    for (const action of [restoreRemoteSubtree, deleteRemoteSubtree]) {
+      const interactive = {
+        confirmed: before.targets.map((target) => ({
+          ...target,
+          location: LOCATION,
+        })),
+      };
+      await assert.rejects(
+        action(c, LOCATION, key, { interactive }),
+        /Cannot verify size/,
+      );
+    }
+    assert.ok(
+      readInvocations(f)
+        .slice(start)
+        .every((call) => ["cat", "lsjson"].includes(call.command)),
+    );
+    assert.ok(!existsSync(parent) && !existsSync(child));
+    unknown = false;
+    for (const plan of [planRemoteDelete, planRemoteRestore]) {
+      const valid = await plan(c, LOCATION, key, { interactive: {} });
+      assert.ok(valid.kind === "ok" && valid.sessions === 2);
+    }
   }));

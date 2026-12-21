@@ -1,3 +1,4 @@
+import { comparableSize } from "./remote-companion-check.ts";
 import {
   RcloneError,
   type RcloneClient,
@@ -25,6 +26,12 @@ export interface RemoteCatalogEntry {
   summaryFile?: RemoteObservedAttributes;
 }
 
+// Keep identity for interactive preflight without exposing a usable summary on abnormal rows.
+export class CompanionEvidence {
+  readonly issues = new Map<RemoteCatalogEntry, RemoteSummary>();
+  readonly incompleteSizes = new Set<RemoteSummary>();
+}
+
 export interface RemoteCatalogProgress {
   loaded: number;
   total: number;
@@ -33,6 +40,9 @@ export interface RemoteCatalogProgress {
 export interface RemoteCatalogListOptions {
   signal?: AbortSignal;
   batchSize?: number;
+  evidence?: CompanionEvidence | undefined;
+  /** Picker only: defer companion reads and publish the count before cat. */
+  onBrowseCount?: (total: number) => unknown;
   /** Restrict summary reads, never the payload listing used to validate each manifest. */
   includeSession?: (filename: string) => boolean;
   onBatch?: (
@@ -139,7 +149,8 @@ async function inspectRemoteSession(
   layout: RemoteSessionLayout,
   jsonlEntry: RcloneLsjsonEntry,
   summaryEntry: RcloneLsjsonEntry | undefined,
-  files: ReadonlyMap<string, RcloneLsjsonEntry>,
+  files: ReadonlyMap<string, RcloneLsjsonEntry> | undefined,
+  evidence: CompanionEvidence | undefined,
   signal: AbortSignal | undefined,
 ): Promise<RemoteCatalogEntry> {
   if (!summaryEntry)
@@ -185,26 +196,22 @@ async function inspectRemoteSession(
       jsonlEntry,
       summaryEntry,
     );
-  for (const companion of summary.companions) {
-    const listed = files.get(companion.path);
-    if (!listed)
-      return abnormalEntry(
-        layout,
-        `Missing remote payload: ${companion.path}`,
-        jsonlEntry,
-        summaryEntry,
-      );
-    const listedAttributes = remoteAttributes(listed);
-    if (
-      listedAttributes.size !== undefined &&
-      listedAttributes.size !== companion.size
-    )
-      return abnormalEntry(
-        layout,
-        `Remote payload size mismatch for ${companion.path}: expected ${companion.size}, found ${listedAttributes.size}`,
-        jsonlEntry,
-        summaryEntry,
-      );
+  if (files) {
+    for (const companion of summary.companions) {
+      const listed = files.get(companion.path);
+      const size = listed && remoteAttributes(listed).size;
+      if (listed && (size === undefined || (evidence && !comparableSize(size)))) {
+        evidence?.incompleteSizes.add(summary);
+        continue;
+      }
+      if (size === companion.size) continue;
+      const reason = !listed
+        ? `Missing remote payload: ${companion.path}`
+        : `Remote payload size mismatch for ${companion.path}: expected ${companion.size}, found ${size}`;
+      const abnormal = abnormalEntry(layout, reason, jsonlEntry, summaryEntry);
+      evidence?.issues.set(abnormal, summary);
+      return abnormal;
+    }
   }
   return {
     layout,
@@ -225,7 +232,7 @@ export async function listRemoteSessions(
     throw new Error(`Invalid remote session directory: ${slug}`);
   const directory = `${remoteArchiveTarget(location)}/${slug}`;
   const lsjsonOptions: RcloneLsjsonOptions = {
-    recursive: true,
+    ...(options.onBrowseCount ? {} : { recursive: true }),
     filesOnly: true,
     noMimeType: true,
     ...runOptions(options.signal),
@@ -287,6 +294,7 @@ export async function listRemoteSessions(
     await options.onBatch?.([], { loaded: 0, total: 0 });
     return [];
   }
+  await options.onBrowseCount?.(total);
   const batchSize = Math.max(
     1,
     Math.floor(options.batchSize ?? REMOTE_SUMMARY_BATCH_SIZE),
@@ -303,7 +311,8 @@ export async function listRemoteSessions(
           candidate.layout,
           candidate.jsonlEntry,
           candidate.summaryEntry,
-          files,
+          options.onBrowseCount ? undefined : files,
+          options.evidence,
           options.signal,
         ),
       ),

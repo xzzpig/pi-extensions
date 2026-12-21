@@ -1,3 +1,4 @@
+import type { InteractiveCheck } from "./storage/remote-companion-check.ts";
 import { existsSync, realpathSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import { descendantFiles } from "../archive.ts";
@@ -300,6 +301,7 @@ export async function deleteRemoteSession(
   ctx: { ui: { notify(message: string, level?: string): void } },
   record: SessionRecord,
   onMutation?: (result: MutationResult) => void,
+  interactive?: InteractiveCheck,
 ): Promise<
   DeleteResult & {
     sessions: number;
@@ -331,7 +333,7 @@ export async function deleteRemoteSession(
         client,
         remote.location,
         { slug: remote.layout.slug, filename: remote.layout.filename },
-        { expected: remote },
+        { expected: remote, interactive },
       );
       result = {
         ...result,

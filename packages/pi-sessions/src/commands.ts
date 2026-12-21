@@ -35,6 +35,7 @@ import { fileIdentity, managedSessionPath, regularSession, sameFile, twinInTree 
 import { forgetScanCache } from "./fork/lite-session-info.ts";
 import { toggleRemoteArchive } from "./fork/remote-operations.ts";
 import { ArchiveConfigError } from "./fork/storage/config.ts";
+import type { InteractiveCheck } from "./fork/storage/remote-companion-check.ts";
 import { resume } from "./fork/resume.ts";
 import { pickInTui } from "./fork/pick-in-tui.ts";
 import {
@@ -101,6 +102,7 @@ export async function toggleArchive(
 	ctx: SessionCtx,
 	record: SessionRecord,
 	onMutation?: (result: MutationResult) => void,
+	interactive?: InteractiveCheck,
 ): Promise<{ moved: string[]; deferred: boolean }> {
 	const mutation = beginMutation();
 	let moved: string[] = [];
@@ -110,7 +112,7 @@ export async function toggleArchive(
 	let detail: MutationResult;
 	try {
 		assertDistinctSessionRoots();
-		const remote = await toggleRemoteArchive(ctx, record, mutation, () => deferArchive(pi, ctx));
+		const remote = await toggleRemoteArchive(ctx, record, mutation, () => deferArchive(pi, ctx), interactive);
 		if (remote !== undefined) {
 			moved = remote.moved;
 			deferred = remote.deferred;
@@ -340,5 +342,5 @@ export async function runSessions(pi: ExtensionAPI, ctx: ExtensionCommandContext
 		ctx.ui.notify(`Cannot open ${filename}: ${chosen.remote?.error ?? "Remote session is unavailable"}`, "warning");
 		return;
 	}
-	await resume(ctx, chosen);
+	await resume(ctx, chosen, undefined, ctx.mode === "tui");
 }

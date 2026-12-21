@@ -1751,3 +1751,158 @@ test("local active rows can match a remote parent through the relative key", () 
     assert.equal(childRow.resolvedParentPath, parent.layout.jsonlPath);
     assert.equal(childRow.info.parentSessionPath, externalParent);
   }));
+
+test("interactive snapshots publish top-level counts before cat without inspecting companions", async () => {
+  await withFixture(async (fixture) => {
+    const a = seedRemoteSession(fixture, {
+      filename: "a.jsonl",
+      companions: { "a/note": "ok" },
+    });
+    rmSync(join(dirname(a.bodyPath), "a/note"));
+    seedRemoteSession(fixture, { filename: "b.jsonl", rawSummary: "!" });
+    seedRemoteSession(fixture, {
+      filename: "c.jsonl",
+      summary: { jsonl: { path: "c.jsonl", size: 99999 } },
+    });
+    seedOrphanSummary(fixture, "d.jsonl", "orphan");
+    const remoteClient = makeClient(fixture);
+    const catalog = new SessionCatalog({ interactive: true });
+    const options = { sources: ["archive"] as const, remoteClient };
+    const events: string[] = [];
+    let release!: () => void, ready!: () => void;
+    const gate = new Promise<void>((r) => {
+      release = r;
+    });
+    const counted = new Promise<void>((r) => {
+      ready = r;
+    });
+    const loading = catalog.load("current", CWD, {
+      ...options,
+      onProgress: async (_, p) => {
+        events.push(`${p.loaded}/${p.total}`);
+        if (!p.loaded && p.total) {
+          ready();
+          await gate;
+        }
+      },
+    });
+    await counted;
+    const calls = readInvocations(fixture);
+    assert.deepEqual(
+      calls.map((c) => c.command),
+      ["lsjson"],
+    );
+    assert.ok(!calls[0]!.args.includes("--recursive"));
+    release();
+    const rows = await loading;
+    assert.deepEqual(events, ["0/0", "0/3", "3/3"]);
+    assert.deepEqual(
+      rows.filter((r) => r.actionable).map((r) => r.info.path),
+      [a.layout.jsonlPath],
+    );
+    assert.equal(rows.length, 3);
+    await catalog.load("current", CWD, options);
+    const cats = readInvocations(fixture).slice(1);
+    assert.equal(cats.length, 3);
+    assert.ok(
+      cats.every(
+        (c) => c.command === "cat" && !c.args.at(-1)?.endsWith(".jsonl"),
+      ),
+    );
+    const strict = await new SessionCatalog().load("current", CWD, options);
+    assert.match(
+      strict.find((r) => r.info.path === a.layout.jsonlPath)?.remote?.error ??
+        "",
+      /Missing remote payload/,
+    );
+    assert.deepEqual(await catalog.load("current", OTHER_CWD, options), []);
+  });
+});
+
+test("companion check distinguishes missing, unknown, cancelled and retry", async () => {
+  const { checkCompanions, CompanionFailure } = await import(
+    "../../src/fork/storage/remote-companion-check.ts"
+  );
+  await withFixture(async (f) => {
+    const a = seedRemoteSession(f, {
+      filename: "a.jsonl",
+      companions: { "a/n": "ok" },
+    });
+    const c = makeClient(f);
+    let count = 0;
+    c.stat = async (path) => {
+      assert.equal(path, a.layout.directory + "/a/n");
+      count++;
+      return { Size: 2, Path: "n", Name: "n" };
+    };
+    await checkCompanions(c, {
+      ...a,
+      summary: { ...a.summary, companions: [] },
+    });
+    assert.equal(count, 0);
+    await assert.rejects(checkCompanions(c, a, AbortSignal.abort()), {
+      name: "AbortError",
+    });
+    const pass = c.stat;
+    for (const [size, definite] of [
+      [null, true],
+      [3, true],
+      [-1, false],
+      [undefined, false],
+      ["error", false],
+    ] as const) {
+      c.stat = async () => {
+        if (size === "error") throw new Error("offline");
+        return size === null
+          ? undefined
+          : {
+              Path: "n",
+              Name: "n",
+              ...(size === undefined ? {} : { Size: size }),
+            };
+      };
+      await assert.rejects(
+        checkCompanions(c, a),
+        (e) => e instanceof CompanionFailure && e.definite === definite,
+      );
+    }
+    c.stat = pass;
+    await checkCompanions(c, a);
+    assert.equal(count, 1);
+  });
+});
+
+test("a companion failure survives subsequent batches but not a new snapshot", () =>
+  withFixture(async (fixture) => {
+    const { CompanionFailure } = await import(
+      "../../src/fork/storage/remote-companion-check.ts"
+    );
+    const first = seedRemoteSession(fixture, {
+      filename: "a.jsonl",
+      companions: { "a/file": "hello" },
+    });
+    seedRemoteSession(fixture, { filename: "b.jsonl" });
+    const catalog = new SessionCatalog({ interactive: true });
+    const options = {
+      sources: ["archive"] as const,
+      remoteClient: makeClient(fixture),
+      remoteBatchSize: 1,
+    };
+    const final = await catalog.load("current", CWD, {
+      ...options,
+      onProgress(rows, progress) {
+        if (progress.loaded === 1) {
+          catalog.rejectCheck(new CompanionFailure(first, "missing"), rows);
+          assert.equal(catalog.acceptCheck(rows[0]!.remote!), false);
+        }
+      },
+    });
+    for (const rows of [final, await catalog.load("current", CWD, options)]) {
+      const row = rows.find((item) => item.info.path === first.layout.jsonlPath);
+      assert.equal(row?.actionable, false);
+      assert.equal(row?.remote?.error, "missing");
+    }
+    catalog.forgetRemote();
+    const fresh = await catalog.load("current", CWD, options);
+    assert.ok(fresh.every((row) => row.actionable));
+  }));

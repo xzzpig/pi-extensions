@@ -1,3 +1,9 @@
+import {
+  beginInteractiveWrite,
+  checkCompanions,
+  CompanionFailure,
+  type InteractiveCheck,
+} from "./remote-companion-check.ts";
 import { noteRead } from "../io-probe.ts";
 import { lstatSync } from "node:fs";
 import { sessionIdFromFile, sessionsRoot } from "../../paths.ts";
@@ -20,6 +26,7 @@ import {
 } from "../rclone/client.ts";
 import type { RcloneArchiveLocation } from "./config.ts";
 import {
+  CompanionEvidence,
   listRemoteSessions,
   listRemoteSlugs,
   type RemoteCatalogEntry,
@@ -149,6 +156,7 @@ export type RemoteRestoreOutcome =
   | { kind: "refused"; reason: RemoteRefusalReason };
 
 export interface RemoteOperationOptions {
+  interactive?: InteractiveCheck | undefined;
   signal?: AbortSignal;
   expected?: RemoteSessionRef;
   /** Local live files whose session branch must not be restored or moved. */
@@ -292,6 +300,7 @@ async function assertTargetCompanionOwnership(
   client: RcloneClient,
   target: { layout: RemoteSessionLayout; summary: RemoteSummary },
   signal: AbortSignal | undefined,
+  check?: InteractiveCheck,
 ): Promise<void> {
   try {
     await assertRemoteCompanionOwnership(
@@ -299,6 +308,7 @@ async function assertTargetCompanionOwnership(
       target.layout,
       target.summary,
       runOptions(signal),
+      check,
     );
   } catch (error) {
     if (error instanceof RemoteSummaryError)
@@ -313,6 +323,7 @@ async function listAllEntries(
   client: RcloneClient,
   location: RcloneArchiveLocation,
   signal: AbortSignal | undefined,
+  evidence?: CompanionEvidence,
 ): Promise<RemoteCatalogEntry[]> {
   const slugs = await listRemoteSlugs(client, location, runOptions(signal));
   const entries: RemoteCatalogEntry[] = [];
@@ -321,7 +332,7 @@ async function listAllEntries(
       client,
       location,
       slug,
-      runOptions(signal),
+      { ...runOptions(signal), evidence },
     );
     entries.push(...listed);
   }
@@ -400,6 +411,71 @@ function collectRemoteSubtree(
   return result;
 }
 
+function checkListedIssues(
+  entries: RemoteCatalogEntry[],
+  layout: RemoteSessionLayout,
+  options: RemoteOperationOptions,
+  evidence?: CompanionEvidence,
+): void {
+  const check = options.interactive;
+  if (!check || !evidence?.issues.size) return;
+  // Reconstruct only the read-side tree: abnormal entries never become write targets.
+  const candidates: ActionableRemoteEntry[] = [];
+  for (const entry of entries) {
+    const summary = entry.summary ?? evidence.issues.get(entry);
+    if (summary) candidates.push({ ...entry, summary });
+  }
+  const root = candidates.find((e) => e.layout.jsonlPath === layout.jsonlPath);
+  if (!root || !matchesExpected(root, options.expected)) return;
+  const confirmed = new Map(
+    check.confirmed?.map((item) => [item.layout.jsonlPath, item]),
+  );
+  const tree = confirmed.size
+    ? collectRemoteSubtree(candidates, root, (entry) =>
+        protectedRemoteSession(entry.layout, options.protect ?? []),
+      )
+    : [root];
+  for (const item of tree) {
+    if (!item.error) continue;
+    const old = confirmed.get(item.layout.jsonlPath);
+    if (item !== root && (!old || !matchesExpected(item, old))) continue;
+    check.failure = new CompanionFailure(item, item.error);
+    throw check.failure;
+  }
+}
+
+async function checkTargets(
+  client: RcloneClient,
+  targets: RemotePlannedSession[],
+  options: RemoteOperationOptions,
+  evidence?: CompanionEvidence,
+) {
+  for (const target of targets) {
+    if (options.interactive && evidence?.incompleteSizes.has(target.summary)) {
+      try {
+        await checkCompanions(client, target, options.signal);
+      } catch (error) {
+        if (error instanceof CompanionFailure)
+          options.interactive.failure = error;
+        throw error;
+      }
+    }
+    if (options.interactive) options.interactive.inspecting = target;
+    await assertTargetCompanionOwnership(
+      client,
+      target,
+      options.signal,
+      options.interactive,
+    );
+  }
+  if (options.interactive) {
+    options.interactive.confirmed = targets.map((target) => ({
+      ...target,
+      location: target.layout.location,
+    }));
+  }
+}
+
 export async function planRemoteDelete(
   client: RcloneClient,
   location: RcloneArchiveLocation,
@@ -407,7 +483,9 @@ export async function planRemoteDelete(
   options: RemoteOperationOptions = {},
 ): Promise<RemoteDeletePlan> {
   const layout = remoteSessionLayout(location, key);
-  const entries = await listAllEntries(client, location, options.signal);
+  const evidence = options.interactive ? new CompanionEvidence() : undefined;
+  const entries = await listAllEntries(client, location, options.signal, evidence);
+  checkListedIssues(entries, layout, options, evidence);
   const selected = entries.find(
     (entry) => entry.layout.jsonlPath === layout.jsonlPath,
   );
@@ -436,8 +514,7 @@ export async function planRemoteDelete(
     deletePaths: sessionDeletePaths(parent),
   }));
 
-  for (const target of targets)
-    await assertTargetCompanionOwnership(client, target, options.signal);
+  await checkTargets(client, targets, options, evidence);
 
   const deletePaths: string[] = [];
   const seen = new Set<string>();
@@ -465,6 +542,7 @@ export async function deleteRemoteSubtree(
   const plan = await planRemoteDelete(client, location, key, options);
   const deletedPaths: string[] = [];
   const run = runOptions(options.signal);
+  beginInteractiveWrite(options.interactive, plan.targets[0]!);
   for (const [index, path] of plan.deletePaths.entries()) {
     try {
       await client.deletefile(path, run);
@@ -568,12 +646,14 @@ export async function planRemoteRestore(
   const protect = options.protect ?? [];
   if (protectedRemoteSession(layout, protect))
     return { kind: "refused", reason: "protected" };
+  const evidence = options.interactive ? new CompanionEvidence() : undefined;
   const entries = await listRemoteSessions(
     client,
     location,
     key.slug,
-    runOptions(options.signal),
+    { ...runOptions(options.signal), evidence },
   );
+  checkListedIssues(entries, layout, options, evidence);
   const actionable = actionableEntries(entries);
   const selected = actionable.find(
     (entry) => entry.layout.jsonlPath === layout.jsonlPath,
@@ -619,8 +699,7 @@ export async function planRemoteRestore(
     }
     targets.push(plannedSession(entry));
   }
-  for (const target of targets)
-    await assertTargetCompanionOwnership(client, target, options.signal);
+  await checkTargets(client, targets, options, evidence);
   return {
     kind: "ok",
     sessions: targets.length,
@@ -646,6 +725,7 @@ export async function restoreRemoteSubtree(
   });
   for (const [index, target] of plan.targets.entries()) {
     try {
+      if (options.interactive) options.interactive.inspecting = target;
       const result = await restoreSessionFromRemote(
         client,
         location,
@@ -653,6 +733,7 @@ export async function restoreRemoteSubtree(
         {
           ...(options.signal === undefined ? {} : { signal: options.signal }),
           expected: { location, ...target },
+          interactive: options.interactive,
         },
       );
       results.push(result);
