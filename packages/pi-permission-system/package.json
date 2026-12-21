@@ -1,6 +1,6 @@
 {
   "name": "@xzzpig/pi-permission-system",
-  "version": "1.10.0",
+  "version": "1.10.1",
   "description": "Permission enforcement extension for the Pi coding agent. Fork of @gotgenes/pi-permission-system (v53.0.0) with configurable wrapper-floor behavior.",
   "type": "module",
   "exports": {

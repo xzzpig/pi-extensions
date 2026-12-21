@@ -72,6 +72,7 @@
     }
   ],
   "reapplyOnSync": [
+    "Keep extension.ts passing the session-scoped profile change event emitter to the fork snapshot publisher; announce registration and all settled selections including rollback.",
     "Preserve the fork-write-guard.ts session-local additive denyWrite service and config seam for direct tools and Bash.",
     "forward filesystem.allowDevices in sandbox-runtime.ts, retain extension.ts device-access state wiring and the single recordSandboxInitializationFailure call into the fork-only startup helper (failure classification and error construction stay outside upstream), plus its devicePlatformError guard BEFORE the unsupported-platform fallback (nonempty requests must fail closed on every non-Linux platform), and preserve publishConfig.executableFiles for both bundled apply-seccomp binaries (pnpm otherwise packs them as 0644)",
     "the sandboxManagerFactory seam, the tool-display decoration, the profile layer, the inherit-not-force rule for network.disabled/filesystem.disabled (an unprovided switch follows the baseline; validateProfileConfig still rejects a profile that sets disabled: true) and the filesystem.allowRead union rule (a profile's allowRead extends the inherited list in both merge paths — single profile and same-name project profile — because replacing it made every path outside the project unreadable)",

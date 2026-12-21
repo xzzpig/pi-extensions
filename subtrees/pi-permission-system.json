@@ -53,6 +53,7 @@
     }
   ],
   "reapplyOnSync": [
+    "Keep src/index.ts registering fork-profile-events after session initialization, refreshing after agentPrep.handle with cached identity fallback, and permission-manager.ts exposing the cached selected profile name from profile-scope.ts, including pinned selections.",
     "four-layer resolveProfileScopes + manager spread",
     "RuleOrigin union members",
     "makeCommandUnit keeps fork classifyWrapperCommand emission (wrapper + inner units), upstream home/argument spellings and floorExemptionOf against redirectedScope(node, scope); classification receives the upstream WordReader to recognize literal quoted sudo names, ArgumentSpeller to retain source-aligned inner/executed spellings, and the timed-subshell flag so separately descended subshells are not treated as uncertain wrapper arguments; BashCommand/UnitFacts carry executedSpellings; collectTimedSubshell emits its already-descended subshell once without an extra fork wrapper inner unit. collectCommands must save and restore the module-level activeParseProgram around each walk: an opaque payload is re-parsed by re-entering collectCommands, and clearing the parser in finally strips it from the outer walk so later wrappers degrade to payloadUnresolved/ask (nested-parse-program.fork.test.ts).",

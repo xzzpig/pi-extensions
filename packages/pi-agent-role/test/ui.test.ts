@@ -23,7 +23,7 @@ interface Harness {
 function makeHarness(
   title: string,
   options: readonly PickerOption<string>[],
-  status?: string,
+  status?: string | (() => string),
 ): Harness {
   let component:
     | { render(width: number): string[]; handleInput(data: string): void }
@@ -156,4 +156,26 @@ describe("role picker", () => {
     interrupted.press(INPUT.ctrlC);
     await expect(interrupted.result).resolves.toBeUndefined();
   });
+});
+
+it("updates the current marker and summary without moving the cursor", async () => {
+  let name = "dev";
+  const h = makeHarness(
+    "Sandbox",
+    ["dev", "opsx-explore"].map((value) => ({
+      value,
+      label: value,
+      get current() {
+        return value === name;
+      },
+    })),
+    () => `sandbox ${name}`,
+  );
+  h.press("j");
+  expect(h.rendered()).toContain("● dev");
+  name = "opsx-explore";
+  expect(h.rendered()).toContain("sandbox opsx-explore");
+  expect(h.rendered()).toContain("→ ● opsx-explore");
+  h.press(INPUT.escape);
+  await expect(h.result).resolves.toBeUndefined();
 });

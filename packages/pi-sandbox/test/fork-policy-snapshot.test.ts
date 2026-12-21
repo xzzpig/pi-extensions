@@ -92,6 +92,7 @@ async function fixture(
     refreshOnCreate: false,
     allowModelNetwork: false,
   });
+  const profileEvents: unknown[] = [];
   const loader = new sdk.DefaultResourceLoader({
     cwd: root,
     agentDir,
@@ -100,7 +101,11 @@ async function fixture(
     noContextFiles: true,
     noPromptTemplates: true,
     noThemes: true,
-    extensionFactories: [registerSandbox],
+    extensionFactories: [registerSandbox, (pi) => {
+      pi.events.on("pi-sandbox:profile-changed:v1", (event) => {
+        profileEvents.push(event);
+      });
+    }],
   });
   await loader.reload();
   const manager = sdk.SessionManager.create(root, path.join(root, "sessions"));
@@ -144,6 +149,7 @@ async function fixture(
   );
   return {
     root,
+    profileEvents,
     engine: captured.manager,
     config,
     configFile,
@@ -362,6 +368,7 @@ test("failed refresh cannot leave the previous runtime advertised as effective",
   assert.equal(before.filesystemEnforced, true);
   fail = true;
   const result = await f.service.setProfile("strict");
+  assert.equal(f.profileEvents.length, 2);
   assert.equal(result.ok, false);
   const after = f.service.getPolicySnapshot();
   assert.equal(after.initialized, false);
@@ -437,4 +444,40 @@ test("overlapping initialize/reset cannot resurrect readiness through a later co
     dispose();
     await manager.reset();
   }
+});
+
+test("announces service availability and every settled selection", async () => {
+  const f = await fixture({ enabled: false });
+  const event = { sessionId: f.sessionId };
+  assert.deepEqual(f.profileEvents, [event]);
+  await f.service.setProfile("strict");
+  await f.service.setProfile("strict");
+  await f.service.setProfile("missing");
+  assert.deepEqual(f.profileEvents, Array(4).fill(event));
+  await f.service.setProfile(undefined);
+  assert.deepEqual(f.profileEvents, Array(5).fill(event));
+  await f.close();
+  await f.service.setProfile(undefined);
+  assert.equal(f.profileEvents.length, 5);
+});
+
+test('only the live publisher notifies, even across same-ID replacement', async () => {
+  const { createPolicySnapshotController } = await import('../src/fork-policy-snapshot.ts');
+  const make = () => createPolicySnapshotController(() => ({ enabled:false, initialized:false,selectedProfile:undefined,startupError:undefined }));
+  const events:string[]=[];
+  const available:boolean[]=[];
+  const notify=(id:string)=>{events.push(id);available.push(!!getSandboxService(id))};
+  const gate=Promise.withResolvers<void>();
+  const service={getProfile:()=>undefined,listProfiles:()=>[],setProfile:async()=>({ok:true})};
+  const id='replace-profile';
+  const first=make().publish(id,{...service,setProfile:async()=>{await gate.promise;return {ok:true}}},notify);
+  const pending=getSandboxService(id)!.setProfile('dev');
+  const second=make().publish(id,service,notify);
+  try {
+    gate.resolve();await pending;
+    assert.deepEqual(events,[id,id]);
+    await getSandboxService(id)!.setProfile(undefined);
+    assert.deepEqual(events,[id,id,id]);assert.deepEqual(available,[true,true,true]);
+    const empty=make().publish('',service,notify);empty();assert.equal(events.length,3);
+  } finally {first();second()}
 });

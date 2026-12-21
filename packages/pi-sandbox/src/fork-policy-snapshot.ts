@@ -102,12 +102,28 @@ export function createPolicySnapshotController(state: () => PolicyState) {
   const publish = (
     sessionId: string,
     service: Omit<SandboxService, "getPolicySnapshot">,
+    notify?: (sessionId: string) => void,
   ): (() => void) => {
     const owner = { sessionId, alive: true };
     binding = owner;
     changed();
+    const announce = () => {
+      try {
+        if (typeof sessionId === "string" && sessionId.trim() && owner.alive && getSandboxService(sessionId) === published) notify?.(sessionId);
+      } catch {
+        // Display observers cannot reject a successful profile selection.
+      }
+    };
     const published: SandboxService = Object.freeze({
       ...service,
+      async setProfile(name: string | undefined) {
+        try {
+          return await service.setProfile(name);
+        } finally {
+          // A picker may have observed the tentative value before rollback.
+          announce();
+        }
+      },
       getPolicySnapshot: (): SandboxPolicySnapshot => {
         if (
           !owner.alive ||
@@ -153,6 +169,7 @@ export function createPolicySnapshotController(state: () => PolicyState) {
       },
     });
     const unregister = registerSandboxService(sessionId, published);
+    announce();
     return () => {
       owner.alive = false;
       unregister();

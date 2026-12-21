@@ -1,3 +1,4 @@
+import { createEventBus } from "@earendil-works/pi-coding-agent";
 import type {
   ExtensionAPI,
   ExtensionContext,
@@ -7,7 +8,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { registerSandboxService } from "@xzzpig/pi-sandbox/service";
 
@@ -76,6 +77,7 @@ interface HarnessOptions {
   statusThrowsForKey?: string;
   /** Value the picker resolves with; omit to simulate a cancelled picker. */
   pick?: string;
+  holdPicker?: Promise<undefined>;
 }
 
 function createHarness(options: HarnessOptions = {}) {
@@ -95,8 +97,10 @@ function createHarness(options: HarnessOptions = {}) {
   const statuses = new Map<string, string>();
   const statusUpdates: Array<{ key: string; text: string | undefined }> = [];
   const pickerTitles: string[] = [];
+  const pickerScreens: string[] = [];
 
   const pi = {
+    events: createEventBus(),
     appendEntry(customType: string, data?: unknown) {
       appended.push({ customType, data });
     },
@@ -150,14 +154,19 @@ function createHarness(options: HarnessOptions = {}) {
           done: (value: unknown) => void,
         ) => { render(width: number): string[] };
         const component = create(
-          { requestRender() {} },
+          {
+            requestRender() {
+              pickerScreens.push(component.render(120).join("\n"));
+            },
+          },
           { fg: (_color, value) => value },
           {},
           () => {},
         );
+        pickerScreens.push(component.render(120).join("\n"));
         const title = component.render(120)[0];
         if (title) pickerTitles.push(title);
-        return Promise.resolve(options.pick);
+        return options.holdPicker ?? Promise.resolve(options.pick);
       },
     },
   } as unknown as ExtensionContext;
@@ -175,6 +184,7 @@ function createHarness(options: HarnessOptions = {}) {
     notified,
     statuses,
     statusUpdates,
+    pickerScreens,
     pickerTitles,
     setPick,
   };
@@ -310,9 +320,7 @@ describe("role commands", () => {
     await command?.handler("locked", harness.ctx);
 
     expect(process.env[PERMISSION_PROFILE_ENV]).toBe("locked");
-    expect(harness.appended).toEqual([
-      { customType: "active_agent", data: { name: null } },
-    ]);
+    expect(harness.appended).toEqual([]);
     expect(harness.notified).toEqual([]);
     expect(Object.fromEntries(harness.statuses)).toEqual({
       role: "👤 none",
@@ -471,7 +479,7 @@ describe("role footer status", () => {
     });
   });
 
-  it("publishes three none entries and clears a stale identity when a session resumes", async () => {
+  it("shows a still-selected environment profile after clearing a stale identity on resume", async () => {
     useAgentDir({ profiles: { locked: { permission: { write: "deny" } } } });
     const harness = createHarness({
       entries: [
@@ -495,15 +503,19 @@ describe("role footer status", () => {
     expect(Object.fromEntries(harness.statuses)).toEqual({
       role: "👤 none",
       "role-sandbox": "🛡️ none",
-      "role-permission": "🔑 none",
+      "role-permission": "🔑 locked",
     });
   });
 
   it("publishes explicit sandbox and permission selections under separate keys", async () => {
     useAgentDir({ profiles: { locked: { permission: { write: "deny" } } } });
+    let selected: string | undefined;
     const dispose = registerSandboxService("session-1", {
-      getProfile: () => undefined,
-      setProfile: async () => ({ ok: true }),
+      getProfile: () => selected,
+      setProfile: async (name) => {
+        selected = name;
+        return { ok: true };
+      },
       listProfiles: () => ["role-strict"],
       getPolicySnapshot: () => {
         throw new Error("Profile selection does not read policy snapshots");
@@ -529,14 +541,18 @@ describe("role footer status", () => {
     }
   });
 
-  it("shows only the role key and withdraws the profile keys when an agent is adopted", async () => {
+  it("shows sandbox deviations after adopting an agent", async () => {
     const home = tempRoot("pi-agent-role-home-");
     process.env.HOME = home;
     const cwd = tempRoot("pi-agent-role-status-agent-");
     writeProjectAgent(cwd, "project-helper");
+    let selected: string | undefined;
     const dispose = registerSandboxService("session-1", {
-      getProfile: () => undefined,
-      setProfile: async () => ({ ok: true }),
+      getProfile: () => selected,
+      setProfile: async (name) => {
+        selected = name;
+        return { ok: true };
+      },
       listProfiles: () => ["role-strict"],
       getPolicySnapshot: () => {
         throw new Error("Profile selection does not read policy snapshots");
@@ -552,6 +568,7 @@ describe("role footer status", () => {
 
       expect(Object.fromEntries(harness.statuses)).toEqual({
         role: "👤 project-helper",
+        "role-sandbox": "🛡️ role-strict",
       });
       expect(harness.statusUpdates).toContainEqual({
         key: "role-sandbox",
@@ -580,6 +597,7 @@ describe("role footer status", () => {
       ?.handler("locked", harness.ctx);
     expect(Object.fromEntries(harness.statuses)).toEqual({
       role: "👤 project-helper",
+      "role-permission": "🔑 locked",
     });
 
     await role?.handler("none", harness.ctx);
@@ -620,9 +638,7 @@ describe("role footer status", () => {
     await command?.handler("locked", harness.ctx);
 
     expect(process.env[PERMISSION_PROFILE_ENV]).toBe("locked");
-    expect(harness.appended).toEqual([
-      { customType: "active_agent", data: { name: null } },
-    ]);
+    expect(harness.appended).toEqual([]);
     expect(harness.notified).toEqual([]);
     expect(harness.statusUpdates).toEqual([]);
   });
@@ -635,9 +651,7 @@ describe("role footer status", () => {
     await command?.handler("locked", harness.ctx);
 
     expect(process.env[PERMISSION_PROFILE_ENV]).toBe("locked");
-    expect(harness.appended).toEqual([
-      { customType: "active_agent", data: { name: null } },
-    ]);
+    expect(harness.appended).toEqual([]);
     expect(harness.notified).toEqual([]);
     expect(harness.statuses.has("role")).toBe(false);
     expect(Object.fromEntries(harness.statuses)).toEqual({
@@ -681,14 +695,14 @@ describe("picker flows and sandbox profile selection", () => {
     await command?.handler("", harness.ctx);
 
     expect(harness.appended).toEqual([]);
-    expect(harness.statusUpdates).toEqual([]);
+    expect(harness.statuses.get("role")).toBe("👤 none");
   });
 
   it("applies a known sandbox profile through the session service", async () => {
     const root = tempRoot("pi-agent-role-sandbox-");
     const calls: Array<string | undefined> = [];
     const dispose = registerSandboxService("session-1", {
-      getProfile: () => undefined,
+      getProfile: () => calls.at(-1),
       setProfile: async (profileName) => {
         calls.push(profileName);
         return { ok: true };
@@ -720,7 +734,7 @@ describe("picker flows and sandbox profile selection", () => {
     const root = tempRoot("pi-agent-role-sandbox-");
     const calls: Array<string | undefined> = [];
     const dispose = registerSandboxService("session-1", {
-      getProfile: () => undefined,
+      getProfile: () => calls.at(-1),
       setProfile: async (profileName) => {
         calls.push(profileName);
         return { ok: true };
@@ -845,7 +859,7 @@ describe("pill click actions", () => {
     const root = tempRoot("pi-agent-role-sandbox-");
     const calls: Array<string | undefined> = [];
     const dispose = registerSandboxService("session-1", {
-      getProfile: () => undefined,
+      getProfile: () => calls.at(-1),
       setProfile: async (profileName) => {
         calls.push(profileName);
         return { ok: true };
@@ -912,7 +926,7 @@ describe("pill click actions", () => {
     const root = tempRoot("pi-agent-role-sandbox-");
     const calls: Array<string | undefined> = [];
     const dispose = registerSandboxService("session-1", {
-      getProfile: () => undefined,
+      getProfile: () => calls.at(-1),
       setProfile: async (profileName) => {
         calls.push(profileName);
         return { ok: true };
@@ -1036,7 +1050,7 @@ describe("pill click actions", () => {
     useAgentDir({ profiles: { locked: { permission: { write: "deny" } } } });
     const calls: Array<string | undefined> = [];
     const dispose = registerSandboxService("session-1", {
-      getProfile: () => undefined,
+      getProfile: () => calls.at(-1),
       setProfile: async (profileName) => {
         calls.push(profileName);
         return { ok: true };
@@ -1094,6 +1108,8 @@ describe("pill click actions", () => {
       expect(process.env[PERMISSION_PROFILE_ENV]).toBe("locked");
       expect(Object.fromEntries(harness.statuses)).toEqual({
         role: "👤 project-helper",
+        "role-sandbox": "🛡️ role-strict",
+        "role-permission": "🔑 locked",
       });
     } finally {
       dispose();
@@ -1275,4 +1291,443 @@ describe("pill click actions", () => {
     await runSessionShutdown(harness);
     expect(pill.disposeCalls).toHaveLength(6);
   });
+});
+
+it("follows session profile changes without writing back either channel", async () => {
+  useAgentDir({ profiles: { locked: { permission: { write: "deny" } } } });
+  const h = createHarness();
+  const sessionId = "session-1";
+  const sandbox = "pi-sandbox:profile-changed:v1";
+  const permission = "pi-permission-system:profile-changed:v1";
+  await runSessionStart(h);
+  let profile: string | undefined = "opsx-explore";
+  const setProfile = vi.fn(async () => ({ ok: false }));
+  const dispose = registerSandboxService(sessionId, {
+    getProfile: () => profile,
+    setProfile,
+    listProfiles: () => ["dev"],
+    getPolicySnapshot: () => {
+      throw Error("not used");
+    },
+  });
+  try {
+    h.pi.events.emit(sandbox, { sessionId });
+    await vi.waitFor(() =>
+      expect(h.statuses.get("role-sandbox")).toBe("🛡️ opsx-explore"),
+    );
+    await h.commands.get("permission-profile")?.handler("locked", h.ctx);
+    expect(setProfile).not.toHaveBeenCalled();
+    await h.commands.get("sandbox-profile")?.handler("dev", h.ctx);
+    expect(h.statuses.get("role-sandbox")).toBe("🛡️ opsx-explore");
+    expect(process.env[PERMISSION_PROFILE_ENV]).toBe("locked");
+    profile = undefined;
+    h.pi.events.emit(sandbox, { sessionId });
+    await vi.waitFor(() =>
+      expect(h.statuses.get("role-sandbox")).toBe("🛡️ none"),
+    );
+    h.pi.events.emit(permission, { sessionId, profile: "reviewer" });
+    h.pi.events.emit(permission, { sessionId: "child", profile: "other" });
+    expect(h.statuses.get("role-permission")).toBe("🔑 reviewer");
+    expect(process.env[PERMISSION_PROFILE_ENV]).toBe("locked");
+    await runSessionShutdown(h);
+    h.pi.events.emit(permission, { sessionId, profile: undefined });
+    expect(h.statuses.get("role-permission")).toBe("🔑 reviewer");
+  } finally {
+    dispose();
+  }
+});
+
+it("prefers the permission manager reply over the host environment on startup and clear", async () => {
+  process.env[PERMISSION_PROFILE_ENV] = "host";
+  const h = createHarness();
+  let profile: string | undefined = "pinned";
+  h.pi.events.on("pi-permission-system:profile-request:v1", (request) => {
+    expect(request).toEqual({ sessionId: "session-1" });
+    h.pi.events.emit("pi-permission-system:profile-changed:v1", {
+      sessionId: "session-1",
+      profile,
+    });
+  });
+  await runSessionStart(h);
+  expect(h.statuses.get("role-permission")).toBe("🔑 pinned");
+  profile = undefined;
+  await runSessionStart(h, "resume");
+  expect(h.statuses.get("role-permission")).toBe("🔑 none");
+  expect(process.env[PERMISSION_PROFILE_ENV]).toBe("host");
+});
+
+it("keeps newer permission events while sandbox reads settle and ignores shutdown reads", async () => {
+  const h = createHarness();
+  await runSessionStart(h);
+  const sessionId = "session-1";
+  const notify = () =>
+    h.pi.events.emit("pi-sandbox:profile-changed:v1", { sessionId });
+  notify();
+  h.pi.events.emit("pi-permission-system:profile-changed:v1", {
+    sessionId,
+    profile: "external",
+  });
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  expect(h.statuses.get("role-permission")).toBe("🔑 external");
+  const count = h.statusUpdates.length;
+  notify();
+  await runSessionShutdown(h);
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  expect(h.statusUpdates.length).toBe(count);
+});
+
+it("reads silent permission changes at every picker, including an empty registry", async () => {
+  useAgentDir({ profiles: {} });
+  const h = createHarness();
+  await runSessionStart(h);
+  const dispose = registerSandboxService("session-1", {
+    getProfile: () => "opsx-explore",
+    listProfiles: () => ["opsx-explore"],
+    setProfile: async () => {
+      throw Error("unexpected write");
+    },
+    getPolicySnapshot: () => {
+      throw Error();
+    },
+  });
+  try {
+    for (const command of ["role", "sandbox-profile", "permission-profile"]) {
+      process.env[PERMISSION_PROFILE_ENV] = "project-" + command;
+      await h.commands.get(command)?.handler("", h.ctx);
+      const screen = h.pickerScreens.at(-1);
+      expect(screen).toContain("perm project-" + command);
+      if (command === "sandbox-profile")
+        expect(screen).toContain("● opsx-explore");
+      if (command === "permission-profile") {
+        expect(screen).not.toContain("●");
+        expect(screen?.match(/project-permission-profile/g)).toHaveLength(1);
+      }
+    }
+    expect(h.appended).toEqual([]);
+  } finally {
+    dispose();
+  }
+});
+
+it("integrates both providers through explore, permission changes and a delayed rollback", async () => {
+  const agentDir = useAgentDir({
+    profiles: { locked: { permission: { write: "deny" } } },
+  });
+  fs.writeFileSync(
+    path.join(agentDir, "sandbox.json"),
+    JSON.stringify({
+      enabled: true,
+      network: { disabled: true },
+      profiles: {
+        dev: { filesystem: { allowWrite: ["."] } },
+        B: { filesystem: { allowWrite: [] } },
+      },
+    }),
+  );
+  // Load sibling workspace sources without adding runtime dependencies to Role.
+  const sibling = (name: string) =>
+    import(
+      /* @vite-ignore */ path.resolve(import.meta.dirname, `../../${name}.ts`)
+    );
+  const sandbox = await sibling("pi-sandbox/index");
+  const network = await sibling("pi-sandbox/src/fork-profile-network");
+  const { registerProfileEvents } = await sibling(
+    "pi-permission-system/src/fork-profile-events",
+  );
+  const { PermissionManager } = await sibling(
+    "pi-permission-system/src/policy/permission-manager",
+  );
+  const options: HarnessOptions = {};
+  const h = createHarness(options);
+  const sessionId = "session-1";
+  const permissions = registerProfileEvents(
+    h.pi,
+    new PermissionManager({ agentDir }),
+  );
+  const refresh = vi.spyOn(network, "applySandboxConfigChange");
+  const pi = Object.assign({}, h.pi, {
+    registerFlag() {},
+    registerShortcut() {},
+    registerTool() {},
+    getFlag() {
+      return false;
+    },
+  });
+  sandbox.registerSandboxProfiles({
+    "opsx-explore": { filesystem: { allowWrite: [] } },
+  });
+  sandbox.default(pi);
+  try {
+    await runSessionStart(h);
+    permissions.start(h.ctx);
+    await h.handlers.get("session_start")![1]!({}, h.ctx);
+    const svc = sandbox.getSandboxService(sessionId);
+    expect((await svc.setProfile("dev")).ok).toBe(true);
+    const previous = svc.getProfile();
+    expect(previous).toBe("dev");
+    expect((await svc.setProfile("opsx-explore")).ok).toBe(true);
+    await vi.waitFor(() =>
+      expect(h.statuses.get("role-sandbox")).toBe("🛡️ opsx-explore"),
+    );
+    const picker = () => h.commands.get("sandbox-profile")!.handler("", h.ctx);
+    await picker();
+    expect(h.pickerScreens.at(-1)).toContain("● opsx-explore");
+    await h.commands.get("permission-profile")!.handler("locked", h.ctx);
+    expect(h.statuses.get("role-permission")).toBe("🔑 locked");
+    expect(svc.getProfile()).toBe("opsx-explore");
+    expect(refresh).toHaveBeenCalledTimes(2);
+    await svc.setProfile(previous);
+    await vi.waitFor(() =>
+      expect(h.statuses.get("role-sandbox")).toBe("🛡️ dev"),
+    );
+    let fail!: () => void;
+    const pending = new Promise<void>((_, reject) => {
+      fail = () => reject(Error("test rollback"));
+    });
+    refresh.mockImplementationOnce(() => pending);
+    const switching = svc.setProfile("B");
+    expect(svc.getProfile()).toBe("B");
+    let close!: () => void;
+    options.holdPicker = new Promise((resolve) => {
+      close = () => resolve(undefined);
+    });
+    const open = picker();
+    await vi.waitFor(() => expect(h.pickerScreens.at(-1)).toContain("● B"));
+    fail();
+    expect((await switching).ok).toBe(false);
+    await vi.waitFor(() => {
+      expect(h.statuses.get("role-sandbox")).toBe("🛡️ dev");
+      expect(h.pickerScreens.at(-1)).toContain("sandbox dev");
+      expect(h.pickerScreens.at(-1)).toContain("● dev");
+    });
+    expect(svc.getProfile()).toBe("dev");
+    expect(svc.getPolicySnapshot().filesystemEnforced).toBe(false);
+    expect(h.appended).toEqual([]);
+    close();
+    await open;
+  } finally {
+    permissions.stop();
+    refresh.mockRestore();
+    for (const shutdown of h.handlers.get("session_shutdown")!)
+      await shutdown({}, h.ctx);
+  }
+}, 20000);
+
+it("applies both discovered declarations, hides matches and restores overrides independently", async () => {
+  const cwd = tempRoot("declared-role-");
+  useAgentDir({ profiles: { other: {}, locked: {} } });
+  writeProjectAgent(cwd, "worker");
+  const file = path.join(cwd, ".pi", "agents", "worker.md");
+  fs.writeFileSync(
+    file,
+    fs
+      .readFileSync(file, "utf8")
+      .replace(
+        "name: worker",
+        "name: worker\nsandbox: dev\npermission-profile: locked",
+      ),
+  );
+  let name: string | undefined;
+  const writes: (string | undefined)[] = [];
+  const dispose = registerSandboxService("session-1", {
+    getProfile: () => name,
+    listProfiles: () => ["dev", "opsx-explore"],
+    setProfile: async (value) => {
+      name = value;
+      writes.push(value);
+      return { ok: true };
+    },
+    getPolicySnapshot: () => {
+      throw Error();
+    },
+  });
+  const h = createHarness({ cwd, trusted: true });
+  const run = (k: string, v: string) => h.commands.get(k)!.handler(v, h.ctx);
+  try {
+    await runSessionStart(h);
+    await run("permission-profile", "other");
+    await run("sandbox-profile", "opsx-explore");
+    await run("role", "worker");
+    expect(name).toBe("dev");
+    expect(process.env[PERMISSION_PROFILE_ENV]).toBe("locked");
+    expect(Object.fromEntries(h.statuses)).toEqual({ role: "👤 worker" });
+    for (const value of ["opsx-explore", "dev"]) {
+      name = value;
+      h.pi.events.emit("pi-sandbox:profile-changed:v1", {
+        sessionId: "session-1",
+      });
+      await vi.waitFor(() =>
+        expect(h.statuses.get("role-sandbox")).toBe(
+          value === "dev" ? undefined : "🛡️ opsx-explore",
+        ),
+      );
+    }
+    await run("sandbox-profile", "opsx-explore");
+    await run("permission-profile", "other");
+    await run("sandbox-profile", "none");
+    expect(process.env[PERMISSION_PROFILE_ENV]).toBe("other");
+    await run("permission-profile", "none");
+    expect(writes).toEqual(["opsx-explore", "dev", "opsx-explore", "dev"]);
+    expect(h.appended).toHaveLength(1);
+    expect(process.env[PERMISSION_PROFILE_ENV]).toBe("locked");
+    expect(Object.fromEntries(h.statuses)).toEqual({ role: "👤 worker" });
+  } finally {
+    dispose();
+  }
+});
+
+it("discards pending writes and picker confirmations after a new session starts", async () => {
+  useAgentDir({ profiles: { locked: {} } });
+  let finish!: () => void, choose!: (name: string) => void;
+  const pending = new Promise<void>((r) => {
+    finish = r;
+  });
+  const setProfile = vi.fn(async () => {
+    await pending;
+    return { ok: true };
+  });
+  const dispose = registerSandboxService("session-1", {
+    setProfile,
+    getProfile: () => undefined,
+    listProfiles: () => ["dev"],
+    getPolicySnapshot: () => {
+      throw Error();
+    },
+  });
+  const h = createHarness();
+  try {
+    await runSessionStart(h);
+    const write = h.commands.get("sandbox-profile")!.handler("dev", h.ctx);
+    await vi.waitFor(() => expect(setProfile).toHaveBeenCalled());
+    const picker = h.commands.get("permission-profile")!;
+    const ctx = {
+      ...h.ctx,
+      ui: {
+        ...h.ctx.ui,
+        custom: () =>
+          new Promise<string>((r) => {
+            choose = r;
+          }),
+      },
+    } as unknown as ExtensionContext;
+    const opened = picker.handler("", ctx);
+    await vi.waitFor(() => expect(choose).toBeDefined());
+    const next = {
+      ...h.ctx,
+      sessionManager: { ...h.ctx.sessionManager, getSessionId: () => "second" },
+    };
+    await h.handlers.get("session_start")![0]!({}, next);
+    const count = h.statusUpdates.length;
+    choose("locked");
+    finish();
+    await Promise.all([opened, write]);
+    expect(h.statusUpdates).toHaveLength(count);
+    expect(process.env[PERMISSION_PROFILE_ENV]).toBeUndefined();
+  } finally {
+    dispose();
+  }
+});
+
+it("reports a broken sandbox registry before writing", async () => {
+  const setProfile = vi.fn(async () => ({ ok: true }));
+  const dispose = registerSandboxService("session-1", {
+    getProfile: () => undefined,
+    setProfile,
+    listProfiles: () => {
+      throw Error("unavailable");
+    },
+    getPolicySnapshot: () => {
+      throw Error();
+    },
+  });
+  try {
+    const h = createHarness();
+    await runSessionStart(h);
+    await h.commands.get("sandbox-profile")!.handler("none", h.ctx);
+    expect(setProfile).not.toHaveBeenCalled();
+    expect(h.notified[0]?.message).toContain("unavailable");
+  } finally {
+    dispose();
+  }
+});
+
+it("isolates a detached picker redraw from profile commands", async () => {
+  useAgentDir({ profiles: { locked: {} } });
+  const h = createHarness();
+  await runSessionStart(h);
+  const requestRender = vi.fn(() => {
+    throw Error("detached");
+  });
+  let close!: () => void;
+  const ctx = {
+    ...h.ctx,
+    ui: {
+      ...h.ctx.ui,
+      custom: (factory: Function) =>
+        new Promise<undefined>((resolve) => {
+          close = () => resolve(undefined);
+          factory({ requestRender }, {}, {}, close);
+        }),
+    },
+  } as unknown as ExtensionContext;
+  const handler = h.commands.get("permission-profile")!.handler;
+  const opened = handler("", ctx);
+  await vi.waitFor(() => expect(close).toBeDefined());
+  await handler("locked", h.ctx);
+  expect(requestRender).toHaveBeenCalled();
+  expect(h.statuses.get("role-permission")).toBe("🔑 locked");
+  close();
+  await opened;
+});
+
+it("shows the shared summary and current none even with no selectable names", async () => {
+  useAgentDir({ profiles: {} });
+  const h = createHarness();
+  let name: string | undefined = "opsx-explore";
+  const setProfile = vi.fn(async () => ({ ok: true }));
+  const dispose = registerSandboxService("session-1", {
+    getProfile: () => name,
+    listProfiles: () => [],
+    setProfile,
+    getPolicySnapshot: () => {
+      throw Error();
+    },
+  });
+  try {
+    await runSessionStart(h);
+    await h.commands.get("permission-profile")!.handler("", h.ctx);
+    expect(h.pickerScreens.at(-1)).toContain("sandbox opsx-explore");
+    expect(h.pickerScreens.at(-1)).toContain("● none");
+    name = undefined;
+    process.env[PERMISSION_PROFILE_ENV] = "locked";
+    await h.commands.get("sandbox-profile")!.handler("", h.ctx);
+    expect(h.pickerScreens.at(-1)).toContain("perm locked");
+    expect(h.pickerScreens.at(-1)).toContain("● none");
+    expect(h.appended).toEqual([]);
+    expect(process.env[PERMISSION_PROFILE_ENV]).toBe("locked");
+    expect(setProfile).not.toHaveBeenCalled();
+  } finally {
+    dispose();
+  }
+});
+
+it("reports permission registry I/O failures without presenting a clear action", async () => {
+  const file = path.join(
+    useAgentDir({}),
+    "extensions",
+    "pi-permission-system",
+    "config.json",
+  );
+  fs.unlinkSync(file);
+  fs.mkdirSync(file);
+  process.env[PERMISSION_PROFILE_ENV] = "external";
+  const h = createHarness();
+  await runSessionStart(h);
+  for (const args of ["", "none"])
+    await h.commands.get("permission-profile")!.handler(args, h.ctx);
+  expect(h.notified).toHaveLength(2);
+  expect(h.notified[0]?.message).toContain("Could not read");
+  expect(h.pickerScreens).toEqual([]);
+  expect(h.appended).toEqual([]);
+  expect(process.env[PERMISSION_PROFILE_ENV]).toBe("external");
 });

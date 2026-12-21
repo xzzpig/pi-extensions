@@ -6,6 +6,10 @@ Current upstream baseline (not a claim about older releases): [0.9.0 / feba36f26
 
 Historical entries below were migrated from the repository's existing changelogs; missing dates and historical baselines have not been invented.
 
+## [0.10.1] - 2026-12-21
+
+- Notify Pi event listeners when a session publishes its sandbox service or settles any profile selection (including rollback) via `pi-sandbox:profile-changed:v1`.
+
 ## [0.10.0] - 2026-12-17
 
 ### Upstream sync

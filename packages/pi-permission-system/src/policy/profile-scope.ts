@@ -107,6 +107,7 @@ export type ProfileScopeOrigin = "profile-global" | "profile-global-local" | "pr
 
 /** The two-layer profile resolution the permission-manager merge consumes. */
 export interface ProfileScopesResolution {
+  readonly profileName: string | undefined;
   /**
    * Ordered scope entries (lowest → highest precedence): the global same-named
    * profile first, then the trusted project same-named profile. Spread into
@@ -164,7 +165,7 @@ export function resolveProfileScopes(
   }
 
   if (!profileName) {
-    return { scopes: [], invalidProfileName: undefined, warnings };
+    return { profileName, scopes: [], invalidProfileName: undefined, warnings };
   }
 
   const globalScope = scopeFromProfile(selection.profiles?.[profileName]);
@@ -182,9 +183,9 @@ export function resolveProfileScopes(
   if (projectLocal) scopes.push(["profile-project-local", projectLocal]);
 
   if (scopes.length === 0) {
-    return { scopes, invalidProfileName: profileName, warnings };
+    return { profileName, scopes, invalidProfileName: profileName, warnings };
   }
-  return { scopes, invalidProfileName: undefined, warnings };
+  return { profileName, scopes, invalidProfileName: undefined, warnings };
 }
 
 /** A profile's scope, or `undefined` when it has no non-empty ruleset. */

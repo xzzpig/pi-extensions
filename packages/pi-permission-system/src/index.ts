@@ -56,6 +56,7 @@ import { DecisionAudit } from "#src/logging/decision-audit";
 import { GateDecisionReporter } from "#src/logging/decision-reporter";
 import { PermissionSessionLogger } from "#src/logging/session-logger";
 import { pathFlavorForPlatform } from "#src/path/path-flavor";
+import { registerProfileEvents } from "./fork-profile-events";
 import { PermissionManager } from "#src/policy/permission-manager";
 import { PermissionResolver } from "#src/policy/permission-resolver";
 import { ResolverServingPolicy } from "#src/policy/serving-policy";
@@ -430,6 +431,7 @@ export default function piPermissionSystemExtension(pi: ExtensionAPI): void {
     gateRunner,
   );
 
+  const profileEvents = registerProfileEvents(pi, permissionManager, session);
   pi.on("session_start", async (event, ctx) => {
     await lifecycle.handleSessionStart(event, ctx);
     // A child launched with a pinned selection keeps that selection for its whole
@@ -441,12 +443,20 @@ export default function piPermissionSystemExtension(pi: ExtensionAPI): void {
     if (isPermissionProfilePinned()) {
       session.freezeEnvProfileSelection();
     }
+    profileEvents.start(ctx);
   });
   pi.on("resources_discover", (event, ctx) =>
     lifecycle.handleResourcesDiscover(event, ctx),
   );
-  pi.on("session_shutdown", () => lifecycle.handleSessionShutdown());
-  pi.on("before_agent_start", (event, ctx) => agentPrep.handle(event, ctx));
+  pi.on("session_shutdown", () => {
+    profileEvents.stop();
+    return lifecycle.handleSessionShutdown();
+  });
+  pi.on("before_agent_start", async (event, ctx) => {
+    const result = await agentPrep.handle(event, ctx);
+    profileEvents.refresh();
+    return result;
+  });
   pi.on("input", (event, ctx) => gates.handleInput(event, ctx));
   pi.on(
     "tool_call",

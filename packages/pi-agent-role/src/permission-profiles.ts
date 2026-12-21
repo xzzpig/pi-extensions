@@ -30,19 +30,12 @@ export interface PermissionProfileRegistry {
  */
 export function listGlobalPermissionProfiles(): PermissionProfileRegistry {
   const configPath = join(getAgentDir(), ...PERMISSION_SYSTEM_CONFIG_PATH);
-  let raw: string;
-  try {
-    raw = readFileSync(configPath, "utf-8");
-  } catch {
-    // No configuration yet is not an error: the picker simply has nothing to
-    // offer beyond clearing the selection.
-    return { profiles: [] };
-  }
-
   let parsed: unknown;
   try {
-    parsed = JSON.parse(raw);
+    parsed = JSON.parse(readFileSync(configPath, "utf-8"));
   } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT")
+      return { profiles: [] };
     return {
       profiles: [],
       error: `Could not read ${configPath}: ${error instanceof Error ? error.message : String(error)}`,

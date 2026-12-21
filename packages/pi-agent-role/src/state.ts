@@ -111,29 +111,22 @@ export type RoleStatusKey =
 
 export type RoleStatusProjection = Record<RoleStatusKey, string | undefined>;
 
-/**
- * Project the current role onto the three footer status entries.
- *
- * Each entry carries only its category icon and the selected name, falling back
- * to `none` when nothing is selected. An adopted agent is shown by name alone:
- * the two profile entries map to `undefined` so previously published profile
- * statuses are explicitly withdrawn. Clearing the agent brings all three
- * entries back, reflecting whatever explicit profiles remain selected.
- */
+/** Hide only profiles already implied by the adopted agent. */
 export function projectRoleStatus(
   selection: RoleSelection,
+  declaration: AgentRoleDeclaration = {},
 ): RoleStatusProjection {
-  if (selection.agentName) {
-    return {
-      [ROLE_STATUS_KEYS.role]: `👤 ${selection.agentName}`,
-      [ROLE_STATUS_KEYS.sandbox]: undefined,
-      [ROLE_STATUS_KEYS.permission]: undefined,
-    };
-  }
+  const { agentName, sandboxProfile, permissionProfile } = selection;
   return {
-    [ROLE_STATUS_KEYS.role]: "👤 none",
-    [ROLE_STATUS_KEYS.sandbox]: `🛡️ ${selection.sandboxProfile ?? "none"}`,
-    [ROLE_STATUS_KEYS.permission]: `🔑 ${selection.permissionProfile ?? "none"}`,
+    [ROLE_STATUS_KEYS.role]: `👤 ${agentName ?? "none"}`,
+    [ROLE_STATUS_KEYS.sandbox]:
+      agentName && sandboxProfile === declaration.sandboxProfile
+        ? undefined
+        : `🛡️ ${sandboxProfile ?? "none"}`,
+    [ROLE_STATUS_KEYS.permission]:
+      agentName && permissionProfile === declaration.permissionProfile
+        ? undefined
+        : `🔑 ${permissionProfile ?? "none"}`,
   };
 }
 

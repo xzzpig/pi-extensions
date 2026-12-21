@@ -51,7 +51,8 @@ function describeError(error: unknown): string {
 
 export function sessionIdOf(ctx: ExtensionContext): string | undefined {
   try {
-    return ctx.sessionManager.getSessionId();
+    const id = ctx.sessionManager.getSessionId();
+    return typeof id === "string" && id.trim() ? id : undefined;
   } catch {
     return undefined;
   }
@@ -76,25 +77,31 @@ export async function applyRoleSelection(
   loadService: (
     sessionId: string | undefined,
   ) => Promise<SandboxServiceLike | undefined> = loadSandboxService,
+  channel: "all" | "sandbox" | "permission" = "all",
+  current: () => boolean = () => true,
 ): Promise<ApplyRoleOutcome> {
   const notices: RoleNotice[] = [];
 
-  try {
-    pi.appendEntry(ACTIVE_AGENT_ENTRY_TYPE, {
-      name: selection.agentName ?? null,
-    });
-  } catch (error) {
-    notices.push({
-      message: `Could not update the session agent identity: ${describeError(error)}`,
-      severity: "error",
-    });
+  if (channel === "all") {
+    try {
+      pi.appendEntry(ACTIVE_AGENT_ENTRY_TYPE, {
+        name: selection.agentName ?? null,
+      });
+    } catch (error) {
+      notices.push({
+        message: `Could not update the session agent identity: ${describeError(error)}`,
+        severity: "error",
+      });
+    }
   }
-
-  if (effective.permissionProfile)
-    process.env[PERMISSION_PROFILE_ENV] = effective.permissionProfile;
-  else delete process.env[PERMISSION_PROFILE_ENV];
-
+  if (channel !== "sandbox") {
+    if (effective.permissionProfile)
+      process.env[PERMISSION_PROFILE_ENV] = effective.permissionProfile;
+    else delete process.env[PERMISSION_PROFILE_ENV];
+  }
+  if (channel === "permission") return { ok: true, notices };
   const service = await loadService(sessionIdOf(ctx));
+  if (!current()) return { ok: false, notices };
   if (!service) {
     if (effective.sandboxProfile) {
       notices.push({

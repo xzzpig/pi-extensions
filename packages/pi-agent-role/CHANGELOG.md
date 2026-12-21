@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.2.0
+
+### Breaking changes
+
+- Adopted agents now show profile pills when a selection differs from the declaration. Empty roles reflect provider selections instead of forcing `none`. No configuration migration is required.
+
+### Changed
+
+- Track provider-selected (not necessarily enforced) sandbox and permission selections in footer pills and pickers. Show agent overrides and avoid reapplying unrelated profiles.
+
 ## 0.1.1
 
 ### Changed

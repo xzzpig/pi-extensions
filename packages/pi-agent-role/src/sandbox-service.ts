@@ -10,6 +10,7 @@ export interface SandboxServiceLike {
   setProfile(
     profileName: string | undefined,
   ): Promise<{ ok: boolean; message?: string }>;
+  getProfile?(): string | undefined;
   listProfiles?(): string[];
 }
 
@@ -23,6 +24,7 @@ export interface SandboxServiceLike {
 export async function loadSandboxService(
   sessionId: string | undefined,
 ): Promise<SandboxServiceLike | undefined> {
+  if (!sessionId) return undefined;
   let loaded: unknown;
   try {
     loaded = await import(SANDBOX_MODULE);
@@ -34,10 +36,14 @@ export async function loadSandboxService(
   } | null;
   const getService = candidate?.getSandboxService;
   if (typeof getService !== "function") return undefined;
-  const service = getService(sessionId) as
-    | SandboxServiceLike
-    | undefined
-    | null;
-  if (!service || typeof service.setProfile !== "function") return undefined;
-  return service;
+  try {
+    const service = getService(sessionId) as
+      | SandboxServiceLike
+      | undefined
+      | null;
+    if (!service || typeof service.setProfile !== "function") return undefined;
+    return service;
+  } catch {
+    return undefined;
+  }
 }

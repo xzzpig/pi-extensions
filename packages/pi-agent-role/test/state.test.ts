@@ -161,7 +161,21 @@ describe("role footer status projection", () => {
     ]);
   });
 
-  it("hides explicit overrides while an agent is adopted", () => {
+  it("reveals only the profile that differs from the agent, including external clears", () => {
+    const declaration = { sandboxProfile: "dev", permissionProfile: "locked" };
+    expect(
+      projectRoleStatus(
+        { agentName: "worker", permissionProfile: "locked" },
+        declaration,
+      ),
+    ).toEqual({
+      role: "👤 worker",
+      "role-sandbox": "🛡️ none",
+      "role-permission": undefined,
+    });
+  });
+
+  it("shows explicit overrides while an agent is adopted", () => {
     const selection = selectPermissionProfile(
       selectSandboxProfile(selectAgent("worker"), "strict"),
       "locked",
@@ -169,8 +183,8 @@ describe("role footer status projection", () => {
 
     expect(projectRoleStatus(selection)).toEqual({
       role: "👤 worker",
-      "role-sandbox": undefined,
-      "role-permission": undefined,
+      "role-sandbox": "🛡️ strict",
+      "role-permission": "🔑 locked",
     });
   });
 

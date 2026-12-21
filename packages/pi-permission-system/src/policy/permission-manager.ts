@@ -55,6 +55,7 @@ type FileCacheEntry<TValue> = {
 };
 
 type ResolvedPermissions = {
+  profileName: string | undefined;
   /**
    * Fully composed ruleset: synthesized defaults → baseline → config.
    * Session rules are appended at call-time inside check().
@@ -272,6 +273,10 @@ export class PermissionManager implements ScopedPermissionManager {
     return this.loader.getResolvedPolicyPaths();
   }
 
+  getSelectedProfile(agentName?: string): string | undefined {
+    return this.resolvePermissions(agentName).profileName;
+  }
+
   private resolvePermissions(agentName?: string): ResolvedPermissions {
     // The launcher-provided env selection is part of the cache identity: it is
     // fixed for a child process but may differ across processes sharing the
@@ -287,7 +292,7 @@ export class PermissionManager implements ScopedPermissionManager {
       return cached.value;
     }
 
-    const { scopes, invalidProfileName, warnings } = insertProfileScopes(
+    const { scopes, profileName, invalidProfileName, warnings } = insertProfileScopes(
       this.loader.loadScopes(agentName), envProfileName, this.projectTrusted,
     );
     const composed = composeScopes(scopes);
@@ -331,6 +336,7 @@ export class PermissionManager implements ScopedPermissionManager {
     );
 
     const value: ResolvedPermissions = {
+      profileName,
       composedRules: effectiveRules,
       failClosedScopes,
       invalidProfileName,

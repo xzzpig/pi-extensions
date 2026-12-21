@@ -1,6 +1,6 @@
 {
   "name": "@xzzpig/pi-agent-role",
-  "version": "0.1.1",
+  "version": "0.2.0",
   "description": "Session roles for Pi: switch the interactive session's agent, sandbox profile, and permission profile from a graphical picker.",
   "keywords": [
     "pi-package",

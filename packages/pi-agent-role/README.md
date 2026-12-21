@@ -38,24 +38,26 @@ the selected name, falling back to `none` when nothing is selected:
 | Key               | Icon | Shows                                  |
 | ----------------- | ---- | -------------------------------------- |
 | `role`            | 👤   | Adopted agent name, or `none`          |
-| `role-sandbox`    | 🛡️   | Explicit sandbox profile, or `none`    |
-| `role-permission` | 🔑   | Explicit permission profile, or `none` |
+| `role-sandbox`    | 🛡️   | Selected sandbox profile, or `none`    |
+| `role-permission` | 🔑   | Selected permission profile, or `none` |
 
-With no agent adopted, all three entries are shown. After an agent is adopted,
-only `role` is shown (`👤 worker`): `role-sandbox` and `role-permission` are
-withdrawn even when explicit overrides are active, while those overrides still
-apply to the session. Clearing the agent brings all three entries back using the
-current selection — explicit overrides made after adopting the agent remain,
-while overrides dropped when the agent was adopted are not restored. The picker
-still shows the full profile picture. The entries are refreshed on session
-start/resume and after every selection change. Headless runs (`print`/`json`) do
-not render them, and a failed status write is isolated so it never affects
-commands, broadcasts, or the session.
+With no agent adopted, all three entries are shown. With an agent, each profile
+is hidden only while it matches the agent declaration. For example, a temporary
+OPSX sandbox override appears beside the agent and disappears on restoration.
+The two profile commands change only their own channel, not the agent identity
+or the other profile.
 
-The icons and names describe the current selection only; they are not proof that
-isolation is active. Problems (a profile that could not be applied, an unavailable
-or disabled sandbox) are still reported through the notifications described
-below, with no persistent warning or runtime status tracking.
+In the TUI, role reads `SandboxService.getProfile()` on startup and on
+`pi-sandbox:profile-changed:v1`. It requests the permission selection via
+`pi-permission-system:profile-request:v1` and listens for
+`pi-permission-system:profile-changed:v1`. Events are scoped by `sessionId`.
+The permission system also checks for changes before agent starts. Older
+providers without events cannot announce external changes; the permission
+fallback reads `PI_SUBAGENT_PERMISSION_PROFILE`. After every Sandbox selection attempt (including rollback) the service is re-read. Opening any picker refreshes
+the selection; an open picker updates its summary and current marker without moving the cursor. Permission follows the provider even if it still uses a cached agent after Role clears the identity. Runtime updates never change role overrides or apply policy.
+
+Profile names indicate selections, not proof of enforcement. A disabled sandbox
+can still record a profile. Application errors and warnings remain notifications.
 
 The three keys are independent of `pi-sandbox`'s native `sandbox` status key.
 `pi-agent-role` never hides or changes that native status, and never edits your

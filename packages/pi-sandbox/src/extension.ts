@@ -933,6 +933,7 @@ export default function (pi: ExtensionAPI) {
       disposeSandboxService = policySnapshots.publish(
         ctx.sessionManager.getSessionId(),
         sandboxService,
+        (sessionId) => pi.events.emit("pi-sandbox:profile-changed:v1", { sessionId }),
       );
     } catch {
       disposeSandboxService = undefined;

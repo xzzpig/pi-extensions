@@ -201,3 +201,23 @@ describe("role trust gate", () => {
     ).toBeUndefined();
   });
 });
+
+it("writes only the named channel for individual changes and clears", async () => {
+  const { pi, ctx, appended } = makeHarness();
+  const calls: (string | undefined)[] = [];
+  const load = async () => ({
+    setProfile: async (name: string | undefined) => {
+      calls.push(name);
+      return { ok: true };
+    },
+  });
+  process.env[PERMISSION_PROFILE_ENV] = "external";
+  for (const role of [{ sandboxProfile: "one", permissionProfile: "two" }, {}])
+    await applyRoleSelection(pi, ctx, role, role, load, "sandbox");
+  expect(process.env[PERMISSION_PROFILE_ENV]).toBe("external");
+  for (const role of [{ sandboxProfile: "one", permissionProfile: "two" }, {}])
+    await applyRoleSelection(pi, ctx, role, role, load, "permission");
+  expect(process.env[PERMISSION_PROFILE_ENV]).toBeUndefined();
+  expect(calls).toEqual(["one", undefined]);
+  expect(appended).toEqual([]);
+});
