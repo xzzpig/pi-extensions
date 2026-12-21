@@ -2,8 +2,10 @@
 
 **Every later release on the same `X.Y` line must remain backward compatible.**
 Apply this rule to all `@xzzpig/pi-*` plugins, including forks, at `0.x` and
-`1.x` and beyond. This is a repository convention, not standard SemVer: a new
-feature can ship in a Patch and a Minor signals an incompatibility.
+`1.x` and beyond. This repository does **not** use standard SemVer bump rules.
+**Ship compatible changes as Patch (Z), including new features.** Minor (Y)
+requires a concrete break in a previously supported use. Never bump Y just to
+signal a significant change or to be safe.
 
 ## Choose one version per package
 
@@ -27,34 +29,59 @@ roll over: the next compatible release after `1.10.99` is `1.10.100`.
 
 ## Check compatibility
 
-Can existing users and integrations upgrade without changing their setup or
-losing supported behavior? Check the installed result, not the commit prefix,
-size of the diff, number of features or upstream version number.
+Test the upgrade in one direction: **old use on the new package**. Keep the
+user's existing commands, settings (including omitted defaults), saved data,
+host and integrations unchanged. Can they still do the same job and rely on
+the same guarantees? They need not see the same screen or follow identical
+internal steps. Old versions need not understand new features or new data.
 
-| Compatible (Patch)                                          | Incompatible (Minor unless a Major was explicitly requested)                     |
-| ----------------------------------------------------------- | -------------------------------------------------------------------------------- |
-| Add a command or keep the old name as a working alias       | Remove a command or rename it without an alias                                   |
-| Add an optional setting or opt-in workflow                  | Invalidate existing settings or change defaults so an old workflow stops working |
-| Add an optional tool argument                               | Require a new argument or break an API, tool result or cross-plugin contract     |
-| Read existing data transparently                            | Require manual data migration                                                    |
-| Add support for another runtime                             | Drop a supported Pi or Node.js version, or require a coordinated plugin upgrade  |
-| Fix a bug, improve performance or ship a compatible rewrite | Ship a fix that also breaks a supported use                                      |
+Before proposing **Minor**, complete this statement for at least one case:
+
+> Before: [who] could [specific supported use] on [published version].
+> After: with the same setup, [what fails or which guarantee is lost].
+> Migration: [required action, or why no equivalent exists].
+
+Check that case against the published behavior, documentation, examples or
+contract tests. A changed README, snapshot, prompt or internal test describes a
+change; by itself it does not show a broken use. Conversely, a silent change in
+meaning or loss of protection can break a use even when all inputs still parse.
+
+| Patch (Z): existing use still works                                              | Minor (Y): existing use breaks                                                               |
+| -------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------- |
+| Add a command, flag or workflow; keep an old spelling as a working alias         | Remove an entry point or reinterpret a previously valid invocation                           |
+| Change footer pills, wording, layout or progress reporting                       | Remove a supported action or break a machine-readable status contract                        |
+| Add a setting or change a default without losing a supported outcome             | An existing config is rejected, or users must set a new option to retain a promised behavior |
+| Add an optional tool argument, event or result field that old consumers tolerate | Require new input, remove a required field or change its meaning                             |
+| Read or migrate existing data transparently                                      | Require manual conversion or lose access to existing sessions                                |
+| Update bundled dependencies or enable a new feature only with a newer peer       | Drop a supported Pi or Node.js version or require a peer upgrade for an existing workflow    |
+| Fix a bug, optimize or rewrite internals while preserving supported uses         | A fix also breaks a supported use                                                            |
+
+Judge each package separately. For example, adding profile events is a Patch
+for the provider if old listeners still work. A consumer that uses those events
+for richer footer information is also a Patch if it still works with old
+providers. If an old provider can no longer apply an existing selection, name
+that failing combination when proposing a Minor for the affected package.
 
 For forks, assess the combined result **after** local adaptations. An upstream
 Major with compatibility restored can ship as a fork Patch. An upstream Patch
 that breaks a supported fork workflow requires a fork Minor. A sync alone does
 not require a release.
 
-If compatibility is unclear, inspect the previous contract, examples and tests.
-Ask the user about any remaining uncertainty before selecting a version.
+For a non-milestone release, choose Patch if review finds no broken use.
+If a specific compatibility question remains unresolved, ask the user about
+that case before choosing; do not treat uncertainty as evidence for Minor.
 
 ## Record the decision
 
 Report the package, published base, proposed version (or no bump), reason and
-any required migration. For example:
+any required migration. For a Minor, include the concrete break above. For example:
 
-> `pi-example` 1.10.5 → 1.11.0 (Minor): the new panel is optional, but the
-> `layout` setting was removed. Move existing values to `panel.layout`.
+> `pi-sessions` 0.3.0 → 0.3.1 (Patch): batch archiving adds live progress and
+> cancellation. Existing `/archive` and Ctrl+B entry points and the RPC
+> confirmation flow still work without configuration changes.
+
+> `pi-example` 1.10.5 → 1.11.0 (Minor): users who set `layout` now get a
+> configuration error on startup. Move existing values to `panel.layout`.
 
 Distinguish additions, changes and fixes in the changelog. For **every**
 incompatible release, including a Major, label **Breaking Changes** explicitly
