@@ -21,6 +21,7 @@ test("命令 family 预选仍确认，tree 警告、根重叠及归档拒绝", a
   const { req, root, source, dir } = fixture(t);
   let handler!: Function;
   registerMove({
+    on() {},
     registerCommand: (_name: string, options: { handler: Function }) =>
       (handler = options.handler),
   } as unknown as ExtensionAPI);
@@ -192,6 +193,7 @@ test("列表局部迁移取消、重叠保护、确认关闭及重开", async (t
 test("RPC 和无 UI 模式明确拒绝，不能静默取消", async (t) => {
   let handler!: Function;
   registerMove({
+    on() {},
     registerCommand: (_name: string, o: { handler: Function }) =>
       (handler = o.handler),
   } as unknown as ExtensionAPI);

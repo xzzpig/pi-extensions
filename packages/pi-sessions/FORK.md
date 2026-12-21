@@ -150,6 +150,10 @@ env -u PI_SESSIONS_ARCHIVE_DIR pnpm --filter @xzzpig/pi-sessions exec node --imp
 
 目标必须存在；可直接输入含空格的路径（不加引号）、相对当前 Pi 工作目录的路径、`~` 或 `$main-worktree`（当前 Git 仓库主工作树）。省略目标时按 Tab 补全。预览时用上下键滚动、Tab 切换范围、Enter 进入确认，Esc 取消。`--family` 仅预选家族。
 
+`/move-session` 和 `/sessions` 的 Ctrl+G 都按当前 Pi 工作目录所在仓库查找目标，不依赖历史会话原目录。`$main-worktree` 始终指主工作树，`$worktree:main` 则指检出 `main` 的工作树，两者可以不同。例如 `/move-session --family $worktree:feature/foo` 将 `feature/foo` 整体作为本地分支名，不按目录名或子目录解析。未检出、匹配多个工作树、Git 查询失败或目标无效时会提示错误，不迁移。不会选择 detached HEAD 作为分支、创建工作树或切换分支。裸 `$worktree:` 前缀已保留，同名字面路径请写 `./$worktree:xxx`。
+
+对话框输入 `$` 后按 Tab 循环选择主工作树和分支，也可先输入前缀过滤。命令行沿用 Pi 原生补全时机：Tab 接受命令或 `--family` 后，单个 `$` 不一定打开菜单，继续输入 `$w` 查分支、`$m` 查主工作树。
+
 - 单条：换新 UUID 并脱离父级，未搬走的子项将断链。家族：从最早祖先带上所有可识别的本地后代，包括兄弟分支，保留 ID 与嵌套布局。不能安全定位时不猜测。
 - 仅迁移可确认归属的产物，不明项留在原处。标准文件名为时间戳加下划线和 UUID；非标准 ID 使用替代文件名时，旧归档或删除逻辑可能无法识别其产物。
 - 纯历史迁移结束后关闭列表，重新打开查看结果。涉及当前会话时通过 PATH 中的 `pi` 在目标目录重新启动当前会话，可能回到默认分支末端而非当前 `/tree` 选择。

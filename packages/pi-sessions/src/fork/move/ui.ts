@@ -8,7 +8,7 @@ import {
 import type { SessionRecord } from "../../types.ts";
 import { check, planMove } from "./plan.ts";
 import { includeArtifacts, type Prepared } from "./artifacts.ts";
-import { completeMove, targetDirectory } from "./target.ts";
+import { completeTarget, targetDirectory } from "./target.ts";
 import { assertDistinctSessionRoots } from "../session-catalog.ts";
 
 export const moveKey = (key: string) => matchesKey(key, "ctrl+g");
@@ -88,10 +88,7 @@ export class MoveDialog {
       this.error = "";
       if (matchesKey(key, "tab")) {
         if (!this.choices.length)
-          this.choices = completeMove(
-            this.input.getValue(),
-            this.ctx.cwd,
-          ).filter((x) => x !== "--family ");
+          this.choices = completeTarget(this.input.getValue(), this.ctx.cwd);
         if (this.choices.length)
           this.input.setValue(this.choices[this.index++ % this.choices.length]);
         return;

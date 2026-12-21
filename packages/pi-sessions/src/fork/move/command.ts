@@ -23,10 +23,14 @@ export async function runMove(ctx: ExtensionCommandContext, plan: Prepared) {
   }
 }
 export function registerMove(pi: ExtensionAPI) {
+  let cwd: string | undefined;
+  pi.on("session_start", (_event, ctx) => {
+    cwd = ctx.cwd;
+  });
   pi.registerCommand("move-session", {
     description: "迁移当前会话 [--family] [目标目录]",
     getArgumentCompletions: (prefix) =>
-      completeMove(prefix, process.cwd()).map((value) => ({
+      (cwd ? completeMove(prefix, cwd) : []).map((value) => ({
         label: value,
         value,
       })),
