@@ -1,3 +1,5 @@
+import { invalidateRemoteBrowseAfterMutation } from "./storage/browse-summary-cache.ts";
+
 export type RefusalReason =
   | "current"
   | "protected"
@@ -80,7 +82,7 @@ export class MutationScope {
   endMutation(): MutationResult {
     this.assertOpen();
     this.ended = true;
-    return {
+    const result: MutationResult = {
       operationId: this.operationId,
       touched: [...this.touched],
       writeIntents: [...this.intents],
@@ -91,6 +93,8 @@ export class MutationScope {
       conflicts: [...this.conflicts],
       successfulSessions: [...this.sessions.values()],
     };
+    invalidateRemoteBrowseAfterMutation(result);
+    return result;
   }
 }
 

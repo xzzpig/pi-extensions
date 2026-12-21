@@ -1,15 +1,16 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { test } from "node:test";
+import { mock, test } from "node:test";
 import type {
   ExtensionAPI,
   ExtensionCommandContext,
 } from "@earendil-works/pi-coding-agent";
 import { runSessions } from "../../src/commands.ts";
 import { cwdDirName } from "../../src/paths.ts";
-import { setReadProbe } from "../../src/fork/io-probe.ts";
+import { setReadProbe, type ProbeEvent } from "../../src/fork/io-probe.ts";
+import { readSdkHeaderId } from "../../src/fork/safe-read.ts";
 import { clearLiteCache } from "../../src/fork/lite-session-info.ts";
 import { SessionCatalog } from "../../src/fork/session-catalog.ts";
 
@@ -2413,22 +2414,86 @@ test("real archived picker refuses resume and rename for non-string or missing h
 
 test("real picker can rename and resume SDK-valid long and malformed-prefix headers", async () => {
   const { dirname } = await import("node:path");
-  for (const mode of ["long", "prefix"]) {
+  for (const mode of ["long", "prefix", "long-prefix"]) {
     const dir = mkdtempSync(join(tmpdir(), `picker-sdk-${mode}-`)),
       old = process.env.PI_CODING_AGENT_DIR;
     process.env.PI_CODING_AGENT_DIR = dir;
     try {
       const file = join(dir, "sessions", cwdDirName("/project"), "x.jsonl");
       mkdirSync(dirname(file), { recursive: true });
+      const longHeader = mode !== "prefix";
+      const prefixed = mode !== "long";
       const header = JSON.stringify({
         type: "session",
         version: 3,
         id: "id",
         cwd: "/project",
         timestamp: "2025-01-01",
-        ...(mode === "long" ? { padding: "x".repeat(8000) } : {}),
+        ...(longHeader ? { padding: "x".repeat(140_000) } : {}),
       });
-      writeFileSync(file, `${mode === "prefix" ? "{bad}\n" : ""}${header}\n`);
+      writeFileSync(file, `${prefixed ? "{bad}\n" : ""}${header}\n`);
+      const sdkEvents: Extract<ProbeEvent, { kind: "lineSplit" }>[] = [];
+      const stopSdk = setReadProbe((event) => {
+        if (event.kind === "lineSplit" && event.source === "sdk-header")
+          sdkEvents.push(event);
+      });
+      let headerId: string | undefined;
+      try {
+        headerId = readSdkHeaderId(file);
+      } finally {
+        stopSdk();
+      }
+      assert.equal(headerId, "id", mode);
+      assert.ok(sdkEvents.length >= (longHeader ? 2 : 1), mode);
+      assert.ok(
+        sdkEvents.every((event) => event.checkedChars <= event.decodedChars),
+        mode,
+      );
+
+      const earlyFile = join(
+        dir,
+        "sessions",
+        cwdDirName("/early-probe"),
+        "early.jsonl",
+      );
+      mkdirSync(dirname(earlyFile), { recursive: true });
+      const earlyHeader = (id: string) =>
+        JSON.stringify({
+          type: "session",
+          version: 3,
+          id,
+          cwd: "/early-probe",
+          timestamp: "2025-01-01",
+        });
+      writeFileSync(
+        earlyFile,
+        `${earlyHeader("first-id")}\n${earlyHeader("second-id")}\n${JSON.stringify({
+          type: "message",
+          id: "m",
+          message: { role: "user", content: "z".repeat(200_000) },
+        })}\n`,
+      );
+      const earlyEvents: Extract<ProbeEvent, { kind: "lineSplit" }>[] = [];
+      const stopEarly = setReadProbe((event) => {
+        if (event.kind === "lineSplit" && event.source === "sdk-header")
+          earlyEvents.push(event);
+      });
+      let firstValue: string | undefined;
+      try {
+        firstValue = readSdkHeaderId(earlyFile);
+      } finally {
+        stopEarly();
+      }
+      assert.equal(firstValue, "first-id");
+      assert.equal(earlyEvents.length, 1);
+      assert.ok(
+        earlyEvents[0]!.checkedChars <= earlyEvents[0]!.decodedChars,
+      );
+      assert.ok(
+        earlyEvents.reduce((sum, event) => sum + event.decodedChars, 0) <
+          readFileSync(earlyFile, "utf8").length,
+      );
+
       const switched: string[] = [],
         notices: string[] = [],
         theme = {
@@ -5844,6 +5909,240 @@ test("mounted rename reports a late SDK-boundary identity refusal exactly once",
       stop();
     }
   } finally {
+    clearLiteCache();
+    if (old === undefined) delete process.env.PI_CODING_AGENT_DIR;
+    else process.env.PI_CODING_AGENT_DIR = old;
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+
+function mountedControlledTree(
+  dir: string,
+  cwds: readonly string[],
+): void {
+  for (const cwd of cwds) {
+    const base = join(dir, "sessions", cwdDirName(cwd));
+    mkdirSync(base, { recursive: true });
+    for (let index = 0; index < 4; index++) {
+      const id = `${cwd.replaceAll("/", "")}-${index}`;
+      writeFileSync(
+        join(base, `${index}.jsonl`),
+        `${JSON.stringify({
+          type: "session",
+          version: 3,
+          id,
+          cwd,
+          timestamp: "2025-01-01T00:00:00.000Z",
+        })}\n${JSON.stringify({
+          type: "message",
+          id: "m",
+          message: { role: "user", content: `title ${id}` },
+        })}\n`,
+      );
+    }
+  }
+}
+
+function makeControlledHost() {
+  const theme = {
+    fg: (_: string, text: string) => text,
+    bg: (_: string, text: string) => text,
+    bold: (text: string) => text,
+  };
+  const bindings = {
+    matches: (data: string, action: string) =>
+      (action === "tui.input.tab" && data === "\t") ||
+      (action === "tui.select.cancel" && data === "\u001b"),
+  };
+  let picker: any;
+  let state: any;
+  let finished = false;
+  let renders = 0;
+  let frame = "";
+  const ctx = {
+    mode: "tui",
+    cwd: "/project",
+    sessionManager: { getSessionFile: () => undefined },
+    ui: {
+      notify() {},
+      custom: (factory: Function) =>
+        new Promise((done) => {
+          let queued = false;
+          const tui = {
+            requestRender() {
+              if (queued || finished) return;
+              queued = true;
+              queueMicrotask(() => {
+                queued = false;
+                if (finished) return;
+                renders++;
+                frame = picker.render(120).join("\n");
+              });
+            },
+          };
+          picker = factory(tui, theme, bindings, (value: unknown) => {
+            finished = true;
+            done(value);
+          });
+          state = picker.props.state;
+          renders++;
+          frame = picker.render(120).join("\n");
+        }),
+    },
+  } as unknown as ExtensionCommandContext;
+  const run = runSessions({} as ExtensionAPI, ctx, "");
+  const waitFor = async (predicate: () => boolean, label: string) => {
+    for (let index = 0; index < 4000; index++) {
+      if (predicate()) return;
+      await new Promise<void>((resolve) => setImmediate(resolve));
+    }
+    throw new Error(`Timed out waiting for ${label}: ${frame.slice(0, 160)}`);
+  };
+  return {
+    picker: () => picker as { handleInput(data: string): void },
+    state: () => state as {
+      loading: boolean;
+      rows(): { record: { info: { path: string } } }[];
+    },
+    frame: () => frame,
+    renders: () => renders,
+    run,
+    waitFor,
+  };
+}
+
+test("controlled-clock picker publishes the real first local batch, waits for slow I/O, and keeps final rows", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "controlled-progress-"));
+  const old = process.env.PI_CODING_AGENT_DIR;
+  process.env.PI_CODING_AGENT_DIR = dir;
+  const originalLoad = SessionCatalog.prototype.load;
+  const cwds = ["/project", "/a", "/b", "/c", "/d"];
+  let reads = 0;
+  let progressCount = 0;
+  let entered!: () => void;
+  let release!: () => void;
+  const reached = new Promise<void>((r) => (entered = r));
+  const gate = new Promise<void>((r) => (release = r));
+  SessionCatalog.prototype.load = function (scope, cwd, options = {}) {
+    if (scope !== "all") return originalLoad.call(this, scope, cwd, options);
+    const originalProgress = options.onProgress;
+    return originalLoad.call(this, scope, cwd, {
+      ...options,
+      readBlock: async (read) => {
+        reads++;
+        if (reads === 17) {
+          entered();
+          await gate;
+        }
+        return read();
+      },
+      onProgress(records, progress) {
+        progressCount++;
+        return originalProgress?.(records, progress);
+      },
+    });
+  };
+  mock.timers.enable({ apis: ["setTimeout", "Date"], now: Date.UTC(2025, 0, 1) });
+  try {
+    mountedControlledTree(dir, cwds);
+    const host = makeControlledHost();
+    await host.waitFor(
+      () => !host.state().loading && host.state().rows().length === 4,
+      "initial current scope",
+    );
+    assert.equal(progressCount, 0);
+    host.picker().handleInput("\t");
+    await reached;
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    assert.equal(progressCount, 1);
+    assert.equal(host.state().rows().length, 4);
+    assert.equal(host.state().loading, true);
+
+    mock.timers.tick(50);
+    await host.waitFor(
+      () => host.state().rows().length === 8,
+      "slow batch timer publish",
+    );
+    assert.equal(progressCount, 2);
+    assert.equal(host.state().loading, true);
+
+    release();
+    await host.waitFor(
+      () => !host.state().loading && host.state().rows().length === 20,
+      "final all-scope rows",
+    );
+    assert.equal(progressCount, 2);
+    assert.match(host.frame(), /Sessions \(All\)/);
+    assert.doesNotMatch(host.frame(), /Loading/);
+    host.picker().handleInput("\u001b");
+    await host.run;
+  } finally {
+    SessionCatalog.prototype.load = originalLoad;
+    mock.timers.reset();
+    clearLiteCache();
+    if (old === undefined) delete process.env.PI_CODING_AGENT_DIR;
+    else process.env.PI_CODING_AGENT_DIR = old;
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("closing the controlled-clock picker aborts a pending local publication timer without stale frames", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "controlled-progress-close-"));
+  const old = process.env.PI_CODING_AGENT_DIR;
+  process.env.PI_CODING_AGENT_DIR = dir;
+  const originalLoad = SessionCatalog.prototype.load;
+  const cwds = ["/project", "/a", "/b", "/c"];
+  let reads = 0;
+  let progressCount = 0;
+  let entered!: () => void;
+  let release!: () => void;
+  const reached = new Promise<void>((r) => (entered = r));
+  const gate = new Promise<void>((r) => (release = r));
+  SessionCatalog.prototype.load = function (scope, cwd, options = {}) {
+    if (scope !== "all") return originalLoad.call(this, scope, cwd, options);
+    const originalProgress = options.onProgress;
+    return originalLoad.call(this, scope, cwd, {
+      ...options,
+      readBlock: async (read) => {
+        reads++;
+        if (reads === 17) {
+          entered();
+          await gate;
+        }
+        return read();
+      },
+      onProgress(records, progress) {
+        progressCount++;
+        return originalProgress?.(records, progress);
+      },
+    });
+  };
+  mock.timers.enable({ apis: ["setTimeout", "Date"], now: Date.UTC(2025, 0, 1) });
+  try {
+    mountedControlledTree(dir, cwds);
+    const host = makeControlledHost();
+    await host.waitFor(
+      () => !host.state().loading && host.state().rows().length === 4,
+      "initial current scope",
+    );
+    host.picker().handleInput("\t");
+    await reached;
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    const beforeCloseProgress = progressCount;
+    const beforeCloseRenders = host.renders();
+    host.picker().handleInput("\u001b");
+    await host.run;
+    mock.timers.tick(500);
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    assert.equal(progressCount, beforeCloseProgress);
+    assert.equal(host.renders(), beforeCloseRenders);
+    release();
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    assert.equal(progressCount, beforeCloseProgress);
+  } finally {
+    SessionCatalog.prototype.load = originalLoad;
+    mock.timers.reset();
     clearLiteCache();
     if (old === undefined) delete process.env.PI_CODING_AGENT_DIR;
     else process.env.PI_CODING_AGENT_DIR = old;

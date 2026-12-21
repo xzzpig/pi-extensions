@@ -15,6 +15,10 @@ import { archiveRoot, sessionsRoot, underRoot } from "../paths.ts";
 import { noteRead } from "./io-probe.ts";
 import { hostCapabilities } from "./host-capabilities.ts";
 import { openVerified } from "./safe-read.ts";
+import {
+  createTextDecoder,
+  JsonlLineSplitter,
+} from "./jsonl-lines.ts";
 
 export function isSessionName(name: string): boolean {
   return (
@@ -407,10 +411,24 @@ export function readLiteSessionInfoSync(
     noteRead({ path: key, kind: "scan", requestId, scanId });
     fd = openVerified(key, constants.O_RDONLY, { path: key, ...identity });
     const rootPath = realpathSync(root),
-      buffer = Buffer.alloc(64 * 1024),
-      decoder = new TextDecoder("utf-8", { ignoreBOM: true });
+      buffer = Buffer.alloc(64 * 1024);
     const accumulator = createAccumulator(key, identity, stat.mtime, root, options?.onParent);
-    let pending = "";
+    const splitter = new JsonlLineSplitter({
+      decoder: createTextDecoder({ ignoreBOM: true }),
+      onLine(line, tail) {
+        accumulator.consume(line, tail);
+        return accumulator.isInvalid();
+      },
+      onChunk(decodedChars, checkedChars) {
+        noteRead({
+          kind: "lineSplit",
+          path: key,
+          source: "lite-sync",
+          decodedChars,
+          checkedChars,
+        });
+      },
+    });
     while (true) {
       const part = relative(rootPath, realpathSync(`/proc/self/fd/${fd}`));
       if (isAbsolute(part) || part === ".." || part.startsWith(`..${sep}`))
@@ -419,19 +437,10 @@ export function readLiteSessionInfoSync(
       const bytesRead = readSync(fd, buffer, 0, buffer.length, null);
       noteRead({ path: key, kind: "readBlock", requestId, scanId, bytesRead });
       if (!bytesRead) break;
-      pending += decoder.decode(buffer.subarray(0, bytesRead), {
-        stream: true,
-      });
-      let at = pending.indexOf("\n");
-      while (at >= 0) {
-        accumulator.consume(pending.slice(0, at), false);
-        pending = pending.slice(at + 1);
-        if (accumulator.isInvalid()) return undefined;
-        at = pending.indexOf("\n");
-      }
+      splitter.push(buffer.subarray(0, bytesRead));
+      if (splitter.stopped) return undefined;
     }
-    pending += decoder.decode();
-    if (pending) accumulator.consume(pending, true);
+    splitter.finish();
     const info = accumulator.finish(),
       after = fstatSync(fd),
       current = statSync(key);
@@ -541,14 +550,28 @@ export async function readLiteSessionInfo(
     };
     if (!belongsToRoot()) return undefined;
     const buffer = Buffer.alloc(64 * 1024);
-    const decoder = new TextDecoder("utf-8", { ignoreBOM: true });
-    let pending = "";
     const accumulator = createAccumulator(
       key,
       identity,
       fileMtime,
       options.root,
     );
+    const splitter = new JsonlLineSplitter({
+      decoder: createTextDecoder({ ignoreBOM: true }),
+      onLine(line, tail) {
+        accumulator.consume(line, tail);
+        return accumulator.isInvalid();
+      },
+      onChunk(decodedChars, checkedChars) {
+        noteRead({
+          kind: "lineSplit",
+          path: key,
+          source: "lite-async",
+          decodedChars,
+          checkedChars,
+        });
+      },
+    });
     while (true) {
       options.signal?.throwIfAborted();
       if (!belongsToRoot()) return undefined;
@@ -565,19 +588,10 @@ export async function readLiteSessionInfo(
       noteRead({ path: key, kind: "readBlock", requestId, scanId, bytesRead });
       options.signal?.throwIfAborted();
       if (bytesRead === 0) break;
-      pending += decoder.decode(buffer.subarray(0, bytesRead), {
-        stream: true,
-      });
-      let at = pending.indexOf("\n");
-      while (at >= 0) {
-        accumulator.consume(pending.slice(0, at), false);
-        pending = pending.slice(at + 1);
-        if (accumulator.isInvalid()) return undefined;
-        at = pending.indexOf("\n");
-      }
+      splitter.push(buffer.subarray(0, bytesRead));
+      if (splitter.stopped) return undefined;
     }
-    pending += decoder.decode();
-    if (pending) accumulator.consume(pending, true);
+    splitter.finish();
     const info = accumulator.finish();
     if (!info) return undefined;
     const after = await handle.stat();

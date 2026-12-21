@@ -1,3 +1,10 @@
+export type LineSplitSource =
+  | "lite-sync"
+  | "lite-async"
+  | "full-local"
+  | "full-remote"
+  | "sdk-header";
+
 export type ProbeEvent =
   | { path: string; kind: "ambiguityGroup"; count: number }
   | {
@@ -13,7 +20,33 @@ export type ProbeEvent =
       requestId: string;
       scanId: string;
       bytesRead: number;
-    };
+    }
+  | { kind: "batchCandidatePairs"; path: string; count: number }
+  | { kind: "batchComponent"; path: string; members: number }
+  | {
+      kind: "batchCheckpoint";
+      path: string;
+      checkpoint: "verify" | "beforeWrite";
+      paths: number;
+    }
+  | {
+      kind: "lineSplit";
+      path: string;
+      source: LineSplitSource;
+      decodedChars: number;
+      checkedChars: number;
+    }
+  | { kind: "fullTextQueueItem"; path: string }
+  | {
+      kind: "fullTextVerifyTask";
+      path: string;
+      source: "scan" | "has" | "queue";
+    }
+  | { kind: "fullTextProjectOpen"; path: string }
+  | { kind: "catalogMerge"; path: string; rows: number; sorted: number }
+  | { kind: "pickerBuildRows"; path: string; count: number }
+  | { kind: "pickerSortInput"; path: string; count: number }
+  | { kind: "pickerScore"; path: string };
 
 export type ReadProbe = (event: ProbeEvent) => void;
 let probe: ReadProbe | undefined;
@@ -27,6 +60,11 @@ export function setReadProbe(next?: ReadProbe): () => void {
   };
 }
 
+/**
+ * Emit an optional workload event. When no observer is installed nothing is
+ * stored or accumulated; every event is delivered synchronously to the
+ * current observer only.
+ */
 export function noteRead(event: ProbeEvent): void {
   probe?.(event);
 }

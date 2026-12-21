@@ -209,6 +209,7 @@ export class SessionPicker implements Component {
 			},
 			onMove: (delta) => state.move(delta),
 			onOpen: (row) => {
+				state.noteUserAction();
 				const record = state.rows().find((candidate) => rowKey(candidate) === row.key)?.record;
 				if (record !== undefined) this.runConfirmedAction(record, () => props.onResume(record));
 			},
@@ -290,7 +291,7 @@ export class SessionPicker implements Component {
 			return;
 		}
 
-		if (this.props.onMove?.(data)) { tui.requestRender(); return; }
+		if (this.props.onMove?.(data)) { state.noteUserAction(); tui.requestRender(); return; }
 
 		// Claim the custom control keys before the list sees them. `matchesKey`
 		// covers both legacy control bytes and the Kitty keyboard protocol's
@@ -338,6 +339,7 @@ export class SessionPicker implements Component {
 		// `ctrl+r`: rename in place. The input starts from the session's own
 		// name, as the native picker does, so an unnamed session starts empty.
 		if (kb.matches(data, "app.session.rename") && this.props.onRename !== undefined) {
+			state.noteUserAction();
 			if (state.loading) return;
 			const row = state.selectedRow();
 			if (row !== undefined && this.props.canRename !== undefined && !this.props.canRename(row.record)) {
@@ -489,6 +491,7 @@ export class SessionPicker implements Component {
 	/** `ctrl+a`: every archive/unarchive action asks for confirmation first. */
 	private archiveSelected(): void {
 		const { state } = this.props;
+		state.noteUserAction();
 		if (state.loading) { this.props.onLoadingAction?.(); return; }
 		const row = state.selectedRow();
 		if (row === undefined || !(this.props.canAct?.(row.record) ?? true)) return;
@@ -511,6 +514,7 @@ export class SessionPicker implements Component {
 	/** `ctrl+d`: ask first, and never for the session pi is still writing. */
 	private deleteSelected(): void {
 		const { state } = this.props;
+		state.noteUserAction();
 		if (state.loading) { this.props.onLoadingAction?.(); return; }
 		const row = state.selectedRow();
 		if (row === undefined || !(this.props.canAct?.(row.record) ?? true)) return;

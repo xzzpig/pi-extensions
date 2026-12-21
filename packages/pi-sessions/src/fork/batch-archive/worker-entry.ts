@@ -5,7 +5,7 @@ import {
   type MessagePort,
 } from "node:worker_threads";
 import { execute } from "./execute.ts";
-import { preview, type Request } from "./plan.ts";
+import { preview, releaseBatchIndex, type Request } from "./plan.ts";
 import { subscribeMutations } from "../mutation-events.ts";
 import type {
   BatchExecuteSummary,
@@ -121,9 +121,11 @@ async function runPreview(request: BatchRequestData): Promise<void> {
     cutoff: request.cutoff,
     current: () => host.snapshot("current").current,
   };
+  let batch: Awaited<ReturnType<typeof preview>> | undefined;
   try {
-    const batch = await preview(req, { host, progress: postProgress });
+    batch = await preview(req, { host, progress: postProgress });
     if (cancelled) {
+      releaseBatchIndex(batch.index);
       closeWorker();
       return;
     }
@@ -149,6 +151,7 @@ async function runPreview(request: BatchRequestData): Promise<void> {
     });
     authorizeResolver = undefined;
     if (!authorized || cancelled) {
+      releaseBatchIndex(batch.index);
       closeWorker();
       return;
     }
@@ -159,6 +162,8 @@ async function runPreview(request: BatchRequestData): Promise<void> {
       progress: postProgress,
       onTreeResult: (outcome) => post({ type: "tree-result", outcome }),
     });
+    releaseBatchIndex(batch.index);
+    batch = undefined;
     phase = "done";
     const summaryResult: BatchExecuteSummary = {
       completed: result.completed,
@@ -173,6 +178,7 @@ async function runPreview(request: BatchRequestData): Promise<void> {
     // The main thread closes the port and terminates the worker after the
     // final message is delivered, keeping message ordering deterministic.
   } catch (error) {
+    if (batch) releaseBatchIndex(batch.index);
     closeSnapshot();
     const errorPhase =
       phase === "preview" || phase === "await-auth" ? "preview" : "execute";

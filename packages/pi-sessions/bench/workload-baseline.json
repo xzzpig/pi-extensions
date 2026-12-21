@@ -1,0 +1,2455 @@
+{
+  "schemaVersion": 1,
+  "recordedCommit": "6d9f6f2dcbfb48f11413a01ddad5abafc0d35db0",
+  "recordedAt": "2026-12-21T11:29:11.846Z",
+  "workloads": {
+    "batch-relations": {
+      "metrics": {
+        "previewCandidatePairs": 16512,
+        "previewCandidatePairEvents": 128,
+        "previewComponents": 65,
+        "verifyCandidatePairs": 49552,
+        "verifyCandidatePairEvents": 388,
+        "verifyComponents": 195,
+        "verifyCheckpoints": 187,
+        "verifyBeforeWriteCheckpoints": 61,
+        "verifyCheckpointPaths": 571,
+        "previewTrees": 65,
+        "previewSkipped": 0,
+        "completed": 61,
+        "skipped": 4,
+        "failed": 0,
+        "remaining": 0
+      },
+      "output": {
+        "preview": {
+          "trees": [
+            {
+              "root": "sessions/--batch-ind-04--/2020-01-01T00-00-00-000Z_ind-04.jsonl",
+              "members": [
+                "sessions/--batch-ind-04--/2020-01-01T00-00-00-000Z_ind-04.jsonl"
+              ],
+              "reason": null
+            },
+            {
+              "root": "sessions/--batch-ind-05--/2020-01-01T00-00-00-000Z_ind-05.jsonl",
+              "members": [
+                "sessions/--batch-ind-05--/2020-01-01T00-00-00-000Z_ind-05.jsonl"
+              ],
+              "reason": null
+            },
+            {
+              "root": "sessions/--batch-ind-06--/2020-01-01T00-00-00-000Z_ind-06.jsonl",
+              "members": [
+                "sessions/--batch-ind-06--/2020-01-01T00-00-00-000Z_ind-06.jsonl"
+              ],
+              "reason": null
+            },
+            {
+              "root": "sessions/--batch-ind-07--/2020-01-01T00-00-00-000Z_ind-07.jsonl",
+              "members": [
+                "sessions/--batch-ind-07--/2020-01-01T00-00-00-000Z_ind-07.jsonl"
+              ],
+              "reason": null
+            },
+            {
+              "root": "sessions/--batch-ind-08--/2020-01-01T00-00-00-000Z_ind-08.jsonl",
+              "members": [
+                "sessions/--batch-ind-08--/2020-01-01T00-00-00-000Z_ind-08.jsonl"
+              ],
+              "reason": null
+            },
+            {
+              "root": "sessions/--batch-ind-09--/2020-01-01T00-00-00-000Z_ind-09.jsonl",
+              "members": [
+                "sessions/--batch-ind-09--/2020-01-01T00-00-00-000Z_ind-09.jsonl"
+              ],
+              "reason": null
+            },
+            {
+              "root": "sessions/--batch-ind-10--/2020-01-01T00-00-00-000Z_ind-10.jsonl",
+              "members": [
+                "sessions/--batch-ind-10--/2020-01-01T00-00-00-000Z_ind-10.jsonl"
+              ],
+              "reason": null
+            },
+            {
+              "root": "sessions/--batch-ind-11--/2020-01-01T00-00-00-000Z_ind-11.jsonl",
+              "members": [
+                "sessions/--batch-ind-11--/2020-01-01T00-00-00-000Z_ind-11.jsonl"
+              ],
+              "reason": null
+            },
+            {
+              "root": "sessions/--batch-ind-12--/2020-01-01T00-00-00-000Z_ind-12.jsonl",
+              "members": [
+                "sessions/--batch-ind-12--/2020-01-01T00-00-00-000Z_ind-12.jsonl"
+              ],
+              "reason": null
+            },
+            {
+              "root": "sessions/--batch-ind-13--/2020-01-01T00-00-00-000Z_ind-13.jsonl",
+              "members": [
+                "sessions/--batch-ind-13--/2020-01-01T00-00-00-000Z_ind-13.jsonl"
+              ],
+              "reason": null
+            },
+            {
+              "root": "sessions/--batch-ind-14--/2020-01-01T00-00-00-000Z_ind-14.jsonl",
+              "members": [
+                "sessions/--batch-ind-14--/2020-01-01T00-00-00-000Z_ind-14.jsonl"
+              ],
+              "reason": null
+            },
+            {
+              "root": "sessions/--batch-ind-15--/2020-01-01T00-00-00-000Z_ind-15.jsonl",
+              "members": [
+                "sessions/--batch-ind-15--/2020-01-01T00-00-00-000Z_ind-15.jsonl"
+              ],
+              "reason": null
+            },
+            {
+              "root": "sessions/--batch-ind-16--/2020-01-01T00-00-00-000Z_ind-16.jsonl",
+              "members": [
+                "sessions/--batch-ind-16--/2020-01-01T00-00-00-000Z_ind-16.jsonl"
+              ],
+              "reason": null
+            },
+            {
+              "root": "sessions/--batch-ind-17--/2020-01-01T00-00-00-000Z_ind-17.jsonl",
+              "members": [
+                "sessions/--batch-ind-17--/2020-01-01T00-00-00-000Z_ind-17.jsonl"
+              ],
+              "reason": null
+            },
+            {
+              "root": "sessions/--batch-ind-18--/2020-01-01T00-00-00-000Z_ind-18.jsonl",
+              "members": [
+                "sessions/--batch-ind-18--/2020-01-01T00-00-00-000Z_ind-18.jsonl"
+              ],
+              "reason": null
+            },
+            {
+              "root": "sessions/--batch-ind-19--/2020-01-01T00-00-00-000Z_ind-19.jsonl",
+              "members": [
+                "sessions/--batch-ind-19--/2020-01-01T00-00-00-000Z_ind-19.jsonl"
+              ],
+              "reason": null
+            },
+            {
+              "root": "sessions/--batch-ind-20--/2020-01-01T00-00-00-000Z_ind-20.jsonl",
+              "members": [
+                "sessions/--batch-ind-20--/2020-01-01T00-00-00-000Z_ind-20.jsonl"
+              ],
+              "reason": null
+            },
+            {
+              "root": "sessions/--batch-ind-21--/2020-01-01T00-00-00-000Z_ind-21.jsonl",
+              "members": [
+                "sessions/--batch-ind-21--/2020-01-01T00-00-00-000Z_ind-21.jsonl"
+              ],
+              "reason": null
+            },
+            {
+              "root": "sessions/--batch-ind-22--/2020-01-01T00-00-00-000Z_ind-22.jsonl",
+              "members": [
+                "sessions/--batch-ind-22--/2020-01-01T00-00-00-000Z_ind-22.jsonl"
+              ],
+              "reason": null
+            },
+            {
+              "root": "sessions/--batch-ind-23--/2020-01-01T00-00-00-000Z_ind-23.jsonl",
+              "members": [
+                "sessions/--batch-ind-23--/2020-01-01T00-00-00-000Z_ind-23.jsonl"
+              ],
+              "reason": null
+            },
+            {
+              "root": "sessions/--batch-ind-24--/2020-01-01T00-00-00-000Z_ind-24.jsonl",
+              "members": [
+                "sessions/--batch-ind-24--/2020-01-01T00-00-00-000Z_ind-24.jsonl"
+              ],
+              "reason": null
+            },
+            {
+              "root": "sessions/--batch-ind-25--/2020-01-01T00-00-00-000Z_ind-25.jsonl",
+              "members": [
+                "sessions/--batch-ind-25--/2020-01-01T00-00-00-000Z_ind-25.jsonl"
+              ],
+              "reason": null
+            },
+            {
+              "root": "sessions/--batch-ind-26--/2020-01-01T00-00-00-000Z_ind-26.jsonl",
+              "members": [
+                "sessions/--batch-ind-26--/2020-01-01T00-00-00-000Z_ind-26.jsonl"
+              ],
+              "reason": null
+            },
+            {
+              "root": "sessions/--batch-ind-27--/2020-01-01T00-00-00-000Z_ind-27.jsonl",
+              "members": [
+                "sessions/--batch-ind-27--/2020-01-01T00-00-00-000Z_ind-27.jsonl"
+              ],
+              "reason": null
+            },
+            {
+              "root": "sessions/--batch-ind-28--/2020-01-01T00-00-00-000Z_ind-28.jsonl",
+              "members": [
+                "sessions/--batch-ind-28--/2020-01-01T00-00-00-000Z_ind-28.jsonl"
+              ],
+              "reason": null
+            },
+            {
+              "root": "sessions/--batch-ind-29--/2020-01-01T00-00-00-000Z_ind-29.jsonl",
+              "members": [
+                "sessions/--batch-ind-29--/2020-01-01T00-00-00-000Z_ind-29.jsonl"
+              ],
+              "reason": null
+            },
+            {
+              "root": "sessions/--batch-ind-30--/2020-01-01T00-00-00-000Z_ind-30.jsonl",
+              "members": [
+                "sessions/--batch-ind-30--/2020-01-01T00-00-00-000Z_ind-30.jsonl"
+              ],
+              "reason": null
+            },
+            {
+              "root": "sessions/--batch-ind-31--/2020-01-01T00-00-00-000Z_ind-31.jsonl",
+              "members": [
+                "sessions/--batch-ind-31--/2020-01-01T00-00-00-000Z_ind-31.jsonl"
+              ],
+              "reason": null
+            },
+            {
+              "root": "sessions/--batch-ind-32--/2020-01-01T00-00-00-000Z_ind-32.jsonl",
+              "members": [
+                "sessions/--batch-ind-32--/2020-01-01T00-00-00-000Z_ind-32.jsonl"
+              ],
+              "reason": null
+            },
+            {
+              "root": "sessions/--batch-ind-33--/2020-01-01T00-00-00-000Z_ind-33.jsonl",
+              "members": [
+                "sessions/--batch-ind-33--/2020-01-01T00-00-00-000Z_ind-33.jsonl"
+              ],
+              "reason": null
+            },
+            {
+              "root": "sessions/--batch-ind-34--/2020-01-01T00-00-00-000Z_ind-34.jsonl",
+              "members": [
+                "sessions/--batch-ind-34--/2020-01-01T00-00-00-000Z_ind-34.jsonl"
+              ],
+              "reason": null
+            },
+            {
+              "root": "sessions/--batch-ind-35--/2020-01-01T00-00-00-000Z_ind-35.jsonl",
+              "members": [
+                "sessions/--batch-ind-35--/2020-01-01T00-00-00-000Z_ind-35.jsonl"
+              ],
+              "reason": null
+            },
+            {
+              "root": "sessions/--batch-ind-36--/2020-01-01T00-00-00-000Z_ind-36.jsonl",
+              "members": [
+                "sessions/--batch-ind-36--/2020-01-01T00-00-00-000Z_ind-36.jsonl"
+              ],
+              "reason": null
+            },
+            {
+              "root": "sessions/--batch-ind-37--/2020-01-01T00-00-00-000Z_ind-37.jsonl",
+              "members": [
+                "sessions/--batch-ind-37--/2020-01-01T00-00-00-000Z_ind-37.jsonl"
+              ],
+              "reason": null
+            },
+            {
+              "root": "sessions/--batch-ind-38--/2020-01-01T00-00-00-000Z_ind-38.jsonl",
+              "members": [
+                "sessions/--batch-ind-38--/2020-01-01T00-00-00-000Z_ind-38.jsonl"
+              ],
+              "reason": null
+            },
+            {
+              "root": "sessions/--batch-ind-39--/2020-01-01T00-00-00-000Z_ind-39.jsonl",
+              "members": [
+                "sessions/--batch-ind-39--/2020-01-01T00-00-00-000Z_ind-39.jsonl"
+              ],
+              "reason": null
+            },
+            {
+              "root": "sessions/--batch-ind-40--/2020-01-01T00-00-00-000Z_ind-40.jsonl",
+              "members": [
+                "sessions/--batch-ind-40--/2020-01-01T00-00-00-000Z_ind-40.jsonl"
+              ],
+              "reason": null
+            },
+            {
+              "root": "sessions/--batch-ind-41--/2020-01-01T00-00-00-000Z_ind-41.jsonl",
+              "members": [
+                "sessions/--batch-ind-41--/2020-01-01T00-00-00-000Z_ind-41.jsonl"
+              ],
+              "reason": null
+            },
+            {
+              "root": "sessions/--batch-ind-42--/2020-01-01T00-00-00-000Z_ind-42.jsonl",
+              "members": [
+                "sessions/--batch-ind-42--/2020-01-01T00-00-00-000Z_ind-42.jsonl"
+              ],
+              "reason": null
+            },
+            {
+              "root": "sessions/--batch-ind-43--/2020-01-01T00-00-00-000Z_ind-43.jsonl",
+              "members": [
+                "sessions/--batch-ind-43--/2020-01-01T00-00-00-000Z_ind-43.jsonl"
+              ],
+              "reason": null
+            },
+            {
+              "root": "sessions/--batch-ind-44--/2020-01-01T00-00-00-000Z_ind-44.jsonl",
+              "members": [
+                "sessions/--batch-ind-44--/2020-01-01T00-00-00-000Z_ind-44.jsonl"
+              ],
+              "reason": null
+            },
+            {
+              "root": "sessions/--batch-ind-45--/2020-01-01T00-00-00-000Z_ind-45.jsonl",
+              "members": [
+                "sessions/--batch-ind-45--/2020-01-01T00-00-00-000Z_ind-45.jsonl"
+              ],
+              "reason": null
+            },
+            {
+              "root": "sessions/--batch-ind-46--/2020-01-01T00-00-00-000Z_ind-46.jsonl",
+              "members": [
+                "sessions/--batch-ind-46--/2020-01-01T00-00-00-000Z_ind-46.jsonl"
+              ],
+              "reason": null
+            },
+            {
+              "root": "sessions/--batch-ind-47--/2020-01-01T00-00-00-000Z_ind-47.jsonl",
+              "members": [
+                "sessions/--batch-ind-47--/2020-01-01T00-00-00-000Z_ind-47.jsonl"
+              ],
+              "reason": null
+            },
+            {
+              "root": "sessions/--batch-ind-48--/2020-01-01T00-00-00-000Z_ind-48.jsonl",
+              "members": [
+                "sessions/--batch-ind-48--/2020-01-01T00-00-00-000Z_ind-48.jsonl"
+              ],
+              "reason": null
+            },
+            {
+              "root": "sessions/--batch-ind-49--/2020-01-01T00-00-00-000Z_ind-49.jsonl",
+              "members": [
+                "sessions/--batch-ind-49--/2020-01-01T00-00-00-000Z_ind-49.jsonl"
+              ],
+              "reason": null
+            },
+            {
+              "root": "sessions/--batch-ind-50--/2020-01-01T00-00-00-000Z_ind-50.jsonl",
+              "members": [
+                "sessions/--batch-ind-50--/2020-01-01T00-00-00-000Z_ind-50.jsonl"
+              ],
+              "reason": null
+            },
+            {
+              "root": "sessions/--batch-ind-51--/2020-01-01T00-00-00-000Z_ind-51.jsonl",
+              "members": [
+                "sessions/--batch-ind-51--/2020-01-01T00-00-00-000Z_ind-51.jsonl"
+              ],
+              "reason": null
+            },
+            {
+              "root": "sessions/--batch-ind-52--/2020-01-01T00-00-00-000Z_ind-52.jsonl",
+              "members": [
+                "sessions/--batch-ind-52--/2020-01-01T00-00-00-000Z_ind-52.jsonl"
+              ],
+              "reason": null
+            },
+            {
+              "root": "sessions/--batch-ind-53--/2020-01-01T00-00-00-000Z_ind-53.jsonl",
+              "members": [
+                "sessions/--batch-ind-53--/2020-01-01T00-00-00-000Z_ind-53.jsonl"
+              ],
+              "reason": null
+            },
+            {
+              "root": "sessions/--batch-ind-54--/2020-01-01T00-00-00-000Z_ind-54.jsonl",
+              "members": [
+                "sessions/--batch-ind-54--/2020-01-01T00-00-00-000Z_ind-54.jsonl"
+              ],
+              "reason": null
+            },
+            {
+              "root": "sessions/--batch-ind-55--/2020-01-01T00-00-00-000Z_ind-55.jsonl",
+              "members": [
+                "sessions/--batch-ind-55--/2020-01-01T00-00-00-000Z_ind-55.jsonl"
+              ],
+              "reason": null
+            },
+            {
+              "root": "sessions/--batch-ind-56--/2020-01-01T00-00-00-000Z_ind-56.jsonl",
+              "members": [
+                "sessions/--batch-ind-56--/2020-01-01T00-00-00-000Z_ind-56.jsonl"
+              ],
+              "reason": null
+            },
+            {
+              "root": "sessions/--batch-ind-57--/2020-01-01T00-00-00-000Z_ind-57.jsonl",
+              "members": [
+                "sessions/--batch-ind-57--/2020-01-01T00-00-00-000Z_ind-57.jsonl"
+              ],
+              "reason": null
+            },
+            {
+              "root": "sessions/--batch-ind-58--/2020-01-01T00-00-00-000Z_ind-58.jsonl",
+              "members": [
+                "sessions/--batch-ind-58--/2020-01-01T00-00-00-000Z_ind-58.jsonl"
+              ],
+              "reason": null
+            },
+            {
+              "root": "sessions/--batch-ind-59--/2020-01-01T00-00-00-000Z_ind-59.jsonl",
+              "members": [
+                "sessions/--batch-ind-59--/2020-01-01T00-00-00-000Z_ind-59.jsonl"
+              ],
+              "reason": null
+            },
+            {
+              "root": "sessions/--batch-ind-60--/2020-01-01T00-00-00-000Z_ind-60.jsonl",
+              "members": [
+                "sessions/--batch-ind-60--/2020-01-01T00-00-00-000Z_ind-60.jsonl"
+              ],
+              "reason": null
+            },
+            {
+              "root": "sessions/--batch-ind-61--/2020-01-01T00-00-00-000Z_ind-61.jsonl",
+              "members": [
+                "sessions/--batch-ind-61--/2020-01-01T00-00-00-000Z_ind-61.jsonl"
+              ],
+              "reason": null
+            },
+            {
+              "root": "sessions/--batch-ind-62--/2020-01-01T00-00-00-000Z_ind-62.jsonl",
+              "members": [
+                "sessions/--batch-ind-62--/2020-01-01T00-00-00-000Z_ind-62.jsonl"
+              ],
+              "reason": null
+            },
+            {
+              "root": "sessions/--batch-ind-63--/2020-01-01T00-00-00-000Z_ind-63.jsonl",
+              "members": [
+                "sessions/--batch-ind-63--/2020-01-01T00-00-00-000Z_ind-63.jsonl"
+              ],
+              "reason": null
+            },
+            {
+              "root": "sessions/--batch-mixed--/2020-01-01T00-00-00-000Z_ind-00.jsonl",
+              "members": [
+                "sessions/--batch-mixed--/2020-01-01T00-00-00-000Z_ind-00.jsonl"
+              ],
+              "reason": null
+            },
+            {
+              "root": "sessions/--batch-mixed--/2020-01-01T00-00-00-000Z_ind-01.jsonl",
+              "members": [
+                "sessions/--batch-mixed--/2020-01-01T00-00-00-000Z_ind-01.jsonl"
+              ],
+              "reason": null
+            },
+            {
+              "root": "sessions/--batch-mixed--/2020-01-01T00-00-00-000Z_ind-02.jsonl",
+              "members": [
+                "sessions/--batch-mixed--/2020-01-01T00-00-00-000Z_ind-02.jsonl"
+              ],
+              "reason": null
+            },
+            {
+              "root": "sessions/--batch-mixed--/2020-01-01T00-00-00-000Z_ind-03.jsonl",
+              "members": [
+                "sessions/--batch-mixed--/2020-01-01T00-00-00-000Z_ind-03.jsonl"
+              ],
+              "reason": null
+            },
+            {
+              "root": "sessions/--batch-same--/2020-01-01T00-00-00-000Z_same-parent.jsonl",
+              "members": [
+                "sessions/--batch-same--/2020-01-01T00-00-00-000Z_same-child-000.jsonl",
+                "sessions/--batch-same--/2020-01-01T00-00-00-000Z_same-child-001.jsonl",
+                "sessions/--batch-same--/2020-01-01T00-00-00-000Z_same-child-002.jsonl",
+                "sessions/--batch-same--/2020-01-01T00-00-00-000Z_same-child-003.jsonl",
+                "sessions/--batch-same--/2020-01-01T00-00-00-000Z_same-child-004.jsonl",
+                "sessions/--batch-same--/2020-01-01T00-00-00-000Z_same-child-005.jsonl",
+                "sessions/--batch-same--/2020-01-01T00-00-00-000Z_same-child-006.jsonl",
+                "sessions/--batch-same--/2020-01-01T00-00-00-000Z_same-child-007.jsonl",
+                "sessions/--batch-same--/2020-01-01T00-00-00-000Z_same-child-008.jsonl",
+                "sessions/--batch-same--/2020-01-01T00-00-00-000Z_same-child-009.jsonl",
+                "sessions/--batch-same--/2020-01-01T00-00-00-000Z_same-child-010.jsonl",
+                "sessions/--batch-same--/2020-01-01T00-00-00-000Z_same-child-011.jsonl",
+                "sessions/--batch-same--/2020-01-01T00-00-00-000Z_same-child-012.jsonl",
+                "sessions/--batch-same--/2020-01-01T00-00-00-000Z_same-child-013.jsonl",
+                "sessions/--batch-same--/2020-01-01T00-00-00-000Z_same-child-014.jsonl",
+                "sessions/--batch-same--/2020-01-01T00-00-00-000Z_same-child-015.jsonl",
+                "sessions/--batch-same--/2020-01-01T00-00-00-000Z_same-child-016.jsonl",
+                "sessions/--batch-same--/2020-01-01T00-00-00-000Z_same-child-017.jsonl",
+                "sessions/--batch-same--/2020-01-01T00-00-00-000Z_same-child-018.jsonl",
+                "sessions/--batch-same--/2020-01-01T00-00-00-000Z_same-child-019.jsonl",
+                "sessions/--batch-same--/2020-01-01T00-00-00-000Z_same-child-020.jsonl",
+                "sessions/--batch-same--/2020-01-01T00-00-00-000Z_same-child-021.jsonl",
+                "sessions/--batch-same--/2020-01-01T00-00-00-000Z_same-child-022.jsonl",
+                "sessions/--batch-same--/2020-01-01T00-00-00-000Z_same-child-023.jsonl",
+                "sessions/--batch-same--/2020-01-01T00-00-00-000Z_same-child-024.jsonl",
+                "sessions/--batch-same--/2020-01-01T00-00-00-000Z_same-child-025.jsonl",
+                "sessions/--batch-same--/2020-01-01T00-00-00-000Z_same-child-026.jsonl",
+                "sessions/--batch-same--/2020-01-01T00-00-00-000Z_same-child-027.jsonl",
+                "sessions/--batch-same--/2020-01-01T00-00-00-000Z_same-child-028.jsonl",
+                "sessions/--batch-same--/2020-01-01T00-00-00-000Z_same-child-029.jsonl",
+                "sessions/--batch-same--/2020-01-01T00-00-00-000Z_same-child-030.jsonl",
+                "sessions/--batch-same--/2020-01-01T00-00-00-000Z_same-child-031.jsonl",
+                "sessions/--batch-same--/2020-01-01T00-00-00-000Z_same-child-032.jsonl",
+                "sessions/--batch-same--/2020-01-01T00-00-00-000Z_same-child-033.jsonl",
+                "sessions/--batch-same--/2020-01-01T00-00-00-000Z_same-child-034.jsonl",
+                "sessions/--batch-same--/2020-01-01T00-00-00-000Z_same-child-035.jsonl",
+                "sessions/--batch-same--/2020-01-01T00-00-00-000Z_same-child-036.jsonl",
+                "sessions/--batch-same--/2020-01-01T00-00-00-000Z_same-child-037.jsonl",
+                "sessions/--batch-same--/2020-01-01T00-00-00-000Z_same-child-038.jsonl",
+                "sessions/--batch-same--/2020-01-01T00-00-00-000Z_same-child-039.jsonl",
+                "sessions/--batch-same--/2020-01-01T00-00-00-000Z_same-child-040.jsonl",
+                "sessions/--batch-same--/2020-01-01T00-00-00-000Z_same-child-041.jsonl",
+                "sessions/--batch-same--/2020-01-01T00-00-00-000Z_same-child-042.jsonl",
+                "sessions/--batch-same--/2020-01-01T00-00-00-000Z_same-child-043.jsonl",
+                "sessions/--batch-same--/2020-01-01T00-00-00-000Z_same-child-044.jsonl",
+                "sessions/--batch-same--/2020-01-01T00-00-00-000Z_same-child-045.jsonl",
+                "sessions/--batch-same--/2020-01-01T00-00-00-000Z_same-child-046.jsonl",
+                "sessions/--batch-same--/2020-01-01T00-00-00-000Z_same-child-047.jsonl",
+                "sessions/--batch-same--/2020-01-01T00-00-00-000Z_same-child-048.jsonl",
+                "sessions/--batch-same--/2020-01-01T00-00-00-000Z_same-child-049.jsonl",
+                "sessions/--batch-same--/2020-01-01T00-00-00-000Z_same-child-050.jsonl",
+                "sessions/--batch-same--/2020-01-01T00-00-00-000Z_same-child-051.jsonl",
+                "sessions/--batch-same--/2020-01-01T00-00-00-000Z_same-child-052.jsonl",
+                "sessions/--batch-same--/2020-01-01T00-00-00-000Z_same-child-053.jsonl",
+                "sessions/--batch-same--/2020-01-01T00-00-00-000Z_same-child-054.jsonl",
+                "sessions/--batch-same--/2020-01-01T00-00-00-000Z_same-child-055.jsonl",
+                "sessions/--batch-same--/2020-01-01T00-00-00-000Z_same-child-056.jsonl",
+                "sessions/--batch-same--/2020-01-01T00-00-00-000Z_same-child-057.jsonl",
+                "sessions/--batch-same--/2020-01-01T00-00-00-000Z_same-child-058.jsonl",
+                "sessions/--batch-same--/2020-01-01T00-00-00-000Z_same-child-059.jsonl",
+                "sessions/--batch-same--/2020-01-01T00-00-00-000Z_same-child-060.jsonl",
+                "sessions/--batch-same--/2020-01-01T00-00-00-000Z_same-child-061.jsonl",
+                "sessions/--batch-same--/2020-01-01T00-00-00-000Z_same-child-062.jsonl",
+                "sessions/--batch-same--/2020-01-01T00-00-00-000Z_same-child-063.jsonl",
+                "sessions/--batch-same--/2020-01-01T00-00-00-000Z_same-child-064.jsonl",
+                "sessions/--batch-same--/2020-01-01T00-00-00-000Z_same-child-065.jsonl",
+                "sessions/--batch-same--/2020-01-01T00-00-00-000Z_same-child-066.jsonl",
+                "sessions/--batch-same--/2020-01-01T00-00-00-000Z_same-child-067.jsonl",
+                "sessions/--batch-same--/2020-01-01T00-00-00-000Z_same-child-068.jsonl",
+                "sessions/--batch-same--/2020-01-01T00-00-00-000Z_same-child-069.jsonl",
+                "sessions/--batch-same--/2020-01-01T00-00-00-000Z_same-child-070.jsonl",
+                "sessions/--batch-same--/2020-01-01T00-00-00-000Z_same-child-071.jsonl",
+                "sessions/--batch-same--/2020-01-01T00-00-00-000Z_same-child-072.jsonl",
+                "sessions/--batch-same--/2020-01-01T00-00-00-000Z_same-child-073.jsonl",
+                "sessions/--batch-same--/2020-01-01T00-00-00-000Z_same-child-074.jsonl",
+                "sessions/--batch-same--/2020-01-01T00-00-00-000Z_same-child-075.jsonl",
+                "sessions/--batch-same--/2020-01-01T00-00-00-000Z_same-child-076.jsonl",
+                "sessions/--batch-same--/2020-01-01T00-00-00-000Z_same-child-077.jsonl",
+                "sessions/--batch-same--/2020-01-01T00-00-00-000Z_same-child-078.jsonl",
+                "sessions/--batch-same--/2020-01-01T00-00-00-000Z_same-child-079.jsonl",
+                "sessions/--batch-same--/2020-01-01T00-00-00-000Z_same-child-080.jsonl",
+                "sessions/--batch-same--/2020-01-01T00-00-00-000Z_same-child-081.jsonl",
+                "sessions/--batch-same--/2020-01-01T00-00-00-000Z_same-child-082.jsonl",
+                "sessions/--batch-same--/2020-01-01T00-00-00-000Z_same-child-083.jsonl",
+                "sessions/--batch-same--/2020-01-01T00-00-00-000Z_same-child-084.jsonl",
+                "sessions/--batch-same--/2020-01-01T00-00-00-000Z_same-child-085.jsonl",
+                "sessions/--batch-same--/2020-01-01T00-00-00-000Z_same-child-086.jsonl",
+                "sessions/--batch-same--/2020-01-01T00-00-00-000Z_same-child-087.jsonl",
+                "sessions/--batch-same--/2020-01-01T00-00-00-000Z_same-child-088.jsonl",
+                "sessions/--batch-same--/2020-01-01T00-00-00-000Z_same-child-089.jsonl",
+                "sessions/--batch-same--/2020-01-01T00-00-00-000Z_same-child-090.jsonl",
+                "sessions/--batch-same--/2020-01-01T00-00-00-000Z_same-child-091.jsonl",
+                "sessions/--batch-same--/2020-01-01T00-00-00-000Z_same-child-092.jsonl",
+                "sessions/--batch-same--/2020-01-01T00-00-00-000Z_same-child-093.jsonl",
+                "sessions/--batch-same--/2020-01-01T00-00-00-000Z_same-child-094.jsonl",
+                "sessions/--batch-same--/2020-01-01T00-00-00-000Z_same-child-095.jsonl",
+                "sessions/--batch-same--/2020-01-01T00-00-00-000Z_same-child-096.jsonl",
+                "sessions/--batch-same--/2020-01-01T00-00-00-000Z_same-child-097.jsonl",
+                "sessions/--batch-same--/2020-01-01T00-00-00-000Z_same-child-098.jsonl",
+                "sessions/--batch-same--/2020-01-01T00-00-00-000Z_same-child-099.jsonl",
+                "sessions/--batch-same--/2020-01-01T00-00-00-000Z_same-child-100.jsonl",
+                "sessions/--batch-same--/2020-01-01T00-00-00-000Z_same-child-101.jsonl",
+                "sessions/--batch-same--/2020-01-01T00-00-00-000Z_same-child-102.jsonl",
+                "sessions/--batch-same--/2020-01-01T00-00-00-000Z_same-child-103.jsonl",
+                "sessions/--batch-same--/2020-01-01T00-00-00-000Z_same-child-104.jsonl",
+                "sessions/--batch-same--/2020-01-01T00-00-00-000Z_same-child-105.jsonl",
+                "sessions/--batch-same--/2020-01-01T00-00-00-000Z_same-child-106.jsonl",
+                "sessions/--batch-same--/2020-01-01T00-00-00-000Z_same-child-107.jsonl",
+                "sessions/--batch-same--/2020-01-01T00-00-00-000Z_same-child-108.jsonl",
+                "sessions/--batch-same--/2020-01-01T00-00-00-000Z_same-child-109.jsonl",
+                "sessions/--batch-same--/2020-01-01T00-00-00-000Z_same-child-110.jsonl",
+                "sessions/--batch-same--/2020-01-01T00-00-00-000Z_same-child-111.jsonl",
+                "sessions/--batch-same--/2020-01-01T00-00-00-000Z_same-child-112.jsonl",
+                "sessions/--batch-same--/2020-01-01T00-00-00-000Z_same-child-113.jsonl",
+                "sessions/--batch-same--/2020-01-01T00-00-00-000Z_same-child-114.jsonl",
+                "sessions/--batch-same--/2020-01-01T00-00-00-000Z_same-child-115.jsonl",
+                "sessions/--batch-same--/2020-01-01T00-00-00-000Z_same-child-116.jsonl",
+                "sessions/--batch-same--/2020-01-01T00-00-00-000Z_same-child-117.jsonl",
+                "sessions/--batch-same--/2020-01-01T00-00-00-000Z_same-child-118.jsonl",
+                "sessions/--batch-same--/2020-01-01T00-00-00-000Z_same-child-119.jsonl",
+                "sessions/--batch-same--/2020-01-01T00-00-00-000Z_same-child-120.jsonl",
+                "sessions/--batch-same--/2020-01-01T00-00-00-000Z_same-child-121.jsonl",
+                "sessions/--batch-same--/2020-01-01T00-00-00-000Z_same-child-122.jsonl",
+                "sessions/--batch-same--/2020-01-01T00-00-00-000Z_same-child-123.jsonl",
+                "sessions/--batch-same--/2020-01-01T00-00-00-000Z_same-child-124.jsonl",
+                "sessions/--batch-same--/2020-01-01T00-00-00-000Z_same-child-125.jsonl",
+                "sessions/--batch-same--/2020-01-01T00-00-00-000Z_same-child-126.jsonl",
+                "sessions/--batch-same--/2020-01-01T00-00-00-000Z_same-child-127.jsonl",
+                "sessions/--batch-same--/2020-01-01T00-00-00-000Z_same-parent.jsonl"
+              ],
+              "reason": null
+            }
+          ],
+          "skipped": []
+        },
+        "execute": {
+          "completed": 61,
+          "skipped": 4,
+          "failed": 0,
+          "remaining": 0,
+          "error": "",
+          "reasons": [
+            "membership or file changed"
+          ],
+          "outcomes": [
+            {
+              "kind": "completed",
+              "treeIndex": 1,
+              "root": "sessions/--batch-ind-04--/2020-01-01T00-00-00-000Z_ind-04.jsonl"
+            },
+            {
+              "kind": "completed",
+              "treeIndex": 2,
+              "root": "sessions/--batch-ind-05--/2020-01-01T00-00-00-000Z_ind-05.jsonl"
+            },
+            {
+              "kind": "completed",
+              "treeIndex": 3,
+              "root": "sessions/--batch-ind-06--/2020-01-01T00-00-00-000Z_ind-06.jsonl"
+            },
+            {
+              "kind": "completed",
+              "treeIndex": 4,
+              "root": "sessions/--batch-ind-07--/2020-01-01T00-00-00-000Z_ind-07.jsonl"
+            },
+            {
+              "kind": "completed",
+              "treeIndex": 5,
+              "root": "sessions/--batch-ind-08--/2020-01-01T00-00-00-000Z_ind-08.jsonl"
+            },
+            {
+              "kind": "completed",
+              "treeIndex": 6,
+              "root": "sessions/--batch-ind-09--/2020-01-01T00-00-00-000Z_ind-09.jsonl"
+            },
+            {
+              "kind": "completed",
+              "treeIndex": 7,
+              "root": "sessions/--batch-ind-10--/2020-01-01T00-00-00-000Z_ind-10.jsonl"
+            },
+            {
+              "kind": "completed",
+              "treeIndex": 8,
+              "root": "sessions/--batch-ind-11--/2020-01-01T00-00-00-000Z_ind-11.jsonl"
+            },
+            {
+              "kind": "completed",
+              "treeIndex": 9,
+              "root": "sessions/--batch-ind-12--/2020-01-01T00-00-00-000Z_ind-12.jsonl"
+            },
+            {
+              "kind": "completed",
+              "treeIndex": 10,
+              "root": "sessions/--batch-ind-13--/2020-01-01T00-00-00-000Z_ind-13.jsonl"
+            },
+            {
+              "kind": "completed",
+              "treeIndex": 11,
+              "root": "sessions/--batch-ind-14--/2020-01-01T00-00-00-000Z_ind-14.jsonl"
+            },
+            {
+              "kind": "completed",
+              "treeIndex": 12,
+              "root": "sessions/--batch-ind-15--/2020-01-01T00-00-00-000Z_ind-15.jsonl"
+            },
+            {
+              "kind": "completed",
+              "treeIndex": 13,
+              "root": "sessions/--batch-ind-16--/2020-01-01T00-00-00-000Z_ind-16.jsonl"
+            },
+            {
+              "kind": "completed",
+              "treeIndex": 14,
+              "root": "sessions/--batch-ind-17--/2020-01-01T00-00-00-000Z_ind-17.jsonl"
+            },
+            {
+              "kind": "completed",
+              "treeIndex": 15,
+              "root": "sessions/--batch-ind-18--/2020-01-01T00-00-00-000Z_ind-18.jsonl"
+            },
+            {
+              "kind": "completed",
+              "treeIndex": 16,
+              "root": "sessions/--batch-ind-19--/2020-01-01T00-00-00-000Z_ind-19.jsonl"
+            },
+            {
+              "kind": "completed",
+              "treeIndex": 17,
+              "root": "sessions/--batch-ind-20--/2020-01-01T00-00-00-000Z_ind-20.jsonl"
+            },
+            {
+              "kind": "completed",
+              "treeIndex": 18,
+              "root": "sessions/--batch-ind-21--/2020-01-01T00-00-00-000Z_ind-21.jsonl"
+            },
+            {
+              "kind": "completed",
+              "treeIndex": 19,
+              "root": "sessions/--batch-ind-22--/2020-01-01T00-00-00-000Z_ind-22.jsonl"
+            },
+            {
+              "kind": "completed",
+              "treeIndex": 20,
+              "root": "sessions/--batch-ind-23--/2020-01-01T00-00-00-000Z_ind-23.jsonl"
+            },
+            {
+              "kind": "completed",
+              "treeIndex": 21,
+              "root": "sessions/--batch-ind-24--/2020-01-01T00-00-00-000Z_ind-24.jsonl"
+            },
+            {
+              "kind": "completed",
+              "treeIndex": 22,
+              "root": "sessions/--batch-ind-25--/2020-01-01T00-00-00-000Z_ind-25.jsonl"
+            },
+            {
+              "kind": "completed",
+              "treeIndex": 23,
+              "root": "sessions/--batch-ind-26--/2020-01-01T00-00-00-000Z_ind-26.jsonl"
+            },
+            {
+              "kind": "completed",
+              "treeIndex": 24,
+              "root": "sessions/--batch-ind-27--/2020-01-01T00-00-00-000Z_ind-27.jsonl"
+            },
+            {
+              "kind": "completed",
+              "treeIndex": 25,
+              "root": "sessions/--batch-ind-28--/2020-01-01T00-00-00-000Z_ind-28.jsonl"
+            },
+            {
+              "kind": "completed",
+              "treeIndex": 26,
+              "root": "sessions/--batch-ind-29--/2020-01-01T00-00-00-000Z_ind-29.jsonl"
+            },
+            {
+              "kind": "completed",
+              "treeIndex": 27,
+              "root": "sessions/--batch-ind-30--/2020-01-01T00-00-00-000Z_ind-30.jsonl"
+            },
+            {
+              "kind": "completed",
+              "treeIndex": 28,
+              "root": "sessions/--batch-ind-31--/2020-01-01T00-00-00-000Z_ind-31.jsonl"
+            },
+            {
+              "kind": "completed",
+              "treeIndex": 29,
+              "root": "sessions/--batch-ind-32--/2020-01-01T00-00-00-000Z_ind-32.jsonl"
+            },
+            {
+              "kind": "completed",
+              "treeIndex": 30,
+              "root": "sessions/--batch-ind-33--/2020-01-01T00-00-00-000Z_ind-33.jsonl"
+            },
+            {
+              "kind": "completed",
+              "treeIndex": 31,
+              "root": "sessions/--batch-ind-34--/2020-01-01T00-00-00-000Z_ind-34.jsonl"
+            },
+            {
+              "kind": "completed",
+              "treeIndex": 32,
+              "root": "sessions/--batch-ind-35--/2020-01-01T00-00-00-000Z_ind-35.jsonl"
+            },
+            {
+              "kind": "completed",
+              "treeIndex": 33,
+              "root": "sessions/--batch-ind-36--/2020-01-01T00-00-00-000Z_ind-36.jsonl"
+            },
+            {
+              "kind": "completed",
+              "treeIndex": 34,
+              "root": "sessions/--batch-ind-37--/2020-01-01T00-00-00-000Z_ind-37.jsonl"
+            },
+            {
+              "kind": "completed",
+              "treeIndex": 35,
+              "root": "sessions/--batch-ind-38--/2020-01-01T00-00-00-000Z_ind-38.jsonl"
+            },
+            {
+              "kind": "completed",
+              "treeIndex": 36,
+              "root": "sessions/--batch-ind-39--/2020-01-01T00-00-00-000Z_ind-39.jsonl"
+            },
+            {
+              "kind": "completed",
+              "treeIndex": 37,
+              "root": "sessions/--batch-ind-40--/2020-01-01T00-00-00-000Z_ind-40.jsonl"
+            },
+            {
+              "kind": "completed",
+              "treeIndex": 38,
+              "root": "sessions/--batch-ind-41--/2020-01-01T00-00-00-000Z_ind-41.jsonl"
+            },
+            {
+              "kind": "completed",
+              "treeIndex": 39,
+              "root": "sessions/--batch-ind-42--/2020-01-01T00-00-00-000Z_ind-42.jsonl"
+            },
+            {
+              "kind": "completed",
+              "treeIndex": 40,
+              "root": "sessions/--batch-ind-43--/2020-01-01T00-00-00-000Z_ind-43.jsonl"
+            },
+            {
+              "kind": "completed",
+              "treeIndex": 41,
+              "root": "sessions/--batch-ind-44--/2020-01-01T00-00-00-000Z_ind-44.jsonl"
+            },
+            {
+              "kind": "completed",
+              "treeIndex": 42,
+              "root": "sessions/--batch-ind-45--/2020-01-01T00-00-00-000Z_ind-45.jsonl"
+            },
+            {
+              "kind": "completed",
+              "treeIndex": 43,
+              "root": "sessions/--batch-ind-46--/2020-01-01T00-00-00-000Z_ind-46.jsonl"
+            },
+            {
+              "kind": "completed",
+              "treeIndex": 44,
+              "root": "sessions/--batch-ind-47--/2020-01-01T00-00-00-000Z_ind-47.jsonl"
+            },
+            {
+              "kind": "completed",
+              "treeIndex": 45,
+              "root": "sessions/--batch-ind-48--/2020-01-01T00-00-00-000Z_ind-48.jsonl"
+            },
+            {
+              "kind": "completed",
+              "treeIndex": 46,
+              "root": "sessions/--batch-ind-49--/2020-01-01T00-00-00-000Z_ind-49.jsonl"
+            },
+            {
+              "kind": "completed",
+              "treeIndex": 47,
+              "root": "sessions/--batch-ind-50--/2020-01-01T00-00-00-000Z_ind-50.jsonl"
+            },
+            {
+              "kind": "completed",
+              "treeIndex": 48,
+              "root": "sessions/--batch-ind-51--/2020-01-01T00-00-00-000Z_ind-51.jsonl"
+            },
+            {
+              "kind": "completed",
+              "treeIndex": 49,
+              "root": "sessions/--batch-ind-52--/2020-01-01T00-00-00-000Z_ind-52.jsonl"
+            },
+            {
+              "kind": "completed",
+              "treeIndex": 50,
+              "root": "sessions/--batch-ind-53--/2020-01-01T00-00-00-000Z_ind-53.jsonl"
+            },
+            {
+              "kind": "completed",
+              "treeIndex": 51,
+              "root": "sessions/--batch-ind-54--/2020-01-01T00-00-00-000Z_ind-54.jsonl"
+            },
+            {
+              "kind": "completed",
+              "treeIndex": 52,
+              "root": "sessions/--batch-ind-55--/2020-01-01T00-00-00-000Z_ind-55.jsonl"
+            },
+            {
+              "kind": "completed",
+              "treeIndex": 53,
+              "root": "sessions/--batch-ind-56--/2020-01-01T00-00-00-000Z_ind-56.jsonl"
+            },
+            {
+              "kind": "completed",
+              "treeIndex": 54,
+              "root": "sessions/--batch-ind-57--/2020-01-01T00-00-00-000Z_ind-57.jsonl"
+            },
+            {
+              "kind": "completed",
+              "treeIndex": 55,
+              "root": "sessions/--batch-ind-58--/2020-01-01T00-00-00-000Z_ind-58.jsonl"
+            },
+            {
+              "kind": "completed",
+              "treeIndex": 56,
+              "root": "sessions/--batch-ind-59--/2020-01-01T00-00-00-000Z_ind-59.jsonl"
+            },
+            {
+              "kind": "completed",
+              "treeIndex": 57,
+              "root": "sessions/--batch-ind-60--/2020-01-01T00-00-00-000Z_ind-60.jsonl"
+            },
+            {
+              "kind": "completed",
+              "treeIndex": 58,
+              "root": "sessions/--batch-ind-61--/2020-01-01T00-00-00-000Z_ind-61.jsonl"
+            },
+            {
+              "kind": "completed",
+              "treeIndex": 59,
+              "root": "sessions/--batch-ind-62--/2020-01-01T00-00-00-000Z_ind-62.jsonl"
+            },
+            {
+              "kind": "completed",
+              "treeIndex": 60,
+              "root": "sessions/--batch-ind-63--/2020-01-01T00-00-00-000Z_ind-63.jsonl"
+            },
+            {
+              "kind": "skipped",
+              "treeIndex": 61,
+              "root": "sessions/--batch-mixed--/2020-01-01T00-00-00-000Z_ind-00.jsonl",
+              "reason": "membership or file changed"
+            },
+            {
+              "kind": "skipped",
+              "treeIndex": 62,
+              "root": "sessions/--batch-mixed--/2020-01-01T00-00-00-000Z_ind-01.jsonl",
+              "reason": "membership or file changed"
+            },
+            {
+              "kind": "skipped",
+              "treeIndex": 63,
+              "root": "sessions/--batch-mixed--/2020-01-01T00-00-00-000Z_ind-02.jsonl",
+              "reason": "membership or file changed"
+            },
+            {
+              "kind": "skipped",
+              "treeIndex": 64,
+              "root": "sessions/--batch-mixed--/2020-01-01T00-00-00-000Z_ind-03.jsonl",
+              "reason": "membership or file changed"
+            },
+            {
+              "kind": "completed",
+              "treeIndex": 65,
+              "root": "sessions/--batch-same--/2020-01-01T00-00-00-000Z_same-parent.jsonl"
+            }
+          ]
+        }
+      }
+    },
+    "full-text-queue": {
+      "metrics": {
+        "coldQueueItems": 136403,
+        "coldVerifyTasks": 14284,
+        "coldScanTasks": 512,
+        "coldHasVerifyTasks": 13772,
+        "coldProjectSyncOpens": 13772,
+        "coldBodyScans": 512,
+        "hotQueueItems": 5376,
+        "hotVerifyTasks": 11264,
+        "hotScanTasks": 0,
+        "hotHasVerifyTasks": 11264,
+        "hotProjectSyncOpens": 5888,
+        "hotBodyScans": 0,
+        "matchedRows": 64
+      },
+      "output": {
+        "cold": [
+          {
+            "path": "sessions/--full-project--/id-504.jsonl",
+            "title": "title-504",
+            "text": "title-504 body-504 needle"
+          },
+          {
+            "path": "sessions/--full-project--/id-496.jsonl",
+            "title": "title-496",
+            "text": "title-496 body-496 needle"
+          },
+          {
+            "path": "sessions/--full-project--/id-488.jsonl",
+            "title": "title-488",
+            "text": "title-488 body-488 needle"
+          },
+          {
+            "path": "sessions/--full-project--/id-480.jsonl",
+            "title": "title-480",
+            "text": "title-480 body-480 needle"
+          },
+          {
+            "path": "sessions/--full-project--/id-472.jsonl",
+            "title": "title-472",
+            "text": "title-472 body-472 needle"
+          },
+          {
+            "path": "sessions/--full-project--/id-464.jsonl",
+            "title": "title-464",
+            "text": "title-464 body-464 needle"
+          },
+          {
+            "path": "sessions/--full-project--/id-456.jsonl",
+            "title": "title-456",
+            "text": "title-456 body-456 needle"
+          },
+          {
+            "path": "sessions/--full-project--/id-448.jsonl",
+            "title": "title-448",
+            "text": "title-448 body-448 needle"
+          },
+          {
+            "path": "sessions/--full-project--/id-440.jsonl",
+            "title": "title-440",
+            "text": "title-440 body-440 needle"
+          },
+          {
+            "path": "sessions/--full-project--/id-432.jsonl",
+            "title": "title-432",
+            "text": "title-432 body-432 needle"
+          },
+          {
+            "path": "sessions/--full-project--/id-424.jsonl",
+            "title": "title-424",
+            "text": "title-424 body-424 needle"
+          },
+          {
+            "path": "sessions/--full-project--/id-416.jsonl",
+            "title": "title-416",
+            "text": "title-416 body-416 needle"
+          },
+          {
+            "path": "sessions/--full-project--/id-408.jsonl",
+            "title": "title-408",
+            "text": "title-408 body-408 needle"
+          },
+          {
+            "path": "sessions/--full-project--/id-400.jsonl",
+            "title": "title-400",
+            "text": "title-400 body-400 needle"
+          },
+          {
+            "path": "sessions/--full-project--/id-392.jsonl",
+            "title": "title-392",
+            "text": "title-392 body-392 needle"
+          },
+          {
+            "path": "sessions/--full-project--/id-384.jsonl",
+            "title": "title-384",
+            "text": "title-384 body-384 needle"
+          },
+          {
+            "path": "sessions/--full-project--/id-376.jsonl",
+            "title": "title-376",
+            "text": "title-376 body-376 needle"
+          },
+          {
+            "path": "sessions/--full-project--/id-368.jsonl",
+            "title": "title-368",
+            "text": "title-368 body-368 needle"
+          },
+          {
+            "path": "sessions/--full-project--/id-360.jsonl",
+            "title": "title-360",
+            "text": "title-360 body-360 needle"
+          },
+          {
+            "path": "sessions/--full-project--/id-352.jsonl",
+            "title": "title-352",
+            "text": "title-352 body-352 needle"
+          },
+          {
+            "path": "sessions/--full-project--/id-344.jsonl",
+            "title": "title-344",
+            "text": "title-344 body-344 needle"
+          },
+          {
+            "path": "sessions/--full-project--/id-336.jsonl",
+            "title": "title-336",
+            "text": "title-336 body-336 needle"
+          },
+          {
+            "path": "sessions/--full-project--/id-328.jsonl",
+            "title": "title-328",
+            "text": "title-328 body-328 needle"
+          },
+          {
+            "path": "sessions/--full-project--/id-320.jsonl",
+            "title": "title-320",
+            "text": "title-320 body-320 needle"
+          },
+          {
+            "path": "sessions/--full-project--/id-312.jsonl",
+            "title": "title-312",
+            "text": "title-312 body-312 needle"
+          },
+          {
+            "path": "sessions/--full-project--/id-304.jsonl",
+            "title": "title-304",
+            "text": "title-304 body-304 needle"
+          },
+          {
+            "path": "sessions/--full-project--/id-296.jsonl",
+            "title": "title-296",
+            "text": "title-296 body-296 needle"
+          },
+          {
+            "path": "sessions/--full-project--/id-288.jsonl",
+            "title": "title-288",
+            "text": "title-288 body-288 needle"
+          },
+          {
+            "path": "sessions/--full-project--/id-280.jsonl",
+            "title": "title-280",
+            "text": "title-280 body-280 needle"
+          },
+          {
+            "path": "sessions/--full-project--/id-272.jsonl",
+            "title": "title-272",
+            "text": "title-272 body-272 needle"
+          },
+          {
+            "path": "sessions/--full-project--/id-264.jsonl",
+            "title": "title-264",
+            "text": "title-264 body-264 needle"
+          },
+          {
+            "path": "sessions/--full-project--/id-256.jsonl",
+            "title": "title-256",
+            "text": "title-256 body-256 needle"
+          },
+          {
+            "path": "sessions/--full-project--/id-248.jsonl",
+            "title": "title-248",
+            "text": "title-248 body-248 needle"
+          },
+          {
+            "path": "sessions/--full-project--/id-240.jsonl",
+            "title": "title-240",
+            "text": "title-240 body-240 needle"
+          },
+          {
+            "path": "sessions/--full-project--/id-232.jsonl",
+            "title": "title-232",
+            "text": "title-232 body-232 needle"
+          },
+          {
+            "path": "sessions/--full-project--/id-224.jsonl",
+            "title": "title-224",
+            "text": "title-224 body-224 needle"
+          },
+          {
+            "path": "sessions/--full-project--/id-216.jsonl",
+            "title": "title-216",
+            "text": "title-216 body-216 needle"
+          },
+          {
+            "path": "sessions/--full-project--/id-208.jsonl",
+            "title": "title-208",
+            "text": "title-208 body-208 needle"
+          },
+          {
+            "path": "sessions/--full-project--/id-200.jsonl",
+            "title": "title-200",
+            "text": "title-200 body-200 needle"
+          },
+          {
+            "path": "sessions/--full-project--/id-192.jsonl",
+            "title": "title-192",
+            "text": "title-192 body-192 needle"
+          },
+          {
+            "path": "sessions/--full-project--/id-184.jsonl",
+            "title": "title-184",
+            "text": "title-184 body-184 needle"
+          },
+          {
+            "path": "sessions/--full-project--/id-176.jsonl",
+            "title": "title-176",
+            "text": "title-176 body-176 needle"
+          },
+          {
+            "path": "sessions/--full-project--/id-168.jsonl",
+            "title": "title-168",
+            "text": "title-168 body-168 needle"
+          },
+          {
+            "path": "sessions/--full-project--/id-160.jsonl",
+            "title": "title-160",
+            "text": "title-160 body-160 needle"
+          },
+          {
+            "path": "sessions/--full-project--/id-152.jsonl",
+            "title": "title-152",
+            "text": "title-152 body-152 needle"
+          },
+          {
+            "path": "sessions/--full-project--/id-144.jsonl",
+            "title": "title-144",
+            "text": "title-144 body-144 needle"
+          },
+          {
+            "path": "sessions/--full-project--/id-136.jsonl",
+            "title": "title-136",
+            "text": "title-136 body-136 needle"
+          },
+          {
+            "path": "sessions/--full-project--/id-128.jsonl",
+            "title": "title-128",
+            "text": "title-128 body-128 needle"
+          },
+          {
+            "path": "sessions/--full-project--/id-120.jsonl",
+            "title": "title-120",
+            "text": "title-120 body-120 needle"
+          },
+          {
+            "path": "sessions/--full-project--/id-112.jsonl",
+            "title": "title-112",
+            "text": "title-112 body-112 needle"
+          },
+          {
+            "path": "sessions/--full-project--/id-104.jsonl",
+            "title": "title-104",
+            "text": "title-104 body-104 needle"
+          },
+          {
+            "path": "sessions/--full-project--/id-096.jsonl",
+            "title": "title-096",
+            "text": "title-096 body-096 needle"
+          },
+          {
+            "path": "sessions/--full-project--/id-088.jsonl",
+            "title": "title-088",
+            "text": "title-088 body-088 needle"
+          },
+          {
+            "path": "sessions/--full-project--/id-080.jsonl",
+            "title": "title-080",
+            "text": "title-080 body-080 needle"
+          },
+          {
+            "path": "sessions/--full-project--/id-072.jsonl",
+            "title": "title-072",
+            "text": "title-072 body-072 needle"
+          },
+          {
+            "path": "sessions/--full-project--/id-064.jsonl",
+            "title": "title-064",
+            "text": "title-064 body-064 needle"
+          },
+          {
+            "path": "sessions/--full-project--/id-056.jsonl",
+            "title": "title-056",
+            "text": "title-056 body-056 needle"
+          },
+          {
+            "path": "sessions/--full-project--/id-048.jsonl",
+            "title": "title-048",
+            "text": "title-048 body-048 needle"
+          },
+          {
+            "path": "sessions/--full-project--/id-040.jsonl",
+            "title": "title-040",
+            "text": "title-040 body-040 needle"
+          },
+          {
+            "path": "sessions/--full-project--/id-032.jsonl",
+            "title": "title-032",
+            "text": "title-032 body-032 needle"
+          },
+          {
+            "path": "sessions/--full-project--/id-024.jsonl",
+            "title": "title-024",
+            "text": "title-024 body-024 needle"
+          },
+          {
+            "path": "sessions/--full-project--/id-016.jsonl",
+            "title": "title-016",
+            "text": "title-016 body-016 needle"
+          },
+          {
+            "path": "sessions/--full-project--/id-008.jsonl",
+            "title": "title-008",
+            "text": "title-008 body-008 needle"
+          },
+          {
+            "path": "sessions/--full-project--/id-000.jsonl",
+            "title": "title-000",
+            "text": "title-000 body-000 needle"
+          }
+        ],
+        "hot": [
+          {
+            "path": "sessions/--full-project--/id-504.jsonl",
+            "title": "title-504",
+            "text": "title-504 body-504 needle"
+          },
+          {
+            "path": "sessions/--full-project--/id-496.jsonl",
+            "title": "title-496",
+            "text": "title-496 body-496 needle"
+          },
+          {
+            "path": "sessions/--full-project--/id-488.jsonl",
+            "title": "title-488",
+            "text": "title-488 body-488 needle"
+          },
+          {
+            "path": "sessions/--full-project--/id-480.jsonl",
+            "title": "title-480",
+            "text": "title-480 body-480 needle"
+          },
+          {
+            "path": "sessions/--full-project--/id-472.jsonl",
+            "title": "title-472",
+            "text": "title-472 body-472 needle"
+          },
+          {
+            "path": "sessions/--full-project--/id-464.jsonl",
+            "title": "title-464",
+            "text": "title-464 body-464 needle"
+          },
+          {
+            "path": "sessions/--full-project--/id-456.jsonl",
+            "title": "title-456",
+            "text": "title-456 body-456 needle"
+          },
+          {
+            "path": "sessions/--full-project--/id-448.jsonl",
+            "title": "title-448",
+            "text": "title-448 body-448 needle"
+          },
+          {
+            "path": "sessions/--full-project--/id-440.jsonl",
+            "title": "title-440",
+            "text": "title-440 body-440 needle"
+          },
+          {
+            "path": "sessions/--full-project--/id-432.jsonl",
+            "title": "title-432",
+            "text": "title-432 body-432 needle"
+          },
+          {
+            "path": "sessions/--full-project--/id-424.jsonl",
+            "title": "title-424",
+            "text": "title-424 body-424 needle"
+          },
+          {
+            "path": "sessions/--full-project--/id-416.jsonl",
+            "title": "title-416",
+            "text": "title-416 body-416 needle"
+          },
+          {
+            "path": "sessions/--full-project--/id-408.jsonl",
+            "title": "title-408",
+            "text": "title-408 body-408 needle"
+          },
+          {
+            "path": "sessions/--full-project--/id-400.jsonl",
+            "title": "title-400",
+            "text": "title-400 body-400 needle"
+          },
+          {
+            "path": "sessions/--full-project--/id-392.jsonl",
+            "title": "title-392",
+            "text": "title-392 body-392 needle"
+          },
+          {
+            "path": "sessions/--full-project--/id-384.jsonl",
+            "title": "title-384",
+            "text": "title-384 body-384 needle"
+          },
+          {
+            "path": "sessions/--full-project--/id-376.jsonl",
+            "title": "title-376",
+            "text": "title-376 body-376 needle"
+          },
+          {
+            "path": "sessions/--full-project--/id-368.jsonl",
+            "title": "title-368",
+            "text": "title-368 body-368 needle"
+          },
+          {
+            "path": "sessions/--full-project--/id-360.jsonl",
+            "title": "title-360",
+            "text": "title-360 body-360 needle"
+          },
+          {
+            "path": "sessions/--full-project--/id-352.jsonl",
+            "title": "title-352",
+            "text": "title-352 body-352 needle"
+          },
+          {
+            "path": "sessions/--full-project--/id-344.jsonl",
+            "title": "title-344",
+            "text": "title-344 body-344 needle"
+          },
+          {
+            "path": "sessions/--full-project--/id-336.jsonl",
+            "title": "title-336",
+            "text": "title-336 body-336 needle"
+          },
+          {
+            "path": "sessions/--full-project--/id-328.jsonl",
+            "title": "title-328",
+            "text": "title-328 body-328 needle"
+          },
+          {
+            "path": "sessions/--full-project--/id-320.jsonl",
+            "title": "title-320",
+            "text": "title-320 body-320 needle"
+          },
+          {
+            "path": "sessions/--full-project--/id-312.jsonl",
+            "title": "title-312",
+            "text": "title-312 body-312 needle"
+          },
+          {
+            "path": "sessions/--full-project--/id-304.jsonl",
+            "title": "title-304",
+            "text": "title-304 body-304 needle"
+          },
+          {
+            "path": "sessions/--full-project--/id-296.jsonl",
+            "title": "title-296",
+            "text": "title-296 body-296 needle"
+          },
+          {
+            "path": "sessions/--full-project--/id-288.jsonl",
+            "title": "title-288",
+            "text": "title-288 body-288 needle"
+          },
+          {
+            "path": "sessions/--full-project--/id-280.jsonl",
+            "title": "title-280",
+            "text": "title-280 body-280 needle"
+          },
+          {
+            "path": "sessions/--full-project--/id-272.jsonl",
+            "title": "title-272",
+            "text": "title-272 body-272 needle"
+          },
+          {
+            "path": "sessions/--full-project--/id-264.jsonl",
+            "title": "title-264",
+            "text": "title-264 body-264 needle"
+          },
+          {
+            "path": "sessions/--full-project--/id-256.jsonl",
+            "title": "title-256",
+            "text": "title-256 body-256 needle"
+          },
+          {
+            "path": "sessions/--full-project--/id-248.jsonl",
+            "title": "title-248",
+            "text": "title-248 body-248 needle"
+          },
+          {
+            "path": "sessions/--full-project--/id-240.jsonl",
+            "title": "title-240",
+            "text": "title-240 body-240 needle"
+          },
+          {
+            "path": "sessions/--full-project--/id-232.jsonl",
+            "title": "title-232",
+            "text": "title-232 body-232 needle"
+          },
+          {
+            "path": "sessions/--full-project--/id-224.jsonl",
+            "title": "title-224",
+            "text": "title-224 body-224 needle"
+          },
+          {
+            "path": "sessions/--full-project--/id-216.jsonl",
+            "title": "title-216",
+            "text": "title-216 body-216 needle"
+          },
+          {
+            "path": "sessions/--full-project--/id-208.jsonl",
+            "title": "title-208",
+            "text": "title-208 body-208 needle"
+          },
+          {
+            "path": "sessions/--full-project--/id-200.jsonl",
+            "title": "title-200",
+            "text": "title-200 body-200 needle"
+          },
+          {
+            "path": "sessions/--full-project--/id-192.jsonl",
+            "title": "title-192",
+            "text": "title-192 body-192 needle"
+          },
+          {
+            "path": "sessions/--full-project--/id-184.jsonl",
+            "title": "title-184",
+            "text": "title-184 body-184 needle"
+          },
+          {
+            "path": "sessions/--full-project--/id-176.jsonl",
+            "title": "title-176",
+            "text": "title-176 body-176 needle"
+          },
+          {
+            "path": "sessions/--full-project--/id-168.jsonl",
+            "title": "title-168",
+            "text": "title-168 body-168 needle"
+          },
+          {
+            "path": "sessions/--full-project--/id-160.jsonl",
+            "title": "title-160",
+            "text": "title-160 body-160 needle"
+          },
+          {
+            "path": "sessions/--full-project--/id-152.jsonl",
+            "title": "title-152",
+            "text": "title-152 body-152 needle"
+          },
+          {
+            "path": "sessions/--full-project--/id-144.jsonl",
+            "title": "title-144",
+            "text": "title-144 body-144 needle"
+          },
+          {
+            "path": "sessions/--full-project--/id-136.jsonl",
+            "title": "title-136",
+            "text": "title-136 body-136 needle"
+          },
+          {
+            "path": "sessions/--full-project--/id-128.jsonl",
+            "title": "title-128",
+            "text": "title-128 body-128 needle"
+          },
+          {
+            "path": "sessions/--full-project--/id-120.jsonl",
+            "title": "title-120",
+            "text": "title-120 body-120 needle"
+          },
+          {
+            "path": "sessions/--full-project--/id-112.jsonl",
+            "title": "title-112",
+            "text": "title-112 body-112 needle"
+          },
+          {
+            "path": "sessions/--full-project--/id-104.jsonl",
+            "title": "title-104",
+            "text": "title-104 body-104 needle"
+          },
+          {
+            "path": "sessions/--full-project--/id-096.jsonl",
+            "title": "title-096",
+            "text": "title-096 body-096 needle"
+          },
+          {
+            "path": "sessions/--full-project--/id-088.jsonl",
+            "title": "title-088",
+            "text": "title-088 body-088 needle"
+          },
+          {
+            "path": "sessions/--full-project--/id-080.jsonl",
+            "title": "title-080",
+            "text": "title-080 body-080 needle"
+          },
+          {
+            "path": "sessions/--full-project--/id-072.jsonl",
+            "title": "title-072",
+            "text": "title-072 body-072 needle"
+          },
+          {
+            "path": "sessions/--full-project--/id-064.jsonl",
+            "title": "title-064",
+            "text": "title-064 body-064 needle"
+          },
+          {
+            "path": "sessions/--full-project--/id-056.jsonl",
+            "title": "title-056",
+            "text": "title-056 body-056 needle"
+          },
+          {
+            "path": "sessions/--full-project--/id-048.jsonl",
+            "title": "title-048",
+            "text": "title-048 body-048 needle"
+          },
+          {
+            "path": "sessions/--full-project--/id-040.jsonl",
+            "title": "title-040",
+            "text": "title-040 body-040 needle"
+          },
+          {
+            "path": "sessions/--full-project--/id-032.jsonl",
+            "title": "title-032",
+            "text": "title-032 body-032 needle"
+          },
+          {
+            "path": "sessions/--full-project--/id-024.jsonl",
+            "title": "title-024",
+            "text": "title-024 body-024 needle"
+          },
+          {
+            "path": "sessions/--full-project--/id-016.jsonl",
+            "title": "title-016",
+            "text": "title-016 body-016 needle"
+          },
+          {
+            "path": "sessions/--full-project--/id-008.jsonl",
+            "title": "title-008",
+            "text": "title-008 body-008 needle"
+          },
+          {
+            "path": "sessions/--full-project--/id-000.jsonl",
+            "title": "title-000",
+            "text": "title-000 body-000 needle"
+          }
+        ]
+      }
+    },
+    "long-lines": {
+      "metrics": {
+        "short-complete-no-newline.sdk-header.chunks": 1,
+        "short-complete-no-newline.sdk-header.decodedChars": 65536,
+        "short-complete-no-newline.sdk-header.checkedChars": 65536,
+        "short-complete-no-newline.sdk-header.source.sdk-header.decodedChars": 65536,
+        "short-complete-no-newline.sdk-header.source.sdk-header.checkedChars": 65536,
+        "short-complete-no-newline.lite-sync.chunks": 4,
+        "short-complete-no-newline.lite-sync.decodedChars": 262144,
+        "short-complete-no-newline.lite-sync.checkedChars": 262404,
+        "short-complete-no-newline.lite-sync.source.lite-sync.decodedChars": 262144,
+        "short-complete-no-newline.lite-sync.source.lite-sync.checkedChars": 262404,
+        "short-complete-no-newline.lite-async.chunks": 4,
+        "short-complete-no-newline.lite-async.decodedChars": 262144,
+        "short-complete-no-newline.lite-async.checkedChars": 262404,
+        "short-complete-no-newline.lite-async.source.lite-async.decodedChars": 262144,
+        "short-complete-no-newline.lite-async.source.lite-async.checkedChars": 262404,
+        "short-complete-no-newline.full-local.chunks": 4,
+        "short-complete-no-newline.full-local.decodedChars": 262144,
+        "short-complete-no-newline.full-local.checkedChars": 262404,
+        "short-complete-no-newline.full-local.source.full-local.decodedChars": 262144,
+        "short-complete-no-newline.full-local.source.full-local.checkedChars": 262404,
+        "medium-complete-newline.sdk-header.chunks": 1,
+        "medium-complete-newline.sdk-header.decodedChars": 65536,
+        "medium-complete-newline.sdk-header.checkedChars": 65536,
+        "medium-complete-newline.sdk-header.source.sdk-header.decodedChars": 65536,
+        "medium-complete-newline.sdk-header.source.sdk-header.checkedChars": 65536,
+        "medium-complete-newline.lite-sync.chunks": 4,
+        "medium-complete-newline.lite-sync.decodedChars": 262144,
+        "medium-complete-newline.lite-sync.checkedChars": 272935,
+        "medium-complete-newline.lite-sync.source.lite-sync.decodedChars": 262144,
+        "medium-complete-newline.lite-sync.source.lite-sync.checkedChars": 272935,
+        "medium-complete-newline.lite-async.chunks": 4,
+        "medium-complete-newline.lite-async.decodedChars": 262144,
+        "medium-complete-newline.lite-async.checkedChars": 272935,
+        "medium-complete-newline.lite-async.source.lite-async.decodedChars": 262144,
+        "medium-complete-newline.lite-async.source.lite-async.checkedChars": 272935,
+        "medium-complete-newline.full-local.chunks": 4,
+        "medium-complete-newline.full-local.decodedChars": 262144,
+        "medium-complete-newline.full-local.checkedChars": 272935,
+        "medium-complete-newline.full-local.source.full-local.decodedChars": 262144,
+        "medium-complete-newline.full-local.source.full-local.checkedChars": 272935,
+        "long-complete-no-newline.sdk-header.chunks": 1,
+        "long-complete-no-newline.sdk-header.decodedChars": 65536,
+        "long-complete-no-newline.sdk-header.checkedChars": 65536,
+        "long-complete-no-newline.sdk-header.source.sdk-header.decodedChars": 65536,
+        "long-complete-no-newline.sdk-header.source.sdk-header.checkedChars": 65536,
+        "long-complete-no-newline.lite-sync.chunks": 4,
+        "long-complete-no-newline.lite-sync.decodedChars": 262134,
+        "long-complete-no-newline.lite-sync.checkedChars": 654943,
+        "long-complete-no-newline.lite-sync.source.lite-sync.decodedChars": 262134,
+        "long-complete-no-newline.lite-sync.source.lite-sync.checkedChars": 654943,
+        "long-complete-no-newline.lite-async.chunks": 4,
+        "long-complete-no-newline.lite-async.decodedChars": 262134,
+        "long-complete-no-newline.lite-async.checkedChars": 654943,
+        "long-complete-no-newline.lite-async.source.lite-async.decodedChars": 262134,
+        "long-complete-no-newline.lite-async.source.lite-async.checkedChars": 654943,
+        "long-complete-no-newline.full-local.chunks": 4,
+        "long-complete-no-newline.full-local.decodedChars": 262134,
+        "long-complete-no-newline.full-local.checkedChars": 654943,
+        "long-complete-no-newline.full-local.source.full-local.decodedChars": 262134,
+        "long-complete-no-newline.full-local.source.full-local.checkedChars": 654943,
+        "long-complete-no-newline.full-remote-16384.chunks": 16,
+        "long-complete-no-newline.full-remote-16384.decodedChars": 262134,
+        "long-complete-no-newline.full-remote-16384.checkedChars": 2226169,
+        "long-complete-no-newline.full-remote-16384.source.full-remote.decodedChars": 262134,
+        "long-complete-no-newline.full-remote-16384.source.full-remote.checkedChars": 2226169,
+        "long-complete-no-newline.full-remote-65536.chunks": 4,
+        "long-complete-no-newline.full-remote-65536.decodedChars": 262134,
+        "long-complete-no-newline.full-remote-65536.checkedChars": 654943,
+        "long-complete-no-newline.full-remote-65536.source.full-remote.decodedChars": 262134,
+        "long-complete-no-newline.full-remote-65536.source.full-remote.checkedChars": 654943,
+        "long-complete-no-newline.full-remote-131072.chunks": 2,
+        "long-complete-no-newline.full-remote-131072.decodedChars": 262134,
+        "long-complete-no-newline.full-remote-131072.checkedChars": 393067,
+        "long-complete-no-newline.full-remote-131072.source.full-remote.decodedChars": 262134,
+        "long-complete-no-newline.full-remote-131072.source.full-remote.checkedChars": 393067,
+        "long-torn-tail.sdk-header.chunks": 1,
+        "long-torn-tail.sdk-header.decodedChars": 65536,
+        "long-torn-tail.sdk-header.checkedChars": 65536,
+        "long-torn-tail.sdk-header.source.sdk-header.decodedChars": 65536,
+        "long-torn-tail.sdk-header.source.sdk-header.checkedChars": 65536,
+        "long-torn-tail.lite-sync.chunks": 4,
+        "long-torn-tail.lite-sync.decodedChars": 262134,
+        "long-torn-tail.lite-sync.checkedChars": 654973,
+        "long-torn-tail.lite-sync.source.lite-sync.decodedChars": 262134,
+        "long-torn-tail.lite-sync.source.lite-sync.checkedChars": 654973,
+        "long-torn-tail.lite-async.chunks": 4,
+        "long-torn-tail.lite-async.decodedChars": 262134,
+        "long-torn-tail.lite-async.checkedChars": 654973,
+        "long-torn-tail.lite-async.source.lite-async.decodedChars": 262134,
+        "long-torn-tail.lite-async.source.lite-async.checkedChars": 654973,
+        "long-torn-tail.full-local.chunks": 4,
+        "long-torn-tail.full-local.decodedChars": 262134,
+        "long-torn-tail.full-local.checkedChars": 654973,
+        "long-torn-tail.full-local.source.full-local.decodedChars": 262134,
+        "long-torn-tail.full-local.source.full-local.checkedChars": 654973,
+        "long-header.sdk-header.chunks": 2,
+        "long-header.sdk-header.decodedChars": 131062,
+        "long-header.sdk-header.checkedChars": 196598,
+        "long-header.sdk-header.source.sdk-header.decodedChars": 131062,
+        "long-header.sdk-header.source.sdk-header.checkedChars": 196598,
+        "long-header.lite-sync.chunks": 4,
+        "long-header.lite-sync.decodedChars": 262134,
+        "long-header.lite-sync.checkedChars": 409312,
+        "long-header.lite-sync.source.lite-sync.decodedChars": 262134,
+        "long-header.lite-sync.source.lite-sync.checkedChars": 409312,
+        "long-header.lite-async.chunks": 4,
+        "long-header.lite-async.decodedChars": 262134,
+        "long-header.lite-async.checkedChars": 409312,
+        "long-header.lite-async.source.lite-async.decodedChars": 262134,
+        "long-header.lite-async.source.lite-async.checkedChars": 409312,
+        "long-header.full-local.chunks": 4,
+        "long-header.full-local.decodedChars": 262134,
+        "long-header.full-local.checkedChars": 409312,
+        "long-header.full-local.source.full-local.decodedChars": 262134,
+        "long-header.full-local.source.full-local.checkedChars": 409312
+      },
+      "output": {
+        "short-complete-no-newline": {
+          "sdkHeader": "line-short-complete-no-newline",
+          "liteSync": {
+            "id": "line-short-complete-no-newline",
+            "idPresent": true,
+            "cwd": "/line-project",
+            "name": null,
+            "parentSessionPath": null,
+            "created": "2025-01-01T00:00:00.000Z",
+            "modified": "2025-01-01T00:00:00.000Z",
+            "activitySource": "header",
+            "messageCount": 1984,
+            "firstMessage": {
+              "length": 63,
+              "sha256": "bc0342df8c2d82487579560cdb912089676803884a1ffad6d0482ae7e3687c5b"
+            },
+            "firstEntryId": "m0",
+            "uncertifiableTail": false,
+            "retainedMessageTextChars": 63
+          },
+          "liteAsync": {
+            "id": "line-short-complete-no-newline",
+            "idPresent": true,
+            "cwd": "/line-project",
+            "name": null,
+            "parentSessionPath": null,
+            "created": "2025-01-01T00:00:00.000Z",
+            "modified": "2025-01-01T00:00:00.000Z",
+            "activitySource": "header",
+            "messageCount": 1984,
+            "firstMessage": {
+              "length": 63,
+              "sha256": "bc0342df8c2d82487579560cdb912089676803884a1ffad6d0482ae7e3687c5b"
+            },
+            "firstEntryId": "m0",
+            "uncertifiableTail": false,
+            "retainedMessageTextChars": 63
+          },
+          "fullLocal": {
+            "length": 119284,
+            "sha256": "aad7b4aa2bf30872a4288b625af7fd30fd1bc6d65a09a1d5ec820ae14b37c5fa"
+          }
+        },
+        "medium-complete-newline": {
+          "sdkHeader": "line-medium-complete-newline",
+          "liteSync": {
+            "id": "line-medium-complete-newline",
+            "idPresent": true,
+            "cwd": "/line-project",
+            "name": null,
+            "parentSessionPath": null,
+            "created": "2025-01-01T00:00:00.000Z",
+            "modified": "2025-01-01T00:00:00.000Z",
+            "activitySource": "header",
+            "messageCount": 63,
+            "firstMessage": {
+              "length": 4039,
+              "sha256": "9508c141cde240e797ff384f447570c51c08fb9fcdf4aabf39faea77c7b373ca"
+            },
+            "firstEntryId": "m0",
+            "uncertifiableTail": false,
+            "retainedMessageTextChars": 4039
+          },
+          "liteAsync": {
+            "id": "line-medium-complete-newline",
+            "idPresent": true,
+            "cwd": "/line-project",
+            "name": null,
+            "parentSessionPath": null,
+            "created": "2025-01-01T00:00:00.000Z",
+            "modified": "2025-01-01T00:00:00.000Z",
+            "activitySource": "header",
+            "messageCount": 63,
+            "firstMessage": {
+              "length": 4039,
+              "sha256": "9508c141cde240e797ff384f447570c51c08fb9fcdf4aabf39faea77c7b373ca"
+            },
+            "firstEntryId": "m0",
+            "uncertifiableTail": false,
+            "retainedMessageTextChars": 4039
+          },
+          "fullLocal": {
+            "length": 257586,
+            "sha256": "8b30c518917345992e8a88ac74c14e064b088e3cfbfc12d2de4d6cba7d43b076"
+          }
+        },
+        "long-complete-no-newline": {
+          "sdkHeader": "line-long-complete-no-newline",
+          "liteSync": {
+            "id": "line-long-complete-no-newline",
+            "idPresent": true,
+            "cwd": "/line-project",
+            "name": null,
+            "parentSessionPath": null,
+            "created": "2025-01-01T00:00:00.000Z",
+            "modified": "2025-01-01T00:00:00.000Z",
+            "activitySource": "header",
+            "messageCount": 1,
+            "firstMessage": {
+              "length": 4096,
+              "sha256": "c93eee2d0db02f10acc7460d9576e122dcf8cd53c4bf8dfcae1b3e74ebcfff5a"
+            },
+            "firstEntryId": "m0",
+            "uncertifiableTail": false,
+            "retainedMessageTextChars": 4096
+          },
+          "liteAsync": {
+            "id": "line-long-complete-no-newline",
+            "idPresent": true,
+            "cwd": "/line-project",
+            "name": null,
+            "parentSessionPath": null,
+            "created": "2025-01-01T00:00:00.000Z",
+            "modified": "2025-01-01T00:00:00.000Z",
+            "activitySource": "header",
+            "messageCount": 1,
+            "firstMessage": {
+              "length": 4096,
+              "sha256": "c93eee2d0db02f10acc7460d9576e122dcf8cd53c4bf8dfcae1b3e74ebcfff5a"
+            },
+            "firstEntryId": "m0",
+            "uncertifiableTail": false,
+            "retainedMessageTextChars": 4096
+          },
+          "fullLocal": {
+            "length": 261938,
+            "sha256": "ea584c9451134be902444e4cd8fb739e6d6c5e9c7ba1c2432efb798a1b68340e"
+          },
+          "fullRemote": {
+            "16384": {
+              "length": 261938,
+              "sha256": "ea584c9451134be902444e4cd8fb739e6d6c5e9c7ba1c2432efb798a1b68340e"
+            },
+            "65536": {
+              "length": 261938,
+              "sha256": "ea584c9451134be902444e4cd8fb739e6d6c5e9c7ba1c2432efb798a1b68340e"
+            },
+            "131072": {
+              "length": 261938,
+              "sha256": "ea584c9451134be902444e4cd8fb739e6d6c5e9c7ba1c2432efb798a1b68340e"
+            }
+          }
+        },
+        "long-torn-tail": {
+          "sdkHeader": "line-long-torn-tail",
+          "liteSync": {
+            "id": "line-long-torn-tail",
+            "idPresent": true,
+            "cwd": "/line-project",
+            "name": null,
+            "parentSessionPath": null,
+            "created": "2025-01-01T00:00:00.000Z",
+            "modified": "2025-01-01T00:00:00.000Z",
+            "activitySource": "header",
+            "messageCount": 1,
+            "firstMessage": {
+              "length": 4096,
+              "sha256": "c93eee2d0db02f10acc7460d9576e122dcf8cd53c4bf8dfcae1b3e74ebcfff5a"
+            },
+            "firstEntryId": "m0",
+            "uncertifiableTail": true,
+            "retainedMessageTextChars": 4096
+          },
+          "liteAsync": {
+            "id": "line-long-torn-tail",
+            "idPresent": true,
+            "cwd": "/line-project",
+            "name": null,
+            "parentSessionPath": null,
+            "created": "2025-01-01T00:00:00.000Z",
+            "modified": "2025-01-01T00:00:00.000Z",
+            "activitySource": "header",
+            "messageCount": 1,
+            "firstMessage": {
+              "length": 4096,
+              "sha256": "c93eee2d0db02f10acc7460d9576e122dcf8cd53c4bf8dfcae1b3e74ebcfff5a"
+            },
+            "firstEntryId": "m0",
+            "uncertifiableTail": true,
+            "retainedMessageTextChars": 4096
+          },
+          "fullLocal": {
+            "length": 261905,
+            "sha256": "59ac5aab49fb91b5bb7b3c1198788f3e171acd308c9bc1c0e252aa2e290fc44e"
+          }
+        },
+        "long-header": {
+          "sdkHeader": "line-long-header",
+          "liteSync": {
+            "id": "line-long-header",
+            "idPresent": true,
+            "cwd": "/line-project",
+            "name": null,
+            "parentSessionPath": null,
+            "created": "2025-01-01T00:00:00.000Z",
+            "modified": "2025-01-01T00:00:00.000Z",
+            "activitySource": "header",
+            "messageCount": 1,
+            "firstMessage": {
+              "length": 4096,
+              "sha256": "26b901456bc89bced59b19ef937806e551ea840c9e96b1c38b76e330c022fed2"
+            },
+            "firstEntryId": null,
+            "uncertifiableTail": false,
+            "retainedMessageTextChars": 4096
+          },
+          "liteAsync": {
+            "id": "line-long-header",
+            "idPresent": true,
+            "cwd": "/line-project",
+            "name": null,
+            "parentSessionPath": null,
+            "created": "2025-01-01T00:00:00.000Z",
+            "modified": "2025-01-01T00:00:00.000Z",
+            "activitySource": "header",
+            "messageCount": 1,
+            "firstMessage": {
+              "length": 4096,
+              "sha256": "26b901456bc89bced59b19ef937806e551ea840c9e96b1c38b76e330c022fed2"
+            },
+            "firstEntryId": null,
+            "uncertifiableTail": false,
+            "retainedMessageTextChars": 4096
+          },
+          "fullLocal": {
+            "length": 139057,
+            "sha256": "bdf8ea789f7244376a46be4ab8c6bd5f08ed51d1697b104132630645e4d06b35"
+          }
+        }
+      }
+    },
+    "progressive-rows": {
+      "metrics": {
+        "loadAll.mergeCalls": 13,
+        "loadAll.mergeRows": 360,
+        "loadAll.mergeSorted": 360,
+        "loadAll.scoreCalls": 12128,
+        "loadAll.buildRowsCalls": 337,
+        "loadAll.buildRowsInput": 12128,
+        "loadAll.sortInputCalls": 337,
+        "loadAll.sortInputRows": 12128,
+        "stableEmpty.scoreCalls": 36096,
+        "stableEmpty.buildRowsCalls": 665,
+        "stableEmpty.buildRowsInput": 31920,
+        "stableEmpty.sortInputCalls": 665,
+        "stableEmpty.sortInputRows": 31920,
+        "stableQuery.scoreCalls": 54336,
+        "stableQuery.buildRowsCalls": 566,
+        "stableQuery.buildRowsInput": 27168,
+        "stableQuery.sortInputCalls": 566,
+        "stableQuery.sortInputRows": 27168,
+        "rowCount": 48
+      },
+      "output": {
+        "loadedRows": [
+          "sessions/--dir-11--/row-11-3.jsonl",
+          "sessions/--dir-11--/row-11-2.jsonl",
+          "sessions/--dir-11--/row-11-1.jsonl",
+          "sessions/--dir-11--/row-11-0.jsonl",
+          "sessions/--dir-10--/row-10-3.jsonl",
+          "sessions/--dir-10--/row-10-2.jsonl",
+          "sessions/--dir-10--/row-10-1.jsonl",
+          "sessions/--dir-10--/row-10-0.jsonl",
+          "sessions/--dir-09--/row-09-3.jsonl",
+          "sessions/--dir-09--/row-09-2.jsonl",
+          "sessions/--dir-09--/row-09-1.jsonl",
+          "sessions/--dir-09--/row-09-0.jsonl",
+          "sessions/--dir-08--/row-08-3.jsonl",
+          "sessions/--dir-08--/row-08-2.jsonl",
+          "sessions/--dir-08--/row-08-1.jsonl",
+          "sessions/--dir-08--/row-08-0.jsonl",
+          "sessions/--dir-07--/row-07-3.jsonl",
+          "sessions/--dir-07--/row-07-2.jsonl",
+          "sessions/--dir-07--/row-07-1.jsonl",
+          "sessions/--dir-07--/row-07-0.jsonl",
+          "sessions/--dir-06--/row-06-3.jsonl",
+          "sessions/--dir-06--/row-06-2.jsonl",
+          "sessions/--dir-06--/row-06-1.jsonl",
+          "sessions/--dir-06--/row-06-0.jsonl",
+          "sessions/--dir-05--/row-05-3.jsonl",
+          "sessions/--dir-05--/row-05-2.jsonl",
+          "sessions/--dir-05--/row-05-1.jsonl",
+          "sessions/--dir-05--/row-05-0.jsonl",
+          "sessions/--dir-04--/row-04-3.jsonl",
+          "sessions/--dir-04--/row-04-2.jsonl",
+          "sessions/--dir-04--/row-04-1.jsonl",
+          "sessions/--dir-04--/row-04-0.jsonl",
+          "sessions/--dir-03--/row-03-3.jsonl",
+          "sessions/--dir-03--/row-03-2.jsonl",
+          "sessions/--dir-03--/row-03-1.jsonl",
+          "sessions/--dir-03--/row-03-0.jsonl",
+          "sessions/--dir-02--/row-02-3.jsonl",
+          "sessions/--dir-02--/row-02-2.jsonl",
+          "sessions/--dir-02--/row-02-1.jsonl",
+          "sessions/--dir-02--/row-02-0.jsonl",
+          "sessions/--dir-01--/row-01-3.jsonl",
+          "sessions/--dir-01--/row-01-2.jsonl",
+          "sessions/--dir-01--/row-01-1.jsonl",
+          "sessions/--dir-01--/row-01-0.jsonl",
+          "sessions/--dir-00--/row-00-3.jsonl",
+          "sessions/--dir-00--/row-00-2.jsonl",
+          "sessions/--dir-00--/row-00-1.jsonl",
+          "sessions/--dir-00--/row-00-0.jsonl"
+        ],
+        "loadedSelected": "sessions/--dir-00--/row-00-3.jsonl",
+        "afterEmptyMoves": {
+          "rows": [
+            "sessions/--dir-11--/row-11-3.jsonl",
+            "sessions/--dir-11--/row-11-2.jsonl",
+            "sessions/--dir-11--/row-11-1.jsonl",
+            "sessions/--dir-11--/row-11-0.jsonl",
+            "sessions/--dir-10--/row-10-3.jsonl",
+            "sessions/--dir-10--/row-10-2.jsonl",
+            "sessions/--dir-10--/row-10-1.jsonl",
+            "sessions/--dir-10--/row-10-0.jsonl",
+            "sessions/--dir-09--/row-09-3.jsonl",
+            "sessions/--dir-09--/row-09-2.jsonl",
+            "sessions/--dir-09--/row-09-1.jsonl",
+            "sessions/--dir-09--/row-09-0.jsonl",
+            "sessions/--dir-08--/row-08-3.jsonl",
+            "sessions/--dir-08--/row-08-2.jsonl",
+            "sessions/--dir-08--/row-08-1.jsonl",
+            "sessions/--dir-08--/row-08-0.jsonl",
+            "sessions/--dir-07--/row-07-3.jsonl",
+            "sessions/--dir-07--/row-07-2.jsonl",
+            "sessions/--dir-07--/row-07-1.jsonl",
+            "sessions/--dir-07--/row-07-0.jsonl",
+            "sessions/--dir-06--/row-06-3.jsonl",
+            "sessions/--dir-06--/row-06-2.jsonl",
+            "sessions/--dir-06--/row-06-1.jsonl",
+            "sessions/--dir-06--/row-06-0.jsonl",
+            "sessions/--dir-05--/row-05-3.jsonl",
+            "sessions/--dir-05--/row-05-2.jsonl",
+            "sessions/--dir-05--/row-05-1.jsonl",
+            "sessions/--dir-05--/row-05-0.jsonl",
+            "sessions/--dir-04--/row-04-3.jsonl",
+            "sessions/--dir-04--/row-04-2.jsonl",
+            "sessions/--dir-04--/row-04-1.jsonl",
+            "sessions/--dir-04--/row-04-0.jsonl",
+            "sessions/--dir-03--/row-03-3.jsonl",
+            "sessions/--dir-03--/row-03-2.jsonl",
+            "sessions/--dir-03--/row-03-1.jsonl",
+            "sessions/--dir-03--/row-03-0.jsonl",
+            "sessions/--dir-02--/row-02-3.jsonl",
+            "sessions/--dir-02--/row-02-2.jsonl",
+            "sessions/--dir-02--/row-02-1.jsonl",
+            "sessions/--dir-02--/row-02-0.jsonl",
+            "sessions/--dir-01--/row-01-3.jsonl",
+            "sessions/--dir-01--/row-01-2.jsonl",
+            "sessions/--dir-01--/row-01-1.jsonl",
+            "sessions/--dir-01--/row-01-0.jsonl",
+            "sessions/--dir-00--/row-00-3.jsonl",
+            "sessions/--dir-00--/row-00-2.jsonl",
+            "sessions/--dir-00--/row-00-1.jsonl",
+            "sessions/--dir-00--/row-00-0.jsonl"
+          ],
+          "selected": "sessions/--dir-01--/row-01-2.jsonl"
+        },
+        "afterQueryMoves": {
+          "rows": [
+            "sessions/--dir-11--/row-11-3.jsonl",
+            "sessions/--dir-11--/row-11-2.jsonl",
+            "sessions/--dir-11--/row-11-1.jsonl",
+            "sessions/--dir-11--/row-11-0.jsonl",
+            "sessions/--dir-10--/row-10-3.jsonl",
+            "sessions/--dir-10--/row-10-2.jsonl",
+            "sessions/--dir-10--/row-10-1.jsonl",
+            "sessions/--dir-10--/row-10-0.jsonl",
+            "sessions/--dir-09--/row-09-3.jsonl",
+            "sessions/--dir-09--/row-09-2.jsonl",
+            "sessions/--dir-09--/row-09-1.jsonl",
+            "sessions/--dir-09--/row-09-0.jsonl",
+            "sessions/--dir-08--/row-08-3.jsonl",
+            "sessions/--dir-08--/row-08-2.jsonl",
+            "sessions/--dir-08--/row-08-1.jsonl",
+            "sessions/--dir-08--/row-08-0.jsonl",
+            "sessions/--dir-07--/row-07-3.jsonl",
+            "sessions/--dir-07--/row-07-2.jsonl",
+            "sessions/--dir-07--/row-07-1.jsonl",
+            "sessions/--dir-07--/row-07-0.jsonl",
+            "sessions/--dir-06--/row-06-3.jsonl",
+            "sessions/--dir-06--/row-06-2.jsonl",
+            "sessions/--dir-06--/row-06-1.jsonl",
+            "sessions/--dir-06--/row-06-0.jsonl",
+            "sessions/--dir-05--/row-05-3.jsonl",
+            "sessions/--dir-05--/row-05-2.jsonl",
+            "sessions/--dir-05--/row-05-1.jsonl",
+            "sessions/--dir-05--/row-05-0.jsonl",
+            "sessions/--dir-04--/row-04-3.jsonl",
+            "sessions/--dir-04--/row-04-2.jsonl",
+            "sessions/--dir-04--/row-04-1.jsonl",
+            "sessions/--dir-04--/row-04-0.jsonl",
+            "sessions/--dir-03--/row-03-3.jsonl",
+            "sessions/--dir-03--/row-03-2.jsonl",
+            "sessions/--dir-03--/row-03-1.jsonl",
+            "sessions/--dir-03--/row-03-0.jsonl",
+            "sessions/--dir-02--/row-02-3.jsonl",
+            "sessions/--dir-02--/row-02-2.jsonl",
+            "sessions/--dir-02--/row-02-1.jsonl",
+            "sessions/--dir-02--/row-02-0.jsonl",
+            "sessions/--dir-01--/row-01-3.jsonl",
+            "sessions/--dir-01--/row-01-2.jsonl",
+            "sessions/--dir-01--/row-01-1.jsonl",
+            "sessions/--dir-01--/row-01-0.jsonl",
+            "sessions/--dir-00--/row-00-3.jsonl",
+            "sessions/--dir-00--/row-00-2.jsonl",
+            "sessions/--dir-00--/row-00-1.jsonl",
+            "sessions/--dir-00--/row-00-0.jsonl"
+          ],
+          "selected": "sessions/--dir-01--/row-01-2.jsonl"
+        },
+        "slugs": [
+          "--dir-00--",
+          "--dir-01--",
+          "--dir-02--",
+          "--dir-03--",
+          "--dir-04--",
+          "--dir-05--",
+          "--dir-06--",
+          "--dir-07--",
+          "--dir-08--",
+          "--dir-09--",
+          "--dir-10--",
+          "--dir-11--"
+        ]
+      }
+    },
+    "remote-reopen": {
+      "metrics": {
+        "twoOpens.open1.topLevelListings": 1,
+        "twoOpens.open1.summaryReads": 12,
+        "twoOpens.open2.topLevelListings": 1,
+        "twoOpens.open2.summaryReads": 12,
+        "expiry.beforeTimeoutSummaryReads": 2,
+        "expiry.atTimeoutSummaryReads": 2,
+        "expiry.topLevelListings": 2,
+        "changedSummary.summaryReads": 3,
+        "changedSummary.changedPathReads": 1,
+        "changedSummary.unchangedPathReads": 2,
+        "missingSummary.summaryReads": 2,
+        "missingSummary.missingPathReads": 0,
+        "missingSummary.otherPathReads": 2,
+        "missingSummary.abnormalRows": 1,
+        "actualUse.browseSummaryReads": 2,
+        "actualUse.useSummaryReads": 3,
+        "actualUse.useTopLevelListings": 1
+      },
+      "output": {
+        "twoOpens": {
+          "rows": [
+            {
+              "path": "--remote-project--/reopen-00.jsonl",
+              "id": "reopen-00",
+              "name": null,
+              "title": "reopen title 00",
+              "messageCount": 1,
+              "created": "2025-01-01T00:00:00.000Z",
+              "modified": "2025-01-01T00:00:00.000Z",
+              "archiveDate": "2025-01-01T00:00:00.000Z",
+              "actionable": true,
+              "error": null
+            },
+            {
+              "path": "--remote-project--/reopen-01.jsonl",
+              "id": "reopen-01",
+              "name": null,
+              "title": "reopen title 01",
+              "messageCount": 1,
+              "created": "2025-01-01T00:00:00.000Z",
+              "modified": "2025-01-01T00:00:00.000Z",
+              "archiveDate": "2025-01-01T00:00:01.000Z",
+              "actionable": true,
+              "error": null
+            },
+            {
+              "path": "--remote-project--/reopen-02.jsonl",
+              "id": "reopen-02",
+              "name": null,
+              "title": "reopen title 02",
+              "messageCount": 1,
+              "created": "2025-01-01T00:00:00.000Z",
+              "modified": "2025-01-01T00:00:00.000Z",
+              "archiveDate": "2025-01-01T00:00:02.000Z",
+              "actionable": true,
+              "error": null
+            },
+            {
+              "path": "--remote-project--/reopen-03.jsonl",
+              "id": "reopen-03",
+              "name": null,
+              "title": "reopen title 03",
+              "messageCount": 1,
+              "created": "2025-01-01T00:00:00.000Z",
+              "modified": "2025-01-01T00:00:00.000Z",
+              "archiveDate": "2025-01-01T00:00:03.000Z",
+              "actionable": true,
+              "error": null
+            },
+            {
+              "path": "--remote-project--/reopen-04.jsonl",
+              "id": "reopen-04",
+              "name": null,
+              "title": "reopen title 04",
+              "messageCount": 1,
+              "created": "2025-01-01T00:00:00.000Z",
+              "modified": "2025-01-01T00:00:00.000Z",
+              "archiveDate": "2025-01-01T00:00:04.000Z",
+              "actionable": true,
+              "error": null
+            },
+            {
+              "path": "--remote-project--/reopen-05.jsonl",
+              "id": "reopen-05",
+              "name": null,
+              "title": "reopen title 05",
+              "messageCount": 1,
+              "created": "2025-01-01T00:00:00.000Z",
+              "modified": "2025-01-01T00:00:00.000Z",
+              "archiveDate": "2025-01-01T00:00:05.000Z",
+              "actionable": true,
+              "error": null
+            },
+            {
+              "path": "--remote-project--/reopen-06.jsonl",
+              "id": "reopen-06",
+              "name": null,
+              "title": "reopen title 06",
+              "messageCount": 1,
+              "created": "2025-01-01T00:00:00.000Z",
+              "modified": "2025-01-01T00:00:00.000Z",
+              "archiveDate": "2025-01-01T00:00:06.000Z",
+              "actionable": true,
+              "error": null
+            },
+            {
+              "path": "--remote-project--/reopen-07.jsonl",
+              "id": "reopen-07",
+              "name": null,
+              "title": "reopen title 07",
+              "messageCount": 1,
+              "created": "2025-01-01T00:00:00.000Z",
+              "modified": "2025-01-01T00:00:00.000Z",
+              "archiveDate": "2025-01-01T00:00:07.000Z",
+              "actionable": true,
+              "error": null
+            },
+            {
+              "path": "--remote-project--/reopen-08.jsonl",
+              "id": "reopen-08",
+              "name": null,
+              "title": "reopen title 08",
+              "messageCount": 1,
+              "created": "2025-01-01T00:00:00.000Z",
+              "modified": "2025-01-01T00:00:00.000Z",
+              "archiveDate": "2025-01-01T00:00:08.000Z",
+              "actionable": true,
+              "error": null
+            },
+            {
+              "path": "--remote-project--/reopen-09.jsonl",
+              "id": "reopen-09",
+              "name": null,
+              "title": "reopen title 09",
+              "messageCount": 1,
+              "created": "2025-01-01T00:00:00.000Z",
+              "modified": "2025-01-01T00:00:00.000Z",
+              "archiveDate": "2025-01-01T00:00:09.000Z",
+              "actionable": true,
+              "error": null
+            },
+            {
+              "path": "--remote-project--/reopen-10.jsonl",
+              "id": "reopen-10",
+              "name": null,
+              "title": "reopen title 10",
+              "messageCount": 1,
+              "created": "2025-01-01T00:00:00.000Z",
+              "modified": "2025-01-01T00:00:00.000Z",
+              "archiveDate": "2025-01-01T00:00:10.000Z",
+              "actionable": true,
+              "error": null
+            },
+            {
+              "path": "--remote-project--/reopen-11.jsonl",
+              "id": "reopen-11",
+              "name": null,
+              "title": "reopen title 11",
+              "messageCount": 1,
+              "created": "2025-01-01T00:00:00.000Z",
+              "modified": "2025-01-01T00:00:00.000Z",
+              "archiveDate": "2025-01-01T00:00:11.000Z",
+              "actionable": true,
+              "error": null
+            }
+          ],
+          "notices": []
+        },
+        "expiry": {
+          "rows": [
+            {
+              "path": "--expiry-project--/expiry-0.jsonl",
+              "id": "expiry-0",
+              "name": null,
+              "title": "expiry title 0",
+              "messageCount": 1,
+              "created": "2025-01-01T00:00:00.000Z",
+              "modified": "2025-01-01T00:00:00.000Z",
+              "archiveDate": "2025-02-01T00:00:00.000Z",
+              "actionable": true,
+              "error": null
+            },
+            {
+              "path": "--expiry-project--/expiry-1.jsonl",
+              "id": "expiry-1",
+              "name": null,
+              "title": "expiry title 1",
+              "messageCount": 1,
+              "created": "2025-01-01T00:00:00.000Z",
+              "modified": "2025-01-01T00:00:00.000Z",
+              "archiveDate": "2025-02-01T00:00:00.000Z",
+              "actionable": true,
+              "error": null
+            }
+          ],
+          "notices": []
+        },
+        "changedSummary": {
+          "rows": [
+            {
+              "path": "--changes-project--/change-a.jsonl",
+              "id": "change-a",
+              "name": "changed-name",
+              "title": "changed-title",
+              "messageCount": 1,
+              "created": "2025-01-01T00:00:00.000Z",
+              "modified": "2025-01-01T00:00:00.000Z",
+              "archiveDate": "2025-03-01T00:00:00.000Z",
+              "actionable": true,
+              "error": null
+            },
+            {
+              "path": "--changes-project--/change-b.jsonl",
+              "id": "change-b",
+              "name": null,
+              "title": "change title b",
+              "messageCount": 1,
+              "created": "2025-01-01T00:00:00.000Z",
+              "modified": "2025-01-01T00:00:00.000Z",
+              "archiveDate": "2025-02-01T00:00:00.000Z",
+              "actionable": true,
+              "error": null
+            },
+            {
+              "path": "--changes-project--/change-c.jsonl",
+              "id": "change-c",
+              "name": null,
+              "title": "change title c",
+              "messageCount": 1,
+              "created": "2025-01-01T00:00:00.000Z",
+              "modified": "2025-01-01T00:00:00.000Z",
+              "archiveDate": "2025-02-01T00:00:00.000Z",
+              "actionable": true,
+              "error": null
+            }
+          ]
+        },
+        "missingSummary": {
+          "rows": [
+            {
+              "path": "--changes-project--/change-a.jsonl",
+              "id": "change-a",
+              "name": "changed-name",
+              "title": "changed-title",
+              "messageCount": 1,
+              "created": "2025-01-01T00:00:00.000Z",
+              "modified": "2025-01-01T00:00:00.000Z",
+              "archiveDate": "2025-03-01T00:00:00.000Z",
+              "actionable": true,
+              "error": null
+            },
+            {
+              "path": "--changes-project--/change-b.jsonl",
+              "id": null,
+              "name": "change-b.jsonl — Missing remote summary metadata: change-b.meta.json",
+              "title": "Missing remote summary metadata: change-b.meta.json",
+              "messageCount": 0,
+              "created": "2025-01-01T00:00:00.000Z",
+              "modified": "2025-01-01T00:00:00.000Z",
+              "archiveDate": "2025-01-01T00:00:00.000Z",
+              "actionable": false,
+              "error": "Missing remote summary metadata: change-b.meta.json"
+            },
+            {
+              "path": "--changes-project--/change-c.jsonl",
+              "id": "change-c",
+              "name": null,
+              "title": "change title c",
+              "messageCount": 1,
+              "created": "2025-01-01T00:00:00.000Z",
+              "modified": "2025-01-01T00:00:00.000Z",
+              "archiveDate": "2025-02-01T00:00:00.000Z",
+              "actionable": true,
+              "error": null
+            }
+          ]
+        },
+        "actualUse": {
+          "notices": [
+            "Restored to the active sessions list"
+          ],
+          "switched": [
+            "sessions/<use-slug>/use-a.jsonl"
+          ]
+        }
+      }
+    }
+  }
+}

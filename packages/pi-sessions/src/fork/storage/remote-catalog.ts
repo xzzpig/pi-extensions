@@ -7,6 +7,7 @@ import {
 } from "../rclone/client.ts";
 import { isSessionName } from "../lite-session-info.ts";
 import type { RcloneArchiveLocation } from "./config.ts";
+import type { BrowseSummaryCache } from "./browse-summary-cache.ts";
 import {
   parseRemoteSummary,
   remoteAttributes,
@@ -24,6 +25,8 @@ export interface RemoteCatalogEntry {
   error?: string;
   jsonl: RemoteObservedAttributes;
   summaryFile?: RemoteObservedAttributes;
+  /** Summary was reused from the interactive browse cache, not freshly read. */
+  reusedSummary?: true;
 }
 
 // Keep identity for interactive preflight without exposing a usable summary on abnormal rows.
@@ -45,6 +48,8 @@ export interface RemoteCatalogListOptions {
   onBrowseCount?: (total: number) => unknown;
   /** Restrict summary reads, never the payload listing used to validate each manifest. */
   includeSession?: (filename: string) => boolean;
+  /** Interactive browse only; strict and non-interactive callers omit it. */
+  browseSummaryCache?: BrowseSummaryCache | undefined;
   onBatch?: (
     entries: readonly RemoteCatalogEntry[],
     progress: RemoteCatalogProgress,
@@ -53,6 +58,8 @@ export interface RemoteCatalogListOptions {
 
 export interface RemoteSlugListOptions {
   signal?: AbortSignal;
+  /** Interactive browse only; invalidate cached summaries for vanished slugs. */
+  browseSummaryCache?: BrowseSummaryCache | undefined;
 }
 
 function errorMessage(error: unknown): string {
@@ -105,6 +112,7 @@ export async function listRemoteSlugs(
   options: RemoteSlugListOptions = {},
 ): Promise<string[]> {
   const target = remoteArchiveTarget(location);
+  options.browseSummaryCache?.pruneExpired();
   const lsjsonOptions: RcloneLsjsonOptions = {
     dirsOnly: true,
     noMimeType: true,
@@ -115,7 +123,13 @@ export async function listRemoteSlugs(
     entries = await client.lsjson(target, lsjsonOptions);
   } catch (error) {
     options.signal?.throwIfAborted();
-    if (isNotFound(error)) return [];
+    if (isNotFound(error)) {
+      options.browseSummaryCache?.invalidateMissingDirectories(
+        location,
+        new Set(),
+      );
+      return [];
+    }
     throw error;
   }
   options.signal?.throwIfAborted();
@@ -132,7 +146,12 @@ export async function listRemoteSlugs(
       continue;
     slugs.add(name);
   }
-  return [...slugs].sort();
+  const result = [...slugs].sort();
+  options.browseSummaryCache?.invalidateMissingDirectories(
+    location,
+    new Set(result),
+  );
+  return result;
 }
 
 function isSafeRemoteSlug(value: string): boolean {
@@ -144,6 +163,32 @@ function isSafeRemoteSlug(value: string): boolean {
   );
 }
 
+function listedCompanionFailure(
+  layout: RemoteSessionLayout,
+  jsonlEntry: RcloneLsjsonEntry,
+  summary: RemoteSummary,
+  summaryEntry: RcloneLsjsonEntry,
+  files: ReadonlyMap<string, RcloneLsjsonEntry>,
+  evidence: CompanionEvidence | undefined,
+): RemoteCatalogEntry | undefined {
+  for (const companion of summary.companions) {
+    const listed = files.get(companion.path);
+    const size = listed && remoteAttributes(listed).size;
+    if (listed && (size === undefined || (evidence && !comparableSize(size)))) {
+      evidence?.incompleteSizes.add(summary);
+      continue;
+    }
+    if (size === companion.size) continue;
+    const reason = !listed
+      ? `Missing remote payload: ${companion.path}`
+      : `Remote payload size mismatch for ${companion.path}: expected ${companion.size}, found ${size}`;
+    const abnormal = abnormalEntry(layout, reason, jsonlEntry, summaryEntry);
+    evidence?.issues.set(abnormal, summary);
+    return abnormal;
+  }
+  return undefined;
+}
+
 async function inspectRemoteSession(
   client: RcloneClient,
   layout: RemoteSessionLayout,
@@ -152,73 +197,127 @@ async function inspectRemoteSession(
   files: ReadonlyMap<string, RcloneLsjsonEntry> | undefined,
   evidence: CompanionEvidence | undefined,
   signal: AbortSignal | undefined,
+  cache: BrowseSummaryCache | undefined,
 ): Promise<RemoteCatalogEntry> {
-  if (!summaryEntry)
+  if (!summaryEntry) {
+    cache?.invalidateEntry(layout.location, layout);
     return abnormalEntry(
       layout,
       `Missing remote summary metadata: ${layout.summaryRelative}`,
       jsonlEntry,
     );
-  let text: string;
+  }
+  const bodyAttributes = remoteAttributes(jsonlEntry);
+  const summaryFile = remoteAttributes(summaryEntry);
+  const cached = cache?.lookup(layout.location, layout, summaryFile);
+  if (cached) {
+    const bodyConflict =
+      bodyAttributes.size !== undefined &&
+      cached.jsonl.size !== bodyAttributes.size;
+    if (!bodyConflict) {
+      const companionFailure =
+        files &&
+        listedCompanionFailure(
+          layout,
+          jsonlEntry,
+          cached,
+          summaryEntry,
+          files,
+          evidence,
+        );
+      if (companionFailure) {
+        cache?.invalidateEntry(layout.location, layout);
+        return companionFailure;
+      }
+      return {
+        layout,
+        summary: cached,
+        jsonl: bodyAttributes,
+        summaryFile,
+        reusedSummary: true,
+      };
+    }
+    // Current listing contradicts the cached summary; drop it and use the
+    // existing fresh read/error path rather than reusing stale metadata.
+    cache?.invalidateEntry(layout.location, layout);
+  }
+  const token = cache?.token(layout.location, layout);
+  const invalidateRead = (): void => {
+    if (token) cache?.invalidateToken(token);
+    else cache?.invalidateEntry(layout.location, layout);
+  };
   try {
-    text = await client.cat(layout.summaryPath, runOptions(signal));
-  } catch (error) {
+    let text: string;
+    try {
+      text = await client.cat(layout.summaryPath, runOptions(signal));
+    } catch (error) {
+      signal?.throwIfAborted();
+      if (isNotFound(error)) {
+        invalidateRead();
+        return abnormalEntry(
+          layout,
+          `Missing remote summary metadata: ${layout.summaryRelative}`,
+          jsonlEntry,
+          summaryEntry,
+        );
+      }
+      throw error;
+    }
     signal?.throwIfAborted();
-    if (isNotFound(error))
+    let summary: RemoteSummary;
+    try {
+      summary = parseRemoteSummary(text, layout);
+    } catch (error) {
+      invalidateRead();
       return abnormalEntry(
         layout,
-        `Missing remote summary metadata: ${layout.summaryRelative}`,
+        `Invalid remote summary for ${layout.filename}: ${errorMessage(error)}`,
         jsonlEntry,
         summaryEntry,
       );
-    throw error;
-  }
-  signal?.throwIfAborted();
-  let summary: RemoteSummary;
-  try {
-    summary = parseRemoteSummary(text, layout);
-  } catch (error) {
-    return abnormalEntry(
-      layout,
-      `Invalid remote summary for ${layout.filename}: ${errorMessage(error)}`,
-      jsonlEntry,
-      summaryEntry,
-    );
-  }
-  const bodyAttributes = remoteAttributes(jsonlEntry);
-  if (
-    bodyAttributes.size !== undefined &&
-    summary.jsonl.size !== bodyAttributes.size
-  )
-    return abnormalEntry(
-      layout,
-      `Remote body size ${bodyAttributes.size} does not match summary size ${summary.jsonl.size}: ${layout.jsonlPath}`,
-      jsonlEntry,
-      summaryEntry,
-    );
-  if (files) {
-    for (const companion of summary.companions) {
-      const listed = files.get(companion.path);
-      const size = listed && remoteAttributes(listed).size;
-      if (listed && (size === undefined || (evidence && !comparableSize(size)))) {
-        evidence?.incompleteSizes.add(summary);
-        continue;
-      }
-      if (size === companion.size) continue;
-      const reason = !listed
-        ? `Missing remote payload: ${companion.path}`
-        : `Remote payload size mismatch for ${companion.path}: expected ${companion.size}, found ${size}`;
-      const abnormal = abnormalEntry(layout, reason, jsonlEntry, summaryEntry);
-      evidence?.issues.set(abnormal, summary);
-      return abnormal;
     }
+    if (
+      bodyAttributes.size !== undefined &&
+      summary.jsonl.size !== bodyAttributes.size
+    ) {
+      invalidateRead();
+      return abnormalEntry(
+        layout,
+        `Remote body size ${bodyAttributes.size} does not match summary size ${summary.jsonl.size}: ${layout.jsonlPath}`,
+        jsonlEntry,
+        summaryEntry,
+      );
+    }
+    if (files) {
+      const companionFailure = listedCompanionFailure(
+        layout,
+        jsonlEntry,
+        summary,
+        summaryEntry,
+        files,
+        evidence,
+      );
+      if (companionFailure) {
+        invalidateRead();
+        return companionFailure;
+      }
+    }
+    cache?.store(
+      layout.location,
+      layout,
+      summary,
+      summaryFile,
+      token,
+    );
+    return {
+      layout,
+      summary,
+      jsonl: bodyAttributes,
+      summaryFile,
+    };
+  } finally {
+    if (token) cache?.release(token);
   }
-  return {
-    layout,
-    summary,
-    jsonl: bodyAttributes,
-    summaryFile: remoteAttributes(summaryEntry),
-  };
 }
 
 /** List one cwd-slug directory and batch-fetch its session summaries. */
@@ -230,6 +329,7 @@ export async function listRemoteSessions(
 ): Promise<RemoteCatalogEntry[]> {
   if (!isSafeRemoteSlug(slug) || slug.includes("/"))
     throw new Error(`Invalid remote session directory: ${slug}`);
+  options.browseSummaryCache?.pruneExpired();
   const directory = `${remoteArchiveTarget(location)}/${slug}`;
   const lsjsonOptions: RcloneLsjsonOptions = {
     ...(options.onBrowseCount ? {} : { recursive: true }),
@@ -243,6 +343,11 @@ export async function listRemoteSessions(
   } catch (error) {
     options.signal?.throwIfAborted();
     if (isNotFound(error)) {
+      options.browseSummaryCache?.invalidateMissingInListing(
+        location,
+        slug,
+        new Set(),
+      );
       await options.onBatch?.([], { loaded: 0, total: 0 });
       return [];
     }
@@ -289,6 +394,17 @@ export async function listRemoteSessions(
       ...(summaryEntry === undefined ? {} : { summaryEntry }),
     });
   }
+  if (options.browseSummaryCache) {
+    const presentSummaryPaths = new Set<string>();
+    for (const candidate of candidates)
+      if (candidate.summaryEntry !== undefined)
+        presentSummaryPaths.add(candidate.layout.summaryPath);
+    options.browseSummaryCache.invalidateMissingInListing(
+      location,
+      slug,
+      presentSummaryPaths,
+    );
+  }
   const total = candidates.length;
   if (total === 0) {
     await options.onBatch?.([], { loaded: 0, total: 0 });
@@ -314,6 +430,7 @@ export async function listRemoteSessions(
           options.onBrowseCount ? undefined : files,
           options.evidence,
           options.signal,
+          options.browseSummaryCache,
         ),
       ),
     );

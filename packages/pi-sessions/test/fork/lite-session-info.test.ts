@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { test } from "node:test";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
 import {
@@ -10,6 +10,7 @@ import {
   isSessionFile,
   readFirstEntryId,
   readLiteSessionInfo,
+  readLiteSessionInfoSync,
 } from "../../src/fork/lite-session-info.ts";
 import { setReadProbe, type ProbeEvent } from "../../src/fork/io-probe.ts";
 
@@ -569,6 +570,190 @@ test("excluded cross-tree aliases never start a scan in either direction", async
     }
   } finally {
     clearLiteCache();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+
+test("lite streaming splitter handles CRLF, blank lines, split UTF-8 and complete or torn tails", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "sessions-lite-lines-"));
+  const oldAgentDir = process.env.PI_CODING_AGENT_DIR;
+  process.env.PI_CODING_AGENT_DIR = dir;
+  try {
+    const root = join(dir, "sessions");
+    mkdirSync(root, { recursive: true });
+    const header = JSON.stringify({
+      type: "session",
+      version: 3,
+      id: "lines-id",
+      cwd: "/project",
+      timestamp: "2025-01-01T00:00:00Z",
+    });
+    const beforeContent =
+      '{"type":"message","id":"m1","message":{"role":"user","content":"';
+    const initialContent = "preview-汉字🙂-";
+    const prefixBytes = Buffer.byteLength(`${header}\r\n\r\n`) +
+      Buffer.byteLength(beforeContent) +
+      Buffer.byteLength(initialContent);
+    const pad = 65535 - prefixBytes;
+    assert.ok(pad > 0);
+    const content =
+      `${initialContent}${"a".repeat(pad)}汉字🙂${"b".repeat(70 * 1024)}`;
+    const message = `${beforeContent}${content}"}}`;
+    const nameLine = JSON.stringify({ type: "session_info", name: " crlf-name " });
+    const complete = `${header}\r\n\r\n${message}\r\n${nameLine}\r\n`;
+    const noNewline = `${header}\n${message}`;
+    const torn = `${header}\n${message}\n{"partial"`;
+    const files = [
+      [join(root, "complete.jsonl"), complete, false, "crlf-name"],
+      [join(root, "no-newline.jsonl"), noNewline, false, undefined],
+      [join(root, "torn.jsonl"), torn, true, undefined],
+    ] as const;
+    for (const [file, text, tornTail, name] of files) {
+      writeFileSync(file, text);
+      clearLiteCache();
+      const syncEvents: ProbeEvent[] = [];
+      const stopSync = setReadProbe((event) => syncEvents.push(event));
+      let syncInfo;
+      try {
+        syncInfo = readLiteSessionInfoSync(file, root, { strictIO: true });
+      } finally {
+        stopSync();
+      }
+      assert.ok(syncInfo, file);
+      assert.equal(syncInfo.messageCount, 1);
+      assert.equal(
+        syncInfo.firstMessage?.startsWith("preview-汉字🙂-"),
+        true,
+      );
+      assert.equal(syncInfo.uncertifiableTail, tornTail);
+      assert.equal(syncInfo.name, name);
+      const syncSplits = syncEvents.filter(
+        (event): event is Extract<ProbeEvent, { kind: "lineSplit" }> =>
+          event.kind === "lineSplit" &&
+          event.source === "lite-sync" &&
+          event.path === resolve(file),
+      );
+      assert.ok(syncSplits.length >= 2, `${file}: expected multiple blocks`);
+      assert.ok(
+        syncSplits.every(
+          (event) => event.checkedChars <= event.decodedChars,
+        ),
+      );
+      assert.ok(
+        syncSplits.reduce((sum, event) => sum + event.checkedChars, 0) <=
+          syncSplits.reduce((sum, event) => sum + event.decodedChars, 0),
+      );
+      clearLiteCache();
+      const asyncEvents: ProbeEvent[] = [];
+      const stopAsync = setReadProbe((event) => asyncEvents.push(event));
+      let asyncInfo;
+      try {
+        asyncInfo = await readLiteSessionInfo(file, {
+          fresh: true,
+          root,
+        });
+      } finally {
+        stopAsync();
+      }
+      assert.deepEqual(
+        asyncInfo && {
+          id: asyncInfo.id,
+          name: asyncInfo.name,
+          messageCount: asyncInfo.messageCount,
+          firstMessage: asyncInfo.firstMessage,
+          uncertifiableTail: asyncInfo.uncertifiableTail,
+        },
+        syncInfo && {
+          id: syncInfo.id,
+          name: syncInfo.name,
+          messageCount: syncInfo.messageCount,
+          firstMessage: syncInfo.firstMessage,
+          uncertifiableTail: syncInfo.uncertifiableTail,
+        },
+      );
+      const asyncSplits = asyncEvents.filter(
+        (event): event is Extract<ProbeEvent, { kind: "lineSplit" }> =>
+          event.kind === "lineSplit" &&
+          event.source === "lite-async" &&
+          event.path === resolve(file),
+      );
+      assert.equal(asyncSplits.length, syncSplits.length);
+      assert.ok(
+        asyncSplits.every(
+          (event) => event.checkedChars <= event.decodedChars,
+        ),
+      );
+    }
+  } finally {
+    clearLiteCache();
+    if (oldAgentDir === undefined) delete process.env.PI_CODING_AGENT_DIR;
+    else process.env.PI_CODING_AGENT_DIR = oldAgentDir;
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("lite streaming scanner rejects an invalid line early without reading later blocks", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "sessions-lite-early-"));
+  const oldAgentDir = process.env.PI_CODING_AGENT_DIR;
+  process.env.PI_CODING_AGENT_DIR = dir;
+  try {
+    const root = join(dir, "sessions");
+    mkdirSync(root, { recursive: true });
+    const file = join(root, "early.jsonl");
+    const header = JSON.stringify({
+      type: "session",
+      id: "early",
+      timestamp: "2025-01-01",
+    });
+    const invalid = JSON.stringify({
+      type: "message",
+      id: "bad",
+      message: { role: "user", content: null },
+    });
+    const later = JSON.stringify({
+      type: "message",
+      id: "later",
+      message: { role: "assistant", content: "y".repeat(200_000) },
+    });
+    writeFileSync(file, `${header}\n${invalid}\n${later}\n`);
+    for (const mode of ["sync", "async"] as const) {
+      clearLiteCache();
+      const events: ProbeEvent[] = [];
+      const stop = setReadProbe((event) => events.push(event));
+      let info;
+      try {
+        info =
+          mode === "sync"
+            ? readLiteSessionInfoSync(file, root, { strictIO: true })
+            : await readLiteSessionInfo(file, { fresh: true, root });
+      } finally {
+        stop();
+      }
+      assert.equal(info, undefined, mode);
+      assert.equal(
+        events.filter(
+          (event) =>
+            event.kind === "readBlock" && event.path === resolve(file),
+        ).length,
+        1,
+        mode,
+      );
+      const splits = events.filter(
+        (event): event is Extract<ProbeEvent, { kind: "lineSplit" }> =>
+          event.kind === "lineSplit" &&
+          event.source === (mode === "sync" ? "lite-sync" : "lite-async"),
+      );
+      assert.ok(splits.length > 0, mode);
+      assert.ok(
+        splits.every((event) => event.checkedChars <= event.decodedChars),
+        mode,
+      );
+    }
+  } finally {
+    clearLiteCache();
+    if (oldAgentDir === undefined) delete process.env.PI_CODING_AGENT_DIR;
+    else process.env.PI_CODING_AGENT_DIR = oldAgentDir;
     rmSync(dir, { recursive: true, force: true });
   }
 });

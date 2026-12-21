@@ -2,6 +2,10 @@ import { MessageChannel, Worker } from "node:worker_threads";
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
 import { forgetAfterMutation } from "../archive-with-mutation.ts";
 import { publishMutation } from "../mutation-events.ts";
+import {
+  clearProcessBrowseSummaryCache,
+  invalidateRemoteBrowseAfterMutation,
+} from "../storage/browse-summary-cache.ts";
 import type { MutationResult } from "../mutation-log.ts";
 import {
   sameBatchTarget,
@@ -244,6 +248,7 @@ export class BatchRunner {
   }
 
   private handleMutation(result: MutationResult): void {
+    invalidateRemoteBrowseAfterMutation(result);
     forgetAfterMutation(result);
     publishMutation(result);
   }
@@ -381,6 +386,8 @@ export class BatchRunner {
     if (this.exited) return;
     this.exited = true;
     this.exitCode = code;
+    if (this.phase === "executing" && !this.finalResult)
+      clearProcessBrowseSummaryCache();
     this.closeTransport(false);
     if (this.finalResult) {
       const resolve = this.executeResolve;

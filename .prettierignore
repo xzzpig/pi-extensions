@@ -22,6 +22,8 @@ openspec/changes/archive/2026-12-20-complete-opsx-flow-mode-flags/requirements.m
 openspec/changes/archive/2026-12-20-enable-agent-plan-change-creation/requirements.md
 openspec/changes/archive/2026-12-20-enable-agent-plan-change-creation/design.md
 openspec/changes/archive/2026-12-20-enable-agent-plan-change-creation/specs/pi-openspec-x/spec.md
+openspec/changes/archive/2026-12-22-optimize-pi-sessions-performance/requirements.md
+openspec/changes/archive/2026-12-22-optimize-pi-sessions-performance/design.md
 .pi/skills/openspec-apply-change/SKILL.md
 .pi/skills/openspec-archive-change/SKILL.md
 .pi/skills/openspec-explore/SKILL.md

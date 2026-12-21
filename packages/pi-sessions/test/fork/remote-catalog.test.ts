@@ -9,6 +9,7 @@ import {
   readFileSync,
   renameSync,
   rmSync,
+  utimesSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -38,6 +39,11 @@ import {
   restoreRemoteSubtree,
 } from "../../src/fork/storage/remote-actions.ts";
 import { invalidateCatalog } from "../../src/fork/catalog-invalidation.ts";
+import {
+  BrowseSummaryCache,
+  isRemoteSummaryReused,
+} from "../../src/fork/storage/browse-summary-cache.ts";
+import { listRemoteSessions } from "../../src/fork/storage/remote-catalog.ts";
 import { beginMutation } from "../../src/fork/mutation-log.ts";
 import { setReadProbe, type ProbeEvent } from "../../src/fork/io-probe.ts";
 import {
@@ -1905,4 +1911,812 @@ test("a companion failure survives subsequent batches but not a new snapshot", (
     catalog.forgetRemote();
     const fresh = await catalog.load("current", CWD, options);
     assert.ok(fresh.every((row) => row.actionable));
+  }));
+
+
+function summaryCatCount(invocations: readonly Invocation[]): number {
+  return invocations.filter(
+    (entry) =>
+      entry.command === "cat" &&
+      typeof entry.args.at(-1) === "string" &&
+      entry.args.at(-1)!.endsWith(".meta.json"),
+  ).length;
+}
+
+function listingCount(invocations: readonly Invocation[]): number {
+  return invocations.filter(
+    (entry) =>
+      entry.command === "lsjson" && !entry.args.includes("--stat"),
+  ).length;
+}
+
+test("interactive browse cache reuses summaries within TTL without renewal and always relists", () =>
+  withFixture(async (fixture) => {
+    for (const [index, name] of ["a", "b"].entries())
+      seedRemoteSession(fixture, {
+        filename: `${name}.jsonl`,
+        id: `cache-${index}`,
+        messages: [`title ${name}`],
+      });
+    const client = makeClient(fixture);
+    let now = 1_000;
+    const cache = new BrowseSummaryCache({ now: () => now });
+    const load = async () => {
+      const catalog = new SessionCatalog({
+        interactive: true,
+        browseSummaryCache: cache,
+      });
+      return await catalog.load("current", CWD, {
+        sources: ["archive"],
+        archiveFilter: "archived",
+        remoteClient: client,
+      });
+    };
+    const first = await load();
+    assert.equal(first.length, 2);
+    assert.equal(summaryCatCount(readInvocations(fixture)), 2);
+    assert.equal(listingCount(readInvocations(fixture)), 1);
+    assert.ok(first.every((row) => row.remote && !isRemoteSummaryReused(row.remote)));
+    assert.equal(cache.size, 2);
+
+    clearLog(fixture);
+    now = 1_000 + 299_999;
+    const near = await load();
+    assert.deepEqual(
+      near.map((row) => [row.rawId, row.info.firstMessage]),
+      first.map((row) => [row.rawId, row.info.firstMessage]),
+    );
+    assert.equal(summaryCatCount(readInvocations(fixture)), 0);
+    assert.equal(listingCount(readInvocations(fixture)), 1);
+    assert.ok(near.every((row) => row.remote && isRemoteSummaryReused(row.remote)));
+    assert.equal(cache.size, 2);
+
+    // Hitting at 299999ms must not renew the 1000ms fetch timestamp.
+    clearLog(fixture);
+    now = 1_000 + 300_000;
+    const expired = await load();
+    assert.equal(expired.length, 2);
+    assert.equal(summaryCatCount(readInvocations(fixture)), 2);
+    assert.equal(listingCount(readInvocations(fixture)), 1);
+    assert.ok(expired.every((row) => row.remote && !isRemoteSummaryReused(row.remote)));
+
+    // The fresh fetch at 301000ms establishes a new fixed window.
+    clearLog(fixture);
+    now = 1_000 + 300_000 + 299_999;
+    const renewed = await load();
+    assert.equal(renewed.length, 2);
+    assert.equal(summaryCatCount(readInvocations(fixture)), 0);
+    assert.ok(renewed.every((row) => row.remote && isRemoteSummaryReused(row.remote)));
+  }));
+
+test("interactive browse cache invalidates changed, missing, invalid and conflicting entries", () =>
+  withFixture(async (fixture) => {
+    const a = seedRemoteSession(fixture, {
+      filename: "a.jsonl",
+      id: "change-a",
+      messages: ["title a"],
+    });
+    const b = seedRemoteSession(fixture, {
+      filename: "b.jsonl",
+      id: "change-b",
+      messages: ["title b"],
+    });
+    const client = makeClient(fixture);
+    let now = 1_000;
+    const cache = new BrowseSummaryCache({ now: () => now });
+    const load = async () => {
+      const catalog = new SessionCatalog({
+        interactive: true,
+        browseSummaryCache: cache,
+      });
+      return await catalog.load("current", CWD, {
+        sources: ["archive"],
+        archiveFilter: "archived",
+        remoteClient: client,
+      });
+    };
+    await load();
+    assert.equal(cache.size, 2);
+
+    // Changed summary attributes invalidate only that summary.
+    const originalMtime = new Date("2025-01-02T00:00:00.000Z");
+    utimesSync(a.summaryPath, originalMtime, originalMtime);
+    clearLog(fixture);
+    now = 2_000;
+    const afterMtime = await load();
+    assert.equal(afterMtime.length, 2);
+    assert.equal(summaryCatCount(readInvocations(fixture)), 1);
+    assert.ok(
+      readInvocations(fixture).some(
+        (entry) =>
+          entry.command === "cat" &&
+          entry.args.at(-1) === a.layout.summaryPath,
+      ),
+    );
+    const rowA = afterMtime.find((row) => row.rawId === "change-a")!;
+    const rowB = afterMtime.find((row) => row.rawId === "change-b")!;
+    assert.equal(isRemoteSummaryReused(rowA.remote!), false);
+    assert.equal(isRemoteSummaryReused(rowB.remote!), true);
+
+    // Missing summary attributes on the current listing must not reuse cache.
+    const originalLsjson = client.lsjson.bind(client);
+    client.lsjson = async (path, options) => {
+      const rows = await originalLsjson(path, options);
+      for (const row of rows)
+        if (row.Path === "a.meta.json") delete row.Size;
+      return rows;
+    };
+    clearLog(fixture);
+    now = 3_000;
+    await load();
+    assert.equal(summaryCatCount(readInvocations(fixture)), 1);
+    assert.equal(cache.size, 1);
+    client.lsjson = originalLsjson;
+    clearLog(fixture);
+    now = 4_000;
+    await load();
+    assert.equal(summaryCatCount(readInvocations(fixture)), 1);
+    assert.equal(cache.size, 2);
+
+    // Current body attributes contradicting the cached summary drop the cache
+    // and fall through to the existing fresh read/error path.
+    const originalBody = readFileSync(b.bodyPath);
+    writeFileSync(b.bodyPath, `${originalBody.toString()}extra`);
+    clearLog(fixture);
+    now = 5_000;
+    const conflicted = await load();
+    assert.equal(summaryCatCount(readInvocations(fixture)), 1);
+    assert.ok(
+      readInvocations(fixture).some(
+        (entry) =>
+          entry.command === "cat" &&
+          entry.args.at(-1) === b.layout.summaryPath,
+      ),
+    );
+    const abnormal = conflicted.find((row) => row.remote?.layout.filename === "b.jsonl")!;
+    assert.equal(abnormal.actionable, false);
+    assert.match(abnormal.remote?.error ?? "", /Remote body size/);
+    assert.equal(cache.size, 1);
+    writeFileSync(b.bodyPath, originalBody);
+    clearLog(fixture);
+    now = 6_000;
+    const recovered = await load();
+    assert.equal(summaryCatCount(readInvocations(fixture)), 1);
+    assert.ok(recovered.some((row) => row.rawId === "change-b"));
+    assert.equal(cache.size, 2);
+
+    // Missing summary and orphan body both invalidate the cached entry.
+    rmSync(a.summaryPath);
+    clearLog(fixture);
+    now = 7_000;
+    const missingSummary = await load();
+    assert.equal(summaryCatCount(readInvocations(fixture)), 0);
+    const missingRow = missingSummary.find(
+      (row) => row.remote?.layout.filename === "a.jsonl",
+    )!;
+    assert.equal(missingRow.actionable, false);
+    assert.match(missingRow.remote?.error ?? "", /Missing remote summary/);
+    assert.equal(cache.size, 1);
+    rmSync(a.bodyPath);
+    clearLog(fixture);
+    now = 8_000;
+    const orphan = await load();
+    assert.equal(summaryCatCount(readInvocations(fixture)), 0);
+    assert.equal(
+      orphan.some((row) => row.remote?.layout.filename === "a.jsonl"),
+      false,
+    );
+    assert.equal(cache.size, 1);
+
+    // Invalid summary content is not cached and is re-read on the next open.
+    const c = seedRemoteSession(fixture, {
+      filename: "c.jsonl",
+      id: "change-c",
+      messages: ["title c"],
+      rawSummary: "{not json\n",
+    });
+    clearLog(fixture);
+    now = 9_000;
+    const invalid = await load();
+    assert.equal(summaryCatCount(readInvocations(fixture)), 1);
+    assert.ok(
+      invalid.some(
+        (row) =>
+          row.remote?.layout.filename === "c.jsonl" &&
+          row.actionable === false &&
+          /Invalid remote summary/.test(row.remote?.error ?? ""),
+      ),
+    );
+    assert.equal(cache.size, 1);
+    clearLog(fixture);
+    now = 10_000;
+    await load();
+    assert.equal(summaryCatCount(readInvocations(fixture)), 1);
+    assert.ok(existsSync(c.summaryPath));
+  }));
+
+test("non-interactive catalogs and strict preflight bypass browse cache", () =>
+  withFixture(async (fixture) => {
+    const seeded = seedRemoteSession(fixture, {
+      filename: "strict.jsonl",
+      id: "strict-id",
+      messages: ["strict title"],
+    });
+    const client = makeClient(fixture);
+    const cache = new BrowseSummaryCache({ now: () => 1_000 });
+    await new SessionCatalog({
+      interactive: true,
+      browseSummaryCache: cache,
+    }).load("current", CWD, {
+      sources: ["archive"],
+      archiveFilter: "archived",
+      remoteClient: client,
+    });
+    assert.equal(cache.size, 1);
+
+    clearLog(fixture);
+    const nonInteractive = await new SessionCatalog({
+      interactive: false,
+      browseSummaryCache: cache,
+    }).load("current", CWD, {
+      sources: ["archive"],
+      archiveFilter: "archived",
+      remoteClient: client,
+    });
+    assert.equal(nonInteractive.length, 1);
+    assert.equal(summaryCatCount(readInvocations(fixture)), 1);
+    assert.equal(isRemoteSummaryReused(nonInteractive[0]!.remote!), false);
+
+    clearLog(fixture);
+    const plan = await planRemoteRestore(client, LOCATION, {
+      slug,
+      filename: "strict.jsonl",
+    });
+    assert.equal(plan.kind, "ok");
+    assert.equal(summaryCatCount(readInvocations(fixture)), 1);
+    assert.equal(cache.size, 1);
+    assert.ok(existsSync(seeded.summaryPath));
+  }));
+
+test("browse cache does not refill after in-flight invalidation or cancellation", () =>
+  withFixture(async (fixture) => {
+    const seeded = seedRemoteSession(fixture, {
+      filename: "late.jsonl",
+      id: "late-id",
+      messages: ["late title"],
+    });
+    let release!: () => void;
+    const gate = new Promise<void>((resolveGate) => {
+      release = resolveGate;
+    });
+    let firstCat = true;
+    const client = makeClient(fixture);
+    const originalCat = client.cat.bind(client);
+    client.cat = async (path, options) => {
+      const text = await originalCat(path, options);
+      if (firstCat && path === seeded.layout.summaryPath) {
+        firstCat = false;
+        await gate;
+      }
+      return text;
+    };
+    const cache = new BrowseSummaryCache({ now: () => 1_000 });
+    const catalog = new SessionCatalog({
+      interactive: true,
+      browseSummaryCache: cache,
+    });
+    const loading = catalog.load("current", CWD, {
+      sources: ["archive"],
+      archiveFilter: "archived",
+      remoteClient: client,
+    });
+    while (
+      !readInvocations(fixture).some((entry) => entry.command === "cat")
+    )
+      await new Promise<void>((resolveTick) => setTimeout(resolveTick, 5));
+    cache.invalidateEntry(LOCATION, seeded.layout);
+    release();
+    const rows = await loading;
+    assert.equal(rows.length, 1);
+    assert.equal(cache.size, 0);
+    clearLog(fixture);
+    await new SessionCatalog({
+      interactive: true,
+      browseSummaryCache: cache,
+    }).load("current", CWD, {
+      sources: ["archive"],
+      archiveFilter: "archived",
+      remoteClient: client,
+    });
+    assert.equal(summaryCatCount(readInvocations(fixture)), 1);
+    assert.equal(cache.size, 1);
+
+    // Cancellation after the summary read begins must not store a late entry.
+    clearLog(fixture);
+    const cancelledCache = new BrowseSummaryCache({ now: () => 1_000 });
+    let secondRelease!: () => void;
+    const secondGate = new Promise<void>((resolveGate) => {
+      secondRelease = resolveGate;
+    });
+    let holdSecond = true;
+    const cancelClient = makeClient(fixture);
+    const originalCancelCat = cancelClient.cat.bind(cancelClient);
+    cancelClient.cat = async (path, options) => {
+      const text = await originalCancelCat(path, options);
+      if (holdSecond && path === seeded.layout.summaryPath) {
+        holdSecond = false;
+        await secondGate;
+      }
+      return text;
+    };
+    const controller = new AbortController();
+    const cancelledLoad = new SessionCatalog({
+      interactive: true,
+      browseSummaryCache: cancelledCache,
+    }).load("current", CWD, {
+      sources: ["archive"],
+      archiveFilter: "archived",
+      remoteClient: cancelClient,
+      signal: controller.signal,
+    });
+    while (
+      !readInvocations(fixture).some((entry) => entry.command === "cat")
+    )
+      await new Promise<void>((resolveTick) => setTimeout(resolveTick, 5));
+    controller.abort();
+    secondRelease();
+    await assert.rejects(cancelledLoad, { name: "AbortError" });
+    assert.equal(cancelledCache.size, 0);
+  }));
+
+test("same-batch missing or invalid summaries do not block a healthy sibling from caching across reopens", () =>
+  withFixture(async (fixture) => {
+    const healthy = seedRemoteSession(fixture, {
+      filename: "a_healthy.jsonl",
+      id: "healthy-id",
+      messages: ["healthy title"],
+    });
+    seedRemoteSession(fixture, {
+      filename: "b_missing.jsonl",
+      id: "missing-id",
+      messages: ["missing title"],
+      writeSummary: false,
+    });
+    const invalid = seedRemoteSession(fixture, {
+      filename: "c_invalid.jsonl",
+      id: "invalid-id",
+      messages: ["invalid title"],
+      rawSummary: "{broken\n",
+    });
+    const noAttrs = seedRemoteSession(fixture, {
+      filename: "d_noattrs.jsonl",
+      id: "noattrs-id",
+      messages: ["noattrs title"],
+    });
+    const client = makeClient(fixture);
+    const originalLsjson = client.lsjson.bind(client);
+    client.lsjson = async (path, options) => {
+      const rows = await originalLsjson(path, options);
+      for (const row of rows)
+        if (row.Path === noAttrs.layout.summaryRelative) delete row.Size;
+      return rows;
+    };
+    const cache = new BrowseSummaryCache({ now: () => 1_000 });
+    const load = async () => {
+      const catalog = new SessionCatalog({
+        interactive: true,
+        browseSummaryCache: cache,
+      });
+      return await catalog.load("current", CWD, {
+        sources: ["archive"],
+        archiveFilter: "archived",
+        remoteClient: client,
+      });
+    };
+    const first = await load();
+    assert.equal(first.length, 4);
+    assert.ok(first.some((row) => row.rawId === "healthy-id" && row.actionable));
+    assert.ok(
+      first.some(
+        (row) =>
+          row.remote?.layout.filename === "b_missing.jsonl" &&
+          row.actionable === false,
+      ),
+    );
+    assert.ok(
+      first.some(
+        (row) =>
+          row.remote?.layout.filename === "c_invalid.jsonl" &&
+          row.actionable === false,
+      ),
+    );
+    assert.equal(cache.size, 1);
+    clearLog(fixture);
+    const second = await load();
+    assert.equal(second.length, 4);
+    const secondCats = readInvocations(fixture)
+      .filter((entry) => entry.command === "cat")
+      .map((entry) => entry.args.at(-1)!);
+    assert.equal(secondCats.includes(healthy.layout.summaryPath), false);
+    assert.equal(secondCats.includes(invalid.layout.summaryPath), true);
+    assert.equal(secondCats.includes(noAttrs.layout.summaryPath), true);
+    const secondHealthy = second.find((row) => row.rawId === "healthy-id")!;
+    assert.equal(isRemoteSummaryReused(secondHealthy.remote!), true);
+    assert.equal(cache.size, 1);
+  }));
+
+test("browse cache enforces the five-minute maximum TTL and isolates targets", () =>
+  withFixture(async (fixture) => {
+    const seeded = seedRemoteSession(fixture, {
+      filename: "ttl.jsonl",
+      id: "ttl-id",
+      messages: ["ttl title"],
+    });
+    const attrs = { size: 100, modTime: "2025-01-01T00:00:00.000Z" };
+    let now = 1_000;
+    const cache = new BrowseSummaryCache({
+      now: () => now,
+      ttlMs: 600_000,
+    });
+    assert.equal(
+      cache.store(LOCATION, seeded.layout, seeded.summary, attrs),
+      true,
+    );
+    now = 1_000 + 299_999;
+    assert.equal(
+      cache.lookup(LOCATION, seeded.layout, attrs)?.firstMessage,
+      "ttl title",
+    );
+    now = 1_000 + 300_000;
+    assert.equal(cache.lookup(LOCATION, seeded.layout, attrs), undefined);
+    assert.equal(cache.size, 0);
+
+    const otherLocation: RcloneArchiveLocation = {
+      kind: "rclone",
+      remote: "other",
+      directory: "pi-sessions",
+      target: "other:pi-sessions",
+    };
+    const otherLayout = remoteSessionLayout(otherLocation, {
+      slug,
+      filename: seeded.layout.filename,
+    });
+    const otherSummary: RemoteSummary = {
+      ...seeded.summary,
+      firstMessage: "other target title",
+      jsonl: {
+        ...seeded.summary.jsonl,
+        path: otherLayout.jsonlRelative,
+      },
+    };
+    now = 1_000;
+    assert.equal(
+      cache.store(LOCATION, seeded.layout, seeded.summary, attrs),
+      true,
+    );
+    assert.equal(
+      cache.store(otherLocation, otherLayout, otherSummary, attrs),
+      true,
+    );
+    assert.equal(
+      cache.lookup(LOCATION, seeded.layout, attrs)?.firstMessage,
+      "ttl title",
+    );
+    assert.equal(
+      cache.lookup(otherLocation, otherLayout, attrs)?.firstMessage,
+      "other target title",
+    );
+    cache.invalidateEntry(LOCATION, seeded.layout);
+    assert.equal(cache.lookup(LOCATION, seeded.layout, attrs), undefined);
+    assert.equal(
+      cache.lookup(otherLocation, otherLayout, attrs)?.firstMessage,
+      "other target title",
+    );
+    assert.equal(cache.size, 1);
+  }));
+
+test("all-scope slug listing invalidates summaries for vanished directories before delete-recreate", () =>
+  withFixture(async (fixture) => {
+    const main = seedRemoteSession(fixture, {
+      filename: "a_main.jsonl",
+      id: "main-id",
+      messages: ["main title"],
+    });
+    const other = seedRemoteSession(fixture, {
+      slug: otherSlug,
+      filename: "b_other.jsonl",
+      id: "other-id",
+      cwd: OTHER_CWD,
+      messages: ["other old title"],
+    });
+    const client = makeClient(fixture);
+    const cache = new BrowseSummaryCache({ now: () => 1_000 });
+    const loadAll = async () =>
+      await new SessionCatalog({
+        interactive: true,
+        browseSummaryCache: cache,
+      }).load("all", CWD, {
+        sources: ["archive"],
+        archiveFilter: "archived",
+        remoteClient: client,
+      });
+    const first = await loadAll();
+    assert.equal(first.length, 2);
+    assert.equal(cache.size, 2);
+
+    // Delete the entire other slug directory. The next slug listing must
+    // invalidate its cached summaries even before any per-slug listing runs.
+    rmSync(join(fixture.fakeRoot, "pi-sessions", otherSlug), {
+      recursive: true,
+      force: true,
+    });
+    clearLog(fixture);
+    const afterDelete = await loadAll();
+    assert.deepEqual(
+      afterDelete.map((row) => row.rawId),
+      ["main-id"],
+    );
+    assert.equal(cache.size, 1);
+    assert.equal(summaryCatCount(readInvocations(fixture)), 0);
+    assert.ok(
+      readInvocations(fixture).some(
+        (entry) => entry.command === "lsjson" && entry.args.at(-1) === LOCATION.target,
+      ),
+    );
+
+    // Recreate the same slug/filename with new content; it must be re-read
+    // rather than reusing the vanished directory's cached summary.
+    seedRemoteSession(fixture, {
+      slug: otherSlug,
+      filename: "b_other.jsonl",
+      id: "other-id",
+      cwd: OTHER_CWD,
+      messages: ["other new title"],
+    });
+    clearLog(fixture);
+    const recreated = await loadAll();
+    assert.equal(recreated.length, 2);
+    assert.ok(
+      recreated.some((row) => row.info.firstMessage === "other new title"),
+    );
+    assert.equal(
+      recreated.some((row) => row.info.firstMessage === "other old title"),
+      false,
+    );
+    assert.equal(summaryCatCount(readInvocations(fixture)), 1);
+    assert.equal(cache.size, 2);
+
+    // If the whole archive target disappears, all cached target summaries are
+    // invalidated and a later recreation is read fresh.
+    rmSync(join(fixture.fakeRoot, "pi-sessions"), {
+      recursive: true,
+      force: true,
+    });
+    const empty = await loadAll();
+    assert.deepEqual(empty, []);
+    assert.equal(cache.size, 0);
+    seedRemoteSession(fixture, {
+      filename: "a_main.jsonl",
+      id: "main-id",
+      messages: ["main recreated title"],
+    });
+    seedRemoteSession(fixture, {
+      slug: otherSlug,
+      filename: "b_other.jsonl",
+      id: "other-id",
+      cwd: OTHER_CWD,
+      messages: ["other recreated title"],
+    });
+    clearLog(fixture);
+    const restored = await loadAll();
+    assert.equal(restored.length, 2);
+    assert.ok(
+      restored.some((row) => row.info.firstMessage === "main recreated title"),
+    );
+    assert.ok(
+      restored.some((row) => row.info.firstMessage === "other recreated title"),
+    );
+    assert.equal(summaryCatCount(readInvocations(fixture)), 2);
+    assert.equal(main.layout.slug, slug);
+    assert.equal(other.layout.slug, otherSlug);
+  }));
+
+
+function inFlightTokenCount(cache: BrowseSummaryCache): number {
+  return (
+    cache as unknown as {
+      inFlight: Map<string, unknown>;
+    }
+  ).inFlight.size;
+}
+
+test("same-key overlapping reads keep the newer success and release in-flight tokens", () =>
+  withFixture(async (fixture) => {
+    const seeded = seedRemoteSession(fixture, {
+      filename: "overlap.jsonl",
+      id: "overlap-id",
+      messages: ["old title"],
+    });
+    const summaryOld = seeded.summary;
+    const summaryNew: RemoteSummary = {
+      ...seeded.summary,
+      firstMessage: "new title",
+    };
+    const client = makeClient(fixture);
+    let catCalls = 0;
+    let oldStarted!: () => void;
+    const started = new Promise<void>((resolve) => {
+      oldStarted = resolve;
+    });
+    let releaseOld!: () => void;
+    const oldGate = new Promise<void>((resolve) => {
+      releaseOld = resolve;
+    });
+    client.cat = async (path: string) => {
+      assert.equal(path, seeded.layout.summaryPath);
+      const call = ++catCalls;
+      if (call === 1) {
+        oldStarted();
+        await oldGate;
+        return JSON.stringify(summaryOld);
+      }
+      return JSON.stringify(summaryNew);
+    };
+    const cache = new BrowseSummaryCache({ now: () => 1_000 });
+    const oldLoad = listRemoteSessions(client, LOCATION, slug, {
+      browseSummaryCache: cache,
+    });
+    await started;
+    assert.equal(inFlightTokenCount(cache), 1);
+    const newRows = await listRemoteSessions(client, LOCATION, slug, {
+      browseSummaryCache: cache,
+    });
+    assert.equal(newRows.length, 1);
+    assert.equal(newRows[0]!.summary?.firstMessage, "new title");
+    assert.equal(inFlightTokenCount(cache), 0);
+
+    releaseOld();
+    const oldRows = await oldLoad;
+    assert.equal(oldRows.length, 1);
+    assert.equal(oldRows[0]!.summary?.firstMessage, "old title");
+    assert.equal(inFlightTokenCount(cache), 0);
+
+    const catCountBeforeCached = catCalls;
+    const cachedRows = await listRemoteSessions(client, LOCATION, slug, {
+      browseSummaryCache: cache,
+    });
+    assert.equal(catCalls, catCountBeforeCached);
+    assert.equal(cachedRows[0]!.reusedSummary, true);
+    assert.equal(cachedRows[0]!.summary?.firstMessage, "new title");
+    assert.equal(inFlightTokenCount(cache), 0);
+  }));
+
+test("same-key older failure after newer success does not delete the newer entry", () =>
+  withFixture(async (fixture) => {
+    const seeded = seedRemoteSession(fixture, {
+      filename: "overlap_fail.jsonl",
+      id: "overlap-fail-id",
+      messages: ["old fail title"],
+    });
+    const summaryNew: RemoteSummary = {
+      ...seeded.summary,
+      firstMessage: "new fail title",
+    };
+    const client = makeClient(fixture);
+    let catCalls = 0;
+    let oldStarted!: () => void;
+    const started = new Promise<void>((resolve) => {
+      oldStarted = resolve;
+    });
+    let releaseOld!: () => void;
+    const oldGate = new Promise<void>((resolve) => {
+      releaseOld = resolve;
+    });
+    client.cat = async () => {
+      const call = ++catCalls;
+      if (call === 1) {
+        oldStarted();
+        await oldGate;
+        return "{not json\n";
+      }
+      return JSON.stringify(summaryNew);
+    };
+    const cache = new BrowseSummaryCache({ now: () => 1_000 });
+    const oldLoad = listRemoteSessions(client, LOCATION, slug, {
+      browseSummaryCache: cache,
+    });
+    await started;
+    assert.equal(inFlightTokenCount(cache), 1);
+    const newRows = await listRemoteSessions(client, LOCATION, slug, {
+      browseSummaryCache: cache,
+    });
+    assert.equal(newRows[0]!.summary?.firstMessage, "new fail title");
+    assert.equal(inFlightTokenCount(cache), 0);
+
+    releaseOld();
+    const oldRows = await oldLoad;
+    assert.equal(oldRows.length, 1);
+    assert.match(oldRows[0]!.error ?? "", /Invalid remote summary/);
+    assert.equal(oldRows[0]!.summary, undefined);
+    assert.equal(inFlightTokenCount(cache), 0);
+
+    const catCountBeforeCached = catCalls;
+    const cachedRows = await listRemoteSessions(client, LOCATION, slug, {
+      browseSummaryCache: cache,
+    });
+    assert.equal(catCalls, catCountBeforeCached);
+    assert.equal(cachedRows[0]!.reusedSummary, true);
+    assert.equal(cachedRows[0]!.summary?.firstMessage, "new fail title");
+    assert.equal(inFlightTokenCount(cache), 0);
+  }));
+
+test("browse cache releases in-flight tokens on cancellation, release, invalidation and expiry", () =>
+  withFixture(async (fixture) => {
+    const seeded = seedRemoteSession(fixture, {
+      filename: "tokens.jsonl",
+      id: "tokens-id",
+      messages: ["token title"],
+    });
+    const attrs = { size: 100, modTime: "2025-01-01T00:00:00.000Z" };
+    let now = 1_000;
+    const cache = new BrowseSummaryCache({ now: () => now });
+    const token = cache.token(LOCATION, seeded.layout);
+    assert.equal(inFlightTokenCount(cache), 1);
+    assert.equal(
+      cache.store(LOCATION, seeded.layout, seeded.summary, attrs, token),
+      true,
+    );
+    cache.release(token);
+    assert.equal(inFlightTokenCount(cache), 0);
+
+    const invalidated = cache.token(LOCATION, seeded.layout);
+    cache.invalidateEntry(LOCATION, seeded.layout);
+    assert.equal(
+      cache.store(LOCATION, seeded.layout, seeded.summary, attrs, invalidated),
+      false,
+    );
+    assert.equal(inFlightTokenCount(cache), 0);
+    assert.equal(cache.size, 0);
+
+    const expiring = cache.token(LOCATION, seeded.layout);
+    assert.equal(
+      cache.store(LOCATION, seeded.layout, seeded.summary, attrs, expiring),
+      true,
+    );
+    now += 300_000;
+    cache.pruneExpired();
+    assert.equal(inFlightTokenCount(cache), 0);
+    assert.equal(
+      cache.store(LOCATION, seeded.layout, seeded.summary, attrs, expiring),
+      false,
+    );
+    assert.equal(cache.size, 0);
+
+    // Cancellation during the async cat must release the token in finally.
+    const client = makeClient(fixture);
+    let abortStarted!: () => void;
+    const abortStartedPromise = new Promise<void>((resolve) => {
+      abortStarted = resolve;
+    });
+    client.cat = async (_path: string, options?: RcloneRunOptions) => {
+      abortStarted();
+      return await new Promise<string>((_resolve, reject) => {
+        options?.signal?.addEventListener(
+          "abort",
+          () => reject(new Error("aborted")),
+          { once: true },
+        );
+        if (options?.signal?.aborted) reject(new Error("aborted"));
+      });
+    };
+    const controller = new AbortController();
+    const cancelled = listRemoteSessions(client, LOCATION, slug, {
+      browseSummaryCache: cache,
+      signal: controller.signal,
+    });
+    await abortStartedPromise;
+    assert.equal(inFlightTokenCount(cache), 1);
+    controller.abort();
+    await assert.rejects(cancelled, { name: "AbortError" });
+    assert.equal(inFlightTokenCount(cache), 0);
   }));

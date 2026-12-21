@@ -974,3 +974,279 @@ test("progress events report preview scan counts and execute tree actions", asyn
     executeEvents.every((event) => event.unit === "tree" && event.total === 2),
   );
 });
+
+test("execute refuses a modified tree while stable and newly added components do not rebuild it", async (t) => {
+  const { add, req } = fixture(t);
+  const parent = add("a-parent");
+  const child = add("b-child", parent);
+  const modified = add("c-modified");
+  const batch = await preview(req);
+  assert.deepEqual(
+    batch.trees.map((tree) => tree.root),
+    [parent, modified],
+  );
+  const extra = add("d-extra");
+  appendFileSync(modified, "\n");
+  const components: string[] = [];
+  const candidatePairs: number[] = [];
+  let beforeWrite = 0;
+  t.after(
+    setReadProbe((event) => {
+      if (event.kind === "batchComponent") components.push(event.path);
+      else if (event.kind === "batchCandidatePairs")
+        candidatePairs.push(event.count);
+      else if (
+        event.kind === "batchCheckpoint" &&
+        event.checkpoint === "beforeWrite"
+      )
+        beforeWrite++;
+    }),
+  );
+  const r = await execute(batch);
+  assert.deepEqual(
+    {
+      completed: r.completed,
+      skipped: r.skipped,
+      failed: r.failed,
+      remaining: r.remaining,
+      reasons: [...r.reasons],
+    },
+    {
+      completed: 1,
+      skipped: 1,
+      failed: 0,
+      remaining: 0,
+      reasons: ["membership or file changed"],
+    },
+  );
+  assert.ok(!existsSync(parent) && !existsSync(child));
+  assert.ok(existsSync(modified) && existsSync(extra));
+  // Only the modified singleton and the newly added singleton were rebuilt;
+  // the stable parent/child tree kept its groups and did not re-match pairs.
+  assert.deepEqual(components.sort(), [modified, extra].sort());
+  assert.deepEqual(candidatePairs, []);
+  assert.equal(beforeWrite, 1);
+});
+
+test("execute recomputes a merged relation without expanding approved trees", async (t) => {
+  const { add, req } = fixture(t);
+  const root = add("a-root");
+  const child = add("b-child");
+  const batch = await preview(req);
+  assert.deepEqual(
+    batch.trees.map((tree) => tree.root),
+    [root, child],
+  );
+  writeFileSync(
+    child,
+    JSON.stringify({
+      ...JSON.parse(readFileSync(child, "utf8")),
+      parentSession: root,
+    }) + "\n",
+  );
+  const components: string[] = [];
+  const candidatePairs: number[] = [];
+  t.after(
+    setReadProbe((event) => {
+      if (event.kind === "batchComponent") components.push(event.path);
+      else if (event.kind === "batchCandidatePairs")
+        candidatePairs.push(event.count);
+    }),
+  );
+  const r = await execute(batch);
+  assert.equal(r.completed, 0);
+  assert.equal(r.skipped, 2);
+  assert.equal(r.failed, 0);
+  assert.equal(r.remaining, 0);
+  assert.deepEqual(r.reasons, new Set(["membership or file changed"]));
+  assert.ok(existsSync(root) && existsSync(child));
+  assert.deepEqual(components, [root]);
+  assert.deepEqual(candidatePairs, [1]);
+});
+
+test("execute splits an affected component while a stable approved tree completes", async (t) => {
+  const { add, req } = fixture(t);
+  const parent = add("a-parent");
+  const first = add("b-child", parent);
+  const second = add("c-child", parent);
+  const stable = add("z-stable");
+  const batch = await preview(req);
+  assert.deepEqual(
+    batch.trees.map((tree) => tree.root),
+    [parent, stable],
+  );
+  const other = add("e-other");
+  writeFileSync(
+    second,
+    JSON.stringify({
+      ...JSON.parse(readFileSync(second, "utf8")),
+      parentSession: other,
+    }) + "\n",
+  );
+  const components: string[] = [];
+  const candidatePairs: number[] = [];
+  let beforeWrite = 0;
+  t.after(
+    setReadProbe((event) => {
+      if (event.kind === "batchComponent") components.push(event.path);
+      else if (event.kind === "batchCandidatePairs")
+        candidatePairs.push(event.count);
+      else if (
+        event.kind === "batchCheckpoint" &&
+        event.checkpoint === "beforeWrite"
+      )
+        beforeWrite++;
+    }),
+  );
+  const r = await execute(batch);
+  assert.equal(r.completed, 1, r.error);
+  assert.equal(r.skipped, 1);
+  assert.equal(r.failed, 0);
+  assert.equal(r.remaining, 0);
+  assert.deepEqual(r.reasons, new Set(["membership or file changed"]));
+  assert.ok(existsSync(parent) && existsSync(first) && existsSync(second) && existsSync(other));
+  assert.ok(!existsSync(stable));
+  assert.deepEqual(components.sort(), [parent, other].sort());
+  assert.deepEqual(candidatePairs, [1]);
+  assert.equal(beforeWrite, 1);
+});
+
+test("execute skips a tree whose parent path alias retargets after confirmation and still archives stable trees", async (t) => {
+  const { add, req, dir } = fixture(t);
+  const parent = add("a-parent");
+  const parentName = basename(parent);
+  const alias = join(dir, "sessions", "--alias--");
+  const aliasParent = join(alias, parentName);
+  const child = add("b-child", aliasParent);
+  const stable = add("z-stable");
+  symlinkSync(dirname(parent), alias);
+  const batch = await preview(req);
+  assert.deepEqual(
+    batch.trees.map((tree) => tree.root),
+    [parent, stable],
+  );
+  assert.deepEqual(batch.trees[0]?.members, [parent, child]);
+
+  const other = join(dir, "sessions", "--other--");
+  mkdirSync(other);
+  writeFileSync(
+    join(other, parentName),
+    JSON.stringify({
+      type: "session",
+      version: 3,
+      id: "other-parent",
+      cwd: req.cwd,
+      timestamp: "2020-01-01T00:00:00Z",
+    }) + "\n",
+  );
+  unlinkSync(alias);
+  symlinkSync(other, alias);
+  const parentBefore = readFileSync(parent);
+  const childBefore = readFileSync(child);
+
+  const result = await execute(batch);
+  assert.equal(result.completed, 1, result.error);
+  assert.equal(result.skipped, 1);
+  assert.equal(result.failed, 0);
+  assert.equal(result.remaining, 0);
+  assert.deepEqual([...result.reasons], ["membership or file changed"]);
+  assert.deepEqual(readFileSync(parent), parentBefore);
+  assert.deepEqual(readFileSync(child), childBefore);
+  assert.ok(!existsSync(stable));
+  assert.ok(existsSync(stable.replace("/sessions/", "/sessions-archive/")));
+  assert.ok(!existsSync(child.replace("/sessions/", "/sessions-archive/")));
+  assert.ok(!existsSync(parent.replace("/sessions/", "/sessions-archive/")));
+});
+
+test("execute skips a tree whose existing parent twin is replaced after confirmation", async (t) => {
+  const { add, req } = fixture(t);
+  const parent = add("a-parent");
+  const archiveTwin = parent.replace("/sessions/", "/sessions-archive/");
+  mkdirSync(dirname(archiveTwin), { recursive: true });
+  writeFileSync(archiveTwin, readFileSync(parent));
+  const child = add("b-child", archiveTwin);
+  const stable = add("z-stable");
+  const batch = await preview(req);
+  assert.deepEqual(
+    batch.trees.map((tree) => tree.root),
+    [parent, stable],
+  );
+  assert.deepEqual(batch.trees[0]?.members, [parent, child]);
+
+  const replacement =
+    JSON.stringify({
+      type: "session",
+      version: 3,
+      id: "conflicting-twin",
+      cwd: req.cwd,
+      timestamp: "2020-01-01T00:00:00Z",
+    }) + "\n";
+  writeFileSync(archiveTwin, replacement);
+  const parentBefore = readFileSync(parent);
+  const childBefore = readFileSync(child);
+
+  const result = await execute(batch);
+  assert.equal(result.completed, 1, result.error);
+  assert.equal(result.skipped, 1);
+  assert.equal(result.failed, 0);
+  assert.equal(result.remaining, 0);
+  assert.deepEqual([...result.reasons], ["membership or file changed"]);
+  assert.deepEqual(readFileSync(parent), parentBefore);
+  assert.deepEqual(readFileSync(child), childBefore);
+  assert.equal(readFileSync(archiveTwin, "utf8"), replacement);
+  assert.ok(!existsSync(stable));
+  assert.ok(existsSync(stable.replace("/sessions/", "/sessions-archive/")));
+  assert.ok(!existsSync(child.replace("/sessions/", "/sessions-archive/")));
+});
+
+test("execute skips trees affected by a symlink-retargeted non-normalized parent and archives the stable tree", async (t) => {
+  const { add, req } = fixture(t);
+  const a = add("a");
+  const b = add("b");
+  const c = add("c");
+  const scanDir = dirname(a);
+  const via = join(scanDir, "via");
+  const sub = join(scanDir, "sub");
+  const inner = join(sub, "inner");
+  mkdirSync(inner, { recursive: true });
+  symlinkSync(sub, via);
+  symlinkSync(b, join(sub, basename(a)));
+  writeFileSync(
+    c,
+    JSON.stringify({
+      ...JSON.parse(readFileSync(c, "utf8")),
+      parentSession: `${scanDir}/via/../${basename(a)}`,
+    }) + "\n",
+  );
+  const stableRoot = add("stable-root");
+  const stableChild = add("stable-child", stableRoot);
+  const archivePath = (path: string) =>
+    path.replace("/sessions/", "/sessions-archive/");
+  const batch = await preview(req);
+  assert.deepEqual(
+    batch.trees.map((tree) => tree.root),
+    [a, b, stableRoot],
+  );
+  assert.deepEqual(batch.trees[0]?.members, [a, c]);
+
+  unlinkSync(via);
+  symlinkSync(inner, via);
+  const aBefore = readFileSync(a);
+  const bBefore = readFileSync(b);
+  const cBefore = readFileSync(c);
+
+  const result = await execute(batch);
+  assert.equal(result.completed, 1, result.error);
+  assert.equal(result.skipped, 2);
+  assert.equal(result.failed, 0);
+  assert.equal(result.remaining, 0);
+  assert.ok(result.reasons.has("ambiguous parent"));
+  for (const file of [a, b, c]) {
+    assert.deepEqual(readFileSync(file), file === a ? aBefore : file === b ? bBefore : cBefore);
+    assert.equal(existsSync(archivePath(file)), false);
+  }
+  assert.equal(existsSync(stableRoot), false);
+  assert.equal(existsSync(stableChild), false);
+  assert.equal(existsSync(archivePath(stableRoot)), true);
+  assert.equal(existsSync(archivePath(stableChild)), true);
+});

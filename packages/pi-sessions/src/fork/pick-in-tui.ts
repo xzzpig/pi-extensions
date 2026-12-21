@@ -3,6 +3,12 @@ import {
   CompanionFailure,
   type InteractiveCheck,
 } from "./storage/remote-companion-check.ts";
+import {
+  invalidateRemoteBrowseForLayout,
+  isRemoteSummaryReused,
+  RemoteSummaryUseError,
+  verifyReusedRemoteSummary,
+} from "./storage/browse-summary-cache.ts";
 import { matchesKey } from "@earendil-works/pi-tui";
 import { batchCommand } from "./batch-archive/command.ts";
 import type {
@@ -36,11 +42,11 @@ import {
   SessionCatalog,
   SessionRootsOverlapError,
 } from "./session-catalog.ts";
+import { FullTextStore, canFullText } from "./full-text.ts";
 import {
-  FullTextStore,
-  canFullText,
-  remoteFingerprint,
-} from "./full-text.ts";
+  FullTextQueue,
+  type FullTextQueueContext,
+} from "./full-text-queue.ts";
 import { subscribeMutations } from "./mutation-events.ts";
 import { planSubtree, type SubtreePlan } from "./subtree-plan.ts";
 import { hostCapabilities } from "./host-capabilities.ts";
@@ -82,10 +88,24 @@ export async function pickInTui(
       const lifetime = new AbortController();
       type PickerCheck = InteractiveCheck & { current: () => boolean };
       const plans = new WeakMap<SessionRecord, PickerCheck>();
+      const texts = new FullTextStore();
+      let invalidateRemoteUse: (
+        remote: NonNullable<SessionRecord["remote"]>,
+      ) => void = () => {};
+      const pendingPlanRemotes = new Set<
+        NonNullable<SessionRecord["remote"]>
+      >();
+      const invalidateRemoteCache = (
+        remote: NonNullable<SessionRecord["remote"]>,
+      ): void => {
+        invalidateRemoteBrowseForLayout(remote.layout);
+        texts.forgetRemoteBody(remote);
+      };
       const bindSnapshot = (record: SessionRecord) => {
         const generation = loadToken;
         return () => !closed && generation === loadToken &&
-          publishedRecords.some((row) => row.remote === record.remote) &&
+          record.remote !== undefined &&
+          publishedRemotes.has(record.remote) &&
           catalog.projectCheck(record) === record;
       };
       const state = new PickerState(
@@ -172,17 +192,29 @@ export async function pickInTui(
             slug: remote.layout.slug,
             filename: remote.layout.filename,
           };
+          const invalidateIfChanged = (error: unknown): never => {
+            // Companion failures are scoped by rejectCheck to the actual
+            // target; only root summary comparison failures revoke the whole
+            // selected reference and its cached body/pass state.
+            if (!(error instanceof CompanionFailure)) {
+              invalidateRemoteCache(remote);
+              pendingPlanRemotes.add(remote);
+            }
+            throw error;
+          };
           if (kind === "delete")
             return planRemoteDelete(client, remote.location, key, {
               expected: remote,
               interactive,
               signal: lifetime.signal,
-            }).then((plan) => ({
-              kind: "ok" as const,
-              sessions: plan.sessions,
-              twins: 0,
-              paths: plan.paths,
-            }));
+            })
+              .then((plan) => ({
+                kind: "ok" as const,
+                sessions: plan.sessions,
+                twins: 0,
+                paths: plan.paths,
+              }))
+              .catch(invalidateIfChanged);
           if (kind === "restore") {
             const current = ctx.sessionManager.getSessionFile();
             return planRemoteRestore(client, remote.location, key, {
@@ -190,22 +222,25 @@ export async function pickInTui(
               interactive,
               signal: lifetime.signal,
               ...(current === undefined ? {} : { protect: [current] }),
-            }).then((plan) =>
-              plan.kind === "ok"
-                ? {
-                    kind: "ok" as const,
-                    sessions: plan.sessions,
-                    twins: 0,
-                    paths: plan.paths,
-                  }
-                : { kind: "refused" as const, reason: plan.reason },
-            );
+            })
+              .then((plan) =>
+                plan.kind === "ok"
+                  ? {
+                      kind: "ok" as const,
+                      sessions: plan.sessions,
+                      twins: 0,
+                      paths: plan.paths,
+                    }
+                  : { kind: "refused" as const, reason: plan.reason },
+              )
+              .catch(invalidateIfChanged);
           }
           return Promise.resolve({
             kind: "refused" as const,
             reason: "invalid-destination" as const,
           });
         },
+        (record) => texts.isProjectedVerified(record),
       );
       if (filter !== undefined) state.setArchiveFilter(filter);
       state.beginLoading();
@@ -213,9 +248,18 @@ export async function pickInTui(
       const remoteProgress = () =>
         state.loadingPhase === "archive" &&
         process.env.PI_SESSIONS_ARCHIVE_DIR?.startsWith("rclone://") === true;
-      const texts = new FullTextStore();
       let picker: SessionPicker | undefined;
       let publishedRecords = records;
+      const publishedRemotes = new Set<
+        NonNullable<SessionRecord["remote"]>
+      >();
+      const setPublishedRecords = (next: SessionRecord[]): void => {
+        publishedRecords = next;
+        publishedRemotes.clear();
+        for (const row of next)
+          if (row.remote !== undefined) publishedRemotes.add(row.remote);
+      };
+      setPublishedRecords(records);
       let catalogComplete = false;
       let textController: AbortController | undefined;
       let textToken = 0;
@@ -224,25 +268,45 @@ export async function pickInTui(
         | undefined;
       let textProjectionTimer: ReturnType<typeof setTimeout> | undefined;
       let currentRange = `${state.scope}:${state.archiveFilter}`;
-      const inFlight = new Set<string>();
-      // A stale-plan reload can replace the remote snapshot without changing its fingerprint.
-      const attempted = new Map<string, SessionRecord["remote"]>();
-      const textKey = (record: SessionRecord): string => {
-        if (record.remote !== undefined)
-          return `${record.info.path}\0${remoteFingerprint(record) ?? ""}`;
-        const i = record.physicalIdentity;
-        return `${record.info.path}\0${i?.realPath}\0${i?.dev}\0${i?.ino}\0${i?.size}\0${i?.mtimeMs}`;
-      };
       const project = (): void => {
-        state.setRecords(texts.project(publishedRecords, state.fullText));
+        state.setRecords(texts.projectVerified(publishedRecords, state.fullText));
+      };
+      const removePublishedRemote = (
+        remote: NonNullable<SessionRecord["remote"]>,
+      ): void => {
+        if (
+          !publishedRemotes.has(remote) &&
+          !publishedRecords.some((row) => row.remote === remote)
+        )
+          return;
+        setPublishedRecords(
+          publishedRecords.filter((row) => row.remote !== remote),
+        );
+        project();
+        tui.requestRender();
+      };
+      invalidateRemoteUse = (remote) => {
+        invalidateRemoteCache(remote);
+        removePublishedRemote(remote);
+      };
+      const flushPendingPlanRemotes = (): void => {
+        if (pendingPlanRemotes.size === 0) return;
+        const pending = [...pendingPlanRemotes];
+        pendingPlanRemotes.clear();
+        for (const remote of pending) removePublishedRemote(remote);
       };
       const rejectCheck = (error: CompanionFailure) => {
         if (closed || !error.definite) return;
         for (const remote of catalog.rejectCheck(error, publishedRecords))
           texts.forgetRemoteBody(remote);
-        publishedRecords = publishedRecords.map((row) =>
-          catalog.projectCheck(row),
+        setPublishedRecords(
+          publishedRecords.map((row) => catalog.projectCheck(row)),
         );
+        if (state.fullText && textController && textQueue.isActive)
+          textQueue.setRecords(publishedRecords, {
+            complete: catalogComplete,
+            signal: textController.signal,
+          });
         project();
         tui.requestRender();
       };
@@ -281,6 +345,20 @@ export async function pickInTui(
           tui.requestRender();
         }, 16);
       };
+      const isRemoteRecordCurrent = (
+        record: SessionRecord,
+        context: FullTextQueueContext,
+      ): boolean => {
+        if (closed || !textController || textController.signal.aborted)
+          return false;
+        if (context.lifecycle !== textQueue.lifecycle) return false;
+        if (context.round !== textQueue.round) return false;
+        if (context.epoch !== undefined && context.epoch !== texts.epoch)
+          return false;
+        if (record.remote !== undefined)
+          return publishedRemotes.has(record.remote);
+        return true;
+      };
       const stopText = (): void => {
         textToken++;
         if (textProjectionTimer !== undefined)
@@ -289,105 +367,171 @@ export async function pickInTui(
         pendingTextProjection = undefined;
         textController?.abort();
         textController = undefined;
-        inFlight.clear();
-        attempted.clear();
+        textQueue.stop();
         texts.clear();
+        state.clearSelectionAnchor();
         project();
         picker?.releaseRenderedRows();
       };
-      const pumpText = (): void => {
-        if (closed || !state.fullText || !textController) return;
-        for (const record of publishedRecords) {
-          if (inFlight.size >= 10) break;
-          const key = textKey(record);
-          if (inFlight.has(key)) continue;
-          if (attempted.has(key) && attempted.get(key) === record.remote) continue;
-          if (texts.has(record)) continue;
-          inFlight.add(key);
-          attempted.set(key, record.remote);
-          const token = textToken,
-            stableLoad = catalogComplete ? loadToken : undefined,
-            controller = textController,
-            epoch = texts.epoch;
-          let omitted = false;
-          const current = () =>
-            !closed &&
-            token === textToken &&
-            !controller.signal.aborted &&
-            epoch === texts.epoch &&
-            publishedRecords.some((row) => row.remote === record.remote);
-          void texts
-            .scan(record, {
-              signal: controller.signal,
-              requestId: `picker-text-${token}`,
-              acceptRemote: () => {
-                // A mixed reload publishes live rows before replaying the same
-                // remote references. A discarded scan is not a failed attempt.
-                if (!current()) {
-                  omitted = true;
-                  return false;
-                }
-                return !!record.remote && catalog.acceptCheck(record.remote);
-              },
-            })
-            .then(() => {
-              if (
-                closed ||
-                token !== textToken ||
-                controller.signal.aborted ||
-                epoch !== texts.epoch
-              )
-                return;
-              // Completion can remove a duplicate winner while its body scan
-              // is in flight; do not let that late scan repopulate the cache.
-              if (catalogComplete && stableLoad !== loadToken)
-                texts.prune(publishedRecords);
-              scheduleTextProjection(token, controller, epoch);
-            })
-            .catch((error) => {
-              if (
-                !closed &&
-                token === textToken &&
-                !controller.signal.aborted
-              ) {
-                if (error instanceof CompanionFailure) {
-                  // A failure still belongs to a temporarily hidden cached row.
-                  // Do not reissue a failed request just because it is replayed.
-                  if (epoch !== texts.epoch || !record.remote) return;
-                  if (!current() && !catalog.retains(record.remote)) return;
-                  rejectCheck(error);
-                }
-                ctx.ui.notify(
-                  `Full-text search failed: ${errorMessage(error)}`,
-                  "warning",
-                );
-                if (error instanceof SessionRootsOverlapError) {
-                  if (state.fullText) state.toggleFullText();
-                  stopText();
-                  tui.requestRender();
-                }
-              }
-            })
-            .finally(() => {
-              if (token !== textToken) return;
-              inFlight.delete(key);
-              if (omitted || epoch !== texts.epoch) attempted.delete(key);
-              pumpText();
-            });
+      const handleTextError = (
+        record: SessionRecord,
+        error: unknown,
+        context: FullTextQueueContext,
+      ): void => {
+        if (closed || !textController || textController.signal.aborted) return;
+        if (context.lifecycle !== textQueue.lifecycle) return;
+        if (context.round !== textQueue.round) return;
+        if (error instanceof RemoteSummaryUseError) {
+          if (context.epoch !== undefined && context.epoch !== texts.epoch)
+            return;
+          if (record.remote) {
+            const owns =
+              publishedRemotes.has(record.remote) ||
+              catalog.retains(record.remote);
+            if (!owns) return;
+            texts.forgetRemoteBody(record.remote);
+          }
+          ctx.ui.notify(
+            `Full-text search failed: ${errorMessage(error)}`,
+            "warning",
+          );
+          if (error.definite) {
+            catalog.forgetRemote();
+            if (record.remote) {
+              setPublishedRecords(
+                publishedRecords.filter(
+                  (row) => row.remote !== record.remote,
+                ),
+              );
+              project();
+            }
+            reload(state.scope);
+          } else {
+            project();
+            tui.requestRender();
+          }
+          return;
         }
+        if (error instanceof CompanionFailure) {
+          if (context.epoch !== undefined && context.epoch !== texts.epoch)
+            return;
+          if (!record.remote) return;
+          const current =
+            !closed &&
+            !textController.signal.aborted &&
+            context.lifecycle === textQueue.lifecycle &&
+            (context.epoch === undefined || context.epoch === texts.epoch) &&
+            publishedRemotes.has(record.remote);
+          if (!current && !catalog.retains(record.remote)) return;
+          rejectCheck(error);
+        }
+        ctx.ui.notify(
+          `Full-text search failed: ${errorMessage(error)}`,
+          "warning",
+        );
+        if (error instanceof SessionRootsOverlapError) {
+          if (state.fullText) state.toggleFullText();
+          stopText();
+          tui.requestRender();
+        }
+      };
+      const textQueue = new FullTextQueue({
+        verifyCached: (record, context) =>
+          record.remote !== undefined &&
+          isRemoteSummaryReused(record.remote)
+            ? texts.verifyCachedRemote(record, context?.signal)
+            : texts.verifyCached(record),
+        scan: async (record, context) => {
+          context.epoch = texts.epoch;
+          return await texts.scan(record, {
+            signal: context.signal,
+            requestId: `picker-text-${textToken}`,
+            round: context.round,
+            ...(record.remote === undefined
+              ? {}
+              : {
+                  acceptRemote: () => {
+                    if (!isRemoteRecordCurrent(record, context)) {
+                      context.omitted = true;
+                      return false;
+                    }
+                    return !!record.remote && catalog.acceptCheck(record.remote);
+                  },
+                }),
+          });
+        },
+        markVerified: (record, round, text) =>
+          texts.markVerified(record, round, text),
+        isCurrent: (record, context) =>
+          isRemoteRecordCurrent(record, context),
+        onVerified: (_record, context) => {
+          if (
+            closed ||
+            !textController ||
+            textController.signal.aborted ||
+            context.lifecycle !== textQueue.lifecycle
+          )
+            return;
+          scheduleTextProjection(textToken, textController, texts.epoch);
+        },
+        onFailed: (record, context) => {
+          if (
+            !closed &&
+            context.lifecycle === textQueue.lifecycle &&
+            context.round === textQueue.round
+          )
+            state.noteVerificationFailure(record);
+        },
+        onError: (record, error, context) =>
+          handleTextError(record, error, context),
+        discardBody: (record) => texts.discardBody(record),
+      });
+      const activateTextQueue = (
+        records: readonly SessionRecord[],
+        complete: boolean,
+      ): void => {
+        if (!state.fullText || !textController) return;
+        const round = texts.beginVerificationRound();
+        textQueue.start(round, records, {
+          complete,
+          signal: textController.signal,
+        });
+      };
+      const beginTextRound = (
+        records: readonly SessionRecord[],
+        complete: boolean,
+      ): void => {
+        if (!state.fullText || !textController) return;
+        const round = texts.beginVerificationRound();
+        textQueue.beginRound(round, records, {
+          complete,
+          signal: textController.signal,
+        });
+      };
+      const syncTextQueue = (
+        records: readonly SessionRecord[],
+        complete: boolean,
+      ): void => {
+        if (!state.fullText || !textController || !textQueue.isActive) return;
+        textQueue.setRecords(records, {
+          complete,
+          signal: textController.signal,
+        });
       };
       const consumeMutation = (
         result: MutationResult,
         physical: readonly string[] = [],
       ): void => {
+        if (
+          state.fullText &&
+          textController &&
+          (result.performed || result.mutationUncertain)
+        )
+          state.captureSelectionAnchor();
         invalidateCatalog(catalog, result, physical);
         const previousEpoch = texts.epoch;
         texts.applyMutation(result);
-        if (texts.epoch !== previousEpoch) {
-          attempted.clear();
-          project();
-          pumpText();
-        }
+        if (texts.epoch !== previousEpoch) project();
       };
       const unsubscribeMutations = subscribeMutations((result) => {
         if (!closed) {
@@ -417,13 +561,21 @@ export async function pickInTui(
       let loadController: AbortController | undefined;
       const reload = (scope: Scope): void => {
         if (closed) return;
+        flushPendingPlanRemotes();
         const range = `${scope}:${state.archiveFilter}`;
         if (range !== currentRange) {
           currentRange = range;
           stopText();
-          publishedRecords = [];
+          setPublishedRecords([]);
           project();
-          if (state.fullText) textController = new AbortController();
+          if (state.fullText) {
+            textController = new AbortController();
+            activateTextQueue([], false);
+          }
+        } else if (state.fullText && textController) {
+          // Capture before removing body projections and clearing records.
+          state.captureSelectionAnchor();
+          beginTextRound(publishedRecords, catalogComplete);
         }
         const token = ++loadToken;
         catalogComplete = false;
@@ -432,7 +584,9 @@ export async function pickInTui(
         loadController = controller;
         state.beginLoading();
         // A same-range reload must keep the just-updated snapshot visible.
-        state.setRecords(texts.project(publishedRecords, state.fullText));
+        state.setRecords(
+          texts.projectVerified(publishedRecords, state.fullText),
+        );
         tui.requestRender();
         const archiveFilter = state.archiveFilter;
         const sources = sourcesForFilter(archiveFilter);
@@ -447,9 +601,9 @@ export async function pickInTui(
           signal: controller.signal,
           onProgress: async (next, progress) => {
             if (token !== loadToken || state.scope !== scope) return;
-            publishedRecords = next;
+            setPublishedRecords(next);
+            syncTextQueue(next, false);
             project();
-            pumpText();
             state.setLoadingProgress(
               progress.loaded,
               progress.total,
@@ -467,11 +621,13 @@ export async function pickInTui(
         })
           .then((next) => {
             if (token !== loadToken || state.scope !== scope) return;
-            publishedRecords = next;
+            setPublishedRecords(next);
             catalogComplete = true;
             texts.prune(next);
-            state.finishLoading(texts.project(next, state.fullText));
-            pumpText();
+            syncTextQueue(next, true);
+            state.finishLoading(
+              texts.projectVerified(next, state.fullText),
+            );
             tui.requestRender();
           })
           .catch((error) => {
@@ -595,10 +751,36 @@ export async function pickInTui(
             return;
           }
           const current = bindSnapshot(record);
+          const client = createRcloneClient();
           try {
+            let summary = remote.summary;
+            if (isRemoteSummaryReused(remote)) {
+              try {
+                summary = await verifyReusedRemoteSummary(
+                  client,
+                  remote,
+                  lifetime.signal,
+                );
+              } catch (error) {
+                if (!current()) return;
+                texts.forgetRemoteBody(remote);
+                ctx.ui.notify(errorMessage(error), "warning");
+                if (
+                  error instanceof RemoteSummaryUseError &&
+                  error.definite
+                ) {
+                  catalog.forgetRemote();
+                  reload(state.scope);
+                } else {
+                  project();
+                  tui.requestRender();
+                }
+                return;
+              }
+            }
             await checkCompanions(
-              createRcloneClient(),
-              { layout: remote.layout, summary: remote.summary },
+              client,
+              { layout: remote.layout, summary },
               lifetime.signal,
             );
             if (current() && catalog.acceptCheck(remote)) finish(record);
@@ -641,11 +823,12 @@ export async function pickInTui(
           }
           textToken++;
           textController = new AbortController();
-          attempted.clear();
-          pumpText();
+          activateTextQueue(publishedRecords, catalogComplete);
+          project();
+          tui.requestRender();
         },
         onQueryChange: () => {
-          if (state.fullText) pumpText();
+          // Query changes only update view matching; verified bodies stay warm.
         },
         onToggleArchive: (record) => {
           const check = plans.get(record);
@@ -665,7 +848,10 @@ export async function pickInTui(
           )
             .then(() => {
               if (failedBeforeWrite(check)) return;
-              if (record.remote) catalog.forgetRemote();
+              if (record.remote) {
+                invalidateRemoteUse(record.remote);
+                catalog.forgetRemote();
+              }
               if (changed || record.remote) reload(state.scope);
             })
             .catch((error) => {
@@ -674,6 +860,7 @@ export async function pickInTui(
                 "error",
               );
               if (record.remote) {
+                invalidateRemoteUse(record.remote);
                 catalog.forgetRemote();
                 reload(state.scope);
               }
@@ -687,11 +874,14 @@ export async function pickInTui(
             consumeMutation(result, physical);
           });
           if (renamed) {
-            publishedRecords = publishedRecords.map((item) =>
-              item.info.path === record.info.path
-                ? { ...item, info: { ...item.info, name: name.trim() } }
-                : item,
+            setPublishedRecords(
+              publishedRecords.map((item) =>
+                item.info.path === record.info.path
+                  ? { ...item, info: { ...item.info, name: name.trim() } }
+                  : item,
+              ),
             );
+            syncTextQueue(publishedRecords, catalogComplete);
             project();
             tui.requestRender();
           }
@@ -699,7 +889,8 @@ export async function pickInTui(
         },
         onDelete: (record) => {
           const physical = capturedPaths(record);
-          if (record.remote !== undefined) {
+          const remote = record.remote;
+          if (remote !== undefined) {
             const check = plans.get(record);
             if (!check?.current()) return;
             return deleteRemoteSession(
@@ -713,10 +904,12 @@ export async function pickInTui(
             )
               .then(() => {
                 if (failedBeforeWrite(check)) return;
+                invalidateRemoteUse(remote);
                 catalog.forgetRemote();
                 reload(state.scope);
               })
               .catch((error) => {
+                invalidateRemoteUse(remote);
                 catalog.forgetRemote();
                 ctx.ui.notify(
                   `Failed to delete remote session: ${errorMessage(error)}`,
@@ -773,10 +966,12 @@ export async function pickInTui(
         planCurrent: (record) => !record.remote || plans.get(record)?.current() === true,
         onPlanError: (error) => {
           if (error instanceof CompanionFailure) {
+            pendingPlanRemotes.clear();
             rejectCheck(error);
             ctx.ui.notify(error.message, "warning");
             return;
           }
+          flushPendingPlanRemotes();
           catalog.forgetRemote();
           ctx.ui.notify(
             `Failed to check session operation: ${errorMessage(error)}`,

@@ -27,6 +27,7 @@ import type { TuiMouseEvent } from "@earendil-works/pi-tui";
 import { runSessions } from "../../src/commands.ts";
 import { readPending, setPending } from "../../src/state.ts";
 import { SessionCatalog } from "../../src/fork/session-catalog.ts";
+import { FullTextStore } from "../../src/fork/full-text.ts";
 import { deleteRemoteSession } from "../../src/fork/delete-with-mutation.ts";
 import { createRcloneClient, RcloneClient } from "../../src/fork/rclone/client.ts";
 import {
@@ -38,6 +39,11 @@ import {
   type RemoteSummary,
 } from "../../src/fork/storage/remote.ts";
 import { cwdDirName, sessionsRoot } from "../../src/paths.ts";
+import {
+  clearProcessBrowseSummaryCache,
+  isRemoteSummaryReused,
+  processBrowseSummaryCache,
+} from "../../src/fork/storage/browse-summary-cache.ts";
 
 const FIXTURE = resolve(
   import.meta.dirname,
@@ -81,6 +87,7 @@ async function withFixture(
   await previous;
   let dir: string | undefined;
   let savedEnv: NodeJS.ProcessEnv | undefined;
+  clearProcessBrowseSummaryCache();
   try {
     dir = mkdtempSync(join(tmpdir(), "remote-picker-"));
     savedEnv = { ...process.env };
@@ -108,6 +115,7 @@ async function withFixture(
         process.env[key] = value;
     }
     if (dir) rmSync(dir, { recursive: true, force: true });
+    clearProcessBrowseSummaryCache();
     release();
   }
 }
@@ -4094,3 +4102,1684 @@ test("a missing companion during live-only progress leaves unrelated Full hits w
       1,
     );
   }));
+
+test("mixed scope shows local rows first, then per-directory 0/N and ten-row remote batches immediately while protecting loading actions", (t) =>
+  withFixture(async (f) => {
+    seedLive("live-a.jsonl", "live-a", ["local first title"]);
+    seedLive("live-b.jsonl", "live-b", ["local second title"]);
+    for (let index = 0; index < 25; index++) {
+      seedRemoteSession(f, {
+        filename: `r${String(index).padStart(2, "0")}.jsonl`,
+        id: `remote-${index}`,
+        messages: [`remote title ${index}`],
+      });
+    }
+    let allowSecond!: () => void;
+    let allowThird!: () => void;
+    const secondGate = new Promise<void>((resolve) => (allowSecond = resolve));
+    const thirdGate = new Promise<void>((resolve) => (allowThird = resolve));
+    t.after(() => {
+      allowSecond();
+      allowThird();
+    });
+    let cats = 0;
+    const originalCat = RcloneClient.prototype.cat;
+    t.mock.method(
+      RcloneClient.prototype,
+      "cat",
+      async function (
+        this: RcloneClient,
+        path: string,
+        options?: Parameters<RcloneClient["cat"]>[1],
+      ) {
+        const call = ++cats;
+        if (call === 11) await secondGate;
+        if (call === 21) await thirdGate;
+        return originalCat.call(this, path, options);
+      },
+    );
+
+    const frames: string[] = [];
+    let sawLiveBeforeRemote = false;
+    let protectedLoading = false;
+    let rowsAtFirstBatch = 0;
+    let rowsAtSecondBatch = 0;
+    let allowedSecond = false;
+    let allowedThird = false;
+    let finished = false;
+    const run = await runTui(
+      "all",
+      ({ picker, frame }) => {
+        frames.push(frame);
+        if (
+          !sawLiveBeforeRemote &&
+          frame.includes("local first title") &&
+          !frame.includes("remote title")
+        )
+          sawLiveBeforeRemote = true;
+        const state = (picker as any).props.state;
+        if (!protectedLoading && frame.includes("0/25")) {
+          protectedLoading = true;
+          picker.handleInput("\u0001");
+          picker.handleInput("\u0004");
+        }
+        if (!allowedSecond && frame.includes("10/25")) {
+          allowedSecond = true;
+          rowsAtFirstBatch = state.rows().length;
+          assert.equal(state.rows().length, 12); // 2 live + first 10 remote
+          allowSecond();
+        }
+        if (allowedSecond && !allowedThird && frame.includes("20/25")) {
+          allowedThird = true;
+          rowsAtSecondBatch = state.rows().length;
+          assert.equal(state.rows().length, 22);
+          allowThird();
+        }
+        if (!finished && !state.loading && state.rows().length === 27) {
+          finished = true;
+          picker.handleInput("\u001b");
+        }
+      },
+      { timeoutMs: 12_000 },
+    );
+    assert.equal(sawLiveBeforeRemote, true);
+    assert.ok(protectedLoading, frames.join("\n---\n"));
+    assert.equal(rowsAtFirstBatch, 12);
+    assert.equal(rowsAtSecondBatch, 22);
+    assert.equal(finished, true, frames.join("\n---\n"));
+    const occurrences = (text: string): number => {
+      const index = frames.findIndex((frame) => frame.includes(text));
+      assert.ok(index >= 0, `missing frame containing ${text}`);
+      return index;
+    };
+    assert.ok(occurrences("scanning remote") < occurrences("0/25"));
+    assert.ok(occurrences("0/25") <= occurrences("10/25"));
+    assert.ok(occurrences("10/25") < occurrences("20/25"));
+    assert.ok(occurrences("20/25") < occurrences("25/25"));
+    assert.ok(
+      frames.some(
+        (frame) =>
+          frame.includes("scanning remote") &&
+          frame.includes("local first title"),
+      ),
+    );
+    assert.ok(
+      frames.some(
+        (frame) => frame.includes("10/25") && frame.includes("remote title"),
+      ),
+    );
+    assert.equal(
+      run.notices.filter((message) =>
+        message.includes("Please wait for sessions to finish loading"),
+      ).length,
+      2,
+    );
+    assert.ok(frames.every((frame) => !/Archive this session|Delete this session/.test(frame)));
+    const invocations = readInvocations(f);
+    assert.equal(
+      invocations.some(
+        (entry) => entry.command === "copyto" || entry.command === "deletefile",
+      ),
+      false,
+    );
+    assert.equal(cats, 25);
+  }));
+
+test("cancelling a pending remote mixture discards late batches without stale records or errors", (t) =>
+  withFixture(async (f) => {
+    const live = seedLive("live.jsonl", "live-cancel", ["live cancel title"]);
+    for (let index = 0; index < 12; index++) {
+      seedRemoteSession(f, {
+        filename: `r${String(index).padStart(2, "0")}.jsonl`,
+        id: `cancel-${index}`,
+        messages: [`late remote ${index}`],
+      });
+    }
+    let release!: () => void;
+    let entered!: () => void;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    const catEntered = new Promise<void>((resolve) => (entered = resolve));
+    t.after(() => release());
+    let cats = 0;
+    const originalCat = RcloneClient.prototype.cat;
+    t.mock.method(
+      RcloneClient.prototype,
+      "cat",
+      async function (
+        this: RcloneClient,
+        path: string,
+        options?: Parameters<RcloneClient["cat"]>[1],
+      ) {
+        if (++cats === 1) {
+          entered();
+          await gate;
+          options?.signal?.throwIfAborted();
+        }
+        return originalCat.call(this, path, options);
+      },
+    );
+    let ready!: () => void;
+    const framesReady = new Promise<void>((resolve) => (ready = resolve));
+    let pickerRef: PickerHandle | undefined;
+    let stateRef: any;
+    let readyResolved = false;
+    const runPromise = runTui("all", ({ picker, frame }) => {
+      pickerRef = picker;
+      stateRef = (picker as any).props.state;
+      if (!readyResolved && frame.includes("0/12")) {
+        readyResolved = true;
+        ready();
+      }
+    });
+    try {
+      await Promise.race([
+        Promise.all([framesReady, catEntered]),
+        new Promise<never>((_, reject) =>
+          setTimeout(
+            () => reject(new Error("remote cancel fixture did not reach the pending gate")),
+            5000,
+          ),
+        ),
+      ]);
+    } catch (error) {
+      pickerRef?.handleInput("\u001b");
+      release();
+      await runPromise.catch(() => {});
+      throw error;
+    }
+    assert.match(pickerRef!.render(120).join("\n"), /live cancel title/);
+    pickerRef!.handleInput("\u001b");
+    const run = await runPromise;
+    const before = stateRef.records.map(
+      (record: any) => record.info.path,
+    );
+    release();
+    await new Promise<void>((resolve) => setTimeout(resolve, 80));
+    assert.deepEqual(
+      stateRef.records.map((record: any) => record.info.path),
+      before,
+    );
+    assert.deepEqual(before, [live]);
+    assert.equal(
+      stateRef.rows().some((row: any) => row.record.remote),
+      false,
+    );
+    assert.deepEqual(run.notices, []);
+    assert.deepEqual(run.switched, []);
+  }));
+
+
+function remoteSummaryCatPaths(fixture: Fixture): string[] {
+  return readInvocations(fixture)
+    .filter(
+      (entry) =>
+        entry.command === "cat" &&
+        typeof entry.args.at(-1) === "string" &&
+        entry.args.at(-1)!.endsWith(".meta.json"),
+    )
+    .map((entry) => entry.args.at(-1)!);
+}
+
+test("closed picker mutations invalidate remote browse summaries independently of picker subscriptions", () =>
+  withFixture(async (f) => {
+    const remote = seedRemoteSession(f, {
+      filename: "mutated.jsonl",
+      id: "mutated-id",
+      messages: ["mutated title"],
+    });
+    const openAndClose = async (expectedTitle: RegExp): Promise<void> => {
+      let seen = false;
+      await runTui("archived", ({ picker, frame }) => {
+        if (expectedTitle.test(frame)) {
+          seen = true;
+          picker.handleInput("\u001b");
+        }
+      });
+      assert.equal(seen, true);
+    };
+    await openAndClose(/mutated title/);
+    assert.equal(processBrowseSummaryCache.size, 1);
+
+    // A direct touched remote path removes only that cached summary.
+    clearLog(f);
+    const touchedMutation = new MutationScope();
+    touchedMutation.recordTouched(remote.layout.jsonlPath);
+    touchedMutation.endMutation();
+    assert.equal(processBrowseSummaryCache.size, 0);
+    await openAndClose(/mutated title/);
+    assert.equal(remoteSummaryCatPaths(f).length, 1);
+
+    // Write intents alone also invalidate matching remote entries.
+    clearLog(f);
+    const intentMutation = new MutationScope();
+    intentMutation.noteWriteIntent(remote.layout.summaryPath);
+    intentMutation.endMutation();
+    assert.equal(processBrowseSummaryCache.size, 0);
+    await openAndClose(/mutated title/);
+    assert.equal(remoteSummaryCatPaths(f).length, 1);
+
+    // Partial failure clears all summaries, even for untouched paths.
+    clearLog(f);
+    const partialMutation = new MutationScope();
+    partialMutation.recordTouched("nas:pi-sessions/other/unrelated.jsonl");
+    partialMutation.markPartial();
+    partialMutation.endMutation();
+    assert.equal(processBrowseSummaryCache.size, 0);
+    await openAndClose(/mutated title/);
+    assert.equal(remoteSummaryCatPaths(f).length, 1);
+
+    // Uncertain mutations also clear everything conservatively.
+    clearLog(f);
+    const uncertainMutation = new MutationScope();
+    uncertainMutation.markUncertain();
+    uncertainMutation.endMutation();
+    assert.equal(processBrowseSummaryCache.size, 0);
+    await openAndClose(/mutated title/);
+    assert.equal(remoteSummaryCatPaths(f).length, 1);
+
+    // Remote delete and same-path recreate must not reuse the deleted summary.
+    rmSync(remote.bodyPath);
+    rmSync(remote.summaryPath);
+    const deleteMutation = new MutationScope();
+    deleteMutation.recordTouched(remote.layout.jsonlPath);
+    deleteMutation.recordTouched(remote.layout.summaryPath);
+    deleteMutation.endMutation();
+    const recreated = seedRemoteSession(f, {
+      filename: "mutated.jsonl",
+      id: "recreated-id",
+      messages: ["recreated remote title"],
+    });
+    assert.notEqual(recreated.body, remote.body);
+    clearLog(f);
+    let recreatedSeen = false;
+    await runTui("archived", ({ picker, frame }) => {
+      if (frame.includes("recreated remote title")) {
+        recreatedSeen = true;
+        picker.handleInput("\u001b");
+      }
+    });
+    assert.equal(recreatedSeen, true);
+    assert.equal(remoteSummaryCatPaths(f).length, 1);
+  }));
+
+test("cancelled or invalidated in-flight remote picker loads never refill the browse cache", (t) =>
+  withFixture(async (f) => {
+    const remote = seedRemoteSession(f, {
+      filename: "inflight.jsonl",
+      id: "inflight-id",
+      messages: ["inflight remote title"],
+    });
+    const sleepCat = (ms: number) => {
+      process.env.FAKE_RCLONE_SLEEP_COMMAND = "cat";
+      process.env.FAKE_RCLONE_SLEEP_MATCH = remote.layout.summaryPath;
+      process.env.FAKE_RCLONE_SLEEP_MS = String(ms);
+    };
+    const clearSleep = () => {
+      delete process.env.FAKE_RCLONE_SLEEP_COMMAND;
+      delete process.env.FAKE_RCLONE_SLEEP_MATCH;
+      delete process.env.FAKE_RCLONE_SLEEP_MS;
+    };
+    t.after(() => {
+      clearSleep();
+      delete process.env.FAKE_RCLONE_SLEEP_MATCH;
+    });
+    const waitForCatStarted = (): Promise<void> =>
+      new Promise((resolve) => {
+        const poll = setInterval(() => {
+          if (remoteSummaryCatPaths(f).length > 0) {
+            clearInterval(poll);
+            resolve();
+          }
+        }, 5);
+        t.after(() => clearInterval(poll));
+      });
+
+    // Cancel while the summary cat is still running.
+    clearLog(f);
+    sleepCat(250);
+    let cancelRequested = false;
+    const cancelRun = await runTui("archived", ({ picker, frame }) => {
+      if (!cancelRequested && frame.includes("Loading")) {
+        cancelRequested = true;
+        void waitForCatStarted().then(() => picker.handleInput("\u001b"));
+      }
+    });
+    assert.equal(cancelRequested, true);
+    assert.equal(cancelRun.notices.some((message) => message.includes("remote")), false);
+    await new Promise<void>((resolve) => setTimeout(resolve, 300));
+    assert.equal(processBrowseSummaryCache.size, 0);
+    clearSleep();
+    clearLog(f);
+    let reopened = false;
+    await runTui("archived", ({ picker, frame }) => {
+      if (!reopened && frame.includes("inflight remote title")) {
+        reopened = true;
+        picker.handleInput("\u001b");
+      }
+    });
+    assert.equal(reopened, true);
+    assert.equal(remoteSummaryCatPaths(f).length, 1);
+
+    // A mutation while the summary cat is in flight bumps the cache
+    // generation, so the late-arriving browse summary is not stored.
+    clearProcessBrowseSummaryCache();
+    clearLog(f);
+    sleepCat(200);
+    let mutated = false;
+    let reused: boolean | undefined;
+    const mutationRun = runTui("archived", ({ picker, frame }) => {
+      if (!mutated && frame.includes("Loading")) {
+        mutated = true;
+        void waitForCatStarted().then(() => {
+          const mutation = new MutationScope();
+          mutation.recordTouched(remote.layout.jsonlPath);
+          mutation.endMutation();
+        });
+      } else if (mutated && frame.includes("inflight remote title")) {
+        const record = ((picker as any).props.state.records as any[]).find(
+          (item) => item.remote !== undefined,
+        );
+        reused = record?.remote ? isRemoteSummaryReused(record.remote) : undefined;
+        picker.handleInput("\u001b");
+      }
+    });
+    await mutationRun;
+    assert.equal(mutated, true);
+    assert.equal(reused, false);
+    assert.equal(processBrowseSummaryCache.size, 0);
+    clearSleep();
+    clearLog(f);
+    let refetched = false;
+    await runTui("archived", ({ picker, frame }) => {
+      if (!refetched && frame.includes("inflight remote title")) {
+        refetched = true;
+        picker.handleInput("\u001b");
+      }
+    });
+    assert.equal(refetched, true);
+    assert.equal(remoteSummaryCatPaths(f).length, 1);
+    assert.equal(processBrowseSummaryCache.size, 1);
+  }));
+
+test("removing a strict restored child from the confirmed set only allows a renamed fresh child", () =>
+  withFixture(async (f) => {
+    const parent = seedRemoteSession(f, {
+      filename: "a_renamed_parent.jsonl",
+      id: "renamed-parent-id",
+      messages: ["renamed parent title"],
+    });
+    const child = seedRemoteSession(f, {
+      filename: "b_renamed_child.jsonl",
+      id: "renamed-child-id",
+      messages: ["renamed child title"],
+      parentSessionPath: parent.layout.jsonlPath,
+    });
+    let prompt = "";
+    let stage = 0;
+    const run = await runTui("archived", ({ picker, frame, notices }) => {
+      if (
+        stage === 0 &&
+        !frame.includes("Loading") &&
+        frame.includes("renamed parent title")
+      ) {
+        stage = 1;
+        picker.handleInput("\u0001");
+      } else if (stage === 1 && frame.includes("Unarchive 2 sessions?")) {
+        stage = 2;
+        prompt = frame;
+        const renamedLayout = remoteSessionLayout(LOCATION, {
+          slug,
+          filename: "renamed_child.jsonl",
+        });
+        const renamedBodyPath = remoteLocal(f, renamedLayout.jsonlPath);
+        const renamedSummaryPath = remoteLocal(f, renamedLayout.summaryPath);
+        writeFileSync(renamedBodyPath, child.body);
+        rmSync(child.bodyPath);
+        rmSync(child.summaryPath);
+        writeFileSync(
+          renamedSummaryPath,
+          serializeRemoteSummary({
+            ...child.summary,
+            jsonl: {
+              ...child.summary.jsonl,
+              path: renamedLayout.jsonlRelative,
+            },
+          }),
+        );
+        picker.handleInput("\r");
+      } else if (
+        stage === 2 &&
+        notices.some((message) => message.startsWith("Restored 2 sessions"))
+      ) {
+        stage = 3;
+        picker.handleInput("\u001b");
+      }
+    });
+    assert.match(prompt, /Unarchive 2 sessions\?/);
+    assert.equal(stage, 3, JSON.stringify(run.notices));
+    assert.equal(
+      run.notices.some((message) => /Failed|changed|Missing/.test(message)),
+      false,
+      JSON.stringify(run.notices),
+    );
+    const localDir = join(sessionsRoot(), slug);
+    assert.equal(
+      readFileSync(join(localDir, "a_renamed_parent.jsonl"), "utf8"),
+      parent.body,
+    );
+    assert.equal(
+      readFileSync(join(localDir, "renamed_child.jsonl"), "utf8"),
+      child.body,
+    );
+    assert.equal(existsSync(join(localDir, "b_renamed_child.jsonl")), false);
+    assert.equal(existsSync(remoteLocal(f, remoteSessionLayout(LOCATION, {
+      slug,
+      filename: "renamed_child.jsonl",
+    }).jsonlPath)), false);
+  }));
+
+test("reused remote Enter blocks changed summaries, reports missing companions, and Full retries failed fresh verification", (t) =>
+  withFixture(async (f) => {
+    const remote = seedRemoteSession(f, {
+      filename: "enter_reuse.jsonl",
+      id: "enter-reuse-id",
+      messages: ["enter reuse title"],
+    });
+    const openAndClose = async (title: RegExp) => {
+      let seen = false;
+      await runTui("archived", ({ picker, frame }) => {
+        if (!seen && title.test(frame)) {
+          seen = true;
+          picker.handleInput("\u001b");
+        }
+      });
+      assert.equal(seen, true);
+    };
+
+    // Prime the interactive browse cache.
+    await openAndClose(/enter reuse title/);
+    assert.equal(processBrowseSummaryCache.size, 1);
+    const summaryFile = fs.statSync(remote.summaryPath);
+    const originalSummaryText = readFileSync(remote.summaryPath, "utf8");
+    const changed = JSON.parse(originalSummaryText);
+    changed.firstMessage = "enter reuse titlX";
+    const changedText = `${JSON.stringify(changed)}\n`;
+    assert.equal(Buffer.byteLength(changedText), Buffer.byteLength(originalSummaryText));
+    writeFileSync(remote.summaryPath, changedText);
+    fs.utimesSync(remote.summaryPath, summaryFile.atime, summaryFile.mtime);
+
+    clearLog(f);
+    let enterStage = 0;
+    const enterRun = await runTui("archived", ({ picker, frame, notices }) => {
+      if (enterStage === 0 && frame.includes("enter reuse title")) {
+        enterStage = 1;
+        picker.handleInput("\r");
+      } else if (
+        enterStage === 1 &&
+        notices.some((message) => /changed since browsing/.test(message))
+      ) {
+        enterStage = 2;
+        picker.handleInput("\u001b");
+      }
+    });
+    assert.equal(enterStage, 2, JSON.stringify(enterRun.notices));
+    assert.deepEqual(enterRun.switched, []);
+    assert.equal(
+      readInvocations(f).some(
+        (entry) =>
+          entry.command === "cat" &&
+          entry.args.at(-1) === remote.layout.jsonlPath,
+      ),
+      false,
+    );
+    assert.match(enterRun.notices.join("\n"), /changed since browsing/);
+
+    fs.utimesSync(remote.summaryPath, summaryFile.atime, summaryFile.mtime);
+    writeFileSync(remote.summaryPath, originalSummaryText);
+    fs.utimesSync(remote.summaryPath, summaryFile.atime, summaryFile.mtime);
+
+    // A missing companion on a cached summary blocks Enter after fresh
+    // summary comparison.
+    const withCompanion = seedRemoteSession(f, {
+      filename: "companion_reuse.jsonl",
+      id: "companion-reuse-id",
+      messages: ["companion reuse title"],
+      companions: { "companion_reuse/notes.txt": "companion body\n" },
+    });
+    await openAndClose(/companion reuse title/);
+    rmSync(withCompanion.companionPaths["companion_reuse/notes.txt"]!);
+    clearLog(f);
+    let companionStage = 0;
+    const companionRun = await runTui("archived", ({ picker, frame, notices }) => {
+      if (companionStage === 0 && frame.includes("companion reuse title")) {
+        companionStage = 1;
+        picker.handleInput("\r");
+      } else if (
+        companionStage === 1 &&
+        notices.some((message) =>
+          /Missing remote (?:payload|companion)/i.test(message),
+        )
+      ) {
+        companionStage = 2;
+        picker.handleInput("\u001b");
+      }
+    });
+    assert.equal(companionStage, 2, JSON.stringify(companionRun.notices));
+    assert.deepEqual(companionRun.switched, []);
+    assert.equal(
+      readInvocations(f).some(
+        (entry) =>
+          entry.command === "cat" &&
+          entry.args.at(-1) === withCompanion.layout.jsonlPath,
+      ),
+      false,
+    );
+
+    // Full queue verification and body scan re-read a reused summary; a
+    // network failure blocks body use and a later retry succeeds.
+    const fullRemote = seedRemoteSession(f, {
+      filename: "full_reuse.jsonl",
+      id: "full-reuse-id",
+      messages: ["full reuse title", "bodyneedle reuse"],
+    });
+    await openAndClose(/full reuse title/);
+    clearLog(f);
+    process.env.FAKE_RCLONE_FAIL_COMMAND = "cat";
+    process.env.FAKE_RCLONE_FAIL_MATCH = fullRemote.layout.summaryPath;
+    process.env.FAKE_RCLONE_FAIL_STDERR = "network unavailable";
+    t.after(() => {
+      delete process.env.FAKE_RCLONE_FAIL_COMMAND;
+      delete process.env.FAKE_RCLONE_FAIL_MATCH;
+      delete process.env.FAKE_RCLONE_FAIL_STDERR;
+    });
+    let fullStage = 0;
+    let sawFailure = false;
+    let retried = false;
+    const fullRun = await runTui("archived", ({ picker, frame, notices, refreshWatchdog }) => {
+      if (fullStage === 0 && frame.includes("full reuse title")) {
+        fullStage = 1;
+        picker.handleInput("bodyneedle");
+        picker.handleInput("\u000f");
+      } else if (
+        fullStage === 1 &&
+        notices.some(
+          (message) =>
+            /Remote summary could not be verified|network unavailable/i.test(
+              message,
+            ),
+        )
+      ) {
+        fullStage = 2;
+        sawFailure = true;
+        delete process.env.FAKE_RCLONE_FAIL_COMMAND;
+        delete process.env.FAKE_RCLONE_FAIL_MATCH;
+        delete process.env.FAKE_RCLONE_FAIL_STDERR;
+        picker.handleInput("\u000f");
+        picker.handleInput("\u000f");
+        refreshWatchdog();
+      } else if (fullStage === 2 && frame.includes("full reuse title")) {
+        fullStage = 3;
+        retried = true;
+        picker.handleInput("\u001b");
+      }
+    });
+    assert.equal(sawFailure, true, JSON.stringify(fullRun.notices));
+    assert.equal(retried, true, JSON.stringify(fullRun.notices));
+    const cats = readInvocations(f).filter((entry) => entry.command === "cat");
+    assert.ok(
+      cats.some((entry) => entry.args.at(-1) === fullRemote.layout.jsonlPath),
+      JSON.stringify(cats.map((entry) => entry.args.at(-1))),
+    );
+  }));
+
+test("reused root stays cached while a child added after browse and renamed at confirmation still restores", () =>
+  withFixture(async (f) => {
+    const parent = seedRemoteSession(f, {
+      filename: "a_mounted_parent.jsonl",
+      id: "mounted-parent-id",
+      messages: ["mounted parent title"],
+    });
+    let prewarmed = false;
+    await runTui("archived", ({ picker, frame }) => {
+      if (!prewarmed && frame.includes("mounted parent title")) {
+        prewarmed = true;
+        picker.handleInput("\u001b");
+      }
+    });
+    assert.equal(prewarmed, true);
+    assert.equal(processBrowseSummaryCache.size, 1);
+
+    clearLog(f);
+    let child: SeededRemote | undefined;
+    let prompt = "";
+    let stage = 0;
+    let summaryCatsBeforeAdd = -1;
+    const run = await runTui("archived", ({ picker, frame, notices }) => {
+      if (
+        stage === 0 &&
+        !frame.includes("Loading") &&
+        frame.includes("mounted parent title")
+      ) {
+        stage = 1;
+        summaryCatsBeforeAdd = remoteSummaryCatPaths(f).length;
+        // The child does not exist during browsing; strict planning only
+        // discovers it on the first Ctrl+A.
+        child = seedRemoteSession(f, {
+          filename: "b_mounted_child.jsonl",
+          id: "mounted-child-id",
+          messages: ["mounted child title"],
+          parentSessionPath: parent.layout.jsonlPath,
+          summary: { name: "old-child-name" },
+        });
+        picker.handleInput("\u0001");
+      } else if (stage === 1 && frame.includes("Unarchive 2 sessions?")) {
+        stage = 2;
+        prompt = frame;
+        const summary = JSON.parse(readFileSync(child!.summaryPath, "utf8"));
+        summary.name = null;
+        writeFileSync(child!.summaryPath, serializeRemoteSummary(summary));
+        picker.handleInput("\r");
+      } else if (
+        stage === 2 &&
+        notices.some((message) => message.startsWith("Restored 2 sessions"))
+      ) {
+        stage = 3;
+        picker.handleInput("\u001b");
+      }
+    });
+    assert.equal(summaryCatsBeforeAdd, 0);
+    assert.match(prompt, /Unarchive 2 sessions\?/);
+    assert.equal(stage, 3, JSON.stringify(run.notices));
+    assert.equal(
+      run.notices.some((message) => /Failed|changed|Missing/.test(message)),
+      false,
+      JSON.stringify(run.notices),
+    );
+    const localDir = join(sessionsRoot(), slug);
+    assert.equal(
+      readFileSync(join(localDir, "a_mounted_parent.jsonl"), "utf8"),
+      parent.body,
+    );
+    assert.equal(
+      readFileSync(join(localDir, "b_mounted_child.jsonl"), "utf8"),
+      child!.body,
+    );
+    assert.equal(existsSync(join(localDir, "b_mounted_child.jsonl")), true);
+    assert.equal(existsSync(parent.bodyPath), false);
+    assert.equal(existsSync(child!.bodyPath), false);
+  }));
+
+test("same-fingerprint overwrite of a reused root after confirmation writes nothing", () =>
+  withFixture(async (f) => {
+    const root = seedRemoteSession(f, {
+      filename: "a_confirm_root.jsonl",
+      id: "confirm-root-id",
+      messages: ["root confirm title"],
+    });
+    let prewarmed = false;
+    await runTui("archived", ({ picker, frame }) => {
+      if (!prewarmed && frame.includes("root confirm title")) {
+        prewarmed = true;
+        picker.handleInput("\u001b");
+      }
+    });
+    assert.equal(prewarmed, true);
+    assert.equal(processBrowseSummaryCache.size, 1);
+
+    clearLog(f);
+    let stage = 0;
+    let prompt = "";
+    let summaryCatsBeforeConfirm = -1;
+    let refreshedFrame = "";
+    let refreshedSummaryCats = -1;
+    const run = await runTui("archived", ({ picker, frame, notices }) => {
+      if (
+        stage === 0 &&
+        !frame.includes("Loading") &&
+        frame.includes("root confirm title")
+      ) {
+        stage = 1;
+        summaryCatsBeforeConfirm = remoteSummaryCatPaths(f).length;
+        picker.handleInput("\u0001");
+      } else if (stage === 1 && frame.includes("Unarchive 1 session?")) {
+        stage = 2;
+        prompt = frame;
+        const stat = fs.statSync(root.summaryPath);
+        const originalText = readFileSync(root.summaryPath, "utf8");
+        const summary = JSON.parse(originalText);
+        summary.firstMessage = "root confirm titlX";
+        const changedText = serializeRemoteSummary(summary);
+        assert.equal(
+          Buffer.byteLength(changedText),
+          Buffer.byteLength(originalText),
+        );
+        writeFileSync(root.summaryPath, changedText);
+        fs.utimesSync(root.summaryPath, stat.atime, stat.mtime);
+        picker.handleInput("\r");
+      } else if (
+        stage === 2 &&
+        notices.some((message) =>
+          /Failed to archive session|Remote session target changed/.test(
+            message,
+          ),
+        )
+      ) {
+        stage = 3;
+      } else if (
+        stage === 3 &&
+        !frame.includes("Loading") &&
+        frame.includes("root confirm titlX") &&
+        !frame.includes("root confirm title")
+      ) {
+        stage = 4;
+        refreshedFrame = frame;
+        refreshedSummaryCats = remoteSummaryCatPaths(f).length;
+        picker.handleInput("\u001b");
+      }
+    });
+    assert.equal(summaryCatsBeforeConfirm, 0);
+    assert.match(prompt, /Unarchive 1 session\?/);
+    assert.equal(stage, 4, JSON.stringify({ notices: run.notices, refreshedFrame }));
+    assert.match(run.notices.join("\n"), /Remote session target changed/);
+    assert.ok(refreshedSummaryCats >= 1);
+    assert.match(refreshedFrame, /root confirm titlX/);
+    assert.doesNotMatch(refreshedFrame, /root confirm title/);
+    assert.equal(existsSync(root.layout.localJsonlPath), false);
+    assert.equal(readFileSync(root.bodyPath, "utf8"), root.body);
+    assert.equal(existsSync(root.summaryPath), true);
+    assert.equal(
+      readInvocations(f).some(
+        (entry) =>
+          entry.command === "copyto" || entry.command === "deletefile",
+      ),
+      false,
+    );
+  }));
+
+test("mounted Full reports a definite reused-summary change once and does not requeue the invalid ref while relisting is blocked", (t) =>
+  withFixture(async (f) => {
+    const seeded = seedRemoteSession(f, {
+      filename: "a_full_blocked.jsonl",
+      id: "full-blocked-id",
+      messages: ["blocked title", "oldneedle"],
+    });
+    let prewarmed = false;
+    await runTui("archived", ({ picker, frame }) => {
+      if (!prewarmed && frame.includes("blocked title")) {
+        prewarmed = true;
+        picker.handleInput("\u001b");
+      }
+    });
+    assert.equal(prewarmed, true);
+    assert.equal(processBrowseSummaryCache.size, 1);
+    clearLog(f);
+
+    let blockRelist = false;
+    let listingBlocked = false;
+    let releaseListing!: () => void;
+    const listingGate = new Promise<void>((resolve) => {
+      releaseListing = resolve;
+    });
+    t.after(() => releaseListing());
+    const originalLsjson = RcloneClient.prototype.lsjson;
+    t.mock.method(
+      RcloneClient.prototype,
+      "lsjson",
+      async function (
+        this: RcloneClient,
+        path: string,
+        options?: Parameters<RcloneClient["lsjson"]>[1],
+      ) {
+        if (blockRelist) {
+          blockRelist = false;
+          listingBlocked = true;
+          await listingGate;
+        }
+        return originalLsjson.call(this, path, options);
+      },
+    );
+
+    let stage = 0;
+    let blockedFrame = "";
+    let blockedErrorNotices = 0;
+    let finalErrorNotices = 0;
+    let releaseScheduled = false;
+    let lastFrame = "";
+    const run = await runTui("archived", ({ picker, frame, notices }) => {
+      lastFrame = frame;
+      if (
+        stage === 0 &&
+        !frame.includes("Loading") &&
+        frame.includes("blocked title")
+      ) {
+        stage = 1;
+        picker.handleInput("oldneedle");
+        picker.handleInput("\u000f");
+      } else if (
+        stage === 1 &&
+        frame.includes("Text: Full") &&
+        frame.includes("blocked title") &&
+        readInvocations(f).some(
+          (entry) =>
+            entry.command === "cat" &&
+            entry.args.at(-1) === seeded.layout.jsonlPath,
+        )
+      ) {
+        stage = 2;
+        const stat = fs.statSync(seeded.summaryPath);
+        const originalText = readFileSync(seeded.summaryPath, "utf8");
+        const changedText = serializeRemoteSummary({
+          ...seeded.summary,
+          firstMessage: "changed title",
+        });
+        assert.equal(
+          Buffer.byteLength(changedText),
+          Buffer.byteLength(originalText),
+        );
+        writeFileSync(seeded.summaryPath, changedText);
+        fs.utimesSync(seeded.summaryPath, stat.atime, stat.mtime);
+        blockRelist = true;
+        picker.handleInput("\u000f");
+        picker.handleInput("\u000f");
+      } else if (
+        stage === 2 &&
+        notices.some((message) =>
+          message.startsWith("Full-text search failed:"),
+        )
+      ) {
+        stage = 3;
+        blockedFrame = frame;
+        blockedErrorNotices = notices.filter((message) =>
+          message.startsWith("Full-text search failed:"),
+        ).length;
+        assert.doesNotMatch(frame, /blocked title/);
+        const waitForListingGate = (attempt = 0): void => {
+          if (releaseScheduled) return;
+          if (!listingBlocked) {
+            assert.ok(attempt < 200, "relist was never blocked");
+            setTimeout(() => waitForListingGate(attempt + 1), 5);
+            return;
+          }
+          releaseScheduled = true;
+          setTimeout(() => {
+            assert.equal(
+              notices.filter((message) =>
+                message.startsWith("Full-text search failed:"),
+              ).length,
+              1,
+            );
+            releaseListing();
+          }, 150);
+        };
+        waitForListingGate();
+      } else if (
+        stage === 3 &&
+        !frame.includes("Loading") &&
+        frame.includes("Text: Full") &&
+        frame.includes("changed title")
+      ) {
+        stage = 4;
+        finalErrorNotices = notices.filter((message) =>
+          message.startsWith("Full-text search failed:"),
+        ).length;
+        assert.doesNotMatch(frame, /blocked title/);
+        picker.handleInput("\u001b");
+      }
+    });
+    assert.equal(stage, 4, JSON.stringify({ blockedFrame, lastFrame, notices: run.notices }));
+    assert.equal(blockedErrorNotices, 1);
+    assert.equal(finalErrorNotices, 1);
+    assert.match(blockedFrame, /No sessions match|Loading/);
+    assert.match(run.notices.join("\n"), /changed since browsing/);
+    assert.equal(
+      run.notices.filter((message) =>
+        message.startsWith("Full-text search failed:"),
+      ).length,
+      1,
+    );
+    assert.equal(
+      readInvocations(f).some(
+        (entry) =>
+          entry.command === "copyto" || entry.command === "deletefile",
+      ),
+      false,
+    );
+  }));
+
+test("mounted Full keeps a newer same-fingerprint reference hit when an older reused verification fails late", (t) =>
+  withFixture(async (f) => {
+    const remote = seedRemoteSession(f, {
+      filename: "a_late_verify.jsonl",
+      id: "late-verify-id",
+      messages: ["late verify title", "bodyneedle"],
+    });
+    let prewarmed = false;
+    await runTui("archived", ({ picker, frame }) => {
+      if (!prewarmed && frame.includes("late verify title")) {
+        prewarmed = true;
+        picker.handleInput("\u001b");
+      }
+    });
+    assert.equal(prewarmed, true);
+    assert.equal(processBrowseSummaryCache.size, 1);
+    clearLog(f);
+
+    let cloneRemoteRefs = false;
+    const originalLoad = SessionCatalog.prototype.load;
+    t.mock.method(
+      SessionCatalog.prototype,
+      "load",
+      async function (
+        this: SessionCatalog,
+        ...args: Parameters<typeof originalLoad>
+      ) {
+        const records = await originalLoad.apply(this, args);
+        if (!cloneRemoteRefs) return records;
+        return records.map((record: any) =>
+          record.remote
+            ? { ...record, remote: { ...record.remote } }
+            : record,
+        );
+      },
+    );
+
+    let blockNextSummary = false;
+    let blocked = false;
+    let releaseBlocked!: () => void;
+    const blockedGate = new Promise<void>((resolve) => {
+      releaseBlocked = resolve;
+    });
+    t.after(() => releaseBlocked());
+    const originalCat = RcloneClient.prototype.cat;
+    t.mock.method(
+      RcloneClient.prototype,
+      "cat",
+      async function (
+        this: RcloneClient,
+        path: string,
+        options?: Parameters<RcloneClient["cat"]>[1],
+      ) {
+        if (blockNextSummary && path === remote.layout.summaryPath) {
+          blockNextSummary = false;
+          blocked = true;
+          await blockedGate;
+          throw new Error("stale summary network failure");
+        }
+        return originalCat.call(this, path, options);
+      },
+    );
+
+    let stage = 0;
+    let oldRemote: unknown;
+    let newRemote: unknown;
+    let lastFrame = "";
+    let summaryCatsBeforeRelease = -1;
+    let bodyCatsBeforeRelease = -1;
+    let afterRelease:
+      | {
+          summaryCats: number;
+          bodyCats: number;
+          notices: string[];
+          currentSame: boolean;
+          frame: string;
+          rows: string[];
+        }
+      | undefined;
+    const summaryCatCount = (): number =>
+      readInvocations(f).filter(
+        (entry) =>
+          entry.command === "cat" &&
+          entry.args.at(-1) === remote.layout.summaryPath,
+      ).length;
+    const bodyCatCount = (): number =>
+      readInvocations(f).filter(
+        (entry) =>
+          entry.command === "cat" &&
+          entry.args.at(-1) === remote.layout.jsonlPath,
+      ).length;
+
+    const run = await runTui(
+      "archived",
+      ({ picker, frame, notices }) => {
+        lastFrame = frame;
+        const state = (picker as any).props.state;
+        if (
+          stage === 0 &&
+          !frame.includes("Loading") &&
+          frame.includes("late verify title")
+        ) {
+          stage = 1;
+          picker.handleInput("bodyneedle");
+          picker.handleInput("\u000f");
+        } else if (
+          stage === 1 &&
+          frame.includes("Text: Full") &&
+          frame.includes("late verify title") &&
+          bodyCatCount() >= 1
+        ) {
+          stage = 2;
+          oldRemote = state.records.find((row: any) => row.remote)?.remote;
+          blockNextSummary = true;
+          cloneRemoteRefs = true;
+          (picker as any).props.onReload(state.scope);
+        } else if (
+          stage === 2 &&
+          !frame.includes("Loading") &&
+          frame.includes("Text: Full") &&
+          frame.includes("late verify title") &&
+          bodyCatCount() >= 2
+        ) {
+          const current = state.records.find((row: any) => row.remote)?.remote;
+          if (current && current !== oldRemote) {
+            stage = 3;
+            newRemote = current;
+            summaryCatsBeforeRelease = summaryCatCount();
+            bodyCatsBeforeRelease = bodyCatCount();
+            releaseBlocked();
+            setTimeout(() => {
+              if (stage !== 3) return;
+              afterRelease = {
+                summaryCats: summaryCatCount(),
+                bodyCats: bodyCatCount(),
+                notices: [...notices],
+                currentSame:
+                  state.records.find((row: any) => row.remote)?.remote ===
+                  newRemote,
+                frame: picker.render(120).join("\n"),
+                rows: state.rows().map((row: any) => row.record.info.path),
+              };
+              stage = 5;
+              picker.handleInput("\u001b");
+            }, 150);
+          }
+        }
+      },
+      { timeoutMs: 6000 },
+    );
+    assert.equal(
+      stage,
+      5,
+      JSON.stringify({ blocked, lastFrame, notices: run.notices }),
+    );
+    assert.equal(blocked, true);
+    assert.ok(afterRelease, JSON.stringify({ blocked, lastFrame }));
+    assert.equal(afterRelease.summaryCats, summaryCatsBeforeRelease);
+    assert.equal(afterRelease.bodyCats, bodyCatsBeforeRelease);
+    assert.equal(afterRelease.currentSame, true);
+    assert.equal(
+      afterRelease.notices.filter((message) =>
+        message.includes("Full-text search failed:"),
+      ).length,
+      0,
+    );
+    assert.match(afterRelease.frame, /late verify title/);
+    assert.ok(afterRelease.rows.includes(remote.layout.jsonlPath));
+    assert.deepEqual(run.notices, []);
+  }));
+
+test("remote plan network failure revokes reused summary and body state before retrying", (t) =>
+  withFixture(async (f) => {
+    const remote = seedRemoteSession(f, {
+      filename: "a_plan_network.jsonl",
+      id: "plan-network-id",
+      messages: ["plan reuse title", "planneedle body"],
+    });
+    let prewarmed = false;
+    await runTui("archived", ({ picker, frame }) => {
+      if (!prewarmed && frame.includes("plan reuse title")) {
+        prewarmed = true;
+        picker.handleInput("\u001b");
+      }
+    });
+    assert.equal(prewarmed, true);
+    assert.equal(processBrowseSummaryCache.size, 1);
+    clearLog(f);
+
+    let queueItems = 0;
+    t.after(
+      setReadProbe((event) => {
+        if (
+          event.kind === "fullTextQueueItem" &&
+          event.path === remote.layout.jsonlPath
+        )
+          queueItems++;
+      }),
+    );
+    const bodyCatCount = (): number =>
+      readInvocations(f).filter(
+        (entry) =>
+          entry.command === "cat" &&
+          entry.args.at(-1) === remote.layout.jsonlPath,
+      ).length;
+    const summaryCatCount = (): number => remoteSummaryCatPaths(f).length;
+
+    let failNextPlanSummary = false;
+    let gateNextReloadSummary = false;
+    let reloadBlocked = false;
+    let releaseReload!: () => void;
+    const reloadGate = new Promise<void>((resolve) => {
+      releaseReload = resolve;
+    });
+    t.after(() => releaseReload());
+    const originalCat = RcloneClient.prototype.cat;
+    t.mock.method(
+      RcloneClient.prototype,
+      "cat",
+      async function (
+        this: RcloneClient,
+        path: string,
+        options?: Parameters<RcloneClient["cat"]>[1],
+      ) {
+        if (path === remote.layout.summaryPath) {
+          if (failNextPlanSummary) {
+            failNextPlanSummary = false;
+            throw new Error("network unavailable during plan");
+          }
+          if (gateNextReloadSummary) {
+            gateNextReloadSummary = false;
+            reloadBlocked = true;
+            await reloadGate;
+          }
+        }
+        return originalCat.call(this, path, options);
+      },
+    );
+
+    let stage = 0;
+    let oldRemote: unknown;
+    let queueBeforePlan = -1;
+    let queueAtFailure = -1;
+    let queueAfterReload = -1;
+    let cacheAtFailure = -1;
+    let oldRefAtFailure = true;
+    let summaryCatsAfterReload = -1;
+    let failureNotice = "";
+    let confirmation = "";
+    const run = await runTui(
+      "archived",
+      ({ picker, frame, notices }) => {
+        const state = (picker as any).props.state;
+        if (
+          stage === 0 &&
+          !frame.includes("Loading") &&
+          frame.includes("plan reuse title")
+        ) {
+          stage = 1;
+          picker.handleInput("planneedle");
+          picker.handleInput("\u000f");
+        } else if (
+          stage === 1 &&
+          frame.includes("Text: Full") &&
+          frame.includes("plan reuse title") &&
+          bodyCatCount() >= 1
+        ) {
+          stage = 2;
+          oldRemote = state.records.find((row: any) => row.remote)?.remote;
+          assert.ok(oldRemote);
+          clearLog(f);
+          queueBeforePlan = queueItems;
+          failNextPlanSummary = true;
+          gateNextReloadSummary = true;
+          picker.handleInput("\u0001");
+        } else if (
+          stage === 2 &&
+          notices.some((message) =>
+            message.startsWith("Failed to check session operation:"),
+          )
+        ) {
+          stage = 3;
+          failureNotice =
+            notices.find((message) =>
+              message.startsWith("Failed to check session operation:"),
+            ) ?? "";
+          cacheAtFailure = processBrowseSummaryCache.size;
+          queueAtFailure = queueItems;
+          oldRefAtFailure = state.records.some(
+            (row: any) => row.remote === oldRemote,
+          );
+          releaseReload();
+        } else if (
+          stage === 3 &&
+          reloadBlocked &&
+          !frame.includes("Loading") &&
+          frame.includes("Text: Full") &&
+          frame.includes("plan reuse title") &&
+          bodyCatCount() >= 1
+        ) {
+          stage = 4;
+          queueAfterReload = queueItems;
+          summaryCatsAfterReload = summaryCatCount();
+          picker.handleInput("\u0001");
+        } else if (stage === 4 && frame.includes("Unarchive 1 session?")) {
+          stage = 5;
+          confirmation = frame;
+          picker.handleInput("\r");
+        } else if (
+          stage === 5 &&
+          notices.some((message) =>
+            message.startsWith("Restored 1 session"),
+          )
+        ) {
+          stage = 6;
+          picker.handleInput("\u001b");
+        }
+      },
+      { timeoutMs: 12_000 },
+    );
+    assert.equal(
+      stage,
+      6,
+      JSON.stringify({ failureNotice, confirmation, notices: run.notices }),
+    );
+    assert.match(failureNotice, /network unavailable during plan/);
+    assert.equal(cacheAtFailure, 0);
+    assert.equal(oldRefAtFailure, false);
+    assert.equal(reloadBlocked, true);
+    assert.equal(queueAtFailure, queueBeforePlan);
+    assert.equal(queueAfterReload, queueBeforePlan + 1);
+    assert.equal(summaryCatsAfterReload, 1);
+    assert.ok(bodyCatCount() >= 1);
+    assert.match(confirmation, /Unarchive 1 session\?/);
+    assert.equal(existsSync(remote.layout.localJsonlPath), true);
+    assert.equal(existsSync(remote.bodyPath), false);
+  }));
+
+test("late Full stream after a non-definite summary failure cannot backfill the revoked reference", (t) =>
+  withFixture(async (f) => {
+    const remote = seedRemoteSession(f, {
+      filename: "a_inflight_revoke.jsonl",
+      id: "inflight-revoke-id",
+      messages: ["inflight title", "stalebodytoken"],
+    });
+    let prewarmed = false;
+    await runTui("archived", ({ picker, frame }) => {
+      if (!prewarmed && frame.includes("inflight title")) {
+        prewarmed = true;
+        picker.handleInput("\u001b");
+      }
+    });
+    assert.equal(prewarmed, true);
+    assert.equal(processBrowseSummaryCache.size, 1);
+
+    let summaryCatCalls = 0;
+    let failNextSummaryCat = false;
+    const originalCat = RcloneClient.prototype.cat;
+    t.mock.method(
+      RcloneClient.prototype,
+      "cat",
+      async function (
+        this: RcloneClient,
+        path: string,
+        options?: Parameters<RcloneClient["cat"]>[1],
+      ) {
+        if (path === remote.layout.summaryPath) {
+          summaryCatCalls++;
+          if (failNextSummaryCat) {
+            failNextSummaryCat = false;
+            throw new Error("network unavailable during Enter");
+          }
+        }
+        return originalCat.call(this, path, options);
+      },
+    );
+
+    let releaseStream!: () => void;
+    const streamGate = new Promise<void>((resolve) => {
+      releaseStream = resolve;
+    });
+    t.after(() => releaseStream());
+    let streamStarted!: () => void;
+    const streamStartedPromise = new Promise<void>((resolve) => {
+      streamStarted = resolve;
+    });
+    let streamFinished!: () => void;
+    const streamFinishedPromise = new Promise<void>((resolve) => {
+      streamFinished = resolve;
+    });
+    let blockNextStream = true;
+    const originalCatStream = RcloneClient.prototype.catStream;
+    t.mock.method(
+      RcloneClient.prototype,
+      "catStream",
+      async function (
+        this: RcloneClient,
+        path: string,
+        onChunk: (chunk: Buffer) => void,
+        options?: Parameters<RcloneClient["catStream"]>[2],
+      ) {
+        if (blockNextStream && path === remote.layout.jsonlPath) {
+          blockNextStream = false;
+          streamStarted();
+          await streamGate;
+          await originalCatStream.call(this, path, onChunk, options);
+          streamFinished();
+          return;
+        }
+        await originalCatStream.call(this, path, onChunk, options);
+      },
+    );
+
+    const waitFor = async (
+      predicate: () => boolean,
+      label: string,
+    ): Promise<void> => {
+      const deadline = Date.now() + 8_000;
+      while (!predicate()) {
+        if (Date.now() > deadline)
+          throw new Error(`timed out waiting for ${label}`);
+        await new Promise((resolve) => setTimeout(resolve, 5));
+      }
+    };
+
+    let pickerRef: PickerHandle | undefined;
+    let liveNotices: string[] = [];
+    let ready!: () => void;
+    const readyPromise = new Promise<void>((resolve) => {
+      ready = resolve;
+    });
+    let started = false;
+    const runPromise = runTui(
+      "archived",
+      ({ picker, frame, notices }) => {
+        pickerRef = picker;
+        liveNotices = notices;
+        if (
+          !started &&
+          !frame.includes("Loading") &&
+          frame.includes("inflight title")
+        ) {
+          started = true;
+          ready();
+        }
+      },
+      { timeoutMs: 15_000 },
+    );
+    await readyPromise;
+    assert.ok(pickerRef);
+    pickerRef.handleInput("\u000f");
+    await streamStartedPromise;
+    assert.equal(summaryCatCalls, 1);
+
+    failNextSummaryCat = true;
+    pickerRef.handleInput("\r");
+    await waitFor(
+      () =>
+        liveNotices.some((message) =>
+          /network unavailable during Enter/.test(message),
+        ),
+      "Enter summary network warning",
+    );
+    assert.equal(summaryCatCalls, 2);
+    assert.equal(
+      liveNotices.some((message) => /Failed|Missing|changed/i.test(message)),
+      false,
+      JSON.stringify(liveNotices),
+    );
+
+    releaseStream();
+    await streamFinishedPromise;
+    await new Promise((resolve) => setTimeout(resolve, 160));
+    const state = (pickerRef as any).props.state;
+    assert.equal(
+      state.records.some((row: any) =>
+        String(row.info.allMessagesText).includes("stalebodytoken"),
+      ),
+      false,
+      "late old stream body must not be projected",
+    );
+
+    pickerRef.handleInput("stalebodytoken");
+    await waitFor(() => state.query === "stalebodytoken", "body query");
+    assert.deepEqual(
+      state.rows().map((row: any) => row.record.info.path),
+      [],
+      "old body must not become searchable after the reference is revoked",
+    );
+
+    pickerRef.handleInput("\u000f");
+    await waitFor(() => state.fullText === false, "Full off");
+    pickerRef.handleInput("\u000f");
+    await waitFor(
+      () =>
+        state.fullText === true &&
+        state
+          .rows()
+          .some(
+            (row: any) => row.record.info.path === remote.layout.jsonlPath,
+          ),
+      "retried Full hit",
+    );
+    assert.equal(summaryCatCalls, 3);
+    const retried = state
+      .rows()
+      .find(
+        (row: any) => row.record.info.path === remote.layout.jsonlPath,
+      );
+    assert.ok(retried);
+    assert.match(retried.record.info.allMessagesText, /stalebodytoken/);
+    pickerRef.handleInput("\u001b");
+    await runPromise;
+  }));
+
+async function waitForCompanionPlan(
+  predicate: () => boolean,
+  label: string,
+): Promise<void> {
+  const deadline = Date.now() + 8_000;
+  while (!predicate()) {
+    if (Date.now() > deadline)
+      throw new Error(`timed out waiting for ${label}`);
+    await new Promise((resolve) => setTimeout(resolve, 5));
+  }
+}
+
+for (const mode of ["missing", "transient"] as const)
+  for (const action of [
+    { key: "\u0001", label: "restore", prompt: /Unarchive 2 sessions\?/ },
+    { key: "\u0004", label: "delete", prompt: /Delete 2 sessions\?/ },
+  ] as const)
+    test(`${mode} child companion failure during ${action.label} preflight keeps the verified parent Full hit`, (t) =>
+      withFixture(async (f) => {
+        const parent = seedRemoteSession(f, {
+          filename: "a_companion_parent.jsonl",
+          id: "companion-parent-id",
+          messages: ["healthy parent title", "healthyneedle body"],
+        });
+        const childCompanion = "b_companion_child/healthyneedle.txt";
+        const child = seedRemoteSession(f, {
+          filename: "b_companion_child.jsonl",
+          id: "companion-child-id",
+          messages: ["child title", "childbodytoken"],
+          parentSessionPath: parent.layout.jsonlPath,
+          companions: { [childCompanion]: "child companion note\n" },
+        });
+        const companionRemote = remotePathFor(child.layout, childCompanion);
+        let breakCompanion = false;
+        const originalLsjson = RcloneClient.prototype.lsjson;
+        t.mock.method(
+          RcloneClient.prototype,
+          "lsjson",
+          async function (
+            this: RcloneClient,
+            path: string,
+            options?: Parameters<RcloneClient["lsjson"]>[1],
+          ) {
+            const entries = await originalLsjson.call(this, path, options);
+            if (breakCompanion && options?.recursive === true) {
+              for (const entry of entries)
+                if (entry.Path === childCompanion) delete entry.Size;
+            }
+            return entries;
+          },
+        );
+        const originalStat = RcloneClient.prototype.stat;
+        t.mock.method(
+          RcloneClient.prototype,
+          "stat",
+          async function (
+            this: RcloneClient,
+            path: string,
+            options?: Parameters<RcloneClient["stat"]>[1],
+          ) {
+            if (breakCompanion && path === companionRemote) {
+              if (mode === "missing") return undefined;
+              throw new Error("transient stat outage");
+            }
+            return originalStat.call(this, path, options);
+          },
+        );
+        const forgotten: string[] = [];
+        const originalForget = FullTextStore.prototype.forgetRemoteBody;
+        t.mock.method(
+          FullTextStore.prototype,
+          "forgetRemoteBody",
+          function (
+            this: FullTextStore,
+            remote: Parameters<FullTextStore["forgetRemoteBody"]>[0],
+          ) {
+            forgotten.push(remote.layout.filename);
+            return originalForget.call(this, remote);
+          },
+        );
+
+        let pickerRef: PickerHandle | undefined;
+        let liveFrame = "";
+        let liveNotices: string[] = [];
+        let promptedBeforeRetry = false;
+        let allowPrompt = false;
+        let ready!: () => void;
+        const readyPromise = new Promise<void>((resolve) => {
+          ready = resolve;
+        });
+        let started = false;
+        const runPromise = runTui(
+          "archived",
+          ({ picker, frame, notices }) => {
+            pickerRef = picker;
+            liveFrame = frame;
+            liveNotices = notices;
+            if (
+              !allowPrompt &&
+              /(?:Unarchive|Delete) \d+ sessions?\?/.test(frame)
+            )
+              promptedBeforeRetry = true;
+            if (
+              !started &&
+              !frame.includes("Loading") &&
+              frame.includes("healthy parent title")
+            ) {
+              started = true;
+              ready();
+            }
+          },
+          { timeoutMs: 15_000 },
+        );
+        await readyPromise;
+        assert.ok(pickerRef);
+        pickerRef.handleInput("healthyneedle");
+        pickerRef.handleInput("\u000f");
+        const state = (pickerRef as any).props.state;
+        await waitForCompanionPlan(() => {
+          const records = state.records as any[];
+          return (
+            state.fullText === true &&
+            records.some(
+              (row: any) =>
+                row.info.path === parent.layout.jsonlPath &&
+                String(row.info.allMessagesText).includes("healthyneedle"),
+            ) &&
+            records.some(
+              (row: any) =>
+                row.info.path === child.layout.jsonlPath &&
+                String(row.info.allMessagesText).includes("childbodytoken"),
+            )
+          );
+        }, "parent and child Full verification");
+        assert.deepEqual(
+          state
+            .rows()
+            .map((row: any) => row.record.info.path),
+          [parent.layout.jsonlPath],
+        );
+
+        forgotten.length = 0;
+        breakCompanion = true;
+        pickerRef.handleInput(action.key);
+        const expectedNotice =
+          mode === "missing"
+            ? /Missing remote payload: b_companion_child\/healthyneedle\.txt/
+            : /transient stat outage/;
+        await waitForCompanionPlan(
+          () => liveNotices.some((message) => expectedNotice.test(message)),
+          `${mode} companion warning`,
+        );
+        breakCompanion = false;
+        await new Promise((resolve) => setTimeout(resolve, 80));
+        assert.equal(
+          forgotten.includes(parent.layout.filename),
+          false,
+          `parent body was revoked: ${forgotten.join(", ")}`,
+        );
+        const parentRow = state.records.find(
+          (row: any) => row.info.path === parent.layout.jsonlPath,
+        );
+        assert.ok(parentRow);
+        assert.match(parentRow.info.allMessagesText, /healthyneedle/);
+        assert.ok(
+          state
+            .rows()
+            .some(
+              (row: any) =>
+                row.record.info.path === parent.layout.jsonlPath,
+            ),
+        );
+        assert.match(liveFrame, /healthy parent title/);
+
+        if (mode === "missing") {
+          const childRow = state.records.find(
+            (row: any) => row.info.path === child.layout.jsonlPath,
+          );
+          assert.ok(childRow);
+          assert.match(
+            childRow.remote?.error ?? "",
+            /Missing remote payload: b_companion_child\/healthyneedle\.txt/,
+          );
+          assert.equal(forgotten.includes(child.layout.filename), true);
+          assert.ok(
+            state
+              .rows()
+              .some(
+                (row: any) =>
+                  row.record.info.path === child.layout.jsonlPath,
+              ),
+          );
+          assert.match(liveFrame, /Missing remote payload/);
+        } else {
+          const childRow = state.records.find(
+            (row: any) => row.info.path === child.layout.jsonlPath,
+          );
+          assert.ok(childRow);
+          assert.equal(childRow.remote?.error, undefined);
+          assert.match(childRow.info.allMessagesText, /childbodytoken/);
+          allowPrompt = true;
+          pickerRef.handleInput(action.key);
+          await waitForCompanionPlan(
+            () => action.prompt.test(liveFrame),
+            `${action.label} retry confirmation`,
+          );
+          pickerRef.handleInput("\u001b");
+          await new Promise((resolve) => setTimeout(resolve, 40));
+        }
+
+        assert.equal(promptedBeforeRetry, false);
+        pickerRef.handleInput("\u001b");
+        await runPromise;
+        assertNoRemoteMutation(f);
+        assert.equal(existsSync(parent.layout.localJsonlPath), false);
+        assert.equal(existsSync(child.layout.localJsonlPath), false);
+        assert.equal(existsSync(parent.bodyPath), true);
+        assert.equal(existsSync(child.bodyPath), true);
+        assert.equal(existsSync(parent.summaryPath), true);
+        assert.equal(existsSync(child.summaryPath), true);
+        assert.equal(existsSync(child.companionPaths[childCompanion]!), true);
+      }));

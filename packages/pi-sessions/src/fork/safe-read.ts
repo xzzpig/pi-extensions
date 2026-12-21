@@ -15,6 +15,8 @@ import { resolveArchiveLocation } from "./storage/config.ts";
 import type { FileIdentity } from "./file-identity.ts";
 import { hostCapabilities } from "./host-capabilities.ts";
 import { readGuardedFd } from "./guarded-fd-read.ts";
+import { noteRead } from "./io-probe.ts";
+import { JsonlLineSplitter } from "./jsonl-lines.ts";
 
 function sessionRootFor(file: string): string {
   const location = resolveArchiveLocation({ validateOverlap: false });
@@ -109,7 +111,7 @@ export function readSdkHeaderId(
     const root = realpathSync(sessionRootFor(file));
     const decoder = new StringDecoder("utf8");
     const buffer = Buffer.allocUnsafe(64 * 1024);
-    let pending = "";
+    let result: { valid: boolean; id?: string } | undefined;
     const candidate = (
       line: string,
     ): { valid: boolean; id?: string } | undefined => {
@@ -126,23 +128,40 @@ export function readSdkHeaderId(
         return undefined;
       }
     };
+    const splitter = new JsonlLineSplitter({
+      decoder: {
+        write: (chunk) => decoder.write(chunk),
+        end: () => decoder.end(),
+      },
+      onLine(line) {
+        const decision = candidate(line);
+        if (!decision) return false;
+        result = decision;
+        return true;
+      },
+      onChunk(decodedChars, checkedChars) {
+        noteRead({
+          kind: "lineSplit",
+          path: file,
+          source: "sdk-header",
+          decodedChars,
+          checkedChars,
+        });
+      },
+    });
     while (true) {
       const part = relative(root, realpathSync(`/proc/self/fd/${fd}`));
       if (part === ".." || part.startsWith(`..${sep}`) || isAbsolute(part))
         return undefined;
       const n = readSync(fd, buffer, 0, buffer.length, null);
-      pending += n === 0 ? decoder.end() : decoder.write(buffer.subarray(0, n));
-      let newline: number;
-      while ((newline = pending.indexOf("\n")) !== -1) {
-        const result = candidate(pending.slice(0, newline));
-        if (result) return result.valid ? result.id : undefined;
-        pending = pending.slice(newline + 1);
-      }
       if (n === 0) {
-        const result = candidate(pending);
-        return result?.valid ? result.id : undefined;
+        splitter.finish();
+        break;
       }
+      splitter.push(buffer.subarray(0, n));
+      if (splitter.stopped) break;
     }
+    return result?.valid ? result.id : undefined;
   } catch {
     return undefined;
   } finally {

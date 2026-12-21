@@ -14,13 +14,10 @@ import { resolve } from "node:path";
 
 import { twinPaths } from "./paths.ts";
 import type { OperationKind, SubtreePlan } from "./fork/subtree-plan.ts";
-import { parseQuery } from "./search.ts";
+import { PickerRows, type PickerRowsInput } from "./fork/picker-rows.ts";
 import {
-	buildRows,
 	descendantCounts,
 	descendantRecords,
-	filterRecords,
-	parentPaths,
 	type TreeRow,
 } from "./sessions.ts";
 import type {
@@ -51,10 +48,13 @@ function nextIn<T>(values: readonly T[], current: T): T {
 export class PickerState {
 	/** Every loaded record; the archive filter narrows the view, not this list. */
 	private records: SessionRecord[];
+	private readonly rowCache = new PickerRows();
 	/** Resolved path of the session the session manager is writing. */
 	private readonly currentPath: string | undefined;
 	private readonly planFor: ((record: SessionRecord, kind: OperationKind) => SubtreePlan) | undefined;
 	private readonly planForAsync: ((record: SessionRecord, kind: OperationKind) => Promise<SubtreePlan> | undefined) | undefined;
+	/** Whether the currently published projection of a record is verified. */
+	private readonly isVerified: ((record: SessionRecord) => boolean) | undefined;
 	/** Resolved path of the selected row; undefined when nothing is selected. */
 	private selectedKey: string | undefined;
 	/** Last valid row index, used to clamp when the selected path disappears. */
@@ -76,9 +76,10 @@ export class PickerState {
 	private loadingLoadedValue = 0;
 	private loadingTotalValue = 0;
 
-	constructor(records: SessionRecord[], currentFile: string | undefined, _currentCwd: string, planFor?: (record: SessionRecord, kind: OperationKind) => SubtreePlan, planForAsync?: (record: SessionRecord, kind: OperationKind) => Promise<SubtreePlan> | undefined) {
+	constructor(records: SessionRecord[], currentFile: string | undefined, _currentCwd: string, planFor?: (record: SessionRecord, kind: OperationKind) => SubtreePlan, planForAsync?: (record: SessionRecord, kind: OperationKind) => Promise<SubtreePlan> | undefined, isVerified?: (record: SessionRecord) => boolean) {
 		this.planFor = planFor;
 		this.planForAsync = planForAsync;
+		this.isVerified = isVerified;
 		this.records = records;
 		this.currentPath = currentFile === undefined ? undefined : resolve(currentFile);
 		this.selectedKey = this.currentPath;
@@ -87,35 +88,43 @@ export class PickerState {
 	/** Replace the loaded records, e.g. after archiving refreshed the trees. */
 	setRecords(records: SessionRecord[]): void {
 		this.records = records;
+		this.rowCache.invalidateRecords();
 	}
 
 	setQuery(query: string): void {
+		const changed = query !== this.queryText || (query === "" && this.fullTextValue);
 		this.queryText = query;
 		if (!query) this.fullTextValue = false;
+		if (changed) this.rowCache.clearAnchor();
 	}
 
 	get fullText(): boolean { return this.fullTextValue; }
-	toggleFullText(): void { this.fullTextValue = !this.fullTextValue; }
+	toggleFullText(): void { this.fullTextValue = !this.fullTextValue; this.rowCache.clearAnchor(); }
 
 	cycleScope(): void {
 		this.scopeValue = this.scopeValue === "current" ? "all" : "current";
+		this.rowCache.clearAnchor();
 	}
 
 	cycleSort(): void {
 		this.sortMode = nextIn(SORT_ORDER, this.sortMode);
+		this.rowCache.clearAnchor();
 	}
 
 	cycleArchiveFilter(): void {
 		this.archiveFilterValue = nextIn(ARCHIVE_FILTER_ORDER, this.archiveFilterValue);
+		this.rowCache.clearAnchor();
 	}
 
 	/** Start on a given archive filter, e.g. from `/sessions archived`. */
 	setArchiveFilter(filter: ArchiveFilter): void {
 		this.archiveFilterValue = filter;
+		this.rowCache.clearAnchor();
 	}
 
 	toggleNamed(): void {
 		this.namedOnlyValue = !this.namedOnlyValue;
+		this.rowCache.clearAnchor();
 	}
 
 	togglePath(): void {
@@ -131,6 +140,8 @@ export class PickerState {
 		const modes: readonly ExpansionMode[] = ["collapsed", "children", "all"];
 		this.expansionModeValue = modes[(modes.indexOf(this.expansionModeValue) + 1) % modes.length]!;
 		this.expandOverrides.clear();
+		this.rowCache.invalidateOverrides();
+		this.rowCache.clearAnchor();
 	}
 
 	/**
@@ -144,6 +155,8 @@ export class PickerState {
 		if (next === this.expansionModeValue) return;
 		this.expansionModeValue = next;
 		this.expandOverrides.clear();
+		this.rowCache.invalidateOverrides();
+		this.rowCache.clearAnchor();
 	}
 
 	/**
@@ -157,6 +170,8 @@ export class PickerState {
 		const path = row.record.info.path;
 		if (this.isExpanded(path) === expanded) return;
 		this.expandOverrides.set(path, expanded);
+		this.rowCache.invalidateOverrides();
+		this.rowCache.clearAnchor();
 	}
 
 	/** Toggle the selected row; retained for a future row key binding. */
@@ -169,6 +184,7 @@ export class PickerState {
 	/** Clear the list and show the loading line while the owner reloads. */
 	beginLoading(): void {
 		this.records = [];
+		this.rowCache.invalidateRecords();
 		this.loadingValue = true;
 		this.loadingPhaseValue = "live";
 		this.loadingLoadedValue = 0;
@@ -184,6 +200,7 @@ export class PickerState {
 
 	finishLoading(records: SessionRecord[]): void {
 		this.records = records;
+		this.rowCache.invalidateRecords();
 		this.loadingValue = false;
 		this.loadingPhaseValue = "live";
 		this.loadingLoadedValue = 0;
@@ -192,36 +209,32 @@ export class PickerState {
 
 	failLoading(): void {
 		this.loadingValue = false;
-	}
-
-	/** Records the current view can show: subagents only in the `all` preset. */
-	private visibleRecords(): SessionRecord[] {
-		if (this.expansionModeValue === "all") return this.records;
-		return this.records.filter((record) => record.relation !== "subagent");
-	}
-
-	/** The preset's base expansion plus the user's per-row overrides. */
-	private effectiveExpanded(visible: SessionRecord[]): Set<string> {
-		const expanded = new Set<string>();
-		if (this.expansionModeValue === "all") {
-			for (const path of parentPaths(this.records)) expanded.add(path);
-		} else if (this.expansionModeValue === "children") {
-			for (const path of parentPaths(visible)) expanded.add(path);
-		}
-		for (const [path, value] of this.expandOverrides) {
-			if (value) expanded.add(path);
-			else expanded.delete(path);
-		}
-		return expanded;
+		this.rowCache.invalidateRecords();
 	}
 
 	/** Move the selection by `delta` rows, stopping at the list boundaries. */
 	move(delta: number): void {
+		this.rowCache.noteUserSelection();
 		const rows = this.rows();
 		if (rows.length === 0) return;
 		const current = rows.findIndex((row) => resolve(row.record.info.path) === this.selectedKey);
 		const next = Math.max(0, Math.min(rows.length - 1, current + delta));
 		this.select(rows, next);
+	}
+
+	private rowInput(): PickerRowsInput {
+		return {
+			records: this.records,
+			query: this.queryText,
+			fullText: this.fullTextValue,
+			archiveFilter: this.archiveFilterValue,
+			scope: this.scopeValue,
+			namedOnly: this.namedOnlyValue,
+			sort: this.sortMode,
+			expansionMode: this.expansionModeValue,
+			expandOverrides: this.expandOverrides,
+			isVerified: this.isVerified,
+		};
 	}
 
 	/**
@@ -230,37 +243,42 @@ export class PickerState {
 	 * yet is kept instead of being clobbered by the first partial batch.
 	 */
 	rows(): TreeRow[] {
-		const query = parseQuery(this.queryText);
-		const visible = this.visibleRecords();
-		const rows = buildRows(
-			filterRecords(visible, {
-				archiveFilter: this.archiveFilterValue,
-				namedOnly: this.namedOnlyValue,
-				query,
-			}),
-			{
-				query,
-				sort: this.sortMode,
-				expand: this.effectiveExpanded(visible),
-				descendantCounts: descendantCounts(this.records),
-			},
+		const input = this.rowInput();
+		const rows = this.rowCache.rows(input);
+		const selection = this.rowCache.resolveSelection(
+			input,
+			rows,
+			this.selectedKey,
+			this.selectedIndex,
+			this.loadingValue,
 		);
-		if (rows.length === 0) {
-			if (!this.loadingValue) {
-				this.selectedKey = undefined;
-				this.selectedIndex = 0;
-			}
-			return rows;
-		}
-		const found = rows.findIndex((row) => resolve(row.record.info.path) === this.selectedKey);
-		if (found >= 0) this.select(rows, found);
-		else if (!this.loadingValue) this.select(rows, Math.min(this.selectedIndex, rows.length - 1));
+		this.selectedKey = selection.selectedKey;
+		this.selectedIndex = selection.selectedIndex;
 		return rows;
 	}
 
 	selectedRow(): TreeRow | undefined {
 		const rows = this.rows();
 		return rows.length === 0 ? undefined : rows[this.selectedIndex];
+	}
+
+	/** Capture the selected path/identity before a same-range Full reload. */
+	captureSelectionAnchor(): void {
+		const row = this.selectedRow();
+		this.rowCache.captureAnchor(this.rowInput(), row?.record);
+	}
+
+	clearSelectionAnchor(): void {
+		this.rowCache.clearAnchor();
+	}
+
+	/** Any user operation on the current (possibly temporary) row cancels anchoring. */
+	noteUserAction(): void {
+		this.rowCache.noteUserSelection();
+	}
+
+	noteVerificationFailure(record: SessionRecord): void {
+		this.rowCache.failAnchor(record);
 	}
 
 	/** True for the session file the session manager is still writing. */
@@ -346,7 +364,7 @@ export class PickerState {
 
 	/** True when the row at `path` has its children rendered. */
 	isExpanded(path: string): boolean {
-		return this.effectiveExpanded(this.visibleRecords()).has(path);
+		return this.rowCache.isExpanded(this.rowInput(), path);
 	}
 
 	get expansionMode(): ExpansionMode {

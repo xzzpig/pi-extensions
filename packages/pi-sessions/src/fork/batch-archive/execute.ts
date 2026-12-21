@@ -1,5 +1,6 @@
 import { hasProtectedCompanion } from "../companions.ts";
 import { sameFile } from "../file-identity.ts";
+import { noteRead } from "../io-probe.ts";
 import { publishMutation } from "../mutation-events.ts";
 import { beginMutation } from "../mutation-log.ts";
 import { executeRemoteArchivePlans } from "../remote-operations.ts";
@@ -15,7 +16,7 @@ import {
   createLocalHost,
   prepare,
   releaseBatchIndex,
-  scan,
+  scanRoot,
   unchanged,
   type preview,
 } from "./plan.ts";
@@ -145,13 +146,20 @@ export async function execute(
           },
         ): HostSnapshot {
           emitTree("verify", treeIndex, { path: tree.root });
+          noteRead({
+            kind: "batchCheckpoint",
+            path: tree.root,
+            checkpoint:
+              check?.endCheckpoint === "beforeWrite" ? "beforeWrite" : "verify",
+            paths: paths.length,
+          });
           const snapshot = readHost("verify");
           checkTarget(snapshot);
           const fresh =
             statSync(dir, { throwIfNoEntry: false }) &&
-            scan(dir, req, index, { current: snapshot.current }).find(
-              (t) => t.root === tree.root,
-            );
+            scanRoot(dir, req, index, tree.root, {
+              current: snapshot.current,
+            });
           if (
             !fresh ||
             fresh.reason ||

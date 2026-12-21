@@ -16,9 +16,11 @@ import {
   hydrateSidecar,
   readSidecar,
   rebuildSidecar,
+  rebuildSidecarSync,
   sidecarPath,
 } from "../../src/fork/archive-sidecar.ts";
 import { clearLiteCache } from "../../src/fork/lite-session-info.ts";
+import { setReadProbe, type ProbeEvent } from "../../src/fork/io-probe.ts";
 
 function env(): { dir: string; old: string | undefined } {
   const dir = mkdtempSync(join(tmpdir(), "sidecar-")),
@@ -536,6 +538,91 @@ test("sidecars round-trip lite timestamp fallback, whitespace names and preview 
       assert.equal(hydrated.firstMessage, lite.firstMessage);
       assert.ok((hydrated.firstMessage?.length ?? 0) <= 4096);
     }
+  } finally {
+    cleanup(dir, old);
+  }
+});
+
+
+test("long multi-block archive scans certify linearly and torn tails stay pending", async () => {
+  const { dir, old } = env();
+  try {
+    const base = join(dir, "sessions-archive", "A");
+    mkdirSync(base, { recursive: true });
+    const file = join(base, "long.jsonl");
+    const header = JSON.stringify({
+      type: "session",
+      version: 3,
+      id: "long-id",
+      cwd: "/project",
+      timestamp: "2025-01-01",
+    });
+    const beforeContent =
+      '{"type":"message","id":"m","message":{"role":"user","content":"';
+    const initial = "preview-汉字🙂-";
+    const prefixBytes =
+      Buffer.byteLength(`${header}\r\n`) +
+      Buffer.byteLength(beforeContent) +
+      Buffer.byteLength(initial);
+    const pad = 65535 - prefixBytes;
+    assert.ok(pad > 0);
+    const content = `${initial}${"a".repeat(pad)}汉字🙂${"b".repeat(200 * 1024)}`;
+    writeFileSync(file, `${header}\r\n${beforeContent}${content}"}}\r\n`);
+
+    const asyncEvents: ProbeEvent[] = [];
+    let stop = setReadProbe((event) => asyncEvents.push(event));
+    let result;
+    try {
+      result = await rebuildSidecar(file);
+    } finally {
+      stop();
+    }
+    assert.equal(result.status, "written");
+    assert.equal(result.info?.messageCount, 1);
+    const sidecar = readSidecar(file);
+    assert.ok(sidecar);
+    const hydrated = hydrateSidecar(file, sidecar);
+    assert.equal(hydrated.firstMessage?.startsWith("preview-汉字🙂-"), true);
+    assert.equal(hydrated.messageCount, 1);
+    const asyncSplits = asyncEvents.filter(
+      (event): event is Extract<ProbeEvent, { kind: "lineSplit" }> =>
+        event.kind === "lineSplit" && event.source === "lite-async",
+    );
+    assert.ok(asyncSplits.length >= 4);
+    assert.ok(
+      asyncSplits.every((event) => event.checkedChars <= event.decodedChars),
+    );
+    assert.ok(
+      asyncSplits.reduce((sum, event) => sum + event.checkedChars, 0) <=
+        asyncSplits.reduce((sum, event) => sum + event.decodedChars, 0),
+    );
+
+    rmSync(sidecarPath(file));
+    const syncEvents: ProbeEvent[] = [];
+    stop = setReadProbe((event) => syncEvents.push(event));
+    try {
+      result = rebuildSidecarSync(file);
+    } finally {
+      stop();
+    }
+    assert.equal(result.status, "written");
+    const syncSplits = syncEvents.filter(
+      (event): event is Extract<ProbeEvent, { kind: "lineSplit" }> =>
+        event.kind === "lineSplit" && event.source === "lite-sync",
+    );
+    assert.ok(syncSplits.length >= 4);
+    assert.ok(
+      syncSplits.every((event) => event.checkedChars <= event.decodedChars),
+    );
+
+    const torn = join(base, "torn.jsonl");
+    writeFileSync(
+      torn,
+      `${header}\n${beforeContent}${content}"}}\n{"partial"`,
+    );
+    const pending = await rebuildSidecar(torn);
+    assert.equal(pending.status, "pending");
+    assert.equal(existsSync(sidecarPath(torn)), false);
   } finally {
     cleanup(dir, old);
   }

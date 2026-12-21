@@ -1,5 +1,10 @@
 import { checkCompanions } from "./storage/remote-companion-check.ts";
 import {
+  invalidateRemoteBrowseSummary,
+  isRemoteSummaryReused,
+  verifyReusedRemoteSummary,
+} from "./storage/browse-summary-cache.ts";
+import {
   constants,
   closeSync,
   fstatSync,
@@ -18,6 +23,7 @@ import {
 } from "./rclone/client.ts";
 import { noteGuard } from "./guard-probe.ts";
 import { noteRead } from "./io-probe.ts";
+import { createTextDecoder, JsonlLineSplitter } from "./jsonl-lines.ts";
 import { openVerified } from "./safe-read.ts";
 import {
   assertDistinctSessionRoots,
@@ -33,15 +39,33 @@ interface TextEntry {
   ino: number;
   text: string;
   remoteFingerprint?: string;
+  remoteRef?: NonNullable<SessionRecord["remote"]>;
+}
+interface PassEntry {
+  round: number;
+  text: string;
+  realPath?: string;
+  dev?: number;
+  ino?: number;
+  size?: number;
+  mtimeMs?: number;
+  remoteFingerprint?: string;
+  remoteRef?: NonNullable<SessionRecord["remote"]>;
 }
 export interface FullTextScanOptions {
   acceptRemote?: () => boolean;
   signal?: AbortSignal;
   requestId?: string;
   readBlock?: (read: () => Promise<number>) => Promise<number>;
+  /** Queue round for a Picker verification; stale scans cannot overwrite newer bodies. */
+  round?: number;
 }
 export interface FullTextStoreOptions {
   remoteClient?: RcloneClient;
+}
+interface RemoteOperation {
+  readonly key: string;
+  readonly remoteRef: NonNullable<SessionRecord["remote"]>;
 }
 export class FullTextCapabilityError extends Error {}
 let nextScan = 0;
@@ -204,9 +228,17 @@ function messageText(line: string): string | undefined {
 /** Per-picker cache; source records never retain bodies after the caller releases projections. */
 export class FullTextStore {
   private readonly bodies = new Map<string, TextEntry>();
+  private readonly passes = new Map<string, PassEntry>();
+  private projectedRecords = new WeakMap<
+    SessionRecord,
+    { text: string; record: SessionRecord }
+  >();
+  private projectedVerified = new WeakMap<SessionRecord, boolean>();
   private readonly remoteClient?: RcloneClient;
   private remoteClientInstance?: RcloneClient;
   private epochValue = 0;
+  private roundValue = 0;
+  private readonly remoteOperations = new Map<string, RemoteOperation>();
 
   constructor(options: FullTextStoreOptions = {}) {
     this.remoteClient = options.remoteClient;
@@ -224,31 +256,115 @@ export class FullTextStore {
   get size(): number {
     return this.bodies.size;
   }
+  get verificationRound(): number {
+    return this.roundValue;
+  }
   clear(): void {
     this.epochValue++;
+    this.remoteOperations.clear();
     this.bodies.clear();
+    this.passes.clear();
+    this.projectedRecords = new WeakMap();
+    this.projectedVerified = new WeakMap();
   }
-  has(record: SessionRecord): boolean {
+  /** Start a Picker verification round; cached bodies remain pending input. */
+  beginVerificationRound(): number {
+    this.roundValue++;
+    this.passes.clear();
+    return this.roundValue;
+  }
+  private deleteCached(key: string): void {
+    this.bodies.delete(key);
+    this.passes.delete(key);
+  }
+  has(record: SessionRecord, context?: "project"): boolean {
     const key = recordKey(record),
       entry = this.bodies.get(key);
     if (!entry) return false;
     if (record.remote !== undefined) {
+      noteRead({
+        kind: "fullTextVerifyTask",
+        path: record.info.path,
+        source: "has",
+      });
       const fingerprint = remoteFingerprint(record);
       if (fingerprint === undefined || entry.remoteFingerprint !== fingerprint) {
-        this.bodies.delete(key);
+        this.deleteCached(key);
         return false;
       }
       return true;
     }
     if (entry.remoteFingerprint !== undefined) {
-      this.bodies.delete(key);
+      this.deleteCached(key);
       return false;
     }
     const current = identity(record);
     if (!current || !sameIdentity(entry, current)) {
-      this.bodies.delete(key);
+      this.deleteCached(key);
       return false;
     }
+    noteRead({
+      kind: "fullTextVerifyTask",
+      path: record.info.path,
+      source: "has",
+    });
+    let fd: number | undefined;
+    try {
+      assertDistinctSessionRoots();
+      if (context === "project")
+        noteRead({ kind: "fullTextProjectOpen", path: record.info.path });
+      fd = openVerified(record.info.path, constants.O_RDONLY, {
+        path: key,
+        ...current,
+      });
+      if (descriptorInside(fd, record, current)) return true;
+    } catch {
+      /* Treat a changed or unverifiable descriptor as a miss. */
+    } finally {
+      if (fd !== undefined) closeSync(fd);
+    }
+    this.deleteCached(key);
+    return false;
+  }
+  /** Verify a cached body for a Picker queue task without project-side probes. */
+  verifyCached(record: SessionRecord): boolean {
+    const key = recordKey(record);
+    const entry = this.bodies.get(key);
+    if (!entry) {
+      this.passes.delete(key);
+      return false;
+    }
+    if (record.remote !== undefined) {
+      noteRead({
+        kind: "fullTextVerifyTask",
+        path: record.info.path,
+        source: "queue",
+      });
+      const fingerprint = remoteFingerprint(record);
+      if (
+        fingerprint === undefined ||
+        entry.remoteFingerprint !== fingerprint ||
+        entry.remoteRef !== record.remote
+      ) {
+        this.deleteCached(key);
+        return false;
+      }
+      return true;
+    }
+    if (entry.remoteFingerprint !== undefined) {
+      this.deleteCached(key);
+      return false;
+    }
+    const current = identity(record);
+    if (!current || !sameIdentity(entry, current)) {
+      this.deleteCached(key);
+      return false;
+    }
+    noteRead({
+      kind: "fullTextVerifyTask",
+      path: record.info.path,
+      source: "queue",
+    });
     let fd: number | undefined;
     try {
       assertDistinctSessionRoots();
@@ -262,8 +378,227 @@ export class FullTextStore {
     } finally {
       if (fd !== undefined) closeSync(fd);
     }
-    this.bodies.delete(key);
+    this.deleteCached(key);
     return false;
+  }
+  private beginRemoteOperation(
+    key: string,
+    remoteRef: NonNullable<SessionRecord["remote"]>,
+  ): RemoteOperation {
+    const token: RemoteOperation = { key, remoteRef };
+    this.remoteOperations.set(key, token);
+    return token;
+  }
+  private ownsRemoteOperation(
+    key: string,
+    token: RemoteOperation,
+  ): boolean {
+    return this.remoteOperations.get(key) === token;
+  }
+  private finishRemoteOperation(
+    key: string,
+    token: RemoteOperation,
+  ): void {
+    if (this.remoteOperations.get(key) === token)
+      this.remoteOperations.delete(key);
+  }
+  /**
+   * Verify a cached remote body in a queue task. Reused browse summaries are
+   * compared against a fresh summary read before the cached body may be used.
+   */
+  async verifyCachedRemote(
+    record: SessionRecord,
+    signal?: AbortSignal,
+  ): Promise<boolean> {
+    const remote = record.remote;
+    if (!remote || !isRemoteSummaryReused(remote))
+      return this.verifyCached(record);
+    if (!remote.summary || record.actionable === false) return false;
+    const key = recordKey(record);
+    const entry = this.bodies.get(key);
+    const fingerprint = remoteFingerprint(record);
+    if (
+      !entry ||
+      entry.remoteFingerprint === undefined ||
+      entry.remoteFingerprint !== fingerprint ||
+      entry.remoteRef !== remote
+    )
+      return false;
+    const operation = this.beginRemoteOperation(key, remote);
+    try {
+      await verifyReusedRemoteSummary(
+        this.remoteClientForScan(),
+        remote,
+        signal,
+        { invalidateCacheOnError: false },
+      );
+      if (
+        !this.ownsRemoteOperation(key, operation) ||
+        this.bodies.get(key) !== entry ||
+        entry.remoteRef !== remote ||
+        remoteFingerprint(record) !== fingerprint
+      )
+        return false;
+      return this.verifyCached(record);
+    } catch (error) {
+      // A cancelled or superseded verification must not revoke a newer
+      // verification/scan result that already owns this key.
+      if (
+        this.ownsRemoteOperation(key, operation) &&
+        this.bodies.get(key) === entry &&
+        entry.remoteRef === remote
+      ) {
+        this.deleteCached(key);
+        invalidateRemoteBrowseSummary(remote);
+      }
+      throw error;
+    } finally {
+      this.finishRemoteOperation(key, operation);
+    }
+  }
+  markVerified(
+    record: SessionRecord,
+    round: number,
+    text?: string,
+  ): boolean {
+    if (round !== this.roundValue) return false;
+    const key = recordKey(record);
+    const entry = this.bodies.get(key);
+    if (!entry) return false;
+    const bodyText = text ?? entry.text;
+    if (record.remote !== undefined) {
+      const fingerprint = remoteFingerprint(record);
+      if (
+        fingerprint === undefined ||
+        entry.remoteFingerprint !== fingerprint ||
+        entry.remoteRef !== record.remote
+      )
+        return false;
+      this.passes.set(key, {
+        round,
+        text: bodyText,
+        remoteFingerprint: fingerprint,
+        remoteRef: record.remote,
+      });
+      return true;
+    }
+    if (entry.remoteFingerprint !== undefined) return false;
+    const published = record.physicalIdentity;
+    if (
+      !published ||
+      entry.realPath !== published.realPath ||
+      entry.dev !== published.dev ||
+      entry.ino !== published.ino ||
+      entry.size !== published.size ||
+      entry.mtimeMs !== published.mtimeMs
+    )
+      return false;
+    this.passes.set(key, {
+      round,
+      text: bodyText,
+      realPath: entry.realPath,
+      dev: entry.dev,
+      ino: entry.ino,
+      size: entry.size,
+      mtimeMs: entry.mtimeMs,
+    });
+    return true;
+  }
+  private verifiedText(record: SessionRecord): string | undefined {
+    const key = recordKey(record);
+    const pass = this.passes.get(key);
+    if (!pass || pass.round !== this.roundValue) return undefined;
+    if (record.remote !== undefined) {
+      const fingerprint = remoteFingerprint(record);
+      if (
+        fingerprint === undefined ||
+        pass.remoteRef !== record.remote ||
+        pass.remoteFingerprint !== fingerprint
+      ) {
+        this.passes.delete(key);
+        return undefined;
+      }
+      return pass.text;
+    }
+    if (pass.remoteFingerprint !== undefined) {
+      this.passes.delete(key);
+      return undefined;
+    }
+    const published = record.physicalIdentity;
+    if (
+      !published ||
+      pass.realPath !== published.realPath ||
+      pass.dev !== published.dev ||
+      pass.ino !== published.ino ||
+      pass.size !== published.size ||
+      pass.mtimeMs !== published.mtimeMs
+    ) {
+      this.passes.delete(key);
+      return undefined;
+    }
+    return pass.text;
+  }
+  isVerified(record: SessionRecord): boolean {
+    return this.verifiedText(record) !== undefined;
+  }
+  /** Pure-memory projection for Picker renders; never checks or opens files. */
+  projectVerified(
+    records: readonly SessionRecord[],
+    enabled: boolean,
+  ): SessionRecord[] {
+    return records.map((record) => {
+      const body = enabled ? this.verifiedText(record) : undefined;
+      const verified = body !== undefined;
+      const text = body ?? record.titleText ?? "";
+      const prior = this.projectedRecords.get(record);
+      let projected: SessionRecord;
+      if (prior && prior.text === text) {
+        projected = prior.record;
+      } else {
+        if (prior) this.projectedVerified.set(prior.record, false);
+        projected =
+          record.info.allMessagesText === text
+            ? record
+            : { ...record, info: { ...record.info, allMessagesText: text } };
+        this.projectedRecords.set(record, { text, record: projected });
+      }
+      this.projectedVerified.set(projected, verified);
+      return projected;
+    });
+  }
+  /** Whether `record` is the currently published projection of a verified body. */
+  isProjectedVerified(record: SessionRecord): boolean {
+    return this.projectedVerified.get(record) === true;
+  }
+  /** Remove a cached body for a record removed from the active scope. */
+  discardBody(record: SessionRecord): void {
+    const key = recordKey(record);
+    const entry = this.bodies.get(key);
+    if (!entry) {
+      this.passes.delete(key);
+      return;
+    }
+    if (record.remote !== undefined) {
+      const fingerprint = remoteFingerprint(record);
+      if (
+        fingerprint !== undefined &&
+        entry.remoteFingerprint === fingerprint &&
+        entry.remoteRef === record.remote
+      )
+        this.deleteCached(key);
+      return;
+    }
+    const published = record.physicalIdentity;
+    if (
+      published &&
+      entry.remoteFingerprint === undefined &&
+      entry.realPath === published.realPath &&
+      entry.dev === published.dev &&
+      entry.ino === published.ino &&
+      entry.size === published.size &&
+      entry.mtimeMs === published.mtimeMs
+    )
+      this.deleteCached(key);
   }
   project(
     records: readonly SessionRecord[],
@@ -271,20 +606,28 @@ export class FullTextStore {
   ): SessionRecord[] {
     return records.map((record) => {
       const text =
-        enabled && this.has(record)
+        enabled && this.has(record, "project")
           ? this.bodies.get(recordKey(record))!.text
           : (record.titleText ?? "");
       return { ...record, info: { ...record.info, allMessagesText: text } };
     });
   }
   forgetRemoteBody(remote: NonNullable<SessionRecord["remote"]>): void {
-    if (remote.summary)
-      this.bodies.delete(`${remote.layout.jsonlPath}\0${fingerprintForRemote(remote)}`);
+    if (!remote.summary) return;
+    const key = `${remote.layout.jsonlPath}\0${fingerprintForRemote(remote)}`;
+    if (this.bodies.get(key)?.remoteRef === remote) this.bodies.delete(key);
+    if (this.passes.get(key)?.remoteRef === remote) this.passes.delete(key);
+    // Revoke only an in-flight operation owned by this exact reference; a
+    // same-fingerprint successor keeps its own token for the shared key.
+    if (this.remoteOperations.get(key)?.remoteRef === remote)
+      this.remoteOperations.delete(key);
   }
   prune(records: readonly SessionRecord[]): void {
     const keys = new Set(records.map(recordKey));
     for (const key of this.bodies.keys())
-      if (!keys.has(key)) this.bodies.delete(key);
+      if (!keys.has(key)) this.deleteCached(key);
+    for (const key of this.passes.keys())
+      if (!keys.has(key)) this.passes.delete(key);
   }
   forgetText(
     paths: readonly string[],
@@ -315,7 +658,7 @@ export class FullTextStore {
         physical.has(entry.realPath) ||
         inodes.has(`${entry.dev}:${entry.ino}`)
       )
-        this.bodies.delete(path);
+        this.deleteCached(path);
     this.epochValue++;
   }
   forgetTextUnder(directories: readonly string[], incrementEpoch = true): void {
@@ -347,7 +690,7 @@ export class FullTextStore {
           ),
         )
       )
-        this.bodies.delete(path);
+        this.deleteCached(path);
     if (incrementEpoch) this.epochValue++;
   }
   applyMutation(result: MutationResult): void {
@@ -403,6 +746,7 @@ export class FullTextStore {
       scanId = `text-${++nextScan}`,
       requestId = options.requestId ?? scanId;
     noteRead({ path, kind: "scan", requestId, scanId });
+    noteRead({ path, kind: "fullTextVerifyTask", source: "scan" });
     let fd: number | undefined;
     try {
       noteGuard({
@@ -415,9 +759,23 @@ export class FullTextStore {
         ...expected,
       });
       const buffer = Buffer.alloc(64 * 1024),
-        decoder = new TextDecoder("utf-8", { ignoreBOM: true }),
         parts: string[] = [];
-      let pending = "";
+      const splitter = new JsonlLineSplitter({
+        decoder: createTextDecoder({ ignoreBOM: true }),
+        onLine(line) {
+          const text = messageText(line);
+          if (text) parts.push(text);
+        },
+        onChunk(decodedChars, checkedChars) {
+          noteRead({
+            kind: "lineSplit",
+            path,
+            source: "full-local",
+            decodedChars,
+            checkedChars,
+          });
+        },
+      });
       while (true) {
         options.signal?.throwIfAborted();
         assertDistinctSessionRoots();
@@ -440,26 +798,20 @@ export class FullTextStore {
         noteRead({ path, kind: "readBlock", requestId, scanId, bytesRead: n });
         options.signal?.throwIfAborted();
         if (!n) break;
-        pending += decoder.decode(buffer.subarray(0, n), { stream: true });
-        let at = pending.indexOf("\n");
-        while (at >= 0) {
-          const text = messageText(pending.slice(0, at));
-          if (text) parts.push(text);
-          pending = pending.slice(at + 1);
-          at = pending.indexOf("\n");
-        }
+        splitter.push(buffer.subarray(0, n));
       }
-      pending += decoder.decode();
-      if (pending) {
-        const text = messageText(pending);
-        if (text) parts.push(text);
-      }
+      splitter.finish();
       options.signal?.throwIfAborted();
       assertDistinctSessionRoots();
       if (epoch !== this.epochValue || !descriptorInside(fd, record, expected))
         return undefined;
       const text = parts.join(" ");
-      this.bodies.set(path, { ...expected, text });
+      if (
+        options.round === undefined ||
+        options.round === this.roundValue ||
+        !this.bodies.has(path)
+      )
+        this.bodies.set(path, { ...expected, text });
       return text;
     } catch (error) {
       options.signal?.throwIfAborted();
@@ -489,61 +841,100 @@ export class FullTextStore {
     if (fingerprint === undefined) return undefined;
     const client = this.remoteClientForScan();
     const layout = remote.layout;
-    const summary = remote.summary;
+    let summary = remote.summary;
     const key = recordKey(record);
     const epoch = this.epochValue;
-    if (options.acceptRemote) {
-      await checkCompanions(client, { layout, summary }, options.signal);
-      options.signal?.throwIfAborted();
-      if (epoch !== this.epochValue || !options.acceptRemote())
-        return undefined;
-    }
-    const expectedSize = summary.jsonl.size;
-    const decoder = new TextDecoder("utf-8", { ignoreBOM: true });
-    const parts: string[] = [];
-    let pending = "";
-    let offset = 0;
+    const operation = this.beginRemoteOperation(key, remote);
     try {
-      await client.catStream(layout.jsonlPath, (chunk) => {
-        offset += chunk.length;
-        if (offset > expectedSize)
-          throw new Error(`Remote session body exceeded summary size: ${layout.jsonlPath}`);
-        if (epoch !== this.epochValue) return;
-        pending += decoder.decode(chunk, { stream: true });
-        let at = pending.indexOf("\n");
-        while (at >= 0) {
-          const text = messageText(pending.slice(0, at));
-          if (text) parts.push(text);
-          pending = pending.slice(at + 1);
-          at = pending.indexOf("\n");
+      if (isRemoteSummaryReused(remote)) {
+        try {
+          summary = await verifyReusedRemoteSummary(
+            client,
+            remote,
+            options.signal,
+            { invalidateCacheOnError: false },
+          );
+        } catch (error) {
+          options.signal?.throwIfAborted();
+          if (this.ownsRemoteOperation(key, operation)) {
+            this.deleteCached(key);
+            invalidateRemoteBrowseSummary(remote);
+          }
+          throw error;
         }
-      }, options.signal ? { signal: options.signal } : {});
-      if (offset !== expectedSize)
-        throw new Error(
-          `Remote session body ended before summary size: ${layout.jsonlPath}`,
-        );
-      pending += decoder.decode();
-      if (pending) {
-        const text = messageText(pending);
-        if (text) parts.push(text);
       }
-      options.signal?.throwIfAborted();
-      if (epoch !== this.epochValue) return undefined;
-      if (options.acceptRemote && !options.acceptRemote()) return undefined;
-      const text = parts.join(" ");
-      this.bodies.set(key, {
-        size: expectedSize,
-        mtimeMs: Date.parse(summary.archivedAt),
-        realPath: layout.jsonlPath,
-        dev: 0,
-        ino: 0,
-        text,
-        remoteFingerprint: fingerprint,
+      if (!this.ownsRemoteOperation(key, operation)) return undefined;
+      if (options.acceptRemote) {
+        await checkCompanions(client, { layout, summary }, options.signal);
+        options.signal?.throwIfAborted();
+        if (!this.ownsRemoteOperation(key, operation)) return undefined;
+        if (epoch !== this.epochValue || !options.acceptRemote())
+          return undefined;
+      }
+      noteRead({
+        path: layout.jsonlPath,
+        kind: "fullTextVerifyTask",
+        source: "scan",
       });
-      return text;
-    } catch (error) {
-      options.signal?.throwIfAborted();
-      throw error;
+      const expectedSize = summary.jsonl.size;
+      const parts: string[] = [];
+      const splitter = new JsonlLineSplitter({
+        decoder: createTextDecoder({ ignoreBOM: true }),
+        onLine(line) {
+          const text = messageText(line);
+          if (text) parts.push(text);
+        },
+        onChunk(decodedChars, checkedChars) {
+          noteRead({
+            kind: "lineSplit",
+            path: layout.jsonlPath,
+            source: "full-remote",
+            decodedChars,
+            checkedChars,
+          });
+        },
+      });
+      let offset = 0;
+      try {
+        await client.catStream(layout.jsonlPath, (chunk) => {
+          offset += chunk.length;
+          if (offset > expectedSize)
+            throw new Error(`Remote session body exceeded summary size: ${layout.jsonlPath}`);
+          if (epoch !== this.epochValue) return;
+          splitter.push(chunk);
+        }, options.signal ? { signal: options.signal } : {});
+        if (offset !== expectedSize)
+          throw new Error(
+            `Remote session body ended before summary size: ${layout.jsonlPath}`,
+          );
+        splitter.finish();
+        options.signal?.throwIfAborted();
+        if (epoch !== this.epochValue) return undefined;
+        if (!this.ownsRemoteOperation(key, operation)) return undefined;
+        if (options.acceptRemote && !options.acceptRemote()) return undefined;
+        const text = parts.join(" ");
+        if (
+          options.round === undefined ||
+          options.round === this.roundValue ||
+          !this.bodies.has(key)
+        )
+          this.bodies.set(key, {
+            size: expectedSize,
+            mtimeMs: Date.parse(summary.archivedAt),
+            realPath: layout.jsonlPath,
+            dev: 0,
+            ino: 0,
+            text,
+            remoteFingerprint: fingerprint,
+            remoteRef: remote,
+          });
+        return text;
+      } catch (error) {
+        options.signal?.throwIfAborted();
+        throw error;
+      }
+    } finally {
+      this.finishRemoteOperation(key, operation);
     }
   }
 }

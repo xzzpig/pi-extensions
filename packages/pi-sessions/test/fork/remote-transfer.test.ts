@@ -2785,3 +2785,111 @@ test("interactive plans supplement unknown child sizes before restore or deletio
       assert.ok(valid.kind === "ok" && valid.sessions === 2);
     }
   }));
+
+test("strict restore and delete plans previews reject same-fingerprint summary overwrites before writes", () =>
+  withFixture(async (fixture) => {
+    const { planRemoteDelete, planRemoteRestore } = await import(
+      "../../src/fork/storage/remote-actions.ts"
+    );
+    const client = makeClient(fixture);
+    const layout = layoutFor(ID);
+    const body = seedSession(layout.localJsonlPath, ID, [
+      "strict expected title",
+    ]);
+    await archiveSessionToRemote(client, LOCATION, layout.localJsonlPath);
+    const remoteSummaryPath = remoteLocal(fixture, layout.summaryPath);
+    const remoteBodyPath = remoteLocal(fixture, layout.jsonlPath);
+    const originalSummaryText = readFileSync(remoteSummaryPath, "utf8");
+    const originalSummary = parseRemoteSummary(
+      originalSummaryText,
+      layout,
+    );
+    const jsonlStat = await client.stat(layout.jsonlPath);
+    const summaryStat = await client.stat(layout.summaryPath);
+    assert.ok(jsonlStat && summaryStat);
+    const expected = {
+      location: LOCATION,
+      layout,
+      summary: originalSummary,
+      jsonl: {
+        size: jsonlStat.Size,
+        modTime: jsonlStat.ModTime,
+        version: jsonlStat.ID,
+      },
+      summaryFile: {
+        size: summaryStat.Size,
+        modTime: summaryStat.ModTime,
+        version: summaryStat.ID,
+      },
+    };
+    const originalFile = fs.statSync(remoteSummaryPath);
+    const changed = {
+      ...originalSummary,
+      cwd: "/remote-projecX",
+    };
+    const changedText = serializeRemoteSummary(changed);
+    assert.equal(
+      Buffer.byteLength(changedText),
+      Buffer.byteLength(serializeRemoteSummary(originalSummary)),
+    );
+    writeFileSync(remoteSummaryPath, changedText);
+    fs.utimesSync(remoteSummaryPath, originalFile.atime, originalFile.mtime);
+    assert.equal(fs.statSync(remoteSummaryPath).size, summaryStat.Size);
+    clearLog(fixture);
+    const key = { slug, filename: layout.filename };
+    await assert.rejects(
+      planRemoteRestore(client, LOCATION, key, { expected }),
+      /changed/i,
+    );
+    await assert.rejects(
+      planRemoteDelete(client, LOCATION, key, { expected }),
+      /changed/i,
+    );
+    for (const action of [restoreRemoteSubtree, deleteRemoteSubtree]) {
+      await assert.rejects(
+        action(client, LOCATION, key, { expected }),
+        /changed/i,
+      );
+    }
+    assert.equal(
+      readInvocations(fixture).some(
+        (entry) =>
+          entry.command === "copyto" || entry.command === "deletefile",
+      ),
+      false,
+    );
+    assert.equal(existsSync(layout.localJsonlPath), false);
+    assert.equal(existsSync(remoteBodyPath), true);
+    assert.equal(existsSync(remoteSummaryPath), true);
+
+    const freshPlan = await planRemoteRestore(client, LOCATION, key);
+    assert.equal(freshPlan.kind, "ok");
+    if (freshPlan.kind !== "ok") return;
+    assert.equal(freshPlan.sessions, 1);
+    assert.equal(freshPlan.targets[0]!.summary.cwd, "/remote-projecX");
+
+    // Restoring the original summary allows a fresh strict plan/execution
+    // without relying on any browse cache.
+    writeFileSync(remoteSummaryPath, originalSummaryText);
+    fs.utimesSync(remoteSummaryPath, originalFile.atime, originalFile.mtime);
+    const restoredPlan = await planRemoteRestore(client, LOCATION, key);
+    assert.equal(restoredPlan.kind, "ok");
+    if (restoredPlan.kind !== "ok") return;
+    assert.equal(restoredPlan.targets[0]!.summary.cwd, "/remote-project");
+    const restored = await restoreRemoteSubtree(client, LOCATION, key, {
+      expected: {
+        location: LOCATION,
+        layout,
+        summary: restoredPlan.targets[0]!.summary,
+        jsonl: restoredPlan.targets[0]!.jsonl,
+        summaryFile: restoredPlan.targets[0]!.summaryFile,
+      },
+    });
+    assert.equal(restored.kind, "ok");
+    if (restored.kind !== "ok") return;
+    assert.equal(restored.sessions, 1);
+    assert.deepEqual(restored.installedJsonl, [layout.localJsonlPath]);
+    assert.equal(readFileSync(layout.localJsonlPath, "utf8"), body);
+    assert.equal(existsSync(remoteBodyPath), false);
+    assert.equal(existsSync(remoteSummaryPath), false);
+  }));

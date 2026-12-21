@@ -2,11 +2,20 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { threadId as mainThreadId } from "node:worker_threads";
-import { copyFileSync, existsSync, mkdirSync } from "node:fs";
-import { join } from "node:path";
+import {
+  chmodSync,
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+} from "node:fs";
+import { basename, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { fixture } from "./batch-fixture.ts";
-import { createLocalHost } from "../../src/fork/batch-archive/plan.ts";
+import {
+  createLocalHost,
+  preview,
+} from "../../src/fork/batch-archive/plan.ts";
+import { execute } from "../../src/fork/batch-archive/execute.ts";
 import {
   BatchCancelledError,
   startBatchRunner,
@@ -17,6 +26,16 @@ import type {
   HostSnapshotProvider,
 } from "../../src/fork/batch-archive/protocol.ts";
 import { subscribeMutations } from "../../src/fork/mutation-events.ts";
+import { cwdDirName } from "../../src/paths.ts";
+import {
+  clearProcessBrowseSummaryCache,
+  processBrowseSummaryCache,
+} from "../../src/fork/storage/browse-summary-cache.ts";
+import {
+  REMOTE_SUMMARY_VERSION,
+  remoteSessionLayout,
+  type RemoteSummary,
+} from "../../src/fork/storage/remote.ts";
 import type { MutationResult } from "../../src/fork/mutation-log.ts";
 
 function requestFor(req: {
@@ -407,5 +426,193 @@ test("execution stop lets the started tree finish and leaves later trees remaini
   assert.equal(result.remaining, 1);
   assert.equal(result.error, "");
   assert.ok(!existsSync(a) && existsSync(b));
+  await runner.closed;
+});
+
+test("runner close while awaiting authorization exits without writes", async (t) => {
+  const { add, req } = fixture(t);
+  const a = add("a");
+  const b = add("b");
+  const runner = startBatchRunner({
+    request: requestFor(req),
+    host: createLocalHost(req),
+  });
+  t.after(() => runner.close());
+  const summary = await runner.preview();
+  assert.equal(summary.treeCount, 2);
+  await runner.close();
+  await runner.closed;
+  assert.ok(existsSync(a) && existsSync(b));
+});
+
+test("execute releases batch partitions after refusal, stop, and host failure", async (t) => {
+  const { add, req } = fixture(t);
+  const a = add("a");
+  const b = add("b");
+  const c = add("c");
+
+  const refused = await preview(req);
+  assert.ok(refused.index.entries.size > 0);
+  assert.ok(refused.index.relation.partitions.size > 0);
+  const refusal = await execute(refused, {
+    permits: {
+      acquire: async () => ({ allowed: false, reason: "stopped" }),
+    },
+  });
+  assert.equal(refusal.completed, 0);
+  assert.equal(refusal.remaining, 3);
+  assert.equal(refused.index.entries.size, 0);
+  assert.equal(refused.index.relation.partitions.size, 0);
+  assert.ok(existsSync(a) && existsSync(b) && existsSync(c));
+
+  const stopped = await preview(req);
+  let permitsSeen = 0;
+  const stopResult = await execute(stopped, {
+    permits: {
+      acquire: async () => {
+        permitsSeen++;
+        return permitsSeen === 1
+          ? { allowed: true }
+          : { allowed: false, reason: "stopped" };
+      },
+    },
+  });
+  assert.equal(stopResult.completed, 1, stopResult.error);
+  assert.equal(stopResult.remaining, 2);
+  assert.equal(stopped.index.entries.size, 0);
+  assert.equal(stopped.index.relation.partitions.size, 0);
+  assert.ok(existsSync(b) && existsSync(c));
+
+  const failed = await preview(req);
+  const base = createLocalHost(req);
+  const failure = await execute(failed, {
+    host: {
+      snapshot(checkpoint) {
+        if (checkpoint === "verify") throw new Error("verify unavailable");
+        return base.snapshot(checkpoint);
+      },
+    },
+  });
+  assert.equal(failure.failed, 1);
+  assert.equal(failure.remaining, 1);
+  assert.equal(failed.index.entries.size, 0);
+  assert.equal(failed.index.relation.partitions.size, 0);
+  assert.ok(existsSync(b) && existsSync(c));
+});
+
+
+function seedWorkerBrowseCache(location = {
+  kind: "rclone" as const,
+  remote: "nas",
+  directory: "worker-cache",
+  target: "nas:worker-cache",
+}, layout = remoteSessionLayout(location, {
+  slug: "--example--",
+  filename: "cached.jsonl",
+})): void {
+  clearProcessBrowseSummaryCache();
+  const summary: RemoteSummary = {
+    version: REMOTE_SUMMARY_VERSION,
+    id: "cached-id",
+    idPresent: true,
+    idNegativeZero: false,
+    name: null,
+    cwd: "/example",
+    parentSessionPath: null,
+    parentPresent: false,
+    firstEntryId: null,
+    firstMessage: "cached",
+    created: "2020-01-01T00:00:00.000Z",
+    modified: "2020-01-01T00:00:00.000Z",
+    archivedAt: "2020-01-01T00:00:00.000Z",
+    messageCount: 1,
+    jsonl: { path: layout.jsonlRelative, size: 100 },
+    companions: [],
+  };
+  assert.equal(
+    processBrowseSummaryCache.store(location, layout, summary, {
+      size: 100,
+      modTime: "2020-01-01T00:00:00.000Z",
+    }),
+    true,
+  );
+}
+
+function withFakeWorkerRemote(dir: string): void {
+  const cli = join(dir, "rclone");
+  copyFileSync(
+    join(import.meta.dirname, "fixtures/fake-rclone.mjs"),
+    cli,
+  );
+  chmodSync(cli, 0o755);
+  process.env.PATH = `${dir}:${process.env.PATH ?? ""}`;
+  process.env.PI_SESSIONS_ARCHIVE_DIR = "rclone://nas/worker-cache";
+  process.env.FAKE_RCLONE_LOG = join(dir, "log");
+  process.env.FAKE_RCLONE_ROOT = join(dir, "remote");
+  mkdirSync(process.env.FAKE_RCLONE_ROOT, { recursive: true });
+  for (const key of Object.keys(process.env))
+    if (/^FAKE_RCLONE_(FAIL|HOOK|SLEEP|DELETE_THEN_FAIL)/.test(key))
+      delete process.env[key];
+}
+
+test("real worker remote batch invalidates main-thread browse summaries", async (t) => {
+  const { add, req, dir } = fixture(t);
+  const live = add("a");
+  withFakeWorkerRemote(dir);
+  const location = {
+    kind: "rclone" as const,
+    remote: "nas",
+    directory: "worker-cache",
+    target: "nas:worker-cache",
+  };
+  const layout = remoteSessionLayout(location, {
+    slug: cwdDirName(req.cwd),
+    filename: basename(live),
+  });
+  seedWorkerBrowseCache(location, layout);
+  assert.equal(processBrowseSummaryCache.size, 1);
+  const runner = startBatchRunner({
+    request: requestFor(req),
+    host: createLocalHost(req),
+  });
+  t.after(() => runner.close());
+  const previewed = await runner.preview();
+  assert.equal(previewed.treeCount, 1);
+  const result = await runner.execute();
+  assert.equal(result.completed, 1, result.error);
+  assert.equal(processBrowseSummaryCache.size, 0);
+  await runner.closed;
+});
+
+test("worker exit while executing clears main-thread browse summaries", async (t) => {
+  const { add, req } = fixture(t);
+  add("a");
+  add("b");
+  seedWorkerBrowseCache();
+  assert.equal(processBrowseSummaryCache.size, 1);
+  const base = createLocalHost(req);
+  let runner!: BatchRunner;
+  let terminated = false;
+  const host: HostSnapshotProvider = {
+    snapshot(checkpoint) {
+      if (checkpoint === "verify" && !terminated) {
+        terminated = true;
+        void (runner as unknown as { worker: { terminate(): Promise<number> } }).worker.terminate();
+      }
+      return base.snapshot(checkpoint);
+    },
+  };
+  runner = startBatchRunner({
+    request: requestFor(req),
+    host,
+  });
+  t.after(() => runner.close());
+  const previewed = await runner.preview();
+  assert.equal(previewed.treeCount, 2);
+  const result = await runner.execute();
+  assert.equal(terminated, true);
+  assert.ok(result.failed >= 1, JSON.stringify(result));
+  assert.match(result.error, /exited|terminated|Worker/i);
+  assert.equal(processBrowseSummaryCache.size, 0);
   await runner.closed;
 });

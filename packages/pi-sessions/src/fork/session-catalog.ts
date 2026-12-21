@@ -46,6 +46,7 @@ import {
   type RawId,
 } from "./lite-session-info.ts";
 import { noteRead } from "./io-probe.ts";
+import { InteractiveLocalProgress } from "./local-progress.ts";
 import { noteGuard } from "./guard-probe.ts";
 import { resolveParentReference } from "./parent-candidates.ts";
 import {
@@ -71,6 +72,11 @@ import {
   listRemoteSlugs,
   type RemoteCatalogEntry,
 } from "./storage/remote-catalog.ts";
+import {
+  markRemoteSummaryReused,
+  processBrowseSummaryCache,
+  type BrowseSummaryCache,
+} from "./storage/browse-summary-cache.ts";
 
 type LocalCatalogInfo = LiteSessionInfo & { archiveDate?: Date };
 interface RemoteCatalogInfo
@@ -318,7 +324,10 @@ function listingDate(value: string | undefined): Date {
   return new Date(Number.isFinite(time) ? time : NaN);
 }
 
-function remoteCatalogInfo(entry: RemoteCatalogEntry): RemoteCatalogInfo {
+function remoteCatalogInfo(
+  entry: RemoteCatalogEntry,
+  browseSummaryCache?: BrowseSummaryCache,
+): RemoteCatalogInfo {
   const { layout } = entry;
   const remote: RemoteSessionRef = {
     location: layout.location,
@@ -330,6 +339,8 @@ function remoteCatalogInfo(entry: RemoteCatalogEntry): RemoteCatalogInfo {
       ? {}
       : { summaryFile: entry.summaryFile }),
   };
+  if (entry.reusedSummary && browseSummaryCache !== undefined)
+    markRemoteSummaryReused(remote, browseSummaryCache);
   if (entry.summary === undefined) {
     const filename = layout.filename;
     const reason = entry.error ?? "Invalid remote session metadata";
@@ -391,9 +402,19 @@ function remoteCatalogInfo(entry: RemoteCatalogEntry): RemoteCatalogInfo {
 
 export class SessionCatalog {
   private readonly interactive: boolean;
+  private readonly browseSummaryCache: BrowseSummaryCache | undefined;
 
-  constructor({ interactive = false } = {}) {
+  constructor({
+    interactive = false,
+    browseSummaryCache,
+  }: {
+    interactive?: boolean;
+    browseSummaryCache?: BrowseSummaryCache;
+  } = {}) {
     this.interactive = interactive;
+    this.browseSummaryCache = interactive
+      ? (browseSummaryCache ?? processBrowseSummaryCache)
+      : undefined;
   }
 
   private readonly invalid = new WeakMap<RemoteSessionRef, RemoteCatalogInfo>();
@@ -442,6 +463,7 @@ export class SessionCatalog {
     const affected = new Set<RemoteSessionRef>();
     if (!error.definite) return affected;
     const { layout } = error.target;
+    this.browseSummaryCache?.invalidateEntry(layout.location, layout);
     const mark = (remote?: RemoteSessionRef) => {
       if (!remote || !this.matchesSnapshot(remote, error.target)) return;
       affected.add(remote);
@@ -634,11 +656,10 @@ export class SessionCatalog {
   ): Promise<string[]> {
     const cached = this.membership.get("archive");
     if (cached) return cached;
-    const slugs = await listRemoteSlugs(
-      client,
-      location,
-      options.signal === undefined ? {} : { signal: options.signal },
-    );
+    const slugs = await listRemoteSlugs(client, location, {
+      ...(options.signal === undefined ? {} : { signal: options.signal }),
+      browseSummaryCache: this.browseSummaryCache,
+    });
     options.signal?.throwIfAborted();
     this.membership.set("archive", slugs);
     return slugs;
@@ -714,6 +735,9 @@ export class SessionCatalog {
       if (this.interactive) await announce(0);
       const listOptions = {
         ...(this.interactive ? { onBrowseCount: announce } : {}),
+        ...(this.browseSummaryCache === undefined
+          ? {}
+          : { browseSummaryCache: this.browseSummaryCache }),
         ...(options.signal === undefined ? {} : { signal: options.signal }),
         ...(options.remoteBatchSize === undefined
           ? {}
@@ -722,7 +746,9 @@ export class SessionCatalog {
           batchEntries: readonly RemoteCatalogEntry[],
           progress: { loaded: number; total: number },
         ) => {
-          const batchInfos = batchEntries.map(remoteCatalogInfo);
+          const batchInfos = batchEntries.map((entry) =>
+            remoteCatalogInfo(entry, this.browseSummaryCache),
+          );
           items.push(...batchInfos);
           loaded.push(
             ...batchInfos.map((info) => ({
@@ -809,9 +835,9 @@ export class SessionCatalog {
     const completedTrees = new Set<Tree>();
     const twinHeaders = new Map<string, ReturnType<typeof hasSessionHeader>>();
     const parentIds = new Map<string, string | undefined>();
-    const infos = (): CatalogRecord[] =>
+    const infos = (rows = loaded): CatalogRecord[] =>
       this.merge(
-        loaded,
+        rows,
         options.archiveFilter,
         scope,
         cwd,
@@ -824,7 +850,30 @@ export class SessionCatalog {
         localArchiveRoot,
         remoteLocation !== undefined,
       );
+    const localProgress =
+      this.interactive && options.onProgress !== undefined
+        ? new InteractiveLocalProgress({
+            onProgress: options.onProgress,
+            snapshot: () => infos(),
+            signal: options.signal,
+          })
+        : undefined;
+    const publishLocal = async (
+      phase: Tree,
+      progress: CatalogProgress,
+      nonEmpty: boolean,
+    ): Promise<void> => {
+      if (localProgress) {
+        await localProgress.recordBatch(phase, progress, nonEmpty);
+        return;
+      }
+      await options.onProgress?.(infos(), progress);
+    };
+    try {
+    let firstPhase = true;
     for (const tree of sources) {
+      if (!firstPhase) await localProgress?.flush();
+      firstPhase = false;
       options.signal?.throwIfAborted();
       assertCatalogRoots();
       if (tree === "archive") {
@@ -898,22 +947,26 @@ export class SessionCatalog {
               if (current) batch.push(current);
             }
             loaded.push(...batch.map((info) => ({ tree, slug, info })));
-            await options.onProgress?.(infos(), {
-              loaded: Math.min(offset + 32, total),
-              total,
-              phase: tree,
-            });
+            await publishLocal(
+              tree,
+              {
+                loaded: Math.min(offset + 32, total),
+                total,
+                phase: tree,
+              },
+              batch.length > 0,
+            );
             await new Promise<void>((done) => setImmediate(done));
           }
           options.signal?.throwIfAborted();
           assertCatalogRoots();
           completedKeys.add(key);
           if (total === 0)
-            await options.onProgress?.(infos(), {
-              loaded: 0,
-              total: 0,
-              phase: tree,
-            });
+            await publishLocal(
+              tree,
+              { loaded: 0, total: 0, phase: tree },
+              false,
+            );
         } else {
           items = [];
           let archiveAlias = false;
@@ -930,6 +983,7 @@ export class SessionCatalog {
             .sort();
           for (let offset = 0; offset < files.length; offset += 32) {
             const batch = files.slice(offset, offset + 32);
+            const batchInfos: CatalogInfo[] = [];
             for (let start = 0; start < batch.length; start += 10) {
               options.signal?.throwIfAborted();
               assertCatalogRoots();
@@ -948,16 +1002,21 @@ export class SessionCatalog {
               options.signal?.throwIfAborted();
               assertCatalogRoots();
               for (const info of results)
-                if (info) {
-                  items.push(info);
-                  loaded.push({ tree, slug, info });
-                }
+                if (info) batchInfos.push(info);
             }
-            await options.onProgress?.(infos(), {
-              loaded: Math.min(offset + batch.length, files.length),
-              total: files.length,
-              phase: tree,
-            });
+            items.push(...batchInfos);
+            loaded.push(
+              ...batchInfos.map((info) => ({ tree, slug, info })),
+            );
+            await publishLocal(
+              tree,
+              {
+                loaded: Math.min(offset + batch.length, files.length),
+                total: files.length,
+                phase: tree,
+              },
+              batchInfos.length > 0,
+            );
             await new Promise<void>((done) => setImmediate(done));
           }
           options.signal?.throwIfAborted();
@@ -976,7 +1035,11 @@ export class SessionCatalog {
       options.onWarning?.(
         `Failed to load archive sessions: ${errorMessage(archiveConfigFailure)}`,
       );
+    await localProgress?.drain();
     return infos();
+    } finally {
+      localProgress?.dispose();
+    }
   }
 
   private async archiveInfo(
@@ -1078,6 +1141,12 @@ export class SessionCatalog {
         if (a.tree !== b.tree) return a.tree === "live" ? -1 : 1;
         return lexical(a.slug, b.slug) || compareInfo(a.info, b.info);
       });
+    noteRead({
+      kind: "catalogMerge",
+      path: ordered[0]?.info.path ?? "",
+      rows: rows.length,
+      sorted: ordered.length,
+    });
     const facts = new Map<string, CatalogInfo>();
     for (const row of ordered) {
       const key = isRemoteCatalogInfo(row.info)

@@ -8,10 +8,6 @@ import {
   isSessionName,
   readLiteSessionInfoSync,
 } from "../lite-session-info.ts";
-import {
-  parentCandidatePaths,
-  matchesParentCandidate,
-} from "../parent-candidates.ts";
 import { planSubtree } from "../subtree-plan.ts";
 import {
   resolveArchiveLocation,
@@ -31,6 +27,14 @@ import {
   type HostSnapshotCheckpoint,
   type HostSnapshotProvider,
 } from "./protocol.ts";
+import {
+  createRelationIndex,
+  findRelationTree,
+  refreshRelationPartition,
+  relationTrees,
+  releaseRelationIndex,
+  type RelationIndex,
+} from "./relation-index.ts";
 
 export type Request = {
   cwd: string;
@@ -46,12 +50,15 @@ export interface IndexedActivity {
 }
 export interface BatchIndex {
   entries: Map<string, IndexedActivity>;
+  relation: RelationIndex;
 }
 export function createBatchIndex(): BatchIndex {
-  return { entries: new Map() };
+  return { entries: new Map(), relation: createRelationIndex() };
 }
 export function releaseBatchIndex(index: BatchIndex | undefined): void {
-  index?.entries.clear();
+  if (!index) return;
+  index.entries.clear();
+  releaseRelationIndex(index.relation);
 }
 export function createLocalHost(req: Request): HostSnapshotProvider {
   return {
@@ -109,11 +116,11 @@ export interface ScanOptions {
   onProgress?: BatchProgressListener;
   phase?: BatchPhase;
 }
-export function scan(
+function scanPartition(
   dir: string,
   req: Request,
-  index: BatchIndex = createBatchIndex(),
-  options: ScanOptions = {},
+  index: BatchIndex,
+  options: ScanOptions,
 ) {
   const root = sessionsRoot();
   const current = "current" in options ? options.current : req.current();
@@ -192,62 +199,28 @@ export function scan(
       path,
       stamp,
       parent: entry.parent,
-      keys: new Set(parentCandidatePaths(path)),
       activity,
       reason,
     };
   });
-  const edges = new Map(paths.map((p) => [p, new Set<string>()]));
-  const children = new Set<string>();
-  const uncertain = new Set<string>();
-  for (const child of members) {
-    if (!child.parent) continue;
-    for (const parent of members) {
-      let ambiguous = false;
-      const matched = matchesParentCandidate(child.parent, parent.keys, () => {
-        ambiguous = true;
-      });
-      if (ambiguous) uncertain.add(child.path);
-      if (!matched && !ambiguous) continue;
-      edges.get(child.path)!.add(parent.path);
-      edges.get(parent.path)!.add(child.path);
-      children.add(child.path);
-    }
-  }
-  const seen = new Set<string>();
-  const groups = [];
-  for (const path of paths) {
-    if (seen.has(path)) continue;
-    const component = new Set([path]);
-    for (const p of component) {
-      seen.add(p);
-      for (const q of edges.get(p)!) component.add(q);
-    }
-    const roots = [...component].filter((p) => !children.has(p));
-    const group = members.filter((m) => component.has(m.path));
-    const snapshot = new Map(group.map((m) => [realpathSync(m.path), m.stamp]));
-    const reason =
-      roots.length !== 1 || group.some((m) => uncertain.has(m.path))
-        ? "ambiguous parent"
-        : group.find((m) => m.reason)?.reason;
-    groups.push({
-      root: roots[0] ?? path,
-      reason,
-      members: group.map((member) => member.path),
-      snapshot,
-      key: JSON.stringify(
-        group.map(({ path, parent, activity, stamp }) => [
-          path,
-          parent,
-          activity,
-          stamp,
-        ]),
-      ),
-    });
-  }
-  return groups.sort((a, b) =>
-    a.root < b.root ? -1 : a.root > b.root ? 1 : 0,
-  );
+  return refreshRelationPartition(index.relation, dir, members);
+}
+export function scan(
+  dir: string,
+  req: Request,
+  index: BatchIndex = createBatchIndex(),
+  options: ScanOptions = {},
+) {
+  return relationTrees(scanPartition(dir, req, index, options));
+}
+export function scanRoot(
+  dir: string,
+  req: Request,
+  index: BatchIndex,
+  root: string,
+  options: ScanOptions = {},
+) {
+  return findRelationTree(scanPartition(dir, req, index, options), root);
 }
 export type Tree = ReturnType<typeof scan>[number];
 export interface PrepareOptions {

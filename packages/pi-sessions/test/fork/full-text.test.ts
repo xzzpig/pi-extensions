@@ -7,7 +7,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { test } from "node:test";
 import { runSessions } from "../../src/commands.ts";
 import { cwdDirName } from "../../src/paths.ts";
@@ -4956,4 +4956,1096 @@ test("same-slug delete and rename preserve a warm later-batch Full body without 
         SessionCatalog.prototype.load = originalLoad;
       }
     });
+});
+
+
+test("real picker finds a Full query in a multi-block long line linearly", async () =>
+  env(async (dir) => {
+    const file = join(dir, "sessions", cwdDirName("/project"), "long.jsonl");
+    mkdirSync(dirname(file), { recursive: true });
+    const header = JSON.stringify({
+      type: "session",
+      version: 3,
+      id: "long-picker",
+      cwd: "/project",
+      timestamp: "2025-01-01",
+    });
+    const title = JSON.stringify({
+      type: "message",
+      id: "title",
+      message: { role: "user", content: "title-long" },
+    });
+    const beforeContent =
+      '{"type":"message","id":"body","message":{"role":"assistant","content":"';
+    const initial = "needle-body-汉字🙂-";
+    const pad =
+      65535 -
+      Buffer.byteLength(`${header}\n${title}\n`) -
+      Buffer.byteLength(beforeContent) -
+      Buffer.byteLength(initial);
+    assert.ok(pad > 0);
+    const body = `${initial}${"x".repeat(pad)}汉字🙂${"y".repeat(150 * 1024)}`;
+    writeFileSync(
+      file,
+      `${header}\n${title}\n${beforeContent}${body}"}}\n`,
+    );
+    const events: ProbeEvent[] = [];
+    const stop = setReadProbe((event) => events.push(event));
+    let stage = 0;
+    const theme = {
+        fg: (_: string, s: string) => s,
+        bg: (_: string, s: string) => s,
+        bold: (s: string) => s,
+      },
+      bindings = {
+        matches: (d: string, k: string) =>
+          (k === "tui.select.cancel" && d === "\u001b") ||
+          (k === "app.tools.expand" && d === "\u000f"),
+      };
+    const ctx = {
+      mode: "tui",
+      cwd: "/project",
+      sessionManager: { getSessionFile: () => undefined },
+      ui: {
+        notify() {},
+        custom: (factory: Function) =>
+          new Promise((done) => {
+            let picker: { render(w: number): string[]; handleInput(d: string): void };
+            let queued = false;
+            const tui = {
+              requestRender() {
+                if (queued) return;
+                queued = true;
+                setTimeout(() => {
+                  queued = false;
+                  const frame = picker.render(120).join("\n");
+                  if (
+                    stage === 0 &&
+                    !frame.includes("Loading") &&
+                    frame.includes("title-long")
+                  ) {
+                    stage = 1;
+                    picker.handleInput("needle-body");
+                    picker.handleInput("\u000f");
+                  } else if (
+                    stage === 1 &&
+                    frame.includes("Text: Full") &&
+                    frame.includes("title-long")
+                  ) {
+                    stage = 2;
+                    picker.handleInput("\u001b");
+                  }
+                }, 16);
+              },
+            };
+            picker = factory(tui, theme, bindings, done);
+            picker.render(120);
+            setTimeout(() => picker.handleInput("\u001b"), 10000).unref();
+          }),
+      },
+    };
+    try {
+      await runSessions({} as never, ctx as never, "");
+      assert.equal(stage, 2);
+      const splits = events.filter(
+        (event): event is Extract<ProbeEvent, { kind: "lineSplit" }> =>
+          event.kind === "lineSplit" &&
+          event.source === "full-local" &&
+          event.path === resolve(file),
+      );
+      assert.ok(splits.length >= 4);
+      assert.ok(
+        splits.every((event) => event.checkedChars <= event.decodedChars),
+      );
+      assert.equal(
+        splits.reduce((sum, event) => sum + event.checkedChars, 0),
+        splits.reduce((sum, event) => sum + event.decodedChars, 0),
+      );
+      assert.equal(
+        events.filter(
+          (event) =>
+            event.kind === "scan" &&
+            event.requestId.startsWith("picker-text-") &&
+            event.path === resolve(file),
+        ).length,
+        1,
+      );
+    } finally {
+      stop();
+    }
+  }));
+
+test("Full queue bounds shared concurrency, enqueues each member once, and query changes do not rescan", async () =>
+  env(async (dir) => {
+    const { FullTextStore } = await import("../../src/fork/full-text.ts"),
+      base = join(dir, "sessions", cwdDirName("/project")),
+      files = Array.from({ length: 24 }, (_, i) =>
+        join(base, `queue-${String(i).padStart(2, "0")}.jsonl`),
+      );
+    for (const [i, file] of files.entries())
+      seed(file, `id${i}`, `needle body ${i}`);
+    const origScan = FullTextStore.prototype.scan;
+    let active = 0,
+      maxActive = 0,
+      scans = 0,
+      blocked = false;
+    let releaseAll!: () => void;
+    const gate = new Promise<void>((resolveGate) => {
+      releaseAll = resolveGate;
+    });
+    FullTextStore.prototype.scan = async function (record, options = {}) {
+      scans++;
+      active++;
+      maxActive = Math.max(maxActive, active);
+      try {
+        if (!blocked) await gate;
+        return await origScan.call(this, record, options);
+      } finally {
+        active--;
+      }
+    };
+    const events: ProbeEvent[] = [];
+    const stop = setReadProbe((event) => events.push(event));
+    let picker: any,
+      stage = 0,
+      queueAtQueryChange = -1,
+      scansAtQueryChange = -1,
+      rowsAtQueryChange = -1,
+      watchdog: ReturnType<typeof setTimeout> | undefined;
+    const theme = {
+        fg: (_: string, s: string) => s,
+        bg: (_: string, s: string) => s,
+        bold: (s: string) => s,
+      },
+      bindings = {
+        matches: (d: string, k: string) =>
+          (k === "tui.select.cancel" && d === "\u001b") ||
+          (k === "app.tools.expand" && d === "\u000f") ||
+          (k === "tui.select.down" && d === "\u001b[B") ||
+          (k === "tui.select.up" && d === "\u001b[A"),
+      };
+    const ctx = {
+      mode: "tui",
+      cwd: "/project",
+      sessionManager: { getSessionFile: () => undefined },
+      ui: {
+        notify() {},
+        custom: (factory: Function) =>
+          new Promise((done) => {
+            let queued = false;
+            const tui = {
+              requestRender() {
+                if (queued) return;
+                queued = true;
+                setTimeout(() => {
+                  queued = false;
+                  const frame = picker.render(120).join("\n");
+                  if (
+                    stage === 0 &&
+                    !frame.includes("Loading") &&
+                    frame.includes("title-id0")
+                  ) {
+                    stage = 1;
+                    picker.handleInput("needle");
+                    picker.handleInput("\u000f");
+                    const waitForLimit = () => {
+                      if (maxActive === 10) {
+                        blocked = true;
+                        releaseAll();
+                      } else setTimeout(waitForLimit, 5);
+                    };
+                    setTimeout(waitForLimit, 5);
+                  } else if (
+                    stage === 1 &&
+                    scans === 24 &&
+                    picker.props.state.rows().length === 24
+                  ) {
+                    stage = 2;
+                    queueAtQueryChange = events.filter(
+                      (event) => event.kind === "fullTextQueueItem",
+                    ).length;
+                    scansAtQueryChange = scans;
+                    rowsAtQueryChange = picker.props.state.rows().length;
+                    picker.handleInput("\u007f");
+                  } else if (
+                    stage === 2 &&
+                    picker.props.state.query === "needl" &&
+                    picker.props.state.rows().length === 24
+                  ) {
+                    stage = 3;
+                    assert.equal(scans, scansAtQueryChange);
+                    assert.equal(
+                      events.filter(
+                        (event) => event.kind === "fullTextQueueItem",
+                      ).length,
+                      queueAtQueryChange,
+                    );
+                    assert.equal(rowsAtQueryChange, 24);
+                    picker.handleInput("\u001b");
+                  }
+                }, 16);
+              },
+            };
+            picker = factory(tui, theme, bindings, done);
+            picker.render(120);
+            watchdog = setTimeout(() => {
+              blocked = true;
+              releaseAll();
+              picker.handleInput("\u001b");
+            }, 5000);
+            watchdog.unref();
+          }),
+      },
+    };
+    try {
+      await runSessions({} as never, ctx as never, "");
+      if (watchdog) clearTimeout(watchdog);
+      assert.equal(stage, 3);
+      assert.equal(maxActive, 10);
+      assert.equal(scans, 24);
+      const queueEvents = events.filter(
+        (event) => event.kind === "fullTextQueueItem",
+      );
+      assert.equal(queueEvents.length, 24);
+      assert.equal(
+        new Set(queueEvents.map((event) => event.path)).size,
+        24,
+      );
+    } finally {
+      FullTextStore.prototype.scan = origScan;
+      stop();
+    }
+  }));
+
+test("Full selection anchor survives pending verification until a user change or failure", async () => {
+  const scenarios = [
+    "restore",
+    "restore-empty",
+    "repeated-reload",
+    "user-select",
+    "mouse-select",
+    "query-change",
+    "validation-fail",
+    "verified-before-projection",
+  ] as const;
+  for (const scenario of scenarios) {
+    await env(async (dir) => {
+      const { FullTextStore } = await import("../../src/fork/full-text.ts"),
+        base = join(dir, "sessions", cwdDirName("/project")),
+        aFile = join(base, "a.jsonl"),
+        bFile = join(base, "b.jsonl");
+      const writeSession = (
+        file: string,
+        id: string,
+        title: string,
+        body: string,
+      ): void => {
+        mkdirSync(dirname(file), { recursive: true });
+        writeFileSync(
+          file,
+          `${JSON.stringify({ type: "session", version: 3, id, cwd: "/project", timestamp: "2025-01-01" })}\n${JSON.stringify({ type: "message", id: "m1", message: { role: "user", content: title } })}\n${JSON.stringify({ type: "message", id: "m2", message: { role: "assistant", content: body } })}\n`,
+        );
+      };
+      writeSession(aFile, "a", "title-a", "secret-a");
+      writeSession(
+        bFile,
+        "b",
+        scenario === "restore-empty" ? "title-b" : "secret-b",
+        "plain-b",
+      );
+      const withTitleMatch = scenario !== "restore-empty";
+      const origScan = FullTextStore.prototype.scan;
+      const origVerify = FullTextStore.prototype.verifyCached;
+      const origMark = FullTextStore.prototype.markVerified;
+      let blockA = false,
+        blockB = false,
+        failA = false,
+        released = false,
+        markHookCalls = 0,
+        rowsBeforeProjectionHasA = false,
+        selectedBeforeProjection: string | undefined;
+      let releaseGate!: () => void;
+      const gate = new Promise<void>((resolveGate) => {
+        releaseGate = resolveGate;
+      });
+      const release = () => {
+        if (released) return;
+        released = true;
+        releaseGate();
+      };
+      const pathOf = (record: { info: { path: string } }) =>
+        resolve(record.info.path);
+      FullTextStore.prototype.verifyCached = function (record) {
+        const path = pathOf(record);
+        if (blockA && path === resolve(aFile)) return false;
+        if (blockB && path === resolve(bFile)) return false;
+        return origVerify.call(this, record);
+      };
+      FullTextStore.prototype.scan = async function (record, options = {}) {
+        const path = pathOf(record);
+        if (
+          (blockA && path === resolve(aFile)) ||
+          (blockB && path === resolve(bFile))
+        ) {
+          await gate;
+          if (blockA && path === resolve(aFile) && failA) return undefined;
+        }
+        return origScan.call(this, record, options);
+      };
+      FullTextStore.prototype.markVerified = function (
+        record,
+        round,
+        text,
+      ) {
+        const marked = origMark.call(this, record, round, text);
+        if (
+          marked &&
+          scenario === "verified-before-projection" &&
+          blockA &&
+          pathOf(record) === resolve(aFile) &&
+          markHookCalls === 0
+        ) {
+          markHookCalls++;
+          const state = picker.props.state;
+          const aRecord = state.records.find(
+            (candidate: any) =>
+              resolve(candidate.info.path) === resolve(aFile),
+          );
+          rowsBeforeProjectionHasA = state.rows().some(
+            (row: any) => resolve(row.record.info.path) === resolve(aFile),
+          );
+          selectedBeforeProjection = state.selectedRow()?.record.info.path;
+          assert.ok(aRecord);
+          assert.equal(aRecord.info.allMessagesText, aRecord.titleText);
+          assert.equal(rowsBeforeProjectionHasA, false);
+          assert.equal(selectedBeforeProjection, resolve(bFile));
+        }
+        return marked;
+      };
+      const events: ProbeEvent[] = [];
+      const stop = setReadProbe((event) => events.push(event));
+      let picker: any,
+        pickerTui: any,
+        stage = 0,
+        pendingAProjectionSeen = false,
+        pendingRowsSeen = false,
+        secondReloadTriggered = false,
+        userMoved = false,
+        mouseClicked = false,
+        mouseHandled = false,
+        queryChanged = false,
+        gateReleased = false,
+        failureReloadTriggered = false,
+        pendingBProjectionSeen = false,
+        watchdog: ReturnType<typeof setTimeout> | undefined;
+      const theme = {
+          fg: (_: string, s: string) => s,
+          bg: (_: string, s: string) => s,
+          bold: (s: string) => s,
+        },
+        bindings = {
+          matches: (d: string, k: string) =>
+            (k === "tui.select.cancel" && d === "\u001b") ||
+            (k === "app.tools.expand" && d === "\u000f") ||
+            (k === "tui.select.down" && d === "\u001b[B") ||
+            (k === "tui.select.up" && d === "\u001b[A"),
+        };
+      const ctx = {
+        mode: "tui",
+        cwd: "/project",
+        sessionManager: { getSessionFile: () => undefined },
+        ui: {
+          notify() {},
+          custom: (factory: Function) =>
+            new Promise((done) => {
+              let queued = false;
+              const tui = {
+                requestRender() {
+                  if (queued) return;
+                  queued = true;
+                  setTimeout(() => {
+                    queued = false;
+                    const frame = picker.render(120).join("\n");
+                    const state = picker.props.state;
+                    const rows = state.rows();
+                    const selectedPath = state.selectedRow()?.record.info.path;
+                    if (stage === 0) {
+                      if (!state.loading && state.records.length === 2) {
+                        stage = 1;
+                        picker.handleInput("secret");
+                        picker.handleInput("\u000f");
+                      }
+                    } else if (stage === 1) {
+                      if (
+                        state.fullText &&
+                        !state.loading &&
+                        rows.some(
+                          (row: any) =>
+                            resolve(row.record.info.path) === resolve(aFile),
+                        )
+                      ) {
+                        if (selectedPath !== resolve(aFile)) {
+                          const index = rows.findIndex(
+                            (row: any) =>
+                              resolve(row.record.info.path) === resolve(aFile),
+                          );
+                          picker.handleInput(index === 0 ? "\u001b[A" : "\u001b[B");
+                        } else {
+                          stage = 2;
+                          blockA = true;
+                          blockB = true;
+                          picker.props.onReload(state.scope);
+                          stage = 3;
+                        }
+                      }
+                    } else if (stage === 3) {
+                      const records = state.records;
+                      const a = records.find(
+                        (record: any) =>
+                          resolve(record.info.path) === resolve(aFile),
+                      );
+                      const b = records.find(
+                        (record: any) =>
+                          resolve(record.info.path) === resolve(bFile),
+                      );
+                      const pending =
+                        !state.loading &&
+                        a !== undefined &&
+                        b !== undefined &&
+                        a.info.allMessagesText === a.titleText;
+                      if (pending) {
+                        pendingAProjectionSeen = true;
+                        assert.equal(
+                          rows.length,
+                          withTitleMatch ? 1 : 0,
+                        );
+                        assert.ok(
+                          !rows.some(
+                            (row: any) =>
+                              resolve(row.record.info.path) === resolve(aFile),
+                          ),
+                        );
+                        assert.equal(
+                          b.info.allMessagesText,
+                          b.titleText,
+                        );
+                        pendingBProjectionSeen = true;
+                        if (withTitleMatch) {
+                          assert.equal(b.titleText, "secret-b");
+                          assert.equal(rows[0].record.info.path, resolve(bFile));
+                          assert.equal(selectedPath, resolve(bFile));
+                          assert.ok(frame.includes("secret-b"));
+                        } else {
+                          assert.equal(selectedPath, undefined);
+                        }
+                        pendingRowsSeen = true;
+                        if (scenario === "repeated-reload" && !secondReloadTriggered) {
+                          secondReloadTriggered = true;
+                          picker.props.onReload(state.scope);
+                        } else if (scenario === "user-select" && !userMoved) {
+                          userMoved = true;
+                          picker.handleInput("\u001b[B");
+                        } else if (scenario === "mouse-select" && !mouseClicked) {
+                          mouseClicked = true;
+                          const y = frame
+                            .split("\n")
+                            .findIndex((line: string) =>
+                              line.includes("secret-b"),
+                            );
+                          assert.ok(y >= 0);
+                          const result = picker.handleMouse({
+                            type: "click",
+                            button: "left",
+                            x: 1,
+                            y,
+                            screenX: 1,
+                            screenY: y,
+                            width: 120,
+                            height: 40,
+                            shift: false,
+                            alt: false,
+                            ctrl: false,
+                          } as never);
+                          mouseHandled = result?.handled === true;
+                          assert.equal(mouseHandled, true);
+                          gateReleased = true;
+                          release();
+                          stage = 4;
+                        } else if (scenario === "query-change" && !queryChanged) {
+                          queryChanged = true;
+                          picker.handleInput("\u007f");
+                        } else if (
+                          scenario === "validation-fail" &&
+                          !gateReleased
+                        ) {
+                          failA = true;
+                          gateReleased = true;
+                          release();
+                          stage = 5;
+                          const kick = () => {
+                            if (stage !== 5) return;
+                            pickerTui?.requestRender();
+                            setTimeout(kick, 20).unref();
+                          };
+                          setTimeout(kick, 20).unref();
+                        } else if (!gateReleased) {
+                          gateReleased = true;
+                          release();
+                          stage = 4;
+                        }
+                      }
+                    } else if (stage === 4) {
+                      if (
+                        !state.loading &&
+                        rows.some(
+                          (row: any) =>
+                            resolve(row.record.info.path) === resolve(aFile),
+                        ) &&
+                        selectedPath ===
+                          resolve(
+                            scenario === "user-select" ||
+                              scenario === "mouse-select" ||
+                              scenario === "query-change"
+                              ? bFile
+                              : aFile,
+                          )
+                      ) {
+                        assert.ok(frame.includes("title-a"));
+                        stage = 5;
+                        picker.handleInput("\u001b");
+                      }
+                    } else if (stage === 5) {
+                      if (
+                        scenario === "validation-fail" &&
+                        !failureReloadTriggered
+                      ) {
+                        if (
+                          !state.loading &&
+                          rows.length === 1 &&
+                          resolve(rows[0].record.info.path) === resolve(bFile) &&
+                          selectedPath === resolve(bFile)
+                        ) {
+                          failureReloadTriggered = true;
+                          blockA = false;
+                          blockB = false;
+                          picker.props.onReload(state.scope);
+                        }
+                      } else if (
+                        scenario === "validation-fail" &&
+                        failureReloadTriggered &&
+                        !state.loading &&
+                        rows.length === 2 &&
+                        rows.some(
+                          (row: any) =>
+                            resolve(row.record.info.path) === resolve(aFile),
+                        )
+                      ) {
+                        assert.equal(selectedPath, resolve(bFile));
+                        stage = 6;
+                        picker.handleInput("\u001b");
+                      }
+                    }
+                  }, 16);
+                },
+              };
+              pickerTui = tui;
+              picker = factory(tui, theme, bindings, done);
+              picker.render(120);
+              watchdog = setTimeout(() => {
+                release();
+                picker.handleInput("\u001b");
+              }, 10000);
+              watchdog.unref();
+            }),
+        },
+      };
+      try {
+        await runSessions({} as never, ctx as never, "");
+        if (watchdog) clearTimeout(watchdog);
+        assert.equal(stage, scenario === "validation-fail" ? 6 : 5);
+        assert.equal(pendingAProjectionSeen, true);
+        assert.equal(pendingRowsSeen, true);
+        assert.equal(pendingBProjectionSeen, true);
+        assert.equal(gateReleased, true);
+        if (scenario === "repeated-reload")
+          assert.equal(secondReloadTriggered, true);
+        if (scenario === "mouse-select") {
+          assert.equal(mouseClicked, true);
+          assert.equal(mouseHandled, true);
+        }
+        if (scenario === "validation-fail")
+          assert.equal(failureReloadTriggered, true);
+        if (scenario === "verified-before-projection") {
+          assert.equal(markHookCalls, 1);
+          assert.equal(rowsBeforeProjectionHasA, false);
+          assert.equal(selectedBeforeProjection, resolve(bFile));
+        }
+        assert.equal(
+          events.filter((event) => event.kind === "fullTextProjectOpen")
+            .length,
+          0,
+        );
+      } finally {
+        FullTextStore.prototype.scan = origScan;
+        FullTextStore.prototype.verifyCached = origVerify;
+        FullTextStore.prototype.markVerified = origMark;
+        release();
+        stop();
+      }
+    });
+  }
+});
+
+test("Full queue replays temporarily omitted remote references and rejects new snapshots", async () => {
+  const { FullTextQueue } = await import("../../src/fork/full-text-queue.ts");
+  const makeRemote = () => ({
+    location: {
+      kind: "rclone",
+      remote: "nas",
+      directory: "queue-remote",
+      target: "nas:queue-remote",
+    },
+    layout: {
+      location: {
+        kind: "rclone",
+        remote: "nas",
+        directory: "queue-remote",
+        target: "nas:queue-remote",
+      },
+      jsonlPath: "nas:queue-remote/--project--/x.jsonl",
+    },
+    summary: {
+      version: 1,
+      id: "remote-id",
+      idPresent: true,
+      idNegativeZero: false,
+      name: null,
+      cwd: "/project",
+      parentSessionPath: null,
+      parentPresent: false,
+      firstEntryId: null,
+      firstMessage: null,
+      created: "2025-01-01T00:00:00.000Z",
+      modified: "2025-01-01T00:00:00.000Z",
+      archivedAt: "2025-01-01T00:00:00.000Z",
+      messageCount: 1,
+      jsonl: { path: "x.jsonl", size: 10 },
+      companions: [],
+    },
+  });
+  const remoteRecord = (remote: ReturnType<typeof makeRemote>) =>
+    ({
+      rawId: "remote-id",
+      titleText: "Remote",
+      info: {
+        path: remote.layout.jsonlPath,
+        id: "remote-id",
+        cwd: "/project",
+        messageCount: 1,
+        firstMessage: "",
+        allMessagesText: "Remote",
+      },
+      archived: true,
+      actionable: true,
+      remote,
+    }) as never;
+  let scans = 0,
+    verified = 0,
+    discarded = 0,
+    bodyRef: object | undefined,
+    passRef: object | undefined;
+  let releaseFirst!: () => void;
+  const firstGate = new Promise<void>((resolveGate) => {
+    releaseFirst = resolveGate;
+  });
+  const queue = new FullTextQueue({
+    verifyCached(record) {
+      if (bodyRef === record.remote) return true;
+      bodyRef = undefined;
+      return false;
+    },
+    async scan(record) {
+      scans++;
+      if (scans === 1) await firstGate;
+      bodyRef = record.remote;
+      return "remote body";
+    },
+    markVerified(record) {
+      if (bodyRef !== record.remote) return false;
+      passRef = record.remote;
+      return true;
+    },
+    isCurrent() {
+      return true;
+    },
+    onVerified() {
+      verified++;
+    },
+    discardBody() {
+      discarded++;
+    },
+    onError() {
+      assert.fail("unexpected queue error");
+    },
+  });
+  const waitFor = async (predicate: () => boolean) => {
+    for (let i = 0; i < 1000; i++) {
+      if (predicate()) return;
+      await new Promise<void>((resolveTick) => setImmediate(resolveTick));
+    }
+    assert.fail("timed out waiting for queue state");
+  };
+  const firstRemote = makeRemote();
+  const first = remoteRecord(firstRemote);
+  const controller = new AbortController();
+  queue.start(1, [first], { complete: false, signal: controller.signal });
+  await waitFor(() => scans === 1);
+  queue.setRecords([], { complete: false, signal: controller.signal });
+  releaseFirst();
+  await new Promise<void>((resolveTick) => setImmediate(resolveTick));
+  assert.equal(discarded, 0);
+  queue.setRecords([first], { complete: false, signal: controller.signal });
+  await waitFor(() => verified === 1);
+  assert.equal(scans, 1);
+  assert.equal(discarded, 0);
+  assert.equal(passRef, firstRemote);
+
+  queue.setRecords([], { complete: false, signal: controller.signal });
+  await new Promise<void>((resolveTick) => setImmediate(resolveTick));
+  assert.equal(discarded, 0);
+  assert.equal(passRef, firstRemote);
+  queue.setRecords([first], { complete: false, signal: controller.signal });
+  await new Promise<void>((resolveTick) => setImmediate(resolveTick));
+  assert.equal(verified, 1);
+  assert.equal(scans, 1);
+  assert.equal(passRef, firstRemote);
+
+  const secondRemote = makeRemote();
+  const second = remoteRecord(secondRemote);
+  queue.beginRound(2, [second], {
+    complete: false,
+    signal: controller.signal,
+  });
+  await waitFor(() => verified === 2);
+  assert.equal(scans, 2);
+  assert.equal(passRef, secondRemote);
+  queue.stop();
+});
+
+test("Full queue slices cached hits across yields within the concurrency limit", async () => {
+  const { FullTextQueue } = await import("../../src/fork/full-text-queue.ts");
+  const makeRecords = (count: number) =>
+    Array.from({ length: count }, (_, index) => ({
+      rawId: `cached-${index}`,
+      titleText: "",
+      info: {
+        path: `/cached/${index}.jsonl`,
+        id: `cached-${index}`,
+        cwd: "/project",
+        messageCount: 1,
+        firstMessage: "",
+        allMessagesText: "",
+      },
+      archived: false,
+      physicalIdentity: {
+        realPath: `/cached/${index}.jsonl`,
+        dev: 1,
+        ino: index,
+        size: 1,
+        mtimeMs: 1,
+      },
+    })) as never[];
+  const runSlices = async (
+    count: number,
+    maxConcurrency: number,
+  ): Promise<{ slices: number[]; verifyCalls: number; verified: number }> => {
+    const gates: Array<() => void> = [];
+    let verifyCalls = 0,
+      verified = 0;
+    const queue = new FullTextQueue(
+      {
+        verifyCached() {
+          verifyCalls++;
+          return true;
+        },
+        scan: async () => {
+          throw new Error("cached hit must not scan");
+        },
+        markVerified: () => true,
+        isCurrent: () => true,
+        onVerified() {
+          verified++;
+        },
+        onError() {
+          assert.fail("unexpected queue error");
+        },
+      },
+      {
+        maxConcurrency,
+        yieldTask: () =>
+          new Promise<void>((resolveYield) => gates.push(resolveYield)),
+      },
+    );
+    queue.start(1, makeRecords(count), { complete: true });
+    assert.equal(verifyCalls, 0);
+    const slices: number[] = [];
+    while (verified < count) {
+      const before = verified;
+      const gate = gates.shift();
+      assert.ok(gate, `missing yield before slice ${slices.length}`);
+      gate();
+      await new Promise<void>((resolveTick) => setImmediate(resolveTick));
+      const delta = verified - before;
+      slices.push(delta);
+      assert.ok(delta <= maxConcurrency, `slice started ${delta}`);
+      assert.ok(delta > 0, `slice ${slices.length} started nothing`);
+    }
+    queue.stop();
+    return { slices, verifyCalls, verified };
+  };
+
+  const all = await runSlices(512, 10);
+  assert.equal(all.verifyCalls, 512);
+  assert.equal(all.verified, 512);
+  assert.equal(all.slices.length, 52);
+  assert.ok(all.slices.every((count) => count <= 10));
+  assert.deepEqual(all.slices.slice(0, 51), Array(51).fill(10));
+  assert.deepEqual(all.slices.slice(51), [2]);
+
+  const bounded = await runSlices(10, 3);
+  assert.equal(bounded.verifyCalls, 10);
+  assert.equal(bounded.verified, 10);
+  assert.deepEqual(bounded.slices, [3, 3, 3, 1]);
+});
+
+test("Full queue bounds slices and concurrency while async cached verification resolves", async () => {
+  const { FullTextQueue } = await import("../../src/fork/full-text-queue.ts");
+  const records = Array.from({ length: 25 }, (_, index) => ({
+    rawId: `async-cached-${index}`,
+    titleText: "",
+    info: {
+      path: `/async-cached/${index}.jsonl`,
+      id: `async-cached-${index}`,
+      cwd: "/project",
+      messageCount: 1,
+      firstMessage: "",
+      allMessagesText: "",
+    },
+    archived: false,
+    physicalIdentity: {
+      realPath: `/async-cached/${index}.jsonl`,
+      dev: 1,
+      ino: index,
+      size: 1,
+      mtimeMs: 1,
+    },
+  })) as never[];
+  const yieldGates: Array<() => void> = [];
+  const verifyGates: Array<() => void> = [];
+  let active = 0;
+  let maxActive = 0;
+  let verifyCalls = 0;
+  let verified = 0;
+  const queue = new FullTextQueue(
+    {
+      verifyCached() {
+        verifyCalls++;
+        active++;
+        maxActive = Math.max(maxActive, active);
+        return new Promise<boolean>((resolveVerify) => {
+          verifyGates.push(() => {
+            active--;
+            resolveVerify(true);
+          });
+        });
+      },
+      scan: async () => {
+        throw new Error("async cached hit must not scan");
+      },
+      markVerified: () => true,
+      isCurrent: () => true,
+      onVerified() {
+        verified++;
+      },
+      onError() {
+        assert.fail("unexpected queue error");
+      },
+    },
+    {
+      maxConcurrency: 4,
+      yieldTask: () =>
+        new Promise<void>((resolveYield) => yieldGates.push(resolveYield)),
+    },
+  );
+  queue.start(1, records, { complete: true });
+  const slices: number[] = [];
+  while (verified < records.length) {
+    const before = verifyCalls;
+    const yieldGate = yieldGates.shift();
+    assert.ok(yieldGate, `missing yield before slice ${slices.length}`);
+    yieldGate();
+    await new Promise<void>((resolveTick) => setImmediate(resolveTick));
+    const delta = verifyCalls - before;
+    slices.push(delta);
+    assert.ok(delta > 0 && delta <= 4, `slice started ${delta}`);
+    const gates = verifyGates.splice(0, verifyGates.length);
+    assert.equal(gates.length, delta);
+    for (const gate of gates) gate();
+    await new Promise<void>((resolveTick) => setImmediate(resolveTick));
+  }
+  queue.stop();
+  assert.equal(verifyCalls, 25);
+  assert.equal(verified, 25);
+  assert.equal(maxActive, 4);
+  assert.deepEqual(slices, [4, 4, 4, 4, 4, 4, 1]);
+});
+
+test("Full queue ignores late old verification completion after a newer same-fingerprint reference passes", async () => {
+  const { FullTextQueue } = await import("../../src/fork/full-text-queue.ts");
+  const makeRemote = () =>
+    ({
+    location: {
+      kind: "rclone",
+      remote: "nas",
+      directory: "queue-replace-remote",
+      target: "nas:queue-replace-remote",
+    },
+    layout: {
+      location: {
+        kind: "rclone",
+        remote: "nas",
+        directory: "queue-replace-remote",
+        target: "nas:queue-replace-remote",
+      },
+      jsonlPath: "nas:queue-replace-remote/--project--/x.jsonl",
+    },
+    summary: {
+      version: 1,
+      id: "remote-id",
+      idPresent: true,
+      idNegativeZero: false,
+      name: null,
+      cwd: "/project",
+      parentSessionPath: null,
+      parentPresent: false,
+      firstEntryId: null,
+      firstMessage: null,
+      created: "2025-01-01T00:00:00.000Z",
+      modified: "2025-01-01T00:00:00.000Z",
+      archivedAt: "2025-01-01T00:00:00.000Z",
+      messageCount: 1,
+      jsonl: { path: "x.jsonl", size: 10 },
+      companions: [],
+    },
+  }) as unknown as NonNullable<
+    import("../../src/types.ts").SessionRecord["remote"]
+  >;
+  const remoteRecord = (remote: ReturnType<typeof makeRemote>) =>
+    ({
+      rawId: "remote-id",
+      titleText: "Remote",
+      info: {
+        path: remote.layout.jsonlPath,
+        id: "remote-id",
+        cwd: "/project",
+        messageCount: 1,
+        firstMessage: "",
+        allMessagesText: "Remote",
+      },
+      archived: true,
+      actionable: true,
+      remote,
+    }) as never;
+  const waitFor = async (predicate: () => boolean) => {
+    for (let index = 0; index < 1000; index++) {
+      if (predicate()) return;
+      await new Promise<void>((resolveTick) => setImmediate(resolveTick));
+    }
+    assert.fail("timed out waiting for queue state");
+  };
+
+  for (const outcome of ["success", "failure"] as const) {
+    const oldRemote = makeRemote();
+    const newRemote = makeRemote();
+    const oldRecord = remoteRecord(oldRemote);
+    const newRecord = remoteRecord(newRemote);
+    let currentRemote: object = oldRemote;
+    let oldStarted!: () => void;
+    const started = new Promise<void>((resolve) => {
+      oldStarted = resolve;
+    });
+    let finishOld!: () => void;
+    const oldGate = new Promise<boolean>((resolve, reject) => {
+      finishOld =
+        outcome === "success"
+          ? () => resolve(true)
+          : () => reject(new Error("old verification failed"));
+    });
+    let oldVerifyCalls = 0;
+    let newVerifyCalls = 0;
+    let scans = 0;
+    let verified = 0;
+    let errors = 0;
+    let failed = 0;
+    let passRef: object | undefined;
+    const queue = new FullTextQueue({
+      verifyCached(record) {
+        if (record.remote === oldRemote) {
+          oldVerifyCalls++;
+          oldStarted();
+          return oldGate;
+        }
+        newVerifyCalls++;
+        return false;
+      },
+      async scan(record) {
+        if (record.remote !== newRemote)
+          throw new Error("superseded verification task must not scan");
+        scans++;
+        return "new remote body";
+      },
+      markVerified(record) {
+        if (record.remote !== newRemote) return false;
+        passRef = newRemote;
+        return true;
+      },
+      isCurrent(record) {
+        return record.remote === currentRemote;
+      },
+      onVerified(record) {
+        if (record.remote === newRemote) verified++;
+      },
+      onFailed() {
+        failed++;
+      },
+      onError() {
+        errors++;
+      },
+    });
+    queue.start(1, [oldRecord], { complete: false });
+    await started;
+    currentRemote = newRemote;
+    queue.setRecords([newRecord], { complete: false });
+    await waitFor(() => verified === 1);
+    assert.equal(scans, 1);
+    assert.equal(passRef, newRemote);
+
+    finishOld();
+    await new Promise<void>((resolveTick) => setImmediate(resolveTick));
+    await new Promise<void>((resolveTick) => setImmediate(resolveTick));
+    assert.equal(oldVerifyCalls, 1);
+    assert.equal(newVerifyCalls, 1);
+    assert.equal(scans, 1);
+    assert.equal(verified, 1);
+    assert.equal(errors, 0);
+    assert.equal(failed, 0);
+    assert.equal(passRef, newRemote);
+
+    queue.setRecords([newRecord], { complete: false });
+    await new Promise<void>((resolveTick) => setImmediate(resolveTick));
+    assert.equal(scans, 1);
+    assert.equal(verified, 1);
+    assert.equal(errors, 0);
+    queue.stop();
+  }
 });

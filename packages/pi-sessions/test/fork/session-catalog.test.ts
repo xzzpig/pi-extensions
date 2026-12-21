@@ -8,7 +8,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { test } from "node:test";
+import { mock, test } from "node:test";
 import { ARCHIVE_DIR_ENV, ArchiveConfigError } from "../../src/fork/storage/config.ts";
 import { SessionCatalog } from "../../src/fork/session-catalog.ts";
 import { clearLiteCache } from "../../src/fork/lite-session-info.ts";
@@ -1479,4 +1479,294 @@ test("missing parent through cross-tree alias never resolves to an unrelated liv
     else process.env.PI_CODING_AGENT_DIR = old;
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+
+function addSession(root: string, slug: string, name: string, id: string): string {
+  const file = join(root, slug, name);
+  fixture(file, id, `title ${id}`);
+  return file;
+}
+
+test("interactive local progress publishes its first batch immediately and aggregates later batches", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "catalog-progress-batches-"));
+  const old = process.env.PI_CODING_AGENT_DIR;
+  process.env.PI_CODING_AGENT_DIR = dir;
+  const fixed = Date.UTC(2025, 0, 1);
+  mock.timers.enable({ apis: ["setTimeout", "Date"], now: fixed });
+  try {
+    for (let slug = 0; slug < 6; slug++) {
+      for (let file = 0; file < 4; file++) {
+        addSession(
+          join(dir, "sessions"),
+          `s${slug}`,
+          `${file}.jsonl`,
+          `id-${slug}-${file}`,
+        );
+      }
+    }
+    const callbacks: { count: number; loaded: number; total: number; phase: string }[] = [];
+    const rows = await new SessionCatalog({ interactive: true }).load(
+      "all",
+      "/project",
+      {
+        sources: ["live"],
+        onProgress(records, progress) {
+          callbacks.push({
+            count: records.length,
+            loaded: progress.loaded,
+            total: progress.total,
+            phase: progress.phase,
+          });
+        },
+      },
+    );
+    assert.equal(rows.length, 24);
+    assert.deepEqual(callbacks, [
+      { count: 4, loaded: 4, total: 4, phase: "live" },
+      { count: 20, loaded: 4, total: 4, phase: "live" },
+    ]);
+    const plain = await new SessionCatalog().load("all", "/project", {
+      sources: ["live"],
+    });
+    assert.deepEqual(rows.map((row) => row.info.path), plain.map((row) => row.info.path));
+    assert.deepEqual(rows.map((row) => row.rawId), plain.map((row) => row.rawId));
+    assert.deepEqual(rows.map((row) => row.relation), plain.map((row) => row.relation));
+  } finally {
+    mock.timers.reset();
+    clearLiteCache();
+    if (old === undefined) delete process.env.PI_CODING_AGENT_DIR;
+    else process.env.PI_CODING_AGENT_DIR = old;
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("interactive local progress flushes a phase before archive and aggregates cached replay without a duplicate final publish", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "catalog-progress-phases-"));
+  const old = process.env.PI_CODING_AGENT_DIR;
+  process.env.PI_CODING_AGENT_DIR = dir;
+  mock.timers.enable({ apis: ["setTimeout", "Date"], now: Date.UTC(2025, 0, 1) });
+  try {
+    const liveRoot = join(dir, "sessions");
+    const archiveRoot = join(dir, "sessions-archive");
+    for (let slug = 0; slug < 2; slug++) {
+      for (let file = 0; file < 4; file++) {
+        addSession(liveRoot, `l${slug}`, `${file}.jsonl`, `live-${slug}-${file}`);
+        addSession(archiveRoot, `a${slug}`, `${file}.jsonl`, `archive-${slug}-${file}`);
+      }
+    }
+    const callbacks: { count: number; phase: string }[] = [];
+    const rows = await new SessionCatalog({ interactive: true }).load(
+      "all",
+      "/project",
+      {
+        sources: ["live", "archive"],
+        archiveFilter: "all",
+        onProgress(records, progress) {
+          callbacks.push({ count: records.length, phase: progress.phase });
+        },
+      },
+    );
+    assert.equal(rows.length, 16);
+    assert.deepEqual(callbacks, [
+      { count: 4, phase: "live" },
+      { count: 8, phase: "live" },
+      { count: 12, phase: "archive" },
+    ]);
+    const plain = await new SessionCatalog().load("all", "/project", {
+      sources: ["live", "archive"],
+      archiveFilter: "all",
+    });
+    assert.deepEqual(rows.map((row) => row.info.path), plain.map((row) => row.info.path));
+    assert.deepEqual(rows.map((row) => row.rawId), plain.map((row) => row.rawId));
+    assert.deepEqual(rows.map((row) => row.relation), plain.map((row) => row.relation));
+  } finally {
+    mock.timers.reset();
+    clearLiteCache();
+    if (old === undefined) delete process.env.PI_CODING_AGENT_DIR;
+    else process.env.PI_CODING_AGENT_DIR = old;
+    rmSync(dir, { recursive: true, force: true });
+  }
+
+  const cachedDir = mkdtempSync(join(tmpdir(), "catalog-progress-cache-"));
+  const oldCached = process.env.PI_CODING_AGENT_DIR;
+  process.env.PI_CODING_AGENT_DIR = cachedDir;
+  mock.timers.enable({ apis: ["setTimeout", "Date"], now: Date.UTC(2025, 0, 1) });
+  try {
+    for (let slug = 0; slug < 4; slug++) {
+      for (let file = 0; file < 4; file++) {
+        addSession(join(cachedDir, "sessions"), `c${slug}`, `${file}.jsonl`, `cached-${slug}-${file}`);
+      }
+    }
+    const catalog = new SessionCatalog({ interactive: true });
+    const prewarm = await catalog.load("all", "/project", { sources: ["live"] });
+    assert.equal(prewarm.length, 16);
+    const callbacks: number[] = [];
+    const events: ProbeEvent[] = [];
+    const stop = setReadProbe((event) => events.push(event));
+    try {
+      const rows = await catalog.load("all", "/project", {
+        sources: ["live"],
+        onProgress(records) {
+          callbacks.push(records.length);
+        },
+      });
+      assert.equal(rows.length, 16);
+      assert.deepEqual(callbacks, [4]);
+      assert.equal(
+        events.filter((event) => event.kind === "readdir" || event.kind === "scan").length,
+        0,
+      );
+    } finally {
+      stop();
+    }
+  } finally {
+    mock.timers.reset();
+    clearLiteCache();
+    if (oldCached === undefined) delete process.env.PI_CODING_AGENT_DIR;
+    else process.env.PI_CODING_AGENT_DIR = oldCached;
+    rmSync(cachedDir, { recursive: true, force: true });
+  }
+});
+
+test("interactive local progress uses one slow-I/O timer and never exposes a half-scanned batch", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "catalog-progress-slow-"));
+  const old = process.env.PI_CODING_AGENT_DIR;
+  process.env.PI_CODING_AGENT_DIR = dir;
+  const base = Date.UTC(2025, 0, 1);
+  mock.timers.enable({ apis: ["setTimeout", "Date"], now: base });
+  try {
+    for (let slug = 0; slug < 4; slug++) {
+      for (let file = 0; file < 4; file++) {
+        addSession(join(dir, "sessions"), `s${slug}`, `${file}.jsonl`, `id-${slug}-${file}`);
+      }
+    }
+    let reads = 0;
+    let release!: () => void;
+    let entered!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const reachedGate = new Promise<void>((resolve) => {
+      entered = resolve;
+    });
+    const callbacks: { count: number; loaded: number; total: number }[] = [];
+    const load = new SessionCatalog({ interactive: true }).load("all", "/project", {
+      sources: ["live"],
+      readBlock: async (read) => {
+        reads++;
+        if (reads === 17) {
+          entered();
+          await gate;
+        }
+        return read();
+      },
+      onProgress(records, progress) {
+        callbacks.push({
+          count: records.length,
+          loaded: progress.loaded,
+          total: progress.total,
+        });
+      },
+    });
+    await reachedGate;
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    assert.deepEqual(callbacks, [{ count: 4, loaded: 4, total: 4 }]);
+
+    mock.timers.tick(50);
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    assert.deepEqual(callbacks, [
+      { count: 4, loaded: 4, total: 4 },
+      { count: 8, loaded: 4, total: 4 },
+    ]);
+    // The delayed third batch has not completed; no half-batch rows appear.
+    assert.ok(
+      callbacks.every((entry) => entry.count === 4 || entry.count === 8),
+    );
+
+    release();
+    const rows = await load;
+    assert.equal(rows.length, 16);
+    assert.deepEqual(callbacks, [
+      { count: 4, loaded: 4, total: 4 },
+      { count: 8, loaded: 4, total: 4 },
+    ]);
+    mock.timers.tick(1000);
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    assert.equal(callbacks.length, 2);
+  } finally {
+    mock.timers.reset();
+    clearLiteCache();
+    if (old === undefined) delete process.env.PI_CODING_AGENT_DIR;
+    else process.env.PI_CODING_AGENT_DIR = old;
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("interactive local timer failure and cancellation clean pending timers and reject the load", async () => {
+  const runCase = async (mode: "fail" | "abort") => {
+    const dir = mkdtempSync(join(tmpdir(), `catalog-progress-${mode}-`));
+    const old = process.env.PI_CODING_AGENT_DIR;
+    process.env.PI_CODING_AGENT_DIR = dir;
+    mock.timers.enable({ apis: ["setTimeout", "Date"], now: Date.UTC(2025, 0, 1) });
+    try {
+      for (let slug = 0; slug < 3; slug++) {
+        for (let file = 0; file < 4; file++) {
+          addSession(join(dir, "sessions"), `s${slug}`, `${file}.jsonl`, `id-${slug}-${file}`);
+        }
+      }
+      let reads = 0;
+      let release!: () => void;
+      let entered!: () => void;
+      const gate = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      const reachedGate = new Promise<void>((resolve) => {
+        entered = resolve;
+      });
+      const controller = new AbortController();
+      const callbacks: number[] = [];
+      const load = new SessionCatalog({ interactive: true }).load("all", "/project", {
+        sources: ["live"],
+        signal: controller.signal,
+        readBlock: async (read) => {
+          reads++;
+          if (reads === 17) {
+            entered();
+            await gate;
+          }
+          return read();
+        },
+        onProgress(records) {
+          callbacks.push(records.length);
+          if (mode === "fail" && callbacks.length === 2) throw new Error("progress failed");
+        },
+      });
+      await reachedGate;
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      assert.deepEqual(callbacks, [4]);
+      if (mode === "abort") controller.abort();
+      mock.timers.tick(50);
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      release();
+      if (mode === "fail") {
+        await assert.rejects(load, /progress failed/);
+      } else {
+        await assert.rejects(load, { name: "AbortError" });
+      }
+      const countAfter = callbacks.length;
+      mock.timers.tick(1000);
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      assert.equal(callbacks.length, countAfter);
+      assert.deepEqual(callbacks, mode === "fail" ? [4, 8] : [4]);
+    } finally {
+      mock.timers.reset();
+      clearLiteCache();
+      if (old === undefined) delete process.env.PI_CODING_AGENT_DIR;
+      else process.env.PI_CODING_AGENT_DIR = old;
+      rmSync(dir, { recursive: true, force: true });
+    }
+  };
+  await runCase("fail");
+  await runCase("abort");
 });

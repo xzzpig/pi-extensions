@@ -4,15 +4,20 @@ Release history for `@xzzpig/pi-sessions`; version headings refer only to this f
 Upstream does not provide CHANGELOG.md at the recorded baseline.
 Current upstream baseline (not a claim about older releases): [0.2.0 / 8e81d7560748](https://github.com/Sion10032/pi-extensions/tree/8e81d75607488466c6c4362f21f8e809ae122a6c).
 
-## [0.3.2] - 2026-12-21
+## [0.3.2] - 2026-12-22
 
 ### Fork changes
 
+- 批量归档复用未变化的父子关系和分组，仍逐树复核文件、别名、目标与当前会话保护。
+- 合并本地列表进度更新，复用未变化的列表行；长 JSONL 行跨块读取时不再重复扫描前缀。Full 搜索分批校验正文，避免绘制时逐个打开文件。
+- 重新打开远端列表时仍列举目录，但可复用同一进程内大小和修改时间均未变化的浏览摘要。
 - 修复大文件仍在传输却被插件在 120 秒时中断的问题。远端归档和恢复的正文、伴生文件不再有默认总时限，沿用 rclone 的 I/O 空闲超时。摘要及远端检查仍默认限时 120 秒。批量归档按 Esc 后仍可能长时间等待当前树结束。
 - `/sessions` 交互浏览远端归档时先提示扫描，按目录显示 `0/N` 和分批进度；不再为显示摘要遍历伴生目录。
 
 ### Upgrade notes
 
+- 无需迁移或修改配置。Full 校验期间标题仍可匹配，正文命中稍后显示。
+- 远端摘要自读取起最多复用五分钟，命中不续期。其他设备以相同大小和修改时间覆盖摘要时，浏览可能暂时显示旧内容；打开、Full、恢复和删除前会重新读取并比对复用的摘要。
 - `[companions unchecked]` 表示伴生文件尚未核验。打开、恢复、删除或 Full 读取时才检查，可能增加等待时间；已确认缺件的行不再可用。非交互恢复不变。
 
 ## [0.3.1] - 2026-12-20
