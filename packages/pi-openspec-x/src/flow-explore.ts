@@ -1,3 +1,4 @@
+import { flowExploreSteps } from "./skills.ts";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
@@ -21,10 +22,12 @@ import {
 } from "./research-policy.ts";
 const EXPLORE_INPUT = "pi-openspec-x/explore-input";
 const INSTRUCTIONS = [
+  "These instructions apply only to this exploration and its tool calls. They expire when this run ends and do not apply to subsequent requests.",
   "OpenSpec exploration: discuss the supplied topic. Clarify requirements, non-goals, and observable acceptance criteria.",
   "Bash queries such as git diff are available under Sandbox. Prefer inspection; Sandbox decides file access and its native session grants survive this exploration. A file permission does not authorize creating or reviewing a change, starting implementation, delegating, or changing a goal.",
   "Do not create an OpenSpec change during exploration, even if Sandbox permits writing to openspec/.",
   "When the user is ready to turn the discussion into a specification, point them to /opsx:flow plan and have them select Create a new change if there is no current change.",
+  flowExploreSteps,
 ].join("\n");
 
 const sessionId = (ctx: ExtensionContext) => ctx.sessionManager.getSessionId();
@@ -180,7 +183,15 @@ export function registerFlowExplore(pi: ExtensionAPI) {
       assertExplorePolicy(pi, entry);
       entry.selecting = false;
       entry.started = true;
-      return { systemPrompt: `${event.systemPrompt}\n\n${INSTRUCTIONS}` };
+      // Append once after the topic. Replacing the system prompt would
+      // invalidate the request prefix; removing this message later would too.
+      return {
+        message: {
+          customType: "pi-openspec-x/explore-instructions",
+          content: INSTRUCTIONS,
+          display: false,
+        },
+      };
     } catch (error) {
       ctx.abort();
       await release(entry, ctx);

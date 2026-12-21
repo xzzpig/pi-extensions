@@ -294,11 +294,13 @@ export function registerPlanEntry(
     string,
     { text: string; planner?: Entry; responded?: boolean }
   >();
-  const delegationContract = {
+  const delegationContract = (planner: Entry) => ({
     customType: CONTRACT,
     display: true,
-    content: renderDelegationPlanningInstructions(),
-  };
+    content: renderDelegationPlanningInstructions(
+      planner.supplement ? planner.changeId : undefined,
+    ),
+  });
   const isAgentPlanning = (entry: Entry) =>
     entry.agentPlanning === true ||
     delegationRuns.get(entry.id)?.planner === entry;
@@ -563,16 +565,18 @@ export function registerPlanEntry(
     const id = ctx.sessionManager.getSessionId();
     const run = delegationRuns.get(id);
     if (!run) return;
+    const contract = run.planner && delegationContract(run.planner);
     retireDelegation(id, run.text);
     const entry = activeEntry(id);
     if (
       entry &&
-      run?.planner === entry &&
+      contract &&
+      run.planner === entry &&
       !entry.expired &&
       run.responded === true
     ) {
       entry.agentPlanning = true;
-      pi.sendMessage(delegationContract, { triggerTurn: false });
+      pi.sendMessage(contract, { triggerTurn: false });
     }
   });
 
@@ -586,8 +590,8 @@ export function registerPlanEntry(
         message.customType !== DELEGATION_START ||
         message.content === run?.text,
     );
-    const delegationMessage = () => ({
-      ...delegationContract,
+    const delegationMessage = (planner: Entry) => ({
+      ...delegationContract(planner),
       role: "custom" as const,
       timestamp: Date.now(),
     });
@@ -605,7 +609,7 @@ export function registerPlanEntry(
     if (!deliveredInputs.length) {
       const planner = activeEntry(id);
       if (run?.planner && run.planner === planner && !planner.expired)
-        return { messages: [...messages, delegationMessage()] };
+        return { messages: [...messages, delegationMessage(planner)] };
       return messages.length === event.messages.length
         ? undefined
         : { messages };
@@ -633,7 +637,7 @@ export function registerPlanEntry(
             "The planning request was not delivered to this run.",
           );
         run.planner = planningOwner;
-        return { messages: [...messages, delegationMessage()] };
+        return { messages: [...messages, delegationMessage(planningOwner)] };
       } catch (error) {
         planningOwner.supplement = undefined;
         ctx.abort();
@@ -689,7 +693,7 @@ export function registerPlanEntry(
         messages: [
           ...messages,
           { ...message, role: "custom", timestamp: Date.now() },
-          ...(isDelegationStart ? [delegationMessage()] : []),
+          ...(isDelegationStart ? [delegationMessage(entry)] : []),
         ],
       };
     } catch (error) {

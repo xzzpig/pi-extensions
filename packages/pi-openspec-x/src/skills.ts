@@ -108,6 +108,86 @@ function renderArtifactLine(context: SkillRenderContext): string {
   ].join(" ");
 }
 
+// Share the method, not the standalone skill's lifecycle decisions.
+const placeholder = '"<change-id>"';
+const inspectProject =
+  "1. **Ground in the CLI first.** Run `openspec list --json` (add `--specs` to include specifications) and read the current changes and specs before saying anything substantive. If the project has no OpenSpec root, treat this as a normal exploration conversation and do not create anything.";
+const clarify =
+  "2. **Clarify the question.** Ask open-ended questions until the problem, constraints, and desired outcome are concrete; summarize them back before proposing anything.";
+const investigate =
+  "3. **Investigate.** Read the specs, change artifacts, and code the question touches. Quote what you find; distinguish observed behavior from assumptions.";
+const exploreBoundary =
+  "- Explore mode is conversational: no artifact writes, no implementation.";
+const refreshExplore =
+  '- Re-run `openspec list --json` / `openspec status --change "<id>" --json` whenever state may have changed; never answer from memory of a previous run.';
+const checkRoot =
+  "**Ground in the CLI.** Run `openspec list --json` to check the project has an OpenSpec root and to see existing changes. If there is no root, stop and ask the user how to proceed; never create the root as a side effect.";
+const buildOrder = (id: string) =>
+  `**Read the build order.** Run \`openspec status --change ${id} --json\` and use \`applyRequires\` plus each artifact's \`requires\` edges to compute the full required artifact set.`;
+const readArtifacts =
+  "**Read the artifacts.** Read `tasks.md` (and the other artifacts the instructions name) from disk before starting; never rely on conversation memory.";
+const verifyWork = (id: string) =>
+  `**Verify.** Run the project checks the artifacts call for, then re-run \`openspec status --change ${id} --json\` and report remaining work.`;
+const resolveConflict =
+  "- Follow the change's artifacts; if code reality conflicts with them, stop and reconcile with the user instead of improvising.";
+const noArchive = "- Do not archive as a side effect of implementation.";
+const discuss =
+  "4. **Discuss, do not build.** Offer options, trade-offs, and recommendations.";
+const scopeQuestions = "Ask when scope-affecting ambiguity exists;";
+const writeArtifact = (id: string) =>
+  `For each artifact run \`openspec instructions <artifact> --change ${id} --json\`, then write the artifact to the returned \`resolvedOutputPath\` using its \`template\`; treat its \`context\`, \`rules\`, and \`instruction\` as constraints (never copy them into the file). Re-read completed dependency artifacts from disk before using them.`;
+const refreshStatus = (id: string) =>
+  `Re-run \`openspec status --change ${id} --json\` after each artifact`;
+const artifactAuthority =
+  "- The `openspec instructions` output is authoritative for each artifact, even for familiar artifact names.";
+const checkStatus = (id: string) =>
+  `\`openspec status --change ${id} --json\` for artifact completion.`;
+const applyInstructions = (id: string) =>
+  `Run \`openspec instructions apply --change ${id} --json\` and follow its \`instruction\`, \`context\`, and \`rules\``;
+const reportBlockers =
+  "Keep implementation grounded in the tasks; surface blockers instead of silently skipping.";
+
+export const flowExploreSteps = [
+  inspectProject,
+  clarify,
+  investigate,
+  discuss,
+  exploreBoundary,
+  refreshExplore,
+].join("\n");
+export const flowCreateSteps = [
+  scopeQuestions + " record only confirmed requirements.",
+  checkRoot,
+].join("\n");
+
+export function flowPlanSteps(id: string, designOnly = false) {
+  return [
+    buildOrder(id),
+    designOnly
+      ? "For delegation-only supplementation, apply these steps only to design (the design.md delegation section)."
+      : "In dependency order, process only missing or requested revisions in the actual schema. Preserve other completed artifacts. For delegation-only supplementation limit this to design.",
+    "Exclude requirements.md from direct writes even if listed by the schema. Stop and report any scope or path conflict.",
+    writeArtifact(id),
+    artifactAuthority,
+    refreshStatus(id) + ".",
+  ].join("\n");
+}
+
+export function flowApplySteps(id: string) {
+  return [
+    "After Goal-X confirms the goal and task list, check the bound change via " +
+      checkStatus(id),
+    applyInstructions(id) +
+      " within the reviewed scope and OPSX controls only. Stop and reconcile conflicts with the user. Use Goal-X for progress, not CLI checkboxes; do not sync tasks.md.",
+    readArtifacts,
+    reportBlockers,
+    resolveConflict,
+    verifyWork(id),
+    noArchive,
+    "Only suggest archiving after Goal-X independent audit approval.",
+  ].join("\n");
+}
+
 const SKILL_BODIES: Record<
   OpenspecSkillName,
   (context: SkillRenderContext) => string
@@ -123,17 +203,18 @@ const SKILL_BODIES: Record<
       "",
       "## Workflow skeleton",
       "",
-      "1. **Ground in the CLI first.** Run `openspec list --json` (add `--specs` to include specifications) and read the current changes and specs before saying anything substantive. If the project has no OpenSpec root, treat this as a normal exploration conversation and do not create anything.",
-      "2. **Clarify the question.** Ask open-ended questions until the problem, constraints, and desired outcome are concrete; summarize them back before proposing anything.",
-      "3. **Investigate.** Read the specs, change artifacts, and code the question touches. Quote what you find; distinguish observed behavior from assumptions.",
-      "4. **Discuss, do not build.** Offer options, trade-offs, and recommendations. If the user wants to proceed to a change, hand off to the openspec-propose workflow.",
+      inspectProject,
+      clarify,
+      investigate,
+      discuss +
+        " If the user wants to proceed to a change, hand off to the openspec-propose workflow.",
       "",
       renderArtifactLine(context),
       "",
       "## Guardrails",
       "",
-      "- Explore mode is conversational: no artifact writes, no implementation.",
-      '- Re-run `openspec list --json` / `openspec status --change "<id>" --json` whenever state may have changed; never answer from memory of a previous run.',
+      exploreBoundary,
+      refreshExplore,
     ].join("\n"),
   "openspec-propose": (context) =>
     [
@@ -146,12 +227,17 @@ const SKILL_BODIES: Record<
       "",
       "## Workflow skeleton",
       "",
-      '1. **Understand the request.** Derive a kebab-case change id (e.g. "add user authentication" -> `add-user-auth`). Ask when scope-affecting ambiguity exists; make and record reasonable assumptions for minor details.',
-      "2. **Ground in the CLI.** Run `openspec list --json` to check the project has an OpenSpec root and to see existing changes. If there is no root, stop and ask the user how to proceed; never create the root as a side effect.",
+      '1. **Understand the request.** Derive a kebab-case change id (e.g. "add user authentication" -> `add-user-auth`). ' +
+        scopeQuestions +
+        " make and record reasonable assumptions for minor details.",
+      "2. " + checkRoot,
       '3. **Create the change.** Run `openspec new change "<change-id>"` (pass `--schema <name>` only if the user explicitly requested a schema).',
-      '4. **Read the build order.** Run `openspec status --change "<change-id>" --json` and use `applyRequires` plus each artifact\'s `requires` edges to compute the full required artifact set.',
-      '5. **Create every artifact in dependency order.** For each artifact run `openspec instructions <artifact> --change "<change-id>" --json`, then write the artifact to the returned `resolvedOutputPath` using its `template`; treat its `context`, `rules`, and `instruction` as constraints (never copy them into the file). Re-read completed dependency artifacts from disk before using them.',
-      '6. **Iterate to done.** Re-run `openspec status --change "<change-id>" --json` after each artifact; create newly unblocked artifacts; stop when every artifact in the required set is done or deliberately skipped.',
+      "4. " + buildOrder(placeholder),
+      "5. **Create every artifact in dependency order.** " +
+        writeArtifact(placeholder),
+      "6. **Iterate to done.** " +
+        refreshStatus(placeholder) +
+        "; create newly unblocked artifacts; stop when every artifact in the required set is done or deliberately skipped.",
       "7. **Hand off.** Summarize what was created and point the user to the apply workflow for implementation.",
       "",
       renderArtifactLine(context),
@@ -159,7 +245,7 @@ const SKILL_BODIES: Record<
       "## Guardrails",
       "",
       "- Planning boundary: this workflow authorizes planning only. Do not implement the change or edit project code; stop after the artifacts are complete.",
-      "- The `openspec instructions` output is authoritative for each artifact, even for familiar artifact names.",
+      artifactAuthority,
       '- If the user names a registered store, append `--store "<id>"` to the commands that accept it (discover ids with `openspec store list --json`).',
     ].join("\n"),
   "openspec-apply-change": (context) =>
@@ -173,19 +259,24 @@ const SKILL_BODIES: Record<
       "",
       "## Workflow skeleton",
       "",
-      '1. **Ground in the CLI.** Run `openspec list --json` to see in-progress changes and `openspec status --change "<change-id>" --json` for artifact completion. Confirm with the user which change to apply when it is ambiguous.',
-      '2. **Fetch authoritative apply instructions.** Run `openspec instructions apply --change "<change-id>" --json` and follow its `instruction`, `context`, and `rules`; they override this skeleton.',
-      "3. **Read the artifacts.** Read `tasks.md` (and the other artifacts the instructions name) from disk before starting; never rely on conversation memory.",
-      "4. **Implement task by task.** Work through tasks in order, marking each complete exactly as the apply instructions specify. Keep implementation grounded in the tasks; surface blockers instead of silently skipping.",
-      '5. **Verify.** Run the project checks the artifacts call for, then re-run `openspec status --change "<change-id>" --json` and report remaining work.',
+      "1. **Ground in the CLI.** Run `openspec list --json` to see in-progress changes and " +
+        checkStatus(placeholder) +
+        " Confirm with the user which change to apply when it is ambiguous.",
+      "2. **Fetch authoritative apply instructions.** " +
+        applyInstructions(placeholder) +
+        "; they override this skeleton.",
+      "3. " + readArtifacts,
+      "4. **Implement task by task.** Work through tasks in order, marking each complete exactly as the apply instructions specify. " +
+        reportBlockers,
+      "5. " + verifyWork(placeholder),
       "6. **Archive or stop.** When every task is complete, point the user to the archive workflow; archive only when the user asks.",
       "",
       renderArtifactLine(context),
       "",
       "## Guardrails",
       "",
-      "- Follow the change's artifacts; if code reality conflicts with them, stop and reconcile with the user instead of improvising.",
-      "- Do not archive as a side effect of implementation.",
+      resolveConflict,
+      noArchive,
     ].join("\n"),
   "openspec-archive-change": (context) =>
     [

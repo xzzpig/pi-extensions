@@ -1,3 +1,4 @@
+import { flowCreateSteps } from "./skills.ts";
 import { withPlanMessage } from "./plan-message.ts";
 import { prepareSchema } from "./requirements-schema.ts";
 import { randomUUID } from "node:crypto";
@@ -30,7 +31,7 @@ import {
 } from "./research-policy.ts";
 export { CREATE_PLAN_CHANGE };
 const START = "pi-openspec-x/plan-create-start";
-const INSTRUCTIONS = `Start formal OpenSpec planning from this conversation. Use Sandbox-managed Bash for investigation only. File permissions do not authorize creating a change. Use ask_user to clarify unresolved behavior, scope, real long-term costs or existing contract conflicts. Ask what vague preferences exclude in this actual design. Continue here after clarification. Call ${CREATE_PLAN_CHANGE} with a lowercase kebab-case changeId and requirements (full Markdown for user approval, only confirmed intent, constraints, non-goals, technical choices and observable results; no empty sections, open questions or inferred tests). Do not create a directory yourself or reuse an existing change. Continue planning and request independent review in this same run only after the tool confirms the bound planner. Do not start implementation or a Goal-X goal.`;
+const INSTRUCTIONS = `Start formal OpenSpec planning from this conversation. ${flowCreateSteps} Use Sandbox-managed Bash for investigation only. File permissions do not authorize creating a change. Use ask_user to clarify unresolved behavior, scope, real long-term costs or existing contract conflicts. Ask what vague preferences exclude in this actual design. Continue here after clarification. Call ${CREATE_PLAN_CHANGE} with a lowercase kebab-case changeId and requirements (full Markdown for user approval, only confirmed intent, constraints, non-goals, technical choices and observable results; no empty sections, open questions or inferred tests). Do not create a directory yourself or reuse an existing change. Continue planning and request independent review in this same run only after the tool confirms the bound planner. Do not start implementation or a Goal-X goal.`;
 
 type Planner = Pick<
   ReturnType<typeof registerPlanEntry>,

@@ -1,3 +1,4 @@
+import { flowPlanSteps } from "./skills.ts";
 import {
   DELEGATION_HEADING,
   POST_DELIVERY_SELF_CHECK,
@@ -24,7 +25,8 @@ export function renderPlanModeContract(
       : []),
     renderAppliedWriteBoundary(policy),
     "Read requirements.md first. If absent or zero bytes, extract confirmed intent from existing artifacts and use opsx_update_requirements with body for full user confirmation before proceeding. Only use that tool with local edits for changes, even after ask_user. Never bypass rejection. Ask about unresolved product behavior, scope, significant ongoing costs, conflicts and what vague constraints actually exclude. Decide routine implementation details yourself.",
-    `On demand, read \`openspec status --change ${changeId} --json\` and \`openspec instructions <artifact> --change ${changeId} --json\`. For intermediate gap analysis call opsx_review_spec with kind=gap; check the independent findings against confirmed scope; advice never authorizes new behavior. ${agentPlanning ? "When all artifacts are complete, use the confirmed review for the current version if it covers delegation; otherwise call opsx_review_spec with kind=review." : "When all artifacts are complete call it with kind=review."} The tool obtains the native structured verdict; never transcribe or fabricate it. Revise actual blockers and re-review. Compare prior findings for recurring root causes and defensive cascades. Stop automatic iteration on scope growth or repeated blockers: explain original intent, problem and options including simplification; ask the user. Never re-ask a rejected direction without new facts. Decide the order of independent fixes and questions yourself.`,
+    flowPlanSteps(changeId),
+    `For intermediate gap analysis call opsx_review_spec with kind=gap; check the independent findings against confirmed scope; advice never authorizes new behavior. ${agentPlanning ? "When all artifacts are complete, use the confirmed review for the current version if it covers delegation; otherwise call opsx_review_spec with kind=review." : "For non-delegation planning only, call opsx_review_spec with kind=review when all artifacts are complete. For delegation planning follow the delegation review conditions instead."} The tool obtains the native structured verdict; never transcribe or fabricate it. Revise actual blockers and re-review. Compare prior findings for recurring root causes and defensive cascades. Stop automatic iteration on scope growth or repeated blockers: explain original intent, problem and options including simplification; ask the user. Never re-ask a rejected direction without new facts. Decide the order of independent fixes and questions yourself.`,
     "Do not implement code in plan mode. `/opsx:flow implement` cannot start without a confirmed independent `OKAY` for the current plan revision. Passing strict validation, an older revision's `OKAY`, or user consent is not a substitute. Even after `OKAY`, only the user explicitly starts implementation.",
     "Write decision-complete artifacts: exact paths, dependencies, explicit non-goals and verifiable acceptance. Ask the user about decisions that block implementation.",
     ...(agentPlanning ? [renderDelegationPlanningInstructions()] : []),
@@ -32,8 +34,17 @@ export function renderPlanModeContract(
   ].join("\n");
 }
 
-export function renderDelegationPlanningInstructions(): string {
+export function renderDelegationPlanningInstructions(
+  supplementId?: string,
+): string {
   return [
+    ...(supplementId
+      ? [
+          "Read requirements.md first; use only opsx_update_requirements for changes. If other artifacts are complete:",
+          flowPlanSteps(supplementId, true),
+          "Otherwise continue the full existing plan in dependency order using the same steps for missing artifacts.",
+        ]
+      : []),
     `Prepare a single \`## ${DELEGATION_HEADING}\` section in design.md. Use existing tasks.md IDs. Separate required predecessors and their outputs from optional batching and worker context reuse. Identify independent parallel work with disjoint writes and mutable resources, or say to run serially if none is safe. Do not write runtime IDs.`,
     "If the other planning artifacts are already complete, add or revise only this section: preserve the other design text, specifications, and tasks. Otherwise continue the existing plan and fill missing artifacts. If an unrelated blocker prevents supplementation, report it rather than expanding the requested scope.",
     "Submit the resulting revision to opsx_review_spec for independent review if it changed or lacks a confirmed OKAY covering delegation. Do not request another review solely because this command was repeated. This request prepares delegation only: do not start implementation, create a goal or dispatch implementation workers.",

@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.4.7 — 2026-12-22
+
+- **Changed:** `/opsx:flow explore`, `plan` and `implement` now include the relevant steps from their OpenSpec skills automatically. Flow still controls change creation, review, delegation and Goal-X task tracking.
+- **Fixed:** Starting Explore in a long conversation no longer rewrites the system prompt. Each exploration appends one hidden, turn-scoped message after the original topic, preserving the existing request prefix through tool calls and subsequent turns.
+
 ## 0.4.6 — 2026-12-20
 
 - Append `-- <message>` to `/opsx:flow plan` or `plan --agent` to include notes in the first planning turn without sending a separate message. Notes can span multiple lines and are available to independent reviewers. Existing commands and approval steps are unchanged.

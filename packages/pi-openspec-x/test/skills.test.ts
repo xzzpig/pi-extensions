@@ -11,6 +11,10 @@ import {
   OPENSPEC_SKILL_NAMES,
   ensureOpenspecSkills,
   renderSkill,
+  flowExploreSteps,
+  flowCreateSteps,
+  flowPlanSteps,
+  flowApplySteps,
   resetSkillsFreezeForTests,
 } from "../src/skills.ts";
 import {
@@ -313,4 +317,49 @@ describe("session-level skills freeze", () => {
     });
     expect(resolved.version).toBe(FAKE_CLI_VERSION);
   });
+});
+
+test("Flow shares skill methods but not standalone lifecycle instructions", () => {
+  const context = { cliVersion: FAKE_CLI_VERSION, schema: FAKE_SCHEMAS[0] };
+  for (const [name, steps, phrases] of [
+    [
+      "openspec-explore",
+      flowExploreSteps,
+      ["summarize them back", "distinguish observed behavior", "trade-offs"],
+    ],
+    [
+      "openspec-propose",
+      flowCreateSteps,
+      ["scope-affecting ambiguity", "never create the root"],
+    ],
+    [
+      "openspec-propose",
+      flowPlanSteps("bound"),
+      [
+        "applyRequires",
+        "resolvedOutputPath",
+        "Re-read completed dependency",
+        "after each artifact",
+      ],
+    ],
+    [
+      "openspec-apply-change",
+      flowApplySteps("bound"),
+      [
+        "instructions apply",
+        "from disk before starting",
+        "surface blockers",
+        "report remaining work",
+      ],
+    ],
+  ] as const) {
+    const standalone = renderSkill(name, context);
+    for (const phrase of phrases) {
+      expect(standalone).toContain(phrase);
+      expect(steps).toContain(phrase);
+    }
+    expect(steps).not.toMatch(
+      /openspec-propose|openspec new change|apply workflow|which change to apply|marking each complete|<change-id>/,
+    );
+  }
 });

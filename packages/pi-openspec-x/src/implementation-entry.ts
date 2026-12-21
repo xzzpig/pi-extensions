@@ -1,3 +1,4 @@
+import { flowApplySteps } from "./skills.ts";
 import { randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import type {
@@ -121,6 +122,23 @@ function tasksFrom(markdown: string | undefined) {
       ? { verification_contract: verificationContract }
       : {}),
   }));
+}
+
+function executionSteps(changeId: string, mode: ProjectGoalBinding["mode"]) {
+  return [
+    flowApplySteps(changeId),
+    mode === "agent"
+      ? [
+          "Read the reviewed 委托编排 section in design.md. Delegate changes to opsx-worker and do not edit source in the main session.",
+          "Pass applicable apply constraints and dependencies to each worker. Delegate project-writing checks too. Batch related tasks when useful. Explicitly name every assigned task ID, order, allowed scope and verification. Check required predecessor outputs before dispatching dependent work.",
+          "After inspecting predecessor outputs, use native Subagents status and resume only by the exact owned run ID and worktree to continue the same worker context. If it cannot be resumed, hand the checked outputs, decisions and verification to a new worker; never guess a run ID.",
+          "Parallelize only ready tasks whose actual writes and mutable resources do not overlap. Verify the integration of isolated work; when independence cannot be confirmed, run serially.",
+          "Before updating a Goal-X task, verify that task against observable evidence such as actual changes, relevant check results or native run records. Use whatever evidence fits the task; leave it open if its own outcome cannot be confirmed. A successful batch does not automatically verify every task.",
+        ].join(" ")
+      : "Implement and verify directly in task order; update the original tasks through native Goal-X tools.",
+    "Read requirements.md as the approved scope. Read the reviewed proposal, design and specs from disk before work. Never change it or request changes through planning tools during implementation; stop and report any conflict.",
+    "Do not use a separate approval, per-task acceptance, or reporter tool.",
+  ].join("\n\n");
 }
 
 function implementationObjective(
@@ -1190,6 +1208,14 @@ export function registerImplementationEntry(
       records.confirmSuccessor(held);
       lease.activate();
       succeeded = true;
+      pi.sendMessage(
+        {
+          customType: "pi-openspec-x/implement-successor",
+          display: true,
+          content: executionSteps(source.changeId, source.mode),
+        },
+        { triggerTurn: false },
+      );
       notice(
         `Goal-X archived the original goal without rollback and started successor ${held.goalId} for ${source.changeId} (${source.mode}).`,
       );
@@ -1290,17 +1316,7 @@ export function registerImplementationEntry(
             JSON.stringify({ objective }),
             "After Goal-X confirms the goal, set its task list with set_goal_tasks using:",
             JSON.stringify({ tasks, block_completion: true }),
-            mode === "agent"
-              ? [
-                  "Read the reviewed 委托编排 section in design.md. Delegate changes to opsx-worker and do not edit source in the main session.",
-                  "Batch related tasks when useful. Explicitly name every assigned task ID, order, allowed scope and verification. Check required predecessor outputs before dispatching dependent work.",
-                  "After inspecting predecessor outputs, use native Subagents status and resume only by the exact owned run ID and worktree to continue the same worker context. If it cannot be resumed, hand the checked outputs, decisions and verification to a new worker; never guess a run ID.",
-                  "Parallelize only ready tasks whose actual writes and mutable resources do not overlap. Verify the integration of isolated work; when independence cannot be confirmed, run serially.",
-                  "Before updating a Goal-X task, verify that task against observable evidence such as actual changes, relevant check results or native run records. Use whatever evidence fits the task; leave it open if its own outcome cannot be confirmed. A successful batch does not automatically verify every task.",
-                ].join(" ")
-              : "Implement and verify directly in task order; update the original tasks through native Goal-X tools.",
-            "Read requirements.md as the approved scope. Never change it or request changes through planning tools during implementation; stop and report any conflict.",
-            "Do not use a separate approval, per-task acceptance, or reporter tool.",
+            executionSteps(changeId, mode),
           ].join("\n\n");
         },
       });

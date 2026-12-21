@@ -252,6 +252,21 @@ test.each([
               JSON.stringify(context.messages).includes("OPSX PLAN SUPPLEMENT"))
           ) {
             expect(JSON.stringify(context.messages)).toContain("## 委托编排");
+            expect(inputs.at(-1)).toContain("resolvedOutputPath");
+            if (scenario === "agent-plan" || scenario === "supplement-idle") {
+              const request = inputs.at(-1);
+              expect(request).toContain("For non-delegation planning only");
+              expect(request).toContain(
+                "if it changed or lacks a confirmed OKAY covering delegation",
+              );
+              expect(request).not.toContain(
+                "When all artifacts are complete call it with kind=review.",
+              );
+            }
+            if (scenario === "supplement-idle")
+              expect(inputs.at(-1)).toContain(
+                "apply these steps only to design",
+              );
           }
           if (
             !routeAuthFailure &&
@@ -1513,6 +1528,10 @@ test.each([
       let fixtureVeto = true;
       let nativeWorkActive = false;
       let firstReplanInput = "";
+      let captureSuccessor = false;
+      let successorInput = "";
+      const applyCommand =
+        "openspec instructions apply --change change-a --json";
       let planningReplan = false,
         refusePlanner = false,
         refuseAgent = false,
@@ -1548,6 +1567,8 @@ test.each([
         ],
         streamSimple(model, context) {
           calls++;
+          if (captureSuccessor && !successorInput)
+            successorInput = JSON.stringify(context.messages);
           if (planningReplan && !firstReplanInput)
             firstReplanInput = JSON.stringify(context.messages);
           const planning =
@@ -1559,6 +1580,18 @@ test.each([
           expect(profile).toBe(planning ? "opsx-planner" : expectedProfile);
           if (calls === planTurns + 1 && profile !== "opsx-planner") {
             const handoff = JSON.stringify(context.messages);
+            for (const step of [
+              applyCommand,
+              "from disk before starting",
+              "stop and reconcile",
+              "report remaining work",
+              "do not sync tasks.md",
+              "Do not archive as a side effect",
+            ])
+              expect(handoff).toContain(step);
+            expect(launchObjective(context.messages)).not.toContain(
+              applyCommand,
+            );
             const fallback =
               "If it cannot be resumed, hand the checked outputs, decisions and verification to a new worker; never guess a run ID.";
             if (mode === "agent") {
@@ -2483,6 +2516,7 @@ test.each([
               } finally {
                 fs.writeFileSync(bindingPath(cwd), originalRecord);
               }
+              const priorSteps = transcript().split(applyCommand).length;
               const originalResume = await control.request({
                 kind: "resume",
                 identity: control.getIdentity()!,
@@ -2492,6 +2526,7 @@ test.each([
                 originalResume,
                 JSON.stringify(originalResume),
               ).toMatchObject({ ok: true });
+              expect(transcript().split(applyCommand)).toHaveLength(priorSteps);
               expect(control.getIdentity()?.status).toBe("active");
             }
             if (mode === "direct") {
@@ -2643,6 +2678,9 @@ test.each([
             refusePlanner = false;
             await session.prompt("/opsx:flow plan change-a -- REPLAN_NOTE");
             await session.waitForIdle();
+            expect(firstReplanInput.split("REPLAN_NOTE").at(-1)).toContain(
+              "openspec instructions <artifact> --change change-a --json",
+            );
             expect(firstReplanInput.split("REPLAN_NOTE")).toHaveLength(2);
             expect(profile).toBe("opsx-planner");
             expect(control.getIdentity()).toMatchObject({
@@ -3151,6 +3189,8 @@ test.each([
               });
               expect(auditResults).toEqual([]);
             }
+            expect(transcript().split(applyCommand)).toHaveLength(2);
+            captureSuccessor = true;
             await revise(confirmRevision);
             expect(confirmRevision).toHaveBeenCalledTimes(
               interruptedSuccessor ? 0 : 1,
@@ -3159,6 +3199,18 @@ test.each([
             expect(transcript()).toContain(
               "archived the original goal without rollback and started successor",
             );
+            if (!successorInput)
+              await session.prompt("Inspect the successor context.");
+            const execution = successorInput.slice(
+              successorInput.lastIndexOf(applyCommand),
+            );
+            expect(successorInput.split(applyCommand)).toHaveLength(3);
+            expect(execution).toContain(
+              mode === "agent"
+                ? "Pass applicable apply constraints"
+                : "Implement and verify directly",
+            );
+            expect(execution).not.toContain("Create exactly one native goal");
             const next = control.getIdentity();
             expect(next?.status).toBe("active");
             expect(next?.goalId).not.toBe(goalId);

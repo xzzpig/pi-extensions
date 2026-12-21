@@ -5,6 +5,7 @@ import * as path from "node:path";
 import {
   createAssistantMessageEventStream,
   type AssistantMessage,
+  type Message,
 } from "@earendil-works/pi-ai";
 import { expect, test, vi } from "vitest";
 import { obj, str } from "@earendil-works/pi-schema";
@@ -114,6 +115,7 @@ async function grantNativeSessionWrite(
 }
 
 test.each([
+  "explore-prefix",
   "explore",
   "explore-input-handled",
   "explore-auth-failed",
@@ -235,6 +237,8 @@ test.each([
       "explore-foreign-bash",
     ].includes(scenario);
     const explores = scenario.startsWith("explore");
+    const checkPrefix = scenario === "explore-prefix";
+    const snapshots: Message[][] = [];
     const grantExplore = scenario === "explore-session-grant";
     const foreignBash =
       scenario === "explore-foreign-bash" || scenario === "create-foreign-bash";
@@ -489,28 +493,37 @@ test.each([
           },
         ],
         streamSimple(model, context) {
+          if (checkPrefix) snapshots.push(structuredClone(context.messages));
           if (!calls) firstInput = JSON.stringify(context.messages);
-          if (scenario === "explore" && calls === 0) {
-            const instruction =
-              "Do not create an OpenSpec change during exploration, even if Sandbox permits writing to openspec/.";
-            expect(
-              context.messages.some(
-                (message) =>
-                  message.role === "system" &&
-                  (typeof message.content === "string"
-                    ? message.content.includes(instruction)
-                    : message.content.some(({ text }) =>
-                        text.includes(instruction),
-                      )),
+          if (
+            ["explore", "explore-active", "explore-paused"].includes(scenario)
+          ) {
+            const instructions = context.messages.filter((message) =>
+              JSON.stringify(message.content).includes(
+                "Ground in the CLI first",
               ),
-            ).toBe(true);
+            );
+            expect(instructions).toHaveLength(1);
+            expect(instructions[0]?.role).toBe("user");
+            const body = JSON.stringify(instructions[0]?.content);
+            for (const phrase of [
+              "only to this exploration and its tool calls",
+              "do not apply to subsequent requests",
+              "Do not create an OpenSpec change during exploration, even if Sandbox permits writing to openspec/.",
+              "openspec list --json",
+              "no OpenSpec root",
+              "summarize them back",
+              "trade-offs",
+              "distinguish observed behavior",
+            ])
+              expect(body).toContain(phrase);
             expect(
-              context.messages.some(
-                (message) =>
-                  message.role === "user" &&
-                  JSON.stringify(message.content).includes(instruction),
+              JSON.stringify(
+                context.messages.filter((m) => m.role === "system"),
               ),
-            ).toBe(false);
+            ).not.toMatch(
+              /OpenSpec exploration:|Do not create an OpenSpec change during exploration/,
+            );
           }
           if (explores || research || scenario === "research-retry")
             providerPolicies.push(
@@ -653,7 +666,7 @@ test.each([
                   await service.setProfile("operator");
                 }
               });
-            if (scenario === "success")
+            if (scenario === "success" || checkPrefix)
               pi.on("resources_discover", createResourcesDiscoverHandler(pi));
             if (scenario === "success" || blocked) {
               pi.on("tool_call", (event) => {
@@ -1089,6 +1102,92 @@ test.each([
           )
             expect((await sandbox.setProfile("operator")).ok).toBe(true);
         }
+        if (checkPrefix) {
+          const session = host.session;
+          const skills = () =>
+            session.resourceLoader
+              .getSkills()
+              .skills.map(({ name, description, filePath }) => ({
+                name,
+                description,
+                filePath,
+              }));
+          const frozen = skills();
+          expect(frozen).toHaveLength(5);
+          requests.length = 0;
+          const history = ["alpha", "beta"].map(
+            (label) => `${label}:` + label.padEnd(8, ".").repeat(1024),
+          );
+          for (const turn of history) await session.prompt(turn);
+          await session.prompt("Baseline");
+          const baseline = snapshots.at(-1)!;
+          for (const turn of history)
+            expect(JSON.stringify(baseline)).toContain(turn);
+          const system = baseline.filter((m) => m.role === "system");
+          expect(JSON.stringify(system)).toContain("openspec-explore");
+          expect(
+            system.some((m) =>
+              m.toolsAdded?.some((tool) => tool.name === "bash"),
+            ),
+          ).toBe(true);
+          const explore = async (topic: string) => {
+            await session.prompt(`/opsx:flow explore ${topic}`);
+            await userDelivery;
+            await session.waitForIdle();
+            expect(sandbox!.getProfile()).toBe("operator");
+          };
+          const topic = "Compare  alternatives";
+          requests[calls] = {
+            name: "bash",
+            arguments: { command: "echo prefix-probe" },
+          };
+          await explore(topic);
+          await session.prompt("Ordinary follow-up");
+          await explore("Another exploration");
+          expect(providerPolicies.slice(2)).toEqual([
+            "operator",
+            "opsx-explore",
+            "opsx-explore",
+            "operator",
+            "opsx-explore",
+          ]);
+          expect(skills()).toEqual(frozen);
+          const rounds = snapshots.slice(2);
+          expect(rounds[2]?.at(-1)?.role).toBe("toolResult");
+          for (const [i, current] of rounds.entries()) {
+            const previous = rounds[i - 1] ?? [];
+            expect(current.slice(0, previous.length)).toStrictEqual(previous);
+            expect(current.filter((m) => m.role === "system")).toStrictEqual(
+              system,
+            );
+            const appended = current.slice(previous.length);
+            const methods = appended.filter((m) =>
+              JSON.stringify(m.content).includes("Ground in the CLI first"),
+            );
+            expect(methods).toHaveLength(i === 1 || i === 4 ? 1 : 0);
+          }
+          const branch = manager.getBranch();
+          const notes = branch.filter(
+            (row) =>
+              row.type === "custom_message" &&
+              row.customType === "pi-openspec-x/explore-instructions",
+          );
+          expect(notes).toHaveLength(2);
+          expect(notes[0]).toMatchObject({
+            display: false,
+            content: expect.stringContaining("expire when this run ends"),
+          });
+          const firstTopic = branch.findIndex(
+            (row) =>
+              row.type === "message" &&
+              row.message.role === "user" &&
+              JSON.stringify(row.message.content).includes(topic),
+          );
+          expect(firstTopic).toBeGreaterThan(-1);
+          expect(branch.indexOf(notes[0]!)).toBeGreaterThan(firstTopic);
+          expect(errors).toEqual([]);
+          return;
+        }
         if (scenario === "research-abort") {
           await host.session.prompt("/opsx:flow plan");
           await switchReady;
@@ -1334,6 +1433,7 @@ test.each([
           requests.length = 0;
           await host.session.prompt(topic);
           expect(starts).toEqual([topic]);
+          expect(firstInput).not.toContain("Ground in the CLI first");
           expect(providerPolicies).toEqual(["operator"]);
           expect(errors).toEqual([]);
           return;
@@ -1647,6 +1747,14 @@ test.each([
             const creation = results.find(
               ({ tool }) => tool === CREATE_PLAN_CHANGE,
             );
+            expect(firstInput).toContain("never create the root");
+            expect(firstInput).not.toMatch(
+              /openspec new change|resolvedOutputPath/,
+            );
+            expect(creation?.output).toContain(
+              "openspec instructions <artifact> --change new-change --json",
+            );
+            expect(creation?.output).toContain("after each artifact");
             expect(creation?.output.includes("## 委托编排")).toBe(agent);
           }
           expect(
@@ -1861,6 +1969,11 @@ test.each([
           );
           expect(reviewRequests).toEqual([]);
           expectBlockedWorkflowTool(manager.getBranch(), OPSX_REVIEW_SPEC_TOOL);
+          if (scenario === "explore") {
+            const before = calls;
+            await host.session.prompt("Ordinary discussion.");
+            expect(calls).toBeGreaterThan(before);
+          }
           if (scenario === "explore-profile-changed")
             expect(transcript).toContain("requires effective Sandbox");
         }
