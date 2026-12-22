@@ -11,7 +11,7 @@ import {
 } from "./relative-parent.ts";
 import type { RcloneClient } from "./rclone/client.ts";
 import type { RcloneArchiveLocation } from "./storage/config.ts";
-import { listRemoteSessions } from "./storage/remote-catalog.ts";
+import { listRemoteSessions, probeRemoteParents } from "./storage/remote-catalog.ts";
 
 /** Logical and physical directory slugs for a live path managed through an alias. */
 export function eligibleRemoteParentSlugs(file: string): string[] {
@@ -81,10 +81,11 @@ export async function ambiguousRemoteParentKeys(
       if (!readOnlyManagedSessionPath(path, root)) continue;
       local.set(entry.name, path);
     }
-    const remoteEntries = await listRemoteSessions(client, location, slug, {
-      includeSession: (filename) =>
-        local.has(filename) && (allowed === undefined || allowed.has(filename)),
-    });
+    const remoteEntries = options.members !== undefined
+      ? await probeRemoteParents(client, location, slug, local.keys())
+      : await listRemoteSessions(client, location, slug, {
+          includeSession: (filename) => local.has(filename),
+        });
     for (const entry of remoteEntries) {
       if (!entry.summary || entry.error)
         throw new Error(

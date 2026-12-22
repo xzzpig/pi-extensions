@@ -1515,7 +1515,7 @@ test("one fresh restore listing resolves each child once without extra root prob
     }
   }));
 
-test("active ambiguity lists all payloads but only reads overlapping summaries and fails closed", (t) =>
+test("active ambiguity lists top-level files, checks only overlapping payloads and fails closed", (t) =>
   withFixture(async (fixture) => {
     const headers: string[] = [];
     t.after(
@@ -1559,15 +1559,28 @@ test("active ambiguity lists all payloads but only reads overlapping summaries a
     const calls = readInvocations(fixture);
     assert.deepEqual(
       calls.map((call) => call.command),
-      ["lsjson", "cat"],
+      ["lsjson", "cat", "lsjson"],
     );
+    assert.ok(!calls[0]!.args.includes("--recursive"));
     assert.equal(calls[1]!.args.at(-1), shared.layout.summaryPath);
+    assert.ok(calls[2]!.args.includes("--stat"));
+    assert.equal(calls[2]!.args.at(-1), `${shared.layout.directory}/root/item.txt`);
     await assert.rejects(
       check("cat", shared.layout.summaryPath),
       /simulated cat failure/,
     );
     await assert.rejects(check("lsjson", slug), /simulated lsjson failure/);
-    rmSync(join(dirname(shared.bodyPath), "root/item.txt"));
+    await assert.rejects(
+      check("lsjson", "root/item.txt"),
+      /Cannot verify .*simulated lsjson failure/,
+    );
+    const item = join(dirname(shared.bodyPath), "root/item.txt");
+    writeFileSync(item, "wrong");
+    await assert.rejects(
+      check("cat", unrelated.layout.summaryPath),
+      /Remote payload size mismatch/,
+    );
+    rmSync(item);
     await assert.rejects(
       check("cat", unrelated.layout.summaryPath),
       /Missing remote payload/,

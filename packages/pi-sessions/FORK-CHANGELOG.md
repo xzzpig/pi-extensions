@@ -4,6 +4,13 @@ Release history for `@xzzpig/pi-sessions`; version headings refer only to this f
 Upstream does not provide CHANGELOG.md at the recorded baseline.
 Current upstream baseline (not a claim about older releases): [0.2.0 / 8e81d7560748](https://github.com/Sion10032/pi-extensions/tree/8e81d75607488466c6c4362f21f8e809ae122a6c).
 
+## [0.3.4] - 2026-12-22
+
+### Fork changes
+
+- 修复远端归档检查父会话时反复递归列举整个项目目录、容易超时的问题。批量归档只查询当前树的候选路径，单会话和退出归档等入口只列举目录顶层；两种方式仍逐项核验匹配摘要声明的伴生文件。
+- 改进 rclone 超时提示，区分顶层列举（`lsjson`）、递归列举（`lsjson --recursive`）和单路径检查（`lsjson --stat`）。元数据命令的默认时限仍为 120 秒。
+
 ## [0.3.3] - 2026-12-22
 
 ### Fork changes

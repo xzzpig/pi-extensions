@@ -1,6 +1,6 @@
 {
 	"name": "@xzzpig/pi-sessions",
-	"version": "0.3.3",
+	"version": "0.3.4",
 	"description": "Browse, archive, restore and resume pi sessions, including their subagent sessions; local fork of Sion10032/pi-sessions with sidecar archive metadata and progressive, on-demand session loading.",
 	"license": "MIT",
 	"author": "xzzpig (fork of Sion10032/pi-extensions)",

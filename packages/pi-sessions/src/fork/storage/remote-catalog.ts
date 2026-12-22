@@ -1,4 +1,4 @@
-import { comparableSize } from "./remote-companion-check.ts";
+import { checkCompanions, comparableSize } from "./remote-companion-check.ts";
 import {
   RcloneError,
   type RcloneClient,
@@ -46,7 +46,7 @@ export interface RemoteCatalogListOptions {
   evidence?: CompanionEvidence | undefined;
   /** Picker only: defer companion reads and publish the count before cat. */
   onBrowseCount?: (total: number) => unknown;
-  /** Restrict summary reads, never the payload listing used to validate each manifest. */
+  /** Scoped parent checks stat declared companions instead of walking unrelated trees. */
   includeSession?: (filename: string) => boolean;
   /** Interactive browse only; strict and non-interactive callers omit it. */
   browseSummaryCache?: BrowseSummaryCache | undefined;
@@ -320,6 +320,54 @@ async function inspectRemoteSession(
   }
 }
 
+// Parent checks use fresh metadata and stat only declared companions.
+async function inspectParent(
+  client: RcloneClient,
+  layout: RemoteSessionLayout,
+  body: RcloneLsjsonEntry,
+  metadata: RcloneLsjsonEntry | undefined,
+  signal?: AbortSignal,
+): Promise<RemoteCatalogEntry> {
+  const entry = await inspectRemoteSession(
+    client,
+    layout,
+    body,
+    metadata,
+    undefined,
+    undefined,
+    signal,
+    undefined,
+  );
+  if (entry.summary)
+    await checkCompanions(client, { layout, summary: entry.summary }, signal);
+  return entry;
+}
+
+/** Batch parent checks must never list the project or probe another tree. */
+export async function probeRemoteParents(
+  client: RcloneClient,
+  location: RcloneArchiveLocation,
+  slug: string,
+  filenames: Iterable<string>,
+): Promise<RemoteCatalogEntry[]> {
+  const entries: RemoteCatalogEntry[] = [];
+  for (const filename of filenames) {
+    const layout = remoteSessionLayout(location, { slug, filename });
+    const body = await client.stat(layout.jsonlPath);
+    if (!body || body.IsDir) continue;
+    const metadata = await client.stat(layout.summaryPath);
+    const entry = await inspectParent(
+      client,
+      layout,
+      body,
+      metadata?.IsDir ? undefined : metadata,
+    );
+    entries.push(entry);
+    if (entry.error) break;
+  }
+  return entries;
+}
+
 /** List one cwd-slug directory and batch-fetch its session summaries. */
 export async function listRemoteSessions(
   client: RcloneClient,
@@ -331,8 +379,10 @@ export async function listRemoteSessions(
     throw new Error(`Invalid remote session directory: ${slug}`);
   options.browseSummaryCache?.pruneExpired();
   const directory = `${remoteArchiveTarget(location)}/${slug}`;
+  const scoped = options.includeSession !== undefined;
+  const shallow = scoped || options.onBrowseCount !== undefined;
   const lsjsonOptions: RcloneLsjsonOptions = {
-    ...(options.onBrowseCount ? {} : { recursive: true }),
+    ...(shallow ? {} : { recursive: true }),
     filesOnly: true,
     noMimeType: true,
     ...runOptions(options.signal),
@@ -421,17 +471,19 @@ export async function listRemoteSessions(
     options.signal?.throwIfAborted();
     const batch = candidates.slice(offset, offset + batchSize);
     const batchResults = await Promise.all(
-      batch.map((candidate) =>
-        inspectRemoteSession(
-          client,
-          candidate.layout,
-          candidate.jsonlEntry,
-          candidate.summaryEntry,
-          options.onBrowseCount ? undefined : files,
-          options.evidence,
-          options.signal,
-          options.browseSummaryCache,
-        ),
+      batch.map(({ layout, jsonlEntry, summaryEntry }) =>
+        scoped
+          ? inspectParent(client, layout, jsonlEntry, summaryEntry, options.signal)
+          : inspectRemoteSession(
+              client,
+              layout,
+              jsonlEntry,
+              summaryEntry,
+              shallow ? undefined : files,
+              options.evidence,
+              options.signal,
+              options.browseSummaryCache,
+            ),
       ),
     );
     options.signal?.throwIfAborted();

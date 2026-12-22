@@ -206,6 +206,39 @@ test("uses independent argv, no shell, and noninteractive flags/env", async () =
   }
 });
 
+test("lsjson timeouts expose only the operation and effective deadline, without retries", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "rclone-query-timeout-"));
+  try {
+    const { cli, log } = fakeEnv(dir);
+    const client = clientFor(cli, log, { FAKE_RCLONE_MODE: "hang" }, { killGraceMs: 50 });
+    const timer = t.mock.method(globalThis, "setTimeout");
+    const path = "nas:private-project/session";
+    const cases = [
+      ["lsjson", () => client.lsjson(path)],
+      ["lsjson --recursive", () => client.lsjson(path, { recursive: true })],
+      ["lsjson --stat", () => client.stat(path)],
+    ] as const;
+    for (const [label, run] of cases) {
+      const before = readLog(log).length;
+      timer.mock.resetCalls();
+      const result = assert.rejects(run(), {
+        kind: "timeout",
+        command: "lsjson",
+        message: `rclone ${label} timed out after 120000ms`,
+      });
+      // Fire the real deadline callback after the fake CLI logs its invocation.
+      const [expire, delay] = timer.mock.calls[0]!.arguments;
+      assert.equal(delay, 120_000);
+      await waitFor(() => readLog(log).length > before);
+      expire();
+      await result;
+      assert.equal(readLog(log).length, before + 1);
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("only payload copyto skips the implicit deadline, not its stat", async (t) => {
   const dir = mkdtempSync(join(tmpdir(), "rclone-client-deadline-"));
   try {
@@ -451,9 +484,11 @@ test("cancellation and timeout kill and reap the child process group", async () 
       { timeoutMs: 1_000, killGraceMs: 50 },
     );
     const timeoutResult = assert.rejects(
-      timeoutClient.lsjson("nas:pi-sessions"),
+      timeoutClient.stat("nas:pi-sessions"),
       (error: unknown) =>
-        error instanceof RcloneError && error.kind === "timeout",
+        error instanceof RcloneError &&
+        error.kind === "timeout" &&
+        error.message === "rclone lsjson --stat timed out after 1000ms",
     );
     await waitFor(() => existsSync(timeoutPidFile));
     const timeoutPids = JSON.parse(readFileSync(timeoutPidFile, "utf8")) as {

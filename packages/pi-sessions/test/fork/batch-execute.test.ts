@@ -1,4 +1,4 @@
-import test from "node:test";
+import test, { type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import { fixture } from "./batch-fixture.ts";
 import {
@@ -23,7 +23,8 @@ import { basename, dirname, join } from "node:path";
 import { sidecarPath } from "../../src/fork/archive-sidecar.ts";
 import { setGuardProbe } from "../../src/fork/guard-probe.ts";
 import { setReadProbe } from "../../src/fork/io-probe.ts";
-import { RcloneClient } from "../../src/fork/rclone/client.ts";
+import { ambiguousRemoteParentKeys } from "../../src/fork/remote-parent-safety.ts";
+import { RcloneClient, RcloneError } from "../../src/fork/rclone/client.ts";
 import { setPending } from "../../src/state.ts";
 import { cwdDirName } from "../../src/paths.ts";
 import {
@@ -156,27 +157,36 @@ test("revalidation read failure stops further trees", async (t) => {
   assert.match(r.error, /read failure/);
   assert.ok(existsSync(a) && existsSync(b));
 });
-test("replacement during remote listing skips changed root and continues", async (t) => {
+function onFirstProbe(t: TestContext, action: "remote-parents" | "preflight", change: () => void) {
+  let active = false;
+  let triggered = false;
+  const stat = RcloneClient.prototype.stat;
+  t.after(() => {
+    RcloneClient.prototype.stat = stat;
+  });
+  RcloneClient.prototype.stat = async function (...args) {
+    if (active && !triggered) {
+      triggered = true;
+      change();
+    }
+    return stat.apply(this, args);
+  };
+  return (event: BatchProgressEvent) => {
+    active = event.phase === "execute" && event.treeIndex === 1 && event.action === action;
+  };
+}
+
+test("replacement during parent stat skips changed root and continues", async (t) => {
   const { dir, add, req } = fixture(t);
   fakeRemote(dir);
   const a = add("a"),
     b = add("b");
   const p = await preview(req);
-  const list = RcloneClient.prototype.lsjson;
-  let replaced = false;
-  t.after(() => {
-    RcloneClient.prototype.lsjson = list;
+  const progress = onFirstProbe(t, "remote-parents", () => {
+    renameSync(a, a + ".old");
+    add("a");
   });
-  RcloneClient.prototype.lsjson = async function (...args) {
-    if (!replaced) {
-      replaced = true;
-      renameSync(a, a + ".old");
-      add("a");
-    }
-    return list.apply(this, args);
-  };
-  const r = await execute(p);
-  assert.ok(replaced);
+  const r = await execute(p, { progress });
   assert.equal(r.skipped, 1);
   assert.equal(r.completed, 1, r.error);
   assert.ok(existsSync(a) && !existsSync(b));
@@ -201,21 +211,11 @@ test("replacement of later child during target stat skips tree before upload", a
     child = add("child", a),
     b = add("b");
   const p = await preview(req);
-  const stat = RcloneClient.prototype.stat;
-  let changed = false;
-  t.after(() => {
-    RcloneClient.prototype.stat = stat;
+  const progress = onFirstProbe(t, "preflight", () => {
+    renameSync(child, child + ".old");
+    add("child", a);
   });
-  RcloneClient.prototype.stat = async function (...args) {
-    if (!changed) {
-      changed = true;
-      renameSync(child, child + ".old");
-      add("child", a);
-    }
-    return stat.apply(this, args);
-  };
-  const r = await execute(p);
-  assert.ok(changed);
+  const r = await execute(p, { progress });
   assert.equal(r.skipped, 1, r.error);
   assert.equal(r.completed, 1);
   assert.ok(existsSync(a) && existsSync(child) && !existsSync(b));
@@ -245,7 +245,7 @@ test("pending bookkeeping failure identifies completed transfer and stops", asyn
   );
   assert.ok(!existsSync(a) && existsSync(child) && existsSync(b));
 });
-for (const phase of ["confirmation", "listing", "target probe"])
+for (const phase of ["confirmation", "parent probe", "target probe"])
   test(`companion becomes current after ${phase}`, async (t) => {
     const { add, dir, req } = fixture(t);
     if (phase !== "confirmation") fakeRemote(dir);
@@ -260,24 +260,10 @@ for (const phase of ["confirmation", "listing", "target probe"])
     const protect = () => {
       req.current = () => nested;
     };
-    const proto = RcloneClient.prototype;
-    const { lsjson, stat } = proto;
-    t.after(() => {
-      proto.lsjson = lsjson;
-      proto.stat = stat;
-    });
     if (phase === "confirmation") protect();
-    else if (phase === "listing")
-      proto.lsjson = async function (...args) {
-        protect();
-        return lsjson.apply(this, args);
-      };
-    else
-      proto.stat = async function (...args) {
-        protect();
-        return stat.apply(this, args);
-      };
-    const r = await execute(batch);
+    const r = await execute(batch, phase === "confirmation" ? {} : {
+      progress: onFirstProbe(t, phase === "parent probe" ? "remote-parents" : "preflight", protect),
+    });
     assert.equal(r.skipped, 1, r.error);
     assert.equal(r.completed, 1, r.error);
     assert.ok(existsSync(a) && existsSync(nested) && !existsSync(b));
@@ -333,6 +319,7 @@ function seedRemote(
     filename: string;
     id: string;
     writeSummary?: boolean;
+    missingCompanion?: boolean;
   },
 ) {
   const layout = remoteSessionLayout(REMOTE_LOCATION, {
@@ -367,13 +354,29 @@ function seedRemote(
     archivedAt: "2020-01-01T00:00:00.000Z",
     messageCount: 0,
     jsonl: { path: layout.jsonlRelative, size: Buffer.byteLength(body) },
-    companions: [],
+    companions: options.missingCompanion
+      ? [{ path: `${layout.stem}/notes.txt`, size: 5 }]
+      : [],
   };
   writeFileSync(
     remoteLocalPath(dir, layout.summaryPath),
     serializeRemoteSummary(summary),
   );
 }
+
+test("empty and duplicate batch parent candidates issue zero and one probes", async (t) => {
+  const { dir, add } = fixture(t);
+  fakeRemote(dir);
+  const a = add("a");
+  const client = new RcloneClient();
+  await ambiguousRemoteParentKeys(client, REMOTE_LOCATION, a, { members: [] });
+  assert.deepEqual(readInvocations(dir), []);
+  await ambiguousRemoteParentKeys(client, REMOTE_LOCATION, a, { members: [a, a] });
+  const calls = readInvocations(dir);
+  assert.equal(calls.length, 1);
+  assert.ok(calls[0]!.args.includes("--stat"));
+  assert.ok(calls[0]!.args.at(-1)?.endsWith(basename(a)));
+});
 
 test("preview is local-only and execute orders per-tree rclone requests", async (t) => {
   const { dir, add, req } = fixture(t);
@@ -408,14 +411,11 @@ test("preview is local-only and execute orders per-tree rclone requests", async 
       ),
     );
   const calls = readInvocations(dir);
-  const recursive = calls
-    .map((call, index) => ({ call, index }))
-    .filter(
-      ({ call }) =>
-        call.command === "lsjson" && call.args.includes("--recursive"),
-    );
-  assert.equal(recursive.length, 2);
-  assert.equal(recursive[0]!.index, 0);
+  assert.ok(!calls.some(({ args }) => args.includes("--recursive")));
+  assert.ok(calls.every(({ command, args }) => command !== "lsjson" || args.includes("--stat")));
+  assert.ok(calls[0]!.args.at(-1)?.endsWith(basename(a)));
+  const firstB = calls.findIndex(({ args }) => args.some((arg) => arg.includes(basename(b))));
+  assert.ok(firstB > 0 && calls[firstB]!.args.includes("--stat"));
   const copyto = calls
     .map((call, index) => ({ call, index }))
     .filter(({ call }) => call.command === "copyto");
@@ -426,8 +426,8 @@ test("preview is local-only and execute orders per-tree rclone requests", async 
     call.args.some((arg) => arg.includes(basename(b))),
   );
   assert.ok(aCopies.length > 0 && bCopies.length > 0);
-  assert.ok(aCopies.every(({ index }) => index < recursive[1]!.index));
-  assert.ok(bCopies.every(({ index }) => index > recursive[1]!.index));
+  assert.ok(aCopies.every(({ index }) => index < firstB));
+  assert.ok(bCopies.every(({ index }) => index > firstB));
 });
 
 test("per-tree remote parent scope keeps a later tree's missing summary from blocking earlier trees", async (t) => {
@@ -554,6 +554,10 @@ test("per-tree remote parent scope includes logical and physical slug aliases", 
   assert.equal(r.completed, 0);
   assert.ok(r.reasons.has("changed or ambiguous"));
   const calls = readInvocations(dir);
+  for (const slug of ["--alias--", "--example--"]) {
+    assert.ok(calls.some(({ args }) => args.includes("--stat") &&
+      args.at(-1)?.endsWith(`/${slug}/${basename(a)}`)));
+  }
   assert.ok(
     calls.some(
       (call) =>
@@ -567,6 +571,38 @@ test("per-tree remote parent scope includes logical and physical slug aliases", 
   );
   assert.ok(!calls.some((call) => call.command === "copyto"));
   assert.ok(existsSync(a) && existsSync(child));
+});
+
+test("scoped parent check rejects missing companions without recursive listing", async (t) => {
+  const { dir, add, req } = fixture(t);
+  fakeRemote(dir);
+  const a = add("a");
+  const b = add("b");
+  const batch = await preview(req);
+  seedRemote(dir, {
+    slug: cwdDirName(req.cwd),
+    filename: basename(a),
+    id: "a",
+    missingCompanion: true,
+  });
+  const r = await execute(batch);
+  assert.equal(r.failed, 1, r.error);
+  assert.match(r.error, /Missing remote payload: .*notes.txt/);
+  assert.equal(r.remaining, 1);
+  assert.ok(existsSync(a) && existsSync(b));
+  const calls = readInvocations(dir);
+  assert.ok(
+    !calls.some(
+      ({ command, args }) =>
+        command === "copyto" || args.includes("--recursive"),
+    ),
+  );
+  assert.ok(
+    calls.some(
+      ({ args }) =>
+        args.includes("--stat") && args.at(-1)?.endsWith("/notes.txt"),
+    ),
+  );
 });
 
 test("remote target conflict stops later trees", async (t) => {
@@ -598,6 +634,21 @@ test("remote target conflict stops later trees", async (t) => {
   assert.match(r.error, /already exists|conflict/i);
   assert.deepEqual(requests, [1]);
   assert.ok(!readInvocations(dir).some((call) => call.command === "copyto"));
+  assert.ok(existsSync(a) && existsSync(b));
+});
+
+test("parent stat timeout stops the batch before target checks", async (t) => {
+  const { dir, add, req } = fixture(t);
+  fakeRemote(dir);
+  const a = add("a"), b = add("b");
+  const progress = onFirstProbe(t, "remote-parents", () => {
+    throw new RcloneError("timeout", "lsjson --stat timed out");
+  });
+  const r = await execute(await preview(req), { progress });
+  assert.equal(r.failed, 1, r.error);
+  assert.equal(r.remaining, 1);
+  assert.match(r.error, /lsjson --stat timed out/);
+  assert.deepEqual(readInvocations(dir), []);
   assert.ok(existsSync(a) && existsSync(b));
 });
 

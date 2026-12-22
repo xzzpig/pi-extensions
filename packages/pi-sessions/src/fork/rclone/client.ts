@@ -460,10 +460,16 @@ export class RcloneClient {
               return;
             }
             if (timedOut) {
+              // Only report fixed labels, never paths or raw invocation arguments.
+              let operation: string = typed;
+              if (typed === "lsjson") {
+                if (args.includes("--stat")) operation = "lsjson --stat";
+                else if (args.includes("--recursive")) operation = "lsjson --recursive";
+              }
               rejectPromise(
                 new RcloneError(
                   "timeout",
-                  `rclone ${typed} timed out after ${timeoutMs}ms`,
+                  `rclone ${operation} timed out after ${timeoutMs}ms`,
                   {
                     command: typed,
                     exitCode: code,
