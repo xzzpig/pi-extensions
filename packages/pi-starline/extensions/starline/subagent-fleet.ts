@@ -15,11 +15,10 @@
  * requests simply go unanswered, the count stays 0 and the pill never appears.
  */
 
+import { subagentRequest } from "@xzzpig/pi-rpc/subagents-v1";
 import type { SubagentsFormat } from "./config";
 
-const REQUEST_EVENT = "subagents:rpc:v1:request";
 const READY_EVENT = "subagents:rpc:v1:ready";
-const REPLY_EVENT_PREFIX = "subagents:rpc:v1:reply:";
 
 /** `pi-subagents` events after which the set of active runs may differ. */
 const CHANGE_EVENTS = [
@@ -134,42 +133,34 @@ export function createSubagentFleet(
 	let scheduled: ReturnType<typeof setTimeout> | undefined;
 	let inFlight = false;
 	let again = false;
-	let nextRequest = 0;
-	const pending = new Set<() => void>();
+	const pending = new Set<AbortController>();
 
-	const fetch = (timeoutMs = REFRESH_TIMEOUT_MS): Promise<FleetSnapshot | undefined> =>
-		new Promise((resolve) => {
-			if (disposed) {
-				resolve(undefined);
-				return;
+	const fetch = async (timeoutMs = REFRESH_TIMEOUT_MS): Promise<FleetSnapshot | undefined> => {
+		if (disposed) return undefined;
+		const controller = new AbortController();
+		pending.add(controller);
+		try {
+			const reply = await subagentRequest(bus, {
+				consumer: "starline",
+				method: "status",
+				timeoutMs,
+				signal: controller.signal,
+			});
+			if (disposed) return undefined;
+			const result = parseFleet(reply);
+			if (result) {
+				available = true;
+				const changed = result.totalActive !== snapshot.totalActive;
+				snapshot = result;
+				if (changed) options.onChange();
 			}
-			nextRequest += 1;
-			const requestId = `starline-fleet-${process.pid}-${Date.now()}-${nextRequest}`;
-			let unsubscribe: () => void = () => {};
-			const finish = (result: FleetSnapshot | undefined) => {
-				clearTimeout(timer);
-				unsubscribe();
-				pending.delete(cancel);
-				if (result) {
-					available = true;
-					const changed = result.totalActive !== snapshot.totalActive;
-					snapshot = result;
-					if (changed) options.onChange();
-				}
-				resolve(result);
-			};
-			const cancel = () => finish(undefined);
-			const timer = setTimeout(cancel, timeoutMs);
-			pending.add(cancel);
-			try {
-				unsubscribe = bus.on(`${REPLY_EVENT_PREFIX}${requestId}`, (reply) =>
-					finish(parseFleet(reply)),
-				);
-				bus.emit(REQUEST_EVENT, { version: 1, requestId, method: "status", params: {} });
-			} catch {
-				finish(undefined);
-			}
-		});
+			return result;
+		} catch {
+			return undefined;
+		} finally {
+			pending.delete(controller);
+		}
+	};
 
 	const run = () => {
 		scheduled = undefined;
@@ -216,7 +207,7 @@ export function createSubagentFleet(
 			disposed = true;
 			if (scheduled !== undefined) clearTimeout(scheduled);
 			for (const unsubscribe of unsubscribers) unsubscribe();
-			for (const cancel of [...pending]) cancel();
+			for (const controller of pending) controller.abort();
 			snapshot = EMPTY_FLEET;
 		},
 	};

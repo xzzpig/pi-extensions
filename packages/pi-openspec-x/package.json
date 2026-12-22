@@ -1,6 +1,6 @@
 {
   "name": "@xzzpig/pi-openspec-x",
-  "version": "0.4.7",
+  "version": "0.4.8",
   "description": "OpenSpec workflow skeletons and a unified /opsx:flow command for independent specification review and Goal-X implementation in Pi.",
   "keywords": [
     "pi-package",
@@ -95,13 +95,14 @@
     "test:host-peer": "node scripts/host-peer-contracts.mjs test",
     "typecheck:host-peer": "node scripts/host-peer-contracts.mjs typecheck",
     "build:types": "rollup -c rollup.dts.config.mjs",
-    "prepack": "pnpm --filter @xzzpig/pi-components run build && pnpm run build:types && node ../../scripts/fork-stage-diff-consumer.mjs"
+    "prepack": "pnpm --filter @xzzpig/pi-rpc run build && pnpm --filter @xzzpig/pi-components run build && pnpm run build:types && node ../../scripts/fork-stage-diff-consumer.mjs && node ../../scripts/fork-stage-rpc-consumer.mjs"
   },
   "dependencies": {
     "@earendil-works/pi-schema": "1.5.0",
     "yaml": "2.9.0",
     "diff": "8.0.4",
-    "@xzzpig/pi-components": "workspace:*"
+    "@xzzpig/pi-components": "workspace:*",
+    "@xzzpig/pi-rpc": "workspace:*"
   },
   "peerDependencies": {
     "@earendil-works/pi-ai": ">=1.5.2 <1.6.0",
@@ -124,6 +125,7 @@
     "@earendil-works/pi-tui": "1.5.0"
   },
   "bundledDependencies": [
-    "@xzzpig/pi-components"
+    "@xzzpig/pi-components",
+    "@xzzpig/pi-rpc"
   ]
 }

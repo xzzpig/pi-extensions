@@ -1272,6 +1272,8 @@ test.each(["gap", "review"] as const)(
           ? { kind: "structured", value: { summary: "Gap", findings: [] } }
           : approved;
       reply({ requestId: "foreign", usage: { ...usage, input: 999 }, result });
+      reply({ ownerRunId: "foreign", usage: { ...usage, input: 999 }, result });
+      reply({ nodeId: "foreign", usage: { ...usage, input: 999 }, result });
       reply({ usage, result });
       reply({ usage: { ...usage, input: 999 }, result });
     });

@@ -23,6 +23,7 @@ coverage/
 # Local build/pack output and analysis reports (owner-managed, never committed).
 artifacts/
 /packages/pi-goal-x/dist-pkg/
+/packages/pi-starline/dist-pkg/
 /packages/pi-tool-display/dist-pkg/
 /packages/pi-openspec-x/dist-pkg/
 /packages/pi-sessions/.baseline/

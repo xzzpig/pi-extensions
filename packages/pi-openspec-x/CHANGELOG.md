@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.8 — 2026-12-22
+
+- Cancellation and plan review now use shared event helpers. Stop requests still require a separate exit check, and review progress and results stay scoped to the original delegation.
+
 ## 0.4.7 — 2026-12-22
 
 - **Changed:** `/opsx:flow explore`, `plan` and `implement` now include the relevant steps from their OpenSpec skills automatically. Flow still controls change creation, review, delegation and Goal-X task tracking.

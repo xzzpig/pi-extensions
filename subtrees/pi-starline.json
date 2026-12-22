@@ -150,6 +150,21 @@
       "kind": "lint",
       "path": "packages/pi-starline/extensions/starline/balance.ts",
       "reason": "[baseline] The upstream fetch adapter uses a double cast for the injectable Fetch signature, flagged by pi-lens. Preserve upstream lines until upstream changes the typing."
+    },
+    {
+      "kind": "other",
+      "path": "packages/pi-starline/package.json",
+      "reason": "[policy] 内嵌私有 pi-rpc，保留 dist-pkg 暂存，移除通信依赖后再撤销。"
+    },
+    {
+      "kind": "other",
+      "path": "packages/pi-starline/biome.json",
+      "reason": "[policy] 排除生成的 dist-pkg，取消暂存后撤销。"
+    },
+    {
+      "kind": "noise",
+      "path": "packages/pi-starline/extensions/starline/subagent-fleet.ts",
+      "reason": "[artifact] Promise 内嵌 finish 改为 async 函数后快照更新块减少一级缩进；改用共享 v1 status 客户端，保留快照和刷新合并，待上游提供等价接口再移除。"
     }
   ],
   "reapplyOnSync": [
@@ -184,7 +199,9 @@
     "fork-status-bar.ts legacyRender renders at unbounded width and clamps spans itself, because upstream v0.13.0\"s renderPillBar drops whole pills and stands a +N counter in their place when given a real width; governance off must keep the pre-overflow single truncation. Re-apply that call and the span clamp.",
     "packaging identity (repository.url, files allowlist, per-package lockfile policy) is enforced by scripts/check-fork-identity.mjs — run `node scripts/check-fork-identity.mjs` after every subtree pull/sync",
     "Keep pi.changelogPath pointing to ./FORK-CHANGELOG.md, ship the fork log and any upstream changelog, and retain README release-history navigation. Never append fork releases to the upstream log; follow docs/fork-changelogs.md.",
-    "Keep tree-selector-host registered alongside selector-border-render, preserve shared mouse and MCP hooks, and use the Pi 1.5/1.6 compatible render return inference and key hint assertion in extension-compliance.test.ts."
+    "Keep tree-selector-host registered alongside selector-border-render, preserve shared mouse and MCP hooks, and use the Pi 1.5/1.6 compatible render return inference and key hint assertion in extension-compliance.test.ts.",
+    "保留 pi-rpc workspace 依赖、bundledDependencies、prepack 编译和 fork-stage-rpc-consumer.mjs 暂存。",
+    "保留 subagent-fleet 的 pi-rpc 调用、销毁取消与 fork-rpc.test.ts。"
   ],
   "doNotReintroduce": [
     "Do not couple native model-row hover decoration to selectedIndex, Enter/default-save targets or native viewport recentering. Keep hover component-only, permit the last hint outside the component without events, and do not add terminal input observers or force all-motion mouse mode; the behavior contract is add-native-model-selector-hover-preview.",
@@ -195,6 +212,8 @@
     "Do not restore the pre-overflow single-row cut as the default when the segments do not fit: the governed bar (content caps, retention prefix, +N) is the default and `pill.overflow.enabled: false` is only an explicit opt-out. Unbounded wrapping stays out; a two-line mode is a separate change with its own anchor and hit-test work.",
     "Do not restore Starline-owned user-message styling or transcript-selection cleaning; pi-tidy owns those behaviors, and pi-tool-display’s upstream enableNativeUserMessageBox default stays unchanged (disable it in user configuration when pi-tidy must own the render hook).",
     "keep the fork-only files extensions/starline/mouse/tool-box.ts, mouse/component-tree.ts, test/contract/tool-box-hint.test.ts, test/mouse/tool-box.test.ts, test/mouse/component-tree.test.ts and test/contract/transcript-layout.test.ts under their current paths: they are absent from the recorded upstream tip (b51588a, which is still upstream main), so a pull treats them as ours-only additions and there is no recurring delete/modify conflict to avoid (2026-11-15 dry-run). Renaming them to fork-* buys nothing today; revisit only if upstream re-adds one of these paths (that would be an add/add conflict)",
-    "Do not mix fork release headings into the upstream changelog or use upstream history as the Pi startup changelog."
+    "Do not mix fork release headings into the upstream changelog or use upstream history as the Pi startup changelog.",
+    "不要发布带 pi-rpc 工作区链接或未编译入口的消费包。",
+    "不要恢复手写 v1 回复监听或销毁后的快照写回。"
   ]
 }

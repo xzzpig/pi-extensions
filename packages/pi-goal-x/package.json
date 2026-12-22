@@ -1,6 +1,6 @@
 {
   "name": "@xzzpig/pi-goal-x",
-  "version": "0.13.3",
+  "version": "0.13.4",
   "description": "Goal mode extension for pi: durable long-running objectives, a constant six-tool surface, structured tasks, independent completion audit, Sisyphus mode, auto-continue, and a status overlay.",
   "license": "MIT",
   "author": "pi-goal-x contributors",
@@ -10,10 +10,12 @@
   },
   "dependencies": {
     "@xzzpig/pi-components": "workspace:*",
-    "@xzzpig/pi-subagents": "workspace:^"
+    "@xzzpig/pi-subagents": "workspace:^",
+    "@xzzpig/pi-rpc": "workspace:*"
   },
   "bundledDependencies": [
-    "@xzzpig/pi-components"
+    "@xzzpig/pi-components",
+    "@xzzpig/pi-rpc"
   ],
   "keywords": [
     "pi-package",
@@ -74,7 +76,7 @@
   },
   "scripts": {
     "build": "node scripts/build-dist.mjs",
-    "prepack": "pnpm --filter @xzzpig/pi-components run build && node ../../scripts/fork-stage-diff-consumer.mjs && node scripts/build-dist.mjs dist-pkg/dist",
+    "prepack": "pnpm --filter @xzzpig/pi-rpc run build && pnpm --filter @xzzpig/pi-components run build && node ../../scripts/fork-stage-diff-consumer.mjs && node scripts/build-dist.mjs dist-pkg/dist && node ../../scripts/fork-stage-rpc-consumer.mjs",
     "check": "tsc --noEmit",
     "test": "node scripts/run-unit-tests.mjs",
     "test:serial": "node --experimental-strip-types --test --test-concurrency=1 tests/*.test.ts",

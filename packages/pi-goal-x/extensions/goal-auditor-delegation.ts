@@ -1,3 +1,4 @@
+import { subscribeMatching } from "@xzzpig/pi-rpc";
 import { buildAuditChecklist, initialAuditChecks } from "./fork-audit-checklist.ts";
 import { createAuditProgressReducer, AUDIT_PROGRESS_V2_PREFIX } from "./fork-audit-progress.ts";
 // Fork-only module. The upstream completion auditor runs in an in-process
@@ -307,14 +308,6 @@ function formatAuditOutput(report: string, findings: string[]): string {
 	return [cleanReport, cleanReport ? "" : undefined, "Findings:", ...cleanFindings.map((finding) => `- ${finding}`)]
 		.filter((line): line is string => line !== undefined)
 		.join("\n");
-}
-
-function matchingIdentity(value: unknown, identity: { requestId: string; ownerRunId: string; nodeId: string }): boolean {
-	if (!value || typeof value !== "object" || Array.isArray(value)) return false;
-	const candidate = value as Partial<{ requestId: unknown; ownerRunId: unknown; nodeId: unknown }>;
-	return candidate.requestId === identity.requestId
-		&& candidate.ownerRunId === identity.ownerRunId
-		&& candidate.nodeId === identity.nodeId;
 }
 
 const DELEGATION_USAGE_COUNTERS = ["input", "output", "cacheRead", "cacheWrite", "cost", "turns"] as const;
@@ -694,11 +687,6 @@ export async function runGoalCompletionAuditor(args: GoalCompletionAuditorArgs):
 		let parked = false;
 		let parkPromise: Promise<GoalAuditorResult> | undefined;
 		let parkResolve: ((result: GoalAuditorResult) => void) | undefined;
-		const unsubscribes: Array<() => void> = [];
-		const subscribe = (event: string, handler: (data: unknown) => void): void => {
-			const unsubscribe = events.on(event, handler);
-			if (typeof unsubscribe === "function") unsubscribes.push(unsubscribe);
-		};
 		function cancellationResult(
 			reason: CancellationReason,
 			acknowledged = false,
@@ -834,7 +822,7 @@ export async function runGoalCompletionAuditor(args: GoalCompletionAuditorArgs):
 			if (terminalTimer) clearTimeout(terminalTimer);
 			if (cancellationTimer) clearTimeout(cancellationTimer);
 			args.signal?.removeEventListener("abort", onAbort);
-			for (const unsubscribe of unsubscribes) unsubscribe();
+			unsubscribe();
 		};
 		// The terminal freeze must happen AFTER the side channel settled (its abort bills
 		// the in-flight generation). Every caller therefore goes through this wrapper.
@@ -889,17 +877,17 @@ export async function runGoalCompletionAuditor(args: GoalCompletionAuditorArgs):
 			terminalTimer.unref?.();
 		};
 
-		subscribe(SUBAGENT_DELEGATION_STARTED_EVENT, (value) => {
-			if (settleStarted || settled || !matchingIdentity(value, identity)) return;
+		const onStarted = (value: unknown) => {
+			if (settleStarted || settled) return;
 			if (started) return;
 			started = true;
 			if (startedTimer) clearTimeout(startedTimer);
 			progress.elapsedMs = Date.now() - startedAt;
 			reportProgress(progress);
 			armTerminalTimeout();
-		});
-		subscribe(SUBAGENT_DELEGATION_UPDATE_EVENT, (value) => {
-			if (settleStarted || settled || !matchingIdentity(value, identity)) return;
+		};
+		const onUpdate = (value: unknown) => {
+			if (settleStarted || settled) return;
 			const update = value as SubagentDelegationUpdate;
 			if (maxToolCalls > 0 && typeof update.toolCount === "number" && update.toolCount > maxToolCalls) {
 				cancelAttempt("tool_limit");
@@ -933,9 +921,8 @@ export async function runGoalCompletionAuditor(args: GoalCompletionAuditorArgs):
 			if (typeof update.durationMs === "number" && update.durationMs >= 0) progress.elapsedMs = update.durationMs;
 			else progress.elapsedMs = Date.now() - startedAt;
 			reportProgress(progress);
-		});
-		subscribe(SUBAGENT_DELEGATION_RESPONSE_EVENT, (value) => {
-			if (!matchingIdentity(value, identity)) return;
+		};
+		const onResponse = (value: unknown) => {
 			const response = value as SubagentDelegationResponse;
 			if (response.status !== "invalid_request") terminalUsage = delegationUsage(response.usage);
 			if (cancellationReason) {
@@ -1010,6 +997,12 @@ export async function runGoalCompletionAuditor(args: GoalCompletionAuditorArgs):
 				thinkingLevel: asThinkingLevel(response.thinking),
 				runId: response.runId,
 			});
+		};
+
+		const unsubscribe = subscribeMatching(events, identity, {
+			[SUBAGENT_DELEGATION_STARTED_EVENT]: onStarted,
+			[SUBAGENT_DELEGATION_UPDATE_EVENT]: onUpdate,
+			[SUBAGENT_DELEGATION_RESPONSE_EVENT]: onResponse,
 		});
 
 		/**

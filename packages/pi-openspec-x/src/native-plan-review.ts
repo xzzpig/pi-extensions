@@ -1,3 +1,4 @@
+import { subscribeMatching } from "@xzzpig/pi-rpc";
 import { randomUUID } from "node:crypto";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import type {
@@ -284,39 +285,30 @@ async function awaitTerminal(
       reviewingRun ??= runId;
       return reviewingRun === runId;
     }
-    function matchesRequest(row: Record<string, unknown>) {
-      return (
-        row.requestId === requestId &&
-        row.ownerRunId === ownerRunId &&
-        row.nodeId === nodeId
-      );
-    }
-    const stopProgress =
-      onProgress &&
-      events.on(
-        peer.SUBAGENT_DELEGATION_UPDATE_EVENT,
-        reviewProgressListener(
-          (row) => dispatched && !settled && matchesRequest(row),
-          () => reviewingRun,
-          onProgress,
-        ),
-      );
-    const stop = events.on(peer.SUBAGENT_DELEGATION_RESPONSE_EVENT, (value) => {
-      const row = record(value);
-      if (
-        !dispatched ||
-        !row ||
-        !matchesRequest(row) ||
-        (supervision && !matchesReviewTerminal(row, reviewingRun))
-      )
-        return;
-      if (row.status === "completed" && questions && !questions.complete()) {
-        cancel(
-          "Native plan review ended before its supervisor reply was confirmed delivered; no verdict was recorded.",
-        );
-        return;
-      }
-      if (cleanup()) resolve(value);
+    const stop = subscribeMatching(events, identity, {
+      ...(onProgress
+        ? {
+            [peer.SUBAGENT_DELEGATION_UPDATE_EVENT]: reviewProgressListener(
+              () => dispatched && !settled,
+              () => reviewingRun,
+              onProgress,
+            ),
+          }
+        : {}),
+      [peer.SUBAGENT_DELEGATION_RESPONSE_EVENT]: (row) => {
+        if (
+          !dispatched ||
+          (supervision && !matchesReviewTerminal(row, reviewingRun))
+        )
+          return;
+        if (row.status === "completed" && questions && !questions.complete()) {
+          cancel(
+            "Native plan review ended before its supervisor reply was confirmed delivered; no verdict was recorded.",
+          );
+          return;
+        }
+        if (cleanup()) resolve(row);
+      },
     });
     let deadline: ReturnType<typeof setTimeout> | undefined;
     function cleanup() {
@@ -325,7 +317,6 @@ async function awaitTerminal(
       clearTimeout(deadline);
       signal?.removeEventListener("abort", onAbort);
       stop();
-      stopProgress?.();
       waiting.abort();
       disposeResponder?.();
       return true;

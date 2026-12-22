@@ -293,6 +293,16 @@
       "kind": "noise",
       "path": "packages/pi-goal-x/extensions/widgets/goal-escape-dialog.ts",
       "reason": "[artifact] Diff alignment across retained fork blocks: Fork dialog preserves parked-auditor continuation and explicit bypass."
+    },
+    {
+      "kind": "other",
+      "path": "packages/pi-goal-x/package.json",
+      "reason": "[policy] 内嵌私有 pi-rpc，保留 dist-pkg 暂存，移除通信依赖后再撤销。"
+    },
+    {
+      "kind": "other",
+      "path": "packages/pi-goal-x/extensions/goal-auditor-delegation.ts",
+      "reason": "[policy] fork 审计委派使用 pi-rpc 关联订阅，保留暂停与终态控制，待上游有等价审计委派后再移除。"
     }
   ],
   "reapplyOnSync": [
@@ -359,7 +369,9 @@
     "Keep the optional stable assistant cache anchor inside the four-marker limit, TTL compatible and off thinking blocks. Read both childLines and mouseLayout in fullscreen confirmation.",
     "测试基础设施(Goal-X 测试修复)：重施 tests/support/mock-anthropic-cache.mjs 与 tests/support/pi-rpc.ts 的 fork-only tests/support/fork-fixture-http.mjs 接缝，HTTP 请求体按 Buffer 合并后解码 UTF-8，fixture server 显式设置 keep-alive 生命周期（60s keepAliveTimeout/65s headersTimeout）并保留连接复用（pi-rpc 暴露 connections 计数与 providerUrl，不加重试）；新测试为 tests/fork-fixture-http.test.ts 与 tests/e2e/fork-rpc-fixture-keepalive.test.ts。",
     "测试基础设施(Goal-X 测试修复)：重施 e2e 重型并发限制：goal-prefix-lifecycle-sdk.test.ts concurrency=2、goal-stale-dispatch-sdk.test.ts 与 goal-tool-input-sdk.test.ts concurrency=1、goal-codemode-requests-sdk.test.ts 延迟启动 worker 池并上限 4；不改变原有超时、断言、种子或步数。",
-    "测试基础设施(Goal-X 测试修复)：run-unit-tests.mjs 为每个测试组创建隔离并清理的临时 NODE_COMPILE_CACHE（fork-only scripts/fork-test-compile-cache.mjs），e2e 组通过 test-groups.mjs 传 --test-concurrency=1；保留分组执行与首个失败传播契约。"
+    "测试基础设施(Goal-X 测试修复)：run-unit-tests.mjs 为每个测试组创建隔离并清理的临时 NODE_COMPILE_CACHE（fork-only scripts/fork-test-compile-cache.mjs），e2e 组通过 test-groups.mjs 传 --test-concurrency=1；保留分组执行与首个失败传播契约。",
+    "保留 pi-rpc workspace 依赖、bundledDependencies、prepack 编译和 fork-stage-rpc-consumer.mjs 暂存。",
+    "保留 goal-auditor-delegation.ts 的 subscribeMatching 和 goal-audit-supervisor-flow.test.ts 生命周期回归。"
   ],
   "doNotReintroduce": [
     "不要把焦点通知变成控制请求、持久化事件或授权证明；通知失败不改变原生焦点操作与调度。",
@@ -398,6 +410,8 @@
     "Do not move workflow tweak admission before confirmation, revive in-place goal revision for successor handoff, or recapture its execution baseline.",
     "Do not change production settings-lock limits to stabilize the concurrent test fixture, or replace observed native child bootstrap in the continuation SDK test with a root launch acknowledgement.",
     "Do not turn networkRecovery.recoverableErrors into a default-on list, a regular-expression field, or an append-only extension of a fork built-in list: the confirmed contract is an empty default, literal case-insensitive substrings, and the built-in quota/billing denial evaluated first (openspec/specs/goal-lifecycle/spec.md, change configure-goal-provider-error-recovery).",
-    "Never let RPC, headless or automated calls silently authorize verification commands or successor archival. Do not retry interrupted /goal-resume steering."
+    "Never let RPC, headless or automated calls silently authorize verification commands or successor archival. Do not retry interrupted /goal-resume steering.",
+    "不要发布带 pi-rpc 工作区链接或未编译入口的消费包。",
+    "不要在 Escape 暂停时清理委派订阅或在恢复时重置截止时间。"
   ]
 }

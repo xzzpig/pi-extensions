@@ -15,6 +15,7 @@ import {
   checkTarEntries,
   checkPackedManifest,
   checkPackedSharedDiff,
+  checkPackedRpc,
   integrity,
   publishArtifacts,
 } from "./release-core.mjs";
@@ -178,6 +179,9 @@ export function pack(p, destination) {
     throw new Error(`Invalid packed manifest: ${p.dir}`, { cause: error });
   }
   checkPackedManifest(p, manifest, entries);
+  checkPackedRpc(p, manifest, entries, (entry) =>
+    run("tar", ["-xOzf", file, entry], root, { stdio: "pipe" }).toString(),
+  );
   checkPackedSharedDiff(p, manifest, entries, (entry) =>
     run("tar", ["-xOzf", file, entry], root, {
       stdio: "pipe",

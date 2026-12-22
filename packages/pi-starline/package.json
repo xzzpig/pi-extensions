@@ -1,6 +1,6 @@
 {
 	"name": "@xzzpig/pi-starline",
-	"version": "0.12.0",
+	"version": "0.12.1",
 	"description": "A Starship-inspired statusline and Opencode-style TUI for Pi.",
 	"type": "module",
 	"license": "MIT",
@@ -30,7 +30,7 @@
 		"lint": "biome check .",
 		"typecheck": "tsc --noEmit",
 		"build:types": "rollup -c rollup.dts.config.mjs && biome format --write dist/public.d.ts",
-		"prepack": "pnpm run build:types",
+		"prepack": "pnpm --filter @xzzpig/pi-rpc run build && pnpm run build:types && node ../../scripts/fork-stage-rpc-consumer.mjs",
 		"test": "vitest run",
 		"pi:dev": "${PI_BIN:-/opt/homebrew/bin/pi} --no-extensions -e ./extensions/starline/index.ts",
 		"pi:install-local": "${PI_BIN:-/opt/homebrew/bin/pi} install ./ -l",
@@ -54,7 +54,9 @@
 		"image": "https://raw.githubusercontent.com/Andy8647/pi-starline/main/assets/cover.png"
 	},
 	"publishConfig": {
-		"access": "public"
+		"access": "public",
+		"directory": "dist-pkg",
+		"linkDirectory": false
 	},
 	"devDependencies": {
 		"@biomejs/biome": "^2.6.3",
@@ -68,6 +70,12 @@
 		"vitest": "^4.1.8",
 		"@xzzpig/pi-mouse-events": "workspace:*"
 	},
+	"dependencies": {
+		"@xzzpig/pi-rpc": "workspace:*"
+	},
+	"bundledDependencies": [
+		"@xzzpig/pi-rpc"
+	],
 	"peerDependenciesMeta": {
 		"@xzzpig/pi-mouse-events": {
 			"optional": true

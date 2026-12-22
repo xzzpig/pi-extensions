@@ -6,6 +6,10 @@ Current upstream baseline (not a claim about older releases): [0.15.0 / c03f9926
 
 Historical entries below were migrated from the repository's existing changelogs; missing dates and historical baselines have not been invented.
 
+## [0.12.1] - 2026-12-22
+
+- The subagent indicator now uses the shared status client. Late replies after disposal no longer update the footer.
+
 ## [0.12.0] - 2026-12-17
 
 ### Upstream sync

@@ -7,6 +7,7 @@ import {
 	SUBAGENT_DELEGATION_REQUEST_EVENT,
 	SUBAGENT_DELEGATION_RESPONSE_EVENT,
 	SUBAGENT_DELEGATION_STARTED_EVENT,
+	SUBAGENT_DELEGATION_UPDATE_EVENT,
 } from "@xzzpig/pi-subagents/delegation";
 import { SUPERVISOR_RESPONDER_REGISTER_EVENT } from "@xzzpig/pi-subagents/supervisor-routing";
 
@@ -31,10 +32,11 @@ interface Bus {
 	emit(event: string, value: unknown): void;
 }
 
-function createBus(): Bus & { order: string[]; registration: Record<string, unknown> | undefined } {
+function createBus(): Bus & { count(event: string): number; order: string[]; registration: Record<string, unknown> | undefined } {
 	const handlers = new Map<string, Array<(value: unknown) => void>>();
 	const order: string[] = [];
 	const bus = {
+		count: (event: string) => handlers.get(event)?.length ?? 0,
 		order,
 		registration: undefined as Record<string, unknown> | undefined,
 		on(event: string, handler: (value: unknown) => void) {
@@ -315,4 +317,41 @@ describe("audit supervisor coordination lifecycle", () => {
 		assert.equal(String(result.error), "Could not start goal auditor delegation: error details omitted");
 	});
 
+});
+
+it("暂停保留委派订阅，恢复不延长原截止时间，取消确认后释放", async (t) => {
+	t.mock.timers.enable({ apis: ["setTimeout"] });
+	const bus = createBus();
+	const controller = new AbortController();
+	let updates = 0;
+	let cancelled = 0;
+	bus.on(SUBAGENT_DELEGATION_CANCEL_EVENT, (value) => {
+		cancelled++;
+		bus.emit(SUBAGENT_DELEGATION_RESPONSE_EVENT, { ...(value as object), status: "cancelled" });
+	});
+	bus.on(SUBAGENT_DELEGATION_REQUEST_EVENT, (value) => {
+		bus.emit(SUBAGENT_DELEGATION_STARTED_EVENT, value);
+		const before = updates;
+		bus.emit(SUBAGENT_DELEGATION_UPDATE_EVENT, { ...(value as object), nodeId: "foreign" });
+		assert.equal(updates, before);
+		bus.emit(SUBAGENT_DELEGATION_UPDATE_EVENT, { ...(value as object), toolCount: 1 });
+		assert.ok(updates > before);
+	});
+	const pending = runGoalCompletionAuditor({
+		...baseArgs(bus), signal: controller.signal, parkOnAbort: true,
+		onProgress: () => { updates++; },
+	});
+	await new Promise((resolve) => setImmediate(resolve));
+	t.mock.timers.tick(20000);
+	controller.abort();
+	const parked = await pending;
+	const channels = [SUBAGENT_DELEGATION_STARTED_EVENT, SUBAGENT_DELEGATION_UPDATE_EVENT, SUBAGENT_DELEGATION_RESPONSE_EVENT];
+	for (const channel of channels) assert.equal(bus.count(channel), 1);
+	const resumed = parked.session!.resume();
+	t.mock.timers.tick(9999);
+	assert.equal(cancelled, 0);
+	t.mock.timers.tick(1);
+	assert.equal(cancelled, 1);
+	assert.match((await resumed).error ?? "", /was cancelled/);
+	for (const channel of channels) assert.equal(bus.count(channel), 0);
 });

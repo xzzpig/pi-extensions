@@ -346,3 +346,38 @@ export async function publishArtifacts(
     );
   }
 }
+
+export function checkPackedRpc(p, packed, entries, readEntry) {
+  if (!["pi-starline", "pi-goal-x", "pi-openspec-x"].includes(p.dir)) return;
+  const name = "@xzzpig/pi-rpc",
+    base = "package/node_modules/" + name + "/";
+  if (
+    !packed.bundledDependencies?.includes(name) ||
+    !entries.includes(base + "package.json")
+  )
+    throw Error("缺少 RPC 包");
+  const lib = JSON.parse(readEntry(base + "package.json"));
+  if (
+    lib.name !== name ||
+    lib.private !== true ||
+    !lib.version ||
+    lib.version !== packed.dependencies?.[name]
+  )
+    throw Error("无效 RPC 清单");
+  for (const [sub, file] of [
+    [".", "index"],
+    ["./subagents-v1", "subagents-v1"],
+  ]) {
+    for (const [kind, ext] of [
+      ["default", ".js"],
+      ["types", ".d.ts"],
+    ]) {
+      const rel = "dist/src/" + file + ext;
+      if (
+        lib.exports?.[sub]?.[kind] !== "./" + rel ||
+        !entries.includes(base + rel)
+      )
+        throw Error("缺少 RPC 入口 " + rel);
+    }
+  }
+}

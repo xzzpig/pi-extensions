@@ -14,6 +14,7 @@ import {
   checkTarEntries,
   checkPackedManifest,
   checkPackedSharedDiff,
+  checkPackedRpc,
   discover,
   publishArtifacts,
   checkArchive,
@@ -543,4 +544,53 @@ test("visible matching uploads report verified success without warnings", async 
   assert.deepEqual(reports, [
     `published ${a.name}@${a.version} (registry verified)`,
   ]);
+});
+
+test("私有 RPC 版本校验和独立消费构建", async () => {
+  const root = path.resolve(import.meta.dirname, ".."),
+    all = discover(root),
+    versions = readJson(path.join(root, "versions.json"));
+  const plan = { all, versions, lookup: async () => null };
+  const { todo } = await planRelease(plan);
+  assert(!todo.some((p) => p.dir === "pi-rpc"));
+  await assert.rejects(
+    planRelease({ ...plan, versions: { ...versions, "pi-rpc": "wrong" } }),
+    /mismatch: pi-rpc/,
+  );
+  for (const dir of ["pi-starline", "pi-goal-x", "pi-openspec-x"]) {
+    const gates = gatePackages(
+      all,
+      todo.filter((p) => p.dir === dir),
+    );
+    const i = gates.findIndex((p) => p.dir === "pi-rpc");
+    assert(i >= 0 && i < gates.findIndex((p) => p.dir === dir));
+    assert(checkScripts(gates[i]).includes("build"));
+  }
+});
+test("RPC 编译入口与声明不可缺少", () => {
+  const name = "@xzzpig/pi-rpc",
+    base = "package/node_modules/" + name + "/",
+    exports = {};
+  const entries = [base + "package.json"];
+  for (const [key, file] of [
+    [".", "index"],
+    ["./subagents-v1", "subagents-v1"],
+  ]) {
+    const stem = "dist/src/" + file;
+    exports[key] = {
+      default: "./" + stem + ".js",
+      types: "./" + stem + ".d.ts",
+    };
+    entries.push(base + stem + ".js", base + stem + ".d.ts");
+  }
+  const check = (list) =>
+    checkPackedRpc(
+      { dir: "pi-starline" },
+      { dependencies: { [name]: "1" }, bundledDependencies: [name] },
+      list,
+      () => JSON.stringify({ name, version: "1", private: true, exports }),
+    );
+  check(entries);
+  for (const missing of entries)
+    assert.throws(() => check(entries.filter((e) => e !== missing)), /RPC/);
 });
