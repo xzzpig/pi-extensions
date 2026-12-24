@@ -1,4 +1,11 @@
-import { describe, it, expect, beforeAll, afterAll } from 'bun:test'
+import { namedSuites, cases, manager } from '../fork-local-checks.js'
+import {
+  describe as nativeDescribe,
+  it,
+  expect,
+  beforeAll,
+  afterAll,
+} from 'bun:test'
 import { spawnSync } from 'node:child_process'
 import {
   existsSync,
@@ -13,6 +20,8 @@ import { SandboxManager } from '../../src/sandbox/sandbox-manager.js'
 import type { SandboxRuntimeConfig } from '../../src/sandbox/sandbox-config.js'
 import { isSupportedPlatform } from '../helpers/platform.js'
 
+const describe = namedSuites(nativeDescribe)
+
 /**
  * Tests for filesystem.disabled.
  *
@@ -20,7 +29,12 @@ import { isSupportedPlatform } from '../helpers/platform.js'
  * and writable, denyRead/allowRead/allowWrite/denyWrite are ignored.
  * Network/credential-env restrictions are unaffected.
  */
+const localCases = cases(import.meta.path, it, ...manager)
+const onBeforeAll = localCases.hook(beforeAll)
+const onAfterAll = localCases.hook(afterAll)
+
 describe.if(isSupportedPlatform)('filesystem.disabled', () => {
+  const it = localCases.check
   const TEST_DIR = join(tmpdir(), 'srt-fs-disabled-' + Date.now())
   const TEST_WRITE_FILE = join(TEST_DIR, 'write.txt')
   const TEST_READ_FILE = join(TEST_DIR, 'read.txt')
@@ -44,12 +58,12 @@ describe.if(isSupportedPlatform)('filesystem.disabled', () => {
     },
   })
 
-  beforeAll(() => {
+  onBeforeAll(() => {
     mkdirSync(TEST_DIR, { recursive: true })
     writeFileSync(TEST_READ_FILE, TEST_CONTENT)
   })
 
-  afterAll(async () => {
+  onAfterAll(async () => {
     await SandboxManager.reset()
     if (existsSync(TEST_DIR)) {
       rmSync(TEST_DIR, { recursive: true, force: true })

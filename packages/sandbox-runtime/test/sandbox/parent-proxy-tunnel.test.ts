@@ -1,3 +1,4 @@
+import { fixtureProxy } from '../fork-local-checks.js'
 import { describe, test, expect, beforeAll, afterAll } from 'bun:test'
 import { createServer as createHttpServer, type Server } from 'node:http'
 import { connect, type Socket } from 'node:net'
@@ -104,7 +105,7 @@ describe('parent-proxy: HTTP CONNECT tunnelling', () => {
 
     const srt2 = createHttpProxyServer({
       filter: () => true,
-      parentProxy: resolveParentProxy({
+      parentProxy: fixtureProxy({
         http: `http://127.0.0.1:${rpPort}`,
         noProxy: '',
       }),

@@ -1,3 +1,4 @@
+import { cases, namedSuites } from '../fork-local-checks.js'
 import { describe, it, expect, beforeAll, afterAll } from 'bun:test'
 import { spawnSync } from 'node:child_process'
 import {
@@ -780,23 +781,26 @@ describe.if(isMacOS)(
  * and (allow network-bind/network-outbound (local/remote unix-socket ...)) for
  * bind/connect operations.
  */
-describe.if(isMacOS)('macOS Seatbelt Unix Domain Socket Support', () => {
+const suite = namedSuites(describe)
+suite.if(isMacOS)('macOS Seatbelt Unix Domain Socket Support', () => {
+  const sockets = cases(import.meta.path, it, 'python3')
+  const test = sockets.check
   const TEST_BASE_DIR = join(
     tmpdir(),
     'seatbelt-unix-socket-test-' + Date.now(),
   )
 
-  beforeAll(() => {
+  sockets.hook(beforeAll)(() => {
     mkdirSync(TEST_BASE_DIR, { recursive: true })
   })
 
-  afterAll(() => {
+  sockets.hook(afterAll)(() => {
     if (existsSync(TEST_BASE_DIR)) {
       rmSync(TEST_BASE_DIR, { recursive: true, force: true })
     }
   })
 
-  it('should allow Unix domain socket creation and communication with allowAllUnixSockets', () => {
+  test('should allow Unix domain socket creation and communication with allowAllUnixSockets', () => {
     const socketPath = join(TEST_BASE_DIR, 'test.sock')
     const scriptPath = join(TEST_BASE_DIR, 'test_socket.py')
 
@@ -847,7 +851,7 @@ describe.if(isMacOS)('macOS Seatbelt Unix Domain Socket Support', () => {
     expect(result.stdout.trim()).toBe('SOCKET_OK')
   })
 
-  it('should allow Unix domain socket creation with specific allowUnixSockets paths', () => {
+  test('should allow Unix domain socket creation with specific allowUnixSockets paths', () => {
     const socketPath = join(TEST_BASE_DIR, 'specific.sock')
     const scriptPath = join(TEST_BASE_DIR, 'test_specific_socket.py')
 
@@ -897,7 +901,7 @@ describe.if(isMacOS)('macOS Seatbelt Unix Domain Socket Support', () => {
     expect(result.stdout.trim()).toBe('SPECIFIC_OK')
   })
 
-  it('should block Unix domain socket bind when neither allowAllUnixSockets nor allowUnixSockets is set', () => {
+  test('should block Unix domain socket bind when neither allowAllUnixSockets nor allowUnixSockets is set', () => {
     const socketPath = join(TEST_BASE_DIR, 'blocked.sock')
     const scriptPath = join(TEST_BASE_DIR, 'test_blocked_socket.py')
 

@@ -1,4 +1,19 @@
-import { describe, test, expect, beforeAll, afterAll, spyOn } from 'bun:test'
+import {
+  namedSuites,
+  cases,
+  manager,
+  stepGap,
+  maskedOutput,
+  localMode,
+} from '../fork-local-checks.js'
+import {
+  describe as nativeDescribe,
+  test,
+  expect,
+  beforeAll,
+  afterAll,
+  spyOn,
+} from 'bun:test'
 import { spawn, spawnSync } from 'node:child_process'
 import {
   existsSync,
@@ -34,6 +49,8 @@ import type { SandboxRuntimeConfig } from '../../src/sandbox/sandbox-config.js'
 import { wrapCommandWithSandboxMacOS } from '../../src/sandbox/macos-sandbox-utils.js'
 import { isLinux } from '../helpers/platform.js'
 
+const describe = namedSuites(nativeDescribe)
+
 /**
  * Unit tests for the fake-file store and bind builder. Platform-agnostic;
  * these touch only the host filesystem and the sentinel registry.
@@ -61,6 +78,12 @@ beforeAll(() => {
 afterAll(() => {
   rmSync(FIXTURE_DIR, { recursive: true, force: true })
 })
+
+const skipCurl = () => stepGap('curl')
+const upstreamCases = cases(import.meta.path, test, ...manager, 'curl')
+const localCases = cases(import.meta.path, test, ...manager)
+const onBeforeAll = localCases.hook(beforeAll)
+const onAfterAll = localCases.hook(afterAll)
 
 describe('MaskedFileStore', () => {
   test('lazily creates a temp dir under os.tmpdir()', () => {
@@ -1046,6 +1069,7 @@ describe('buildMaskedFileBinds decode: "jwt"', () => {
  * replaced by a sentinel.
  */
 describe.if(isLinux)('structured file masking on Linux (extract)', () => {
+  const test = localCases.check
   const TEST_DIR = join(tmpdir(), 'srt-credmask-extract-' + Date.now())
   const YML_FILE = join(TEST_DIR, 'hosts.yml')
   const YML_TOKEN = 'gho_struct_real_0123456789abcdef'
@@ -1063,7 +1087,7 @@ describe.if(isLinux)('structured file masking on Linux (extract)', () => {
     })
   }
 
-  beforeAll(async () => {
+  onBeforeAll(async () => {
     mkdirSync(TEST_DIR, { recursive: true })
     writeFileSync(YML_FILE, YML_CONTENT)
     await SandboxManager.reset()
@@ -1083,7 +1107,7 @@ describe.if(isLinux)('structured file masking on Linux (extract)', () => {
     })
   })
 
-  afterAll(async () => {
+  onAfterAll(async () => {
     await SandboxManager.reset()
     rmSync(TEST_DIR, { recursive: true, force: true })
   })
@@ -1128,6 +1152,7 @@ describe.if(isLinux)('structured file masking on Linux (extract)', () => {
  * readable as-is with a stderr warning; `"deny"` makes it unreadable.
  */
 describe.if(isLinux)('extract no-match onExtractNoMatch on Linux', () => {
+  const test = localCases.check
   const TEST_DIR = join(tmpdir(), 'srt-credmask-nomatch-' + Date.now())
   const SECRET_FILE = join(TEST_DIR, 'hosts.yml')
   const SECRET = 'gho_nomatch_real_0123456789'
@@ -1151,12 +1176,12 @@ describe.if(isLinux)('extract no-match onExtractNoMatch on Linux', () => {
     })
   }
 
-  beforeAll(() => {
+  onBeforeAll(() => {
     mkdirSync(TEST_DIR, { recursive: true })
     writeFileSync(SECRET_FILE, `oauth_token: ${SECRET}\n`)
   })
 
-  afterAll(async () => {
+  onAfterAll(async () => {
     await SandboxManager.reset()
     rmSync(TEST_DIR, { recursive: true, force: true })
   })
@@ -1293,6 +1318,7 @@ describe('file masking on macOS degrades to read-deny', () => {
  * never appear in the wrapped command string.
  */
 describe.if(isLinux)('file masking on Linux (bwrap)', () => {
+  const test = localCases.check
   const TEST_DIR = join(tmpdir(), 'srt-credmask-linux-' + Date.now())
   const SECRET_FILE = join(TEST_DIR, 'token')
   const SECRET_CONTENT = 'ghp_linux_real_secret_0123456789'
@@ -1324,7 +1350,7 @@ describe.if(isLinux)('file masking on Linux (bwrap)', () => {
     })
   }
 
-  beforeAll(async () => {
+  onBeforeAll(async () => {
     mkdirSync(TEST_DIR, { recursive: true })
     writeFileSync(SECRET_FILE, SECRET_CONTENT)
     writeFileSync(CONTROL_FILE, 'control-ok')
@@ -1332,7 +1358,7 @@ describe.if(isLinux)('file masking on Linux (bwrap)', () => {
     await SandboxManager.initialize(baseConfig())
   })
 
-  afterAll(async () => {
+  onAfterAll(async () => {
     await SandboxManager.reset()
     rmSync(TEST_DIR, { recursive: true, force: true })
   })
@@ -1474,20 +1500,18 @@ describe.if(isLinux)('file masking on Linux (bwrap)', () => {
  * upstream, SandboxManager's own proxy port).
  */
 describe.if(isLinux)('end-to-end file masking via SandboxManager', () => {
+  const test = localCases.steps
   const TEST_DIR = join(tmpdir(), 'srt-credmask-e2e-' + Date.now())
   const SECRET_FILE = join(TEST_DIR, 'token')
   const SECRET_CONTENT = 'ghp_e2e_real_secret_0123456789'
   const HOST_A = 'localhost'
-  const HOST_B = 'localtest.me'
+  const HOST_B = localMode ? '127.0.0.1' : 'localtest.me'
 
   let upstream: Server
   let upstreamPort: number
   let lastHeaders: IncomingHttpHeaders | undefined
 
-  beforeAll(async () => {
-    mkdirSync(TEST_DIR, { recursive: true })
-    writeFileSync(SECRET_FILE, SECRET_CONTENT)
-
+  upstreamCases.hook(beforeAll)(async () => {
     upstream = createHttpServer((req, res) => {
       lastHeaders = req.headers
       res.writeHead(200)
@@ -1495,6 +1519,10 @@ describe.if(isLinux)('end-to-end file masking via SandboxManager', () => {
     })
     await new Promise<void>(r => upstream.listen(0, '127.0.0.1', () => r()))
     upstreamPort = (upstream.address() as AddressInfo).port
+  })
+  onBeforeAll(async () => {
+    mkdirSync(TEST_DIR, { recursive: true })
+    writeFileSync(SECRET_FILE, SECRET_CONTENT)
 
     await SandboxManager.reset()
     await SandboxManager.initialize({
@@ -1507,10 +1535,12 @@ describe.if(isLinux)('end-to-end file masking via SandboxManager', () => {
     })
   })
 
-  afterAll(async () => {
+  onAfterAll(async () => {
     await SandboxManager.reset()
-    await new Promise<void>(r => upstream.close(() => r()))
     rmSync(TEST_DIR, { recursive: true, force: true })
+  })
+  upstreamCases.hook(afterAll)(async () => {
+    await new Promise<void>(r => upstream.close(() => r()))
   })
 
   // Async spawn — spawnSync would block the event loop and the
@@ -1556,6 +1586,7 @@ describe.if(isLinux)('end-to-end file masking via SandboxManager', () => {
     // Proxy leg: the same sentinel sent through the manager-started
     // proxy reaches HOST_A (injectHost) as the real file content.
     lastHeaders = undefined
+    if (skipCurl()) return
     const exit = await curlViaManagerProxy(
       `http://${HOST_A}:${upstreamPort}/`,
       sentinel,
@@ -1566,16 +1597,20 @@ describe.if(isLinux)('end-to-end file masking via SandboxManager', () => {
 
   test('a non-injectHost destination receives the sentinel unchanged', async () => {
     const wrapped = await SandboxManager.wrapWithSandbox(`cat ${SECRET_FILE}`)
-    const sentinel = spawnSync(wrapped, {
+    const result = spawnSync(wrapped, {
       shell: true,
       encoding: 'utf8',
       timeout: 10000,
-    }).stdout
+    })
+    const sentinel = maskedOutput(result)
+    expect(sentinel).not.toContain(SECRET_CONTENT)
+    expect(sentinel.startsWith(SENTINEL_PREFIX)).toBe(true)
 
     // HOST_B is allowlisted but NOT in this file's injectHosts. The
     // proxy dials localtest.me (publicly resolves to 127.0.0.1) and
     // forwards the sentinel as-is — fails closed.
     lastHeaders = undefined
+    if (skipCurl()) return
     const exit = await curlViaManagerProxy(
       `http://${HOST_B}:${upstreamPort}/`,
       sentinel,
@@ -1596,9 +1631,10 @@ describe.if(isLinux)('end-to-end file masking via SandboxManager', () => {
 describe.if(isLinux)(
   'end-to-end structured file masking via SandboxManager',
   () => {
+    const test = localCases.steps
     const TEST_DIR = join(tmpdir(), 'srt-credmask-extract-e2e-' + Date.now())
     const HOST_A = 'localhost'
-    const HOST_B = 'localtest.me'
+    const HOST_B = localMode ? '127.0.0.1' : 'localtest.me'
 
     // hosts.yml-style: one credential, structure must survive.
     const YML_FILE = join(TEST_DIR, 'hosts.yml')
@@ -1622,11 +1658,7 @@ describe.if(isLinux)(
     let upstreamPort: number
     let lastHeaders: IncomingHttpHeaders | undefined
 
-    beforeAll(async () => {
-      mkdirSync(TEST_DIR, { recursive: true })
-      writeFileSync(YML_FILE, YML_CONTENT)
-      writeFileSync(NETRC_FILE, NETRC_CONTENT)
-
+    upstreamCases.hook(beforeAll)(async () => {
       upstream = createHttpServer((req, res) => {
         lastHeaders = req.headers
         res.writeHead(200)
@@ -1634,6 +1666,11 @@ describe.if(isLinux)(
       })
       await new Promise<void>(r => upstream.listen(0, '127.0.0.1', () => r()))
       upstreamPort = (upstream.address() as AddressInfo).port
+    })
+    onBeforeAll(async () => {
+      mkdirSync(TEST_DIR, { recursive: true })
+      writeFileSync(YML_FILE, YML_CONTENT)
+      writeFileSync(NETRC_FILE, NETRC_CONTENT)
 
       await SandboxManager.reset()
       await SandboxManager.initialize({
@@ -1659,10 +1696,12 @@ describe.if(isLinux)(
       })
     })
 
-    afterAll(async () => {
+    onAfterAll(async () => {
       await SandboxManager.reset()
-      await new Promise<void>(r => upstream.close(() => r()))
       rmSync(TEST_DIR, { recursive: true, force: true })
+    })
+    upstreamCases.hook(afterAll)(async () => {
+      await new Promise<void>(r => upstream.close(() => r()))
     })
 
     function runInSandbox(wrappedCommand: string) {
@@ -1706,13 +1745,13 @@ describe.if(isLinux)(
       )
       expect(wrapped).not.toContain(YML_TOKEN)
       const result = runInSandbox(wrapped)
-      expect(result.status).toBe(0)
-      const sentinel = result.stdout.trim()
+      const sentinel = maskedOutput(result).trim()
       expect(sentinel.startsWith(SENTINEL_PREFIX)).toBe(true)
       expect(sentinel).not.toContain(YML_TOKEN)
 
       // Proxy leg: the sentinel reaches HOST_A as the real token.
       lastHeaders = undefined
+      if (skipCurl()) return
       const exit = await curlViaManagerProxy(
         `http://${HOST_A}:${upstreamPort}/`,
         sentinel,
@@ -1737,6 +1776,7 @@ describe.if(isLinux)(
 
       // Proxy leg: each sentinel swaps to its own real captured value.
       lastHeaders = undefined
+      if (skipCurl()) return
       let exit = await curlViaManagerProxy(
         `http://${HOST_A}:${upstreamPort}/`,
         sA!,
@@ -1754,9 +1794,13 @@ describe.if(isLinux)(
       const wrapped = await SandboxManager.wrapWithSandbox(
         `sh -c "grep oauth_token ${YML_FILE} | awk '{print \\$2}'"`,
       )
-      const sentinel = runInSandbox(wrapped).stdout.trim()
+      const result = runInSandbox(wrapped)
+      const sentinel = maskedOutput(result).trim()
+      expect(sentinel.startsWith(SENTINEL_PREFIX)).toBe(true)
+      expect(sentinel).not.toContain(YML_TOKEN)
 
       lastHeaders = undefined
+      if (skipCurl()) return
       const exit = await curlViaManagerProxy(
         `http://${HOST_B}:${upstreamPort}/`,
         sentinel,
@@ -1776,10 +1820,11 @@ describe.if(isLinux)(
  * JWT to the injectHost, while a non-injectHost receives the fake.
  */
 describe.if(isLinux)('end-to-end JWT decode masking via SandboxManager', () => {
+  const test = localCases.steps
   const TEST_DIR = join(tmpdir(), 'srt-credmask-jwt-e2e-' + Date.now())
   const JWT_FILE = join(TEST_DIR, 'id-token')
   const HOST_A = 'localhost'
-  const HOST_B = 'localtest.me'
+  const HOST_B = localMode ? '127.0.0.1' : 'localtest.me'
 
   const b64u = (s: string) => Buffer.from(s, 'utf8').toString('base64url')
   const REAL_JWT =
@@ -1791,10 +1836,7 @@ describe.if(isLinux)('end-to-end JWT decode masking via SandboxManager', () => {
   let upstreamPort: number
   let lastHeaders: IncomingHttpHeaders | undefined
 
-  beforeAll(async () => {
-    mkdirSync(TEST_DIR, { recursive: true })
-    writeFileSync(JWT_FILE, `${REAL_JWT}\n`)
-
+  upstreamCases.hook(beforeAll)(async () => {
     upstream = createHttpServer((req, res) => {
       lastHeaders = req.headers
       res.writeHead(200)
@@ -1802,6 +1844,10 @@ describe.if(isLinux)('end-to-end JWT decode masking via SandboxManager', () => {
     })
     await new Promise<void>(r => upstream.listen(0, '127.0.0.1', () => r()))
     upstreamPort = (upstream.address() as AddressInfo).port
+  })
+  onBeforeAll(async () => {
+    mkdirSync(TEST_DIR, { recursive: true })
+    writeFileSync(JWT_FILE, `${REAL_JWT}\n`)
 
     await SandboxManager.reset()
     await SandboxManager.initialize({
@@ -1821,10 +1867,12 @@ describe.if(isLinux)('end-to-end JWT decode masking via SandboxManager', () => {
     })
   })
 
-  afterAll(async () => {
+  onAfterAll(async () => {
     await SandboxManager.reset()
-    await new Promise<void>(r => upstream.close(() => r()))
     rmSync(TEST_DIR, { recursive: true, force: true })
+  })
+  upstreamCases.hook(afterAll)(async () => {
+    await new Promise<void>(r => upstream.close(() => r()))
   })
 
   async function curlViaManagerProxy(
@@ -1860,14 +1908,14 @@ describe.if(isLinux)('end-to-end JWT decode masking via SandboxManager', () => {
       encoding: 'utf8',
       timeout: 10000,
     })
-    expect(result.status).toBe(0)
-    const fakeJwt = result.stdout.trim()
+    const fakeJwt = maskedOutput(result).trim()
     expect(fakeJwt).not.toBe(REAL_JWT)
     expect(verifyJwt(fakeJwt)).toBe(true)
 
     // Proxy leg: the fake sent as a bearer token reaches the injectHost
     // as the REAL JWT.
     lastHeaders = undefined
+    if (skipCurl()) return
     const exit = await curlViaManagerProxy(
       `http://${HOST_A}:${upstreamPort}/`,
       fakeJwt,
@@ -1878,13 +1926,17 @@ describe.if(isLinux)('end-to-end JWT decode masking via SandboxManager', () => {
 
   test('a non-injectHost destination receives the fake JWT unchanged', async () => {
     const wrapped = await SandboxManager.wrapWithSandbox(`cat ${JWT_FILE}`)
-    const fakeJwt = spawnSync(wrapped, {
+    const result = spawnSync(wrapped, {
       shell: true,
       encoding: 'utf8',
       timeout: 10000,
-    }).stdout.trim()
+    })
+    const fakeJwt = maskedOutput(result).trim()
+    expect(fakeJwt).not.toContain(REAL_JWT)
+    expect(verifyJwt(fakeJwt)).toBe(true)
 
     lastHeaders = undefined
+    if (skipCurl()) return
     const exit = await curlViaManagerProxy(
       `http://${HOST_B}:${upstreamPort}/`,
       fakeJwt,
@@ -1904,10 +1956,11 @@ describe.if(isLinux)('end-to-end JWT decode masking via SandboxManager', () => {
  * injectHost, and neither at a non-injectHost.
  */
 describe.if(isLinux)('end-to-end maskClaims via SandboxManager', () => {
+  const test = localCases.steps
   const TEST_DIR = join(tmpdir(), 'srt-credmask-claims-e2e-' + Date.now())
   const JWT_FILE = join(TEST_DIR, 'id-token')
   const HOST_A = 'localhost'
-  const HOST_B = 'localtest.me'
+  const HOST_B = localMode ? '127.0.0.1' : 'localtest.me'
 
   const b64u = (s: string) => Buffer.from(s, 'utf8').toString('base64url')
   const REAL_CLAIM = 'e2e-real-claim-secret-0123456789'
@@ -1920,10 +1973,7 @@ describe.if(isLinux)('end-to-end maskClaims via SandboxManager', () => {
   let upstreamPort: number
   let lastHeaders: IncomingHttpHeaders | undefined
 
-  beforeAll(async () => {
-    mkdirSync(TEST_DIR, { recursive: true })
-    writeFileSync(JWT_FILE, `${REAL_JWT}\n`)
-
+  upstreamCases.hook(beforeAll)(async () => {
     upstream = createHttpServer((req, res) => {
       lastHeaders = req.headers
       res.writeHead(200)
@@ -1931,6 +1981,10 @@ describe.if(isLinux)('end-to-end maskClaims via SandboxManager', () => {
     })
     await new Promise<void>(r => upstream.listen(0, '127.0.0.1', () => r()))
     upstreamPort = (upstream.address() as AddressInfo).port
+  })
+  onBeforeAll(async () => {
+    mkdirSync(TEST_DIR, { recursive: true })
+    writeFileSync(JWT_FILE, `${REAL_JWT}\n`)
 
     await SandboxManager.reset()
     await SandboxManager.initialize({
@@ -1951,10 +2005,12 @@ describe.if(isLinux)('end-to-end maskClaims via SandboxManager', () => {
     })
   })
 
-  afterAll(async () => {
+  onAfterAll(async () => {
     await SandboxManager.reset()
-    await new Promise<void>(r => upstream.close(() => r()))
     rmSync(TEST_DIR, { recursive: true, force: true })
+  })
+  upstreamCases.hook(afterAll)(async () => {
+    await new Promise<void>(r => upstream.close(() => r()))
   })
 
   async function curlViaManagerProxy(
@@ -2017,6 +2073,7 @@ describe.if(isLinux)('end-to-end maskClaims via SandboxManager', () => {
     // The tool sends the token verbatim → the injectHost receives the
     // whole REAL token.
     lastHeaders = undefined
+    if (skipCurl()) return
     const exit = await curlViaManagerProxy(
       `http://${HOST_A}:${upstreamPort}/`,
       fakeJwt,
@@ -2030,6 +2087,7 @@ describe.if(isLinux)('end-to-end maskClaims via SandboxManager', () => {
     expect(sentinel).toStartWith(SENTINEL_PREFIX)
 
     lastHeaders = undefined
+    if (skipCurl()) return
     const exit = await curlViaManagerProxy(
       `http://${HOST_A}:${upstreamPort}/`,
       sentinel,
@@ -2042,6 +2100,9 @@ describe.if(isLinux)('end-to-end maskClaims via SandboxManager', () => {
     const fakeJwt = await readFakeJwt()
 
     lastHeaders = undefined
+    expect(fakeJwt).not.toBe(REAL_JWT)
+    expect(verifyJwt(fakeJwt)).toBe(true)
+    if (skipCurl()) return
     let exit = await curlViaManagerProxy(
       `http://${HOST_B}:${upstreamPort}/`,
       fakeJwt,

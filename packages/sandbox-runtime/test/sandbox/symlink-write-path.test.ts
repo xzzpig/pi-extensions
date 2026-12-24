@@ -1,4 +1,11 @@
-import { describe, it, expect, beforeEach, afterEach } from 'bun:test'
+import { namedSuites, cases, filesystem } from '../fork-local-checks.js'
+import {
+  describe as nativeDescribe,
+  it,
+  expect,
+  beforeEach,
+  afterEach,
+} from 'bun:test'
 import { spawnSync } from 'node:child_process'
 import {
   existsSync,
@@ -13,6 +20,8 @@ import { tmpdir } from 'node:os'
 import { wrapCommandWithSandboxLinux } from '../../src/sandbox/linux-sandbox-utils.js'
 import { isLinux } from '../helpers/platform.js'
 
+const describe = namedSuites(nativeDescribe)
+
 /**
  * Unit tests for symlink write path detection in generateFilesystemArgs.
  *
@@ -20,6 +29,10 @@ import { isLinux } from '../helpers/platform.js'
  * bwrap would follow the symlink and make the target writable. The fix detects
  * this and skips the path with a warning.
  */
+const localCases = cases(import.meta.path, it, ...filesystem)
+const onBeforeEach = localCases.hook(beforeEach)
+const onAfterEach = localCases.hook(afterEach)
+
 describe.if(isLinux)('Symlink write path detection (unit)', () => {
   const TEST_ID = `symlink-write-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
   const TEST_BASE = join(tmpdir(), TEST_ID)
@@ -166,18 +179,19 @@ describe.if(isLinux)('Symlink write path detection (unit)', () => {
  * prevents writes through symlinks pointing outside allowed boundaries.
  */
 describe.if(isLinux)('Symlink write path detection (integration)', () => {
+  const it = localCases.check
   const TEST_ID = `symlink-integ-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
   const TEST_BASE = join(tmpdir(), TEST_ID)
   const USER_AREA = join(TEST_BASE, 'user_area')
   const PROTECTED = join(TEST_BASE, 'protected')
 
-  beforeEach(() => {
+  onBeforeEach(() => {
     mkdirSync(USER_AREA, { recursive: true })
     mkdirSync(PROTECTED, { recursive: true })
     writeFileSync(join(PROTECTED, 'secret.txt'), 'secret data')
   })
 
-  afterEach(() => {
+  onAfterEach(() => {
     rmSync(TEST_BASE, { recursive: true, force: true })
   })
 

@@ -1,10 +1,20 @@
-import { describe, test, expect, beforeEach, afterEach, spyOn } from 'bun:test'
+import { namedSuites, cases } from '../fork-local-checks.js'
+import {
+  describe as nativeDescribe,
+  test,
+  expect,
+  beforeEach,
+  afterEach,
+  spyOn,
+} from 'bun:test'
 import * as which from '../../src/utils/which.js'
 import * as seccomp from '../../src/sandbox/generate-seccomp-filter.js'
 import {
   checkLinuxDependencies,
   getLinuxDependencyStatus,
 } from '../../src/sandbox/linux-sandbox-utils.js'
+
+const describe = namedSuites(nativeDescribe)
 
 // Spies set up in beforeEach, torn down in afterEach. Each test overrides
 // just the piece it's exercising. spyOn patches the export binding, so
@@ -26,8 +36,11 @@ afterEach(() => {
   applySpy.mockRestore()
 })
 
+// Tool lookup is mocked; only the private proc mount check is real.
+const run = cases(import.meta.path, test, 'proc').check
+
 describe('checkLinuxDependencies', () => {
-  test('returns no errors or warnings when all dependencies present', () => {
+  run('returns no errors or warnings when all dependencies present', () => {
     const result = checkLinuxDependencies()
 
     expect(result.errors).toEqual([])

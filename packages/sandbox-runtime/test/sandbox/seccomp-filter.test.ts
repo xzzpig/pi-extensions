@@ -1,4 +1,5 @@
-import { describe, it, expect } from 'bun:test'
+import { namedSuites, cases, manager } from '../fork-local-checks.js'
+import { describe as nativeDescribe, it, expect } from 'bun:test'
 import { existsSync } from 'node:fs'
 import { whichSync } from '../../src/utils/which.js'
 import { getApplySeccompBinaryPath } from '../../src/sandbox/generate-seccomp-filter.js'
@@ -7,6 +8,10 @@ import {
   checkLinuxDependencies,
 } from '../../src/sandbox/linux-sandbox-utils.js'
 import { isLinux } from '../helpers/platform.js'
+
+const describe = namedSuites(nativeDescribe)
+
+const localCases = cases(import.meta.path, it, ...manager)
 
 describe.if(isLinux)('Linux Sandbox Dependencies', () => {
   it('checkLinuxDependencies reports no errors with bwrap + socat + apply-seccomp', () => {
@@ -54,6 +59,7 @@ describe.if(isLinux)('Apply Seccomp Binary', () => {
 })
 
 describe.if(isLinux)('Sandbox Integration', () => {
+  const it = localCases.check
   it('wraps filesystem-restricted commands with bwrap', async () => {
     if (checkLinuxDependencies().errors.length > 0) return
 

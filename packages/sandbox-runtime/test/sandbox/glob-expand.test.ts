@@ -1,4 +1,11 @@
-import { describe, it, expect, beforeAll, afterAll } from 'bun:test'
+import { namedSuites, cases, manager } from '../fork-local-checks.js'
+import {
+  describe as nativeDescribe,
+  it,
+  expect,
+  beforeAll,
+  afterAll,
+} from 'bun:test'
 import {
   mkdirSync,
   writeFileSync,
@@ -21,6 +28,8 @@ import {
 import { isLinux, isWindows } from '../helpers/platform.js'
 import { spawnSync } from 'node:child_process'
 
+const describe = namedSuites(nativeDescribe)
+
 /**
  * Helper to get the real path of a file/dir (resolves symlinks like /var -> /private/var on macOS)
  */
@@ -35,6 +44,10 @@ function realPath(p: string): string {
 // ============================================================================
 // Tests for expandGlobPattern()
 // ============================================================================
+
+const localCases = cases(import.meta.path, it, ...manager)
+const onBeforeAll = localCases.hook(beforeAll)
+const onAfterAll = localCases.hook(afterAll)
 
 describe('expandGlobPattern', () => {
   // Use raw path for creation, real path for assertions
@@ -297,17 +310,18 @@ describe('globToRegex (shared)', () => {
 // ============================================================================
 
 describe.if(isLinux)('getFsReadConfig with glob patterns on Linux', () => {
+  const it = localCases.check
   const RAW_BASE_DIR = join(tmpdir(), 'fsread-glob-test-' + Date.now())
   const RAW_TEST_DIR = join(RAW_BASE_DIR, 'testdir')
 
-  beforeAll(() => {
+  onBeforeAll(() => {
     mkdirSync(RAW_TEST_DIR, { recursive: true })
     writeFileSync(join(RAW_TEST_DIR, 'secret.env'), 'SECRET=value')
     writeFileSync(join(RAW_TEST_DIR, 'token.env'), 'TOKEN=value')
     writeFileSync(join(RAW_TEST_DIR, 'readme.txt'), 'readme')
   })
 
-  afterAll(() => {
+  onAfterAll(() => {
     if (existsSync(RAW_BASE_DIR)) {
       rmSync(RAW_BASE_DIR, { recursive: true, force: true })
     }
@@ -408,6 +422,7 @@ describe.if(isLinux)('getFsReadConfig with glob patterns on Linux', () => {
 // ============================================================================
 
 describe.if(isLinux)('getLinuxGlobPatternWarnings after fix', () => {
+  const it = localCases.check
   it('should NOT warn about denyRead globs on Linux (they are now expanded)', async () => {
     const { SandboxManager } = await import(
       '../../src/sandbox/sandbox-manager.js'
@@ -468,11 +483,12 @@ describe.if(isLinux)('getLinuxGlobPatternWarnings after fix', () => {
 // ============================================================================
 
 describe.if(isLinux)('denyRead with glob patterns - Linux integration', () => {
+  const it = localCases.check
   const RAW_BASE_DIR = join(tmpdir(), 'glob-deny-integ-' + Date.now())
   const RAW_TEST_DIR = join(RAW_BASE_DIR, 'testdir')
   let TEST_DIR: string
 
-  beforeAll(() => {
+  onBeforeAll(() => {
     mkdirSync(RAW_TEST_DIR, { recursive: true })
     writeFileSync(join(RAW_TEST_DIR, 'secret.env'), 'SECRET_DATA')
     writeFileSync(join(RAW_TEST_DIR, 'token.env'), 'TOKEN_DATA')
@@ -480,7 +496,7 @@ describe.if(isLinux)('denyRead with glob patterns - Linux integration', () => {
     TEST_DIR = realPath(RAW_TEST_DIR)
   })
 
-  afterAll(() => {
+  onAfterAll(() => {
     if (existsSync(RAW_BASE_DIR)) {
       rmSync(RAW_BASE_DIR, { recursive: true, force: true })
     }
@@ -633,18 +649,19 @@ describe.if(isLinux)('denyRead with glob patterns - Linux integration', () => {
 // ============================================================================
 
 describe.if(isLinux)('wrapWithSandbox with glob denyRead customConfig', () => {
+  const it = localCases.check
   const RAW_BASE_DIR = join(tmpdir(), 'wrap-sandbox-glob-test-' + Date.now())
   const RAW_TEST_DIR = join(RAW_BASE_DIR, 'testdir')
   let TEST_DIR: string
 
-  beforeAll(() => {
+  onBeforeAll(() => {
     mkdirSync(RAW_TEST_DIR, { recursive: true })
     writeFileSync(join(RAW_TEST_DIR, 'secret.env'), 'CUSTOM_SECRET')
     writeFileSync(join(RAW_TEST_DIR, 'readme.txt'), 'CUSTOM_PUBLIC')
     TEST_DIR = realPath(RAW_TEST_DIR)
   })
 
-  afterAll(() => {
+  onAfterAll(() => {
     if (existsSync(RAW_BASE_DIR)) {
       rmSync(RAW_BASE_DIR, { recursive: true, force: true })
     }

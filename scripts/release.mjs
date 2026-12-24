@@ -90,7 +90,26 @@ export function checkScripts(p, platform = process.platform) {
   if (scripts.prepublishOnly) checks.push("prepublishOnly");
   return checks;
 }
-export function gates(all, candidates) {
+export function localSandboxMode(args, env = process.env) {
+  if (!args.includes("--local-sandbox-checks")) return false;
+  const ci = [env.CI, env.GITHUB_ACTIONS].some(
+    (value) => value && !/^(false|0)$/i.test(value),
+  );
+  if (
+    ci ||
+    !args.includes("--pack") ||
+    !args.includes("--check-all") ||
+    args.some((arg) =>
+      ["--publish", "--plan", "--dry-run", "--only"].includes(arg),
+    )
+  )
+    throw new Error(
+      "--local-sandbox-checks requires local --pack --check-all; forbidden in CI and publishing",
+    );
+  return true;
+}
+
+export function gates(all, candidates, localTest) {
   checkArchive(root);
   run("bash", ["scripts/release-upstreams.sh"]);
   run("pnpm", ["run", "audit:fork-divergence"]);
@@ -99,15 +118,18 @@ export function gates(all, candidates) {
     if (p.dir === "pi-openspec-x" && !process.env.OPSX_TEST_SDK_ENTRY) {
       checkOpsxAgainstPinnedHost(p);
     } else {
-      runPackageChecks(p);
+      runPackageChecks(p, undefined, localTest);
     }
   }
 }
 
-function runPackageChecks(p, options) {
+export function runPackageChecks(p, options, localTest, execute = run) {
   const cwd = path.join(root, "packages", p.dir);
-  for (const check of checkScripts(p))
-    run("pnpm", ["run", check], cwd, options);
+  for (const check of checkScripts(p)) {
+    if (localTest && p.name === "@xzzpig/sandbox-runtime" && check === "test")
+      localTest(cwd);
+    else execute("pnpm", ["run", check], cwd, options);
+  }
 }
 
 function checkOpsxAgainstPinnedHost(pkg) {
@@ -242,6 +264,7 @@ async function publishValidatedArtifacts(artifacts, { lookup, registry }) {
 }
 async function main() {
   const args = process.argv.slice(2);
+  const local = localSandboxMode(args);
   let mode = "plan",
     only,
     registry = process.env.PI_PUBLISH_REGISTRY ?? "https://registry.npmjs.org";
@@ -254,6 +277,7 @@ async function main() {
   };
   while (args.length) {
     const arg = args.shift();
+    if (arg === "--local-sandbox-checks") continue;
     if (["--dry-run", "--plan"].includes(arg)) mode = "plan";
     else if (arg === "--pack") mode = "pack";
     else if (arg === "--publish") mode = "publish";
@@ -269,7 +293,7 @@ async function main() {
       /* Legacy compatibility: validation replaces mutation. */
     } else if (["--help", "-h"].includes(arg)) {
       console.log(
-        "release.mjs [--plan|--dry-run|--pack|--publish] [--only dir,dir | --check-all] [--registry URL] [--output dir]",
+        "release.mjs [--plan|--dry-run|--pack|--publish] [--only dir,dir | --check-all] [--registry URL] [--output dir]\n  --pack --check-all --local-sandbox-checks: local sandbox-runtime test only; omit public network steps without probing. Report policy skips and environment gaps as partial verification. Other gates remain strict; not global offline mode. Forbidden in CI and publishing.",
       );
       return;
     } else throw new Error(`Unknown argument: ${arg}`);
@@ -327,7 +351,17 @@ async function main() {
     ? all.filter((p) => !p.private && p.name.startsWith("@xzzpig/pi-"))
     : plan.todo;
   if (mode === "plan" || !candidates.length) return;
-  gates(all, candidates);
+  let coverage;
+  const runner = local ? await import("./sandbox-runtime-test.mjs") : undefined;
+  gates(
+    all,
+    candidates,
+    local
+      ? (cwd) => {
+          coverage = runner.runLocalChecks(cwd);
+        }
+      : undefined,
+  );
   const artifacts = candidates.map((p) => {
     const destination = fs.mkdtempSync(path.join(output, `${p.dir}-`));
     return pack(p, destination);
@@ -337,6 +371,7 @@ async function main() {
     path.join(output, "artifacts.json"),
     JSON.stringify(artifacts, null, 2) + "\n",
   );
+  if (local) console.log(runner.summary(coverage));
   if (mode !== "publish") return;
   if (checkAll) throw new Error("--check-all is not allowed for publishing");
   await publishValidatedArtifacts(artifacts, { lookup, registry });

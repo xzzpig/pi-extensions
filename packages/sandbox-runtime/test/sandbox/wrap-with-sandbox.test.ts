@@ -1,4 +1,11 @@
-import { describe, it, expect, beforeAll, afterAll } from 'bun:test'
+import { namedSuites, cases, manager } from '../fork-local-checks.js'
+import {
+  describe as nativeDescribe,
+  it,
+  expect,
+  beforeAll,
+  afterAll,
+} from 'bun:test'
 import { SandboxManager } from '../../src/sandbox/sandbox-manager.js'
 import type { SandboxRuntimeConfig } from '../../src/sandbox/sandbox-config.js'
 import { wrapCommandWithSandboxLinux } from '../../src/sandbox/linux-sandbox-utils.js'
@@ -7,6 +14,8 @@ import { mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { isLinux, isMacOS, isSupportedPlatform } from '../helpers/platform.js'
+
+const describe = namedSuites(nativeDescribe)
 
 /**
  * Create a test configuration with network access
@@ -25,12 +34,17 @@ function createTestConfig(): SandboxRuntimeConfig {
   }
 }
 
+const localCases = cases(import.meta.path, it, ...manager)
+const onBeforeAll = localCases.hook(beforeAll)
+const onAfterAll = localCases.hook(afterAll)
+
 describe.if(isSupportedPlatform)('wrapWithSandbox customConfig', () => {
-  beforeAll(async () => {
+  const it = localCases.check
+  onBeforeAll(async () => {
     await SandboxManager.initialize(createTestConfig())
   })
 
-  afterAll(async () => {
+  onAfterAll(async () => {
     await SandboxManager.reset()
   })
 
@@ -534,10 +548,11 @@ describe('restriction pattern semantics', () => {
  * Fixed behavior: Empty array = network isolation enabled, all network blocked
  */
 describe('empty allowedDomains network blocking (CVE fix)', () => {
+  const it = localCases.check
   const command = 'curl https://example.com'
 
   describe('SandboxManager.wrapWithSandbox with empty allowedDomains', () => {
-    beforeAll(async () => {
+    onBeforeAll(async () => {
       // Initialize with domains so proxy starts, then test with empty customConfig
       await SandboxManager.initialize({
         network: {
@@ -552,7 +567,7 @@ describe('empty allowedDomains network blocking (CVE fix)', () => {
       })
     })
 
-    afterAll(async () => {
+    onAfterAll(async () => {
       await SandboxManager.reset()
     })
 
@@ -645,6 +660,7 @@ describe('empty allowedDomains network blocking (CVE fix)', () => {
 })
 
 describe('allowWrite glob suffix handling', () => {
+  const it = localCases.check
   const command = 'echo hello'
 
   it('allowWrite with /** suffix includes path in sandbox command', async () => {

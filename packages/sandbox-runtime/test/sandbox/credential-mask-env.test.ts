@@ -1,4 +1,19 @@
-import { describe, test, expect, beforeAll, afterAll, spyOn } from 'bun:test'
+import {
+  namedSuites,
+  cases,
+  manager,
+  stepGap,
+  maskedOutput,
+  localMode,
+} from '../fork-local-checks.js'
+import {
+  describe as nativeDescribe,
+  test,
+  expect,
+  beforeAll,
+  afterAll,
+  spyOn,
+} from 'bun:test'
 import { spawn, spawnSync } from 'node:child_process'
 import {
   createServer as createHttpServer,
@@ -13,6 +28,8 @@ import {
 import { SandboxManager } from '../../src/sandbox/sandbox-manager.js'
 import { isLinux } from '../helpers/platform.js'
 
+const describe = namedSuites(nativeDescribe)
+
 /**
  * Unit tests for structured (extract) env-var masking. Platform-agnostic;
  * these touch only the sentinel registry — the host environment is passed
@@ -26,6 +43,12 @@ const DB_EXTRACT = '://[^:]+:([^@]+)@'
 
 /** Host matcher for unit tests: exact equality. */
 const eq = (h: string, p: string) => h === p
+
+const skipCurl = () => stepGap('curl')
+const upstreamCases = cases(import.meta.path, test, ...manager, 'curl')
+const localCases = cases(import.meta.path, test, ...manager)
+const onBeforeAll = localCases.hook(beforeAll)
+const onAfterAll = localCases.hook(afterAll)
 
 describe('buildMaskedEnvVars', () => {
   test('whole-value (no extract): fake value is exactly one sentinel', () => {
@@ -263,9 +286,10 @@ describe('buildMaskedEnvVars', () => {
  * credential span never appears in the wrapped command string.
  */
 describe.if(isLinux)('structured env masking on Linux (bwrap)', () => {
+  const test = localCases.check
   const VAR = 'SRT_TEST_DB_URL'
 
-  beforeAll(async () => {
+  onBeforeAll(async () => {
     process.env[VAR] = DB_URL
     await SandboxManager.reset()
     await SandboxManager.initialize({
@@ -278,7 +302,7 @@ describe.if(isLinux)('structured env masking on Linux (bwrap)', () => {
     })
   })
 
-  afterAll(async () => {
+  onAfterAll(async () => {
     await SandboxManager.reset()
     delete process.env[VAR]
   })
@@ -357,6 +381,7 @@ describe.if(isLinux)('structured env masking on Linux (bwrap)', () => {
  * rejects at wrap time.
  */
 describe.if(isLinux)('env extract no-match onExtractNoMatch on Linux', () => {
+  const test = localCases.check
   const VAR = 'SRT_TEST_NOMATCH_URL'
   const SECRET = 'nomatch-real-secret-0123456789'
 
@@ -380,7 +405,7 @@ describe.if(isLinux)('env extract no-match onExtractNoMatch on Linux', () => {
     })
   }
 
-  afterAll(async () => {
+  onAfterAll(async () => {
     await SandboxManager.reset()
     delete process.env[VAR]
   })
@@ -452,15 +477,16 @@ describe.if(isLinux)('env extract no-match onExtractNoMatch on Linux', () => {
 describe.if(isLinux)(
   'end-to-end structured env masking via SandboxManager',
   () => {
+    const test = localCases.steps
     const VAR = 'SRT_TEST_E2E_DB_URL'
     const HOST_A = 'localhost'
-    const HOST_B = 'localtest.me'
+    const HOST_B = localMode ? '127.0.0.1' : 'localtest.me'
 
     let upstream: Server
     let upstreamPort: number
     let lastHeaders: IncomingHttpHeaders | undefined
 
-    beforeAll(async () => {
+    upstreamCases.hook(beforeAll)(async () => {
       upstream = createHttpServer((req, res) => {
         lastHeaders = req.headers
         res.writeHead(200)
@@ -468,7 +494,8 @@ describe.if(isLinux)(
       })
       await new Promise<void>(r => upstream.listen(0, '127.0.0.1', () => r()))
       upstreamPort = (upstream.address() as AddressInfo).port
-
+    })
+    onBeforeAll(async () => {
       process.env[VAR] = DB_URL
       await SandboxManager.reset()
       await SandboxManager.initialize({
@@ -488,9 +515,11 @@ describe.if(isLinux)(
       })
     })
 
-    afterAll(async () => {
+    onAfterAll(async () => {
       await SandboxManager.reset()
       delete process.env[VAR]
+    })
+    upstreamCases.hook(afterAll)(async () => {
       await new Promise<void>(r => upstream.close(() => r()))
     })
 
@@ -538,13 +567,13 @@ describe.if(isLinux)(
       )
       expect(wrapped).not.toContain(DB_PASSWORD)
       const result = runInSandbox(wrapped)
-      expect(result.status).toBe(0)
-      const sentinel = result.stdout.trim()
+      const sentinel = maskedOutput(result).trim()
       expect(sentinel.startsWith(SENTINEL_PREFIX)).toBe(true)
       expect(sentinel).not.toContain(DB_PASSWORD)
 
       // Proxy leg: the sentinel reaches HOST_A as the real password.
       lastHeaders = undefined
+      if (skipCurl()) return
       const exit = await curlViaManagerProxy(
         `http://${HOST_A}:${upstreamPort}/`,
         sentinel,
@@ -557,12 +586,16 @@ describe.if(isLinux)(
       const wrapped = await SandboxManager.wrapWithSandbox(
         `sh -c "printenv ${VAR} | sed -E 's|.*://[^:]+:([^@]+)@.*|\\\\1|'"`,
       )
-      const sentinel = runInSandbox(wrapped).stdout.trim()
+      const result = runInSandbox(wrapped)
+      const sentinel = maskedOutput(result).trim()
+      expect(sentinel.startsWith(SENTINEL_PREFIX)).toBe(true)
+      expect(sentinel).not.toContain(DB_PASSWORD)
 
       // HOST_B is allowlisted but NOT in this entry's injectHosts. The
       // proxy dials localtest.me (publicly resolves to 127.0.0.1) and
       // forwards the sentinel as-is — fails closed.
       lastHeaders = undefined
+      if (skipCurl()) return
       const exit = await curlViaManagerProxy(
         `http://${HOST_B}:${upstreamPort}/`,
         sentinel,

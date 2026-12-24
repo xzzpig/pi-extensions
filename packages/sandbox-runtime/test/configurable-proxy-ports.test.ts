@@ -1,4 +1,14 @@
-import { describe, it, expect, afterAll } from 'bun:test'
+import {
+  namedSuites,
+  loopbackOrigin,
+  allowedCommand,
+  checkSuccess,
+  proxyCommand,
+  cases,
+  manager,
+  localMode,
+} from './fork-local-checks.js'
+import { describe as nativeDescribe, it, expect, afterAll } from 'bun:test'
 import * as http from 'node:http'
 import { spawnAsync } from './helpers/spawn.js'
 import * as net from 'node:net'
@@ -6,13 +16,24 @@ import { SandboxManager } from '../src/sandbox/sandbox-manager.js'
 import type { SandboxRuntimeConfig } from '../src/sandbox/sandbox-config.js'
 import { isLinux } from './helpers/platform.js'
 
+const describe = namedSuites(nativeDescribe)
+
 /**
  * Integration tests for configurable proxy ports feature
  * Tests that external proxy ports can be specified in config,
  * and that the library skips starting proxies when external ports are provided
  */
+const wrapNetwork = (cmd: string) =>
+  SandboxManager.wrapWithSandbox(proxyCommand(cmd))
+const forwarding = cases(import.meta.path, it, ...manager, 'curl').mixed(
+  'external HTTP forwarding',
+)
+const localCases = cases(import.meta.path, it, ...manager)
+const onAfterAll = localCases.hook(afterAll)
+
 describe('Configurable Proxy Ports Integration Tests', () => {
-  afterAll(async () => {
+  const it = localCases.check
+  onAfterAll(async () => {
     // Always reset after tests
     await SandboxManager.reset()
   })
@@ -291,18 +312,23 @@ describe('Configurable Proxy Ports Integration Tests', () => {
   })
 
   describe('End-to-end: External proxy actually handles requests', () => {
-    it.if(isLinux)(
+    forwarding.if(isLinux)(
       'should route requests through external allow-all proxy, bypassing SRT filtering',
       async () => {
         // Create a simple HTTP CONNECT proxy that allows ALL connections (no filtering)
         let externalProxyServer: http.Server | undefined
         let externalProxyPort: number | undefined
 
+        const origin = localMode ? await loopbackOrigin() : undefined
         try {
           externalProxyServer = http.createServer()
 
           // Handle HTTP CONNECT method for HTTPS tunneling
           externalProxyServer.on('connect', (req, clientSocket, head) => {
+            if (localMode) {
+              clientSocket.destroy()
+              return
+            }
             const { port, hostname } = new URL(`http://${req.url}`)
 
             // Connect to target (allow everything - no filtering)
@@ -328,12 +354,14 @@ describe('Configurable Proxy Ports Integration Tests', () => {
             })
           })
 
+          let routed = false
           // Handle regular HTTP requests
           externalProxyServer.on('request', (req, res) => {
             const url = new URL(req.url!)
+            routed = url.href === 'http://example.com/'
             const options = {
-              hostname: url.hostname,
-              port: url.port || 80,
+              hostname: origin ? '127.0.0.1' : url.hostname,
+              port: origin ? origin.port : url.port || 80,
               path: url.pathname + url.search,
               method: req.method,
               headers: req.headers,
@@ -390,8 +418,8 @@ describe('Configurable Proxy Ports Integration Tests', () => {
 
           // Try to access example.com (in allowlist)
           // This verifies that requests are routed through the external proxy
-          const command = await SandboxManager.wrapWithSandbox(
-            'curl -s --max-time 5 http://example.com',
+          const command = await wrapNetwork(
+            allowedCommand('curl -s --max-time 5 http://example.com'),
           )
 
           const result = await spawnAsync(command, {
@@ -403,10 +431,13 @@ describe('Configurable Proxy Ports Integration Tests', () => {
           // The request should succeed
           expect(result.status).toBe(0)
 
+          if (localMode) expect(routed).toBe(true)
+          checkSuccess(result, 'local proxy fixture')
           // Should NOT contain SRT's block message
           const output = (result.stderr || result.stdout || '').toLowerCase()
           expect(output).not.toContain('blocked by network allowlist')
 
+          if (localMode) return
           console.log(
             '✓ Request to example.com succeeded through external proxy',
           )
@@ -414,6 +445,7 @@ describe('Configurable Proxy Ports Integration Tests', () => {
             '✓ This verifies SRT used the external proxy on the configured port',
           )
         } finally {
+          origin?.close()
           // Clean up
           await SandboxManager.reset()
 
@@ -427,6 +459,7 @@ describe('Configurable Proxy Ports Integration Tests', () => {
           }
         }
       },
+      localMode ? 15000 : undefined,
     )
   })
 })

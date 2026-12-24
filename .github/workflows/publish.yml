@@ -65,6 +65,7 @@ jobs:
           printf '%s\n' "$prefix/node_modules/.bin" >> "$GITHUB_PATH"
       - run: pnpm install --frozen-lockfile
       - run: pnpm run test:release
+      - run: pnpm run test:sandbox-trace
       - run: pnpm exec prettier --check .
       - name: Plan, validate, pack and optionally publish
         id: publish

@@ -1,23 +1,42 @@
-import { describe, it, expect, afterEach, beforeEach } from 'vitest'
+import { namedSuites, cases, manager } from './fork-local-checks.js'
+import {
+  describe as nativeDescribe,
+  it,
+  expect,
+  afterEach,
+  beforeEach,
+} from 'vitest'
 import { type ChildProcess } from 'child_process'
-import { spawn, waitForControlReady, waitForChild, disposeChild } from './fork-control-fd-process'
+import {
+  spawn,
+  waitForControlReady,
+  waitForChild,
+  disposeChild,
+} from './fork-control-fd-process'
 import * as fs from 'fs'
 import * as os from 'os'
 import * as path from 'path'
 import { type Writable } from 'stream'
 
+const describe = namedSuites(nativeDescribe)
+
 // Get the path to the built CLI
 const CLI_PATH = path.join(process.cwd(), 'dist', 'cli.js')
 
+const localCases = cases(import.meta.path, it, ...manager)
+const onBeforeEach = localCases.hook(beforeEach)
+const onAfterEach = localCases.hook(afterEach)
+
 describe('--control-fd', () => {
+  const it = localCases.check
   let tmpDir: string
   let child: ChildProcess | null = null
 
-  beforeEach(() => {
+  onBeforeEach(() => {
     tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'control-fd-test-'))
   })
 
-  afterEach(async () => {
+  onAfterEach(async () => {
     try {
       await disposeChild(child)
     } finally {

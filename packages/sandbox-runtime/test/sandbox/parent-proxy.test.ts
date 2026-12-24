@@ -1,3 +1,4 @@
+import { fixtureProxy } from '../fork-local-checks.js'
 import { describe, test, expect, beforeEach, afterEach } from 'bun:test'
 import { connect } from 'node:net'
 import {
@@ -191,7 +192,7 @@ describe('parent-proxy: selectParentProxyUrl', () => {
   })
 
   test('falls back when only one is set', () => {
-    const r = resolveParentProxy({ http: 'http://only:1' })!
+    const r = fixtureProxy({ http: 'http://only:1' })!
     expect(selectParentProxyUrl(r, { isHttps: true })?.hostname).toBe('only')
   })
 })
@@ -366,7 +367,7 @@ describe('parent-proxy: resolveParentProxy URL normalisation', () => {
 
 describe('parent-proxy: selectParentProxyUrl curl semantics', () => {
   test('plain HTTP returns undefined when only HTTPS_PROXY set', () => {
-    const r = resolveParentProxy({ https: 'http://secure:1' })!
+    const r = fixtureProxy({ https: 'http://secure:1' })!
     expect(selectParentProxyUrl(r, { isHttps: false })).toBeUndefined()
     expect(selectParentProxyUrl(r, { isHttps: true })?.hostname).toBe('secure')
   })

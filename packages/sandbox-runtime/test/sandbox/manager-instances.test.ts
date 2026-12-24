@@ -1,4 +1,5 @@
-import { describe, expect, it } from 'bun:test'
+import { namedSuites, cases, manager } from '../fork-local-checks.js'
+import { describe as nativeDescribe, expect, it } from 'bun:test'
 import { equal, rejects } from 'node:assert/strict'
 import { createServer, request } from 'node:http'
 import type { AddressInfo } from 'node:net'
@@ -10,6 +11,8 @@ import {
 import type { SandboxRuntimeConfig } from '../../src/sandbox/sandbox-config.js'
 import { isLinux, isMacOS, isWindows } from '../helpers/platform.js'
 import { spawnAsync } from '../helpers/spawn.js'
+
+const describe = namedSuites(nativeDescribe)
 
 const config: SandboxRuntimeConfig = {
   network: { allowedDomains: ['127.0.0.1'], deniedDomains: [] },
@@ -44,8 +47,10 @@ function throughProxy(manager: ISandboxManager, originPort: number) {
   )
 }
 
+const run = cases(import.meta.path, it, ...manager).check
+
 describe('independent sandbox managers', () => {
-  it.if(isLinux || isMacOS)(
+  run.if(isLinux || isMacOS)(
     'isolates policies and survives another session shutting down',
     async () => {
       const parent = createSandboxManager()
@@ -126,7 +131,7 @@ describe('independent sandbox managers', () => {
     15_000,
   )
 
-  it.if(isLinux || isMacOS)(
+  run.if(isLinux || isMacOS)(
     'waits for initialization during teardown and releases process listeners',
     async () => {
       const manager = createSandboxManager()

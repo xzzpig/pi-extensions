@@ -1,5 +1,11 @@
 import {
-  describe,
+  namedSuites,
+  cases,
+  filesystem,
+  rootFixture,
+} from '../fork-local-checks.js'
+import {
+  describe as nativeDescribe,
   it,
   expect,
   beforeAll,
@@ -29,6 +35,8 @@ import type {
 } from '../../src/sandbox/sandbox-schemas.js'
 import { isLinux, isMacOS, isSupportedPlatform } from '../helpers/platform.js'
 
+const describe = namedSuites(nativeDescribe)
+
 /**
  * Tests for the allowRead (allowWithinDeny) feature.
  *
@@ -36,6 +44,8 @@ import { isLinux, isMacOS, isSupportedPlatform } from '../helpers/platform.js'
  * allowRead takes precedence over denyRead — the opposite of write,
  * where denyWrite takes precedence over allowWrite.
  */
+const run = cases(import.meta.path, it, ...filesystem).check
+
 describe('allowRead precedence over denyRead', () => {
   const TEST_BASE_DIR = join(tmpdir(), 'allow-read-test-' + Date.now())
   const TEST_DENIED_DIR = join(TEST_BASE_DIR, 'denied')
@@ -137,7 +147,7 @@ describe('allowRead precedence over denyRead', () => {
   })
 
   describe('Linux bwrap', () => {
-    it.if(isLinux)(
+    run.if(isLinux)(
       'should deny reading a file in a denied directory',
       async () => {
         const readConfig: FsReadRestrictionConfig = {
@@ -163,7 +173,7 @@ describe('allowRead precedence over denyRead', () => {
       },
     )
 
-    it.if(isLinux)(
+    run.if(isLinux)(
       'should allow reading a file in an allowWithinDeny subdirectory',
       async () => {
         const readConfig: FsReadRestrictionConfig = {
@@ -189,7 +199,7 @@ describe('allowRead precedence over denyRead', () => {
       },
     )
 
-    it.if(isLinux)(
+    run.if(isLinux)(
       'should still deny reading files outside the re-allowed subdirectory',
       async () => {
         const readConfig: FsReadRestrictionConfig = {
@@ -221,7 +231,7 @@ describe('allowRead precedence over denyRead', () => {
     // ancestor of denyRead (not wiped, not re-bound), allowRead under it was
     // skipped and left sitting in the empty tmpfs.
     // Shape: allowWrite: [~], denyRead: [~/.ssh], allowRead: [~/.ssh/known_hosts].
-    it.if(isLinux)(
+    run.if(isLinux)(
       'should re-allow under denyRead when allowWrite is an ancestor of the deny',
       async () => {
         const wrappedCommand = await wrapCommandWithSandboxLinux({
@@ -348,21 +358,23 @@ describe('allowRead carve-out with denyRead at filesystem root (issue #10)', () 
     },
   )
 
-  it.if(isLinux)(
+  run.if(isLinux)(
     'Linux: re-allows carve-out under a root-level deny',
     async () => {
+      const fixture = rootFixture()
       const readConfig: FsReadRestrictionConfig = {
         denyOnly: ['/'],
-        allowWithinDeny: [TEST_DIR, ...EXEC_DEPS],
+        allowWithinDeny: [TEST_DIR, ...EXEC_DEPS, ...fixture.deps],
       }
 
       // allowAllUnixSockets: true bypasses the seccomp path — otherwise the
       // apply-seccomp binary under <repo>/vendor/ is hidden by the root deny.
       const wrappedCommand = await wrapCommandWithSandboxLinux({
-        command: `cat ${TEST_FILE}`,
+        command: `${fixture.cat} ${TEST_FILE}`,
         needsNetworkRestriction: false,
         readConfig,
         writeConfig: undefined,
+        binShell: fixture.shell,
         allowAllUnixSockets: true,
       })
 
@@ -377,20 +389,22 @@ describe('allowRead carve-out with denyRead at filesystem root (issue #10)', () 
     },
   )
 
-  it.if(isLinux)(
+  run.if(isLinux)(
     'Linux: still denies paths outside the carve-out under a root-level deny',
     async () => {
+      const fixture = rootFixture()
       const outside = join(homedir(), '.bashrc')
       const readConfig: FsReadRestrictionConfig = {
         denyOnly: ['/'],
-        allowWithinDeny: [TEST_DIR, ...EXEC_DEPS],
+        allowWithinDeny: [TEST_DIR, ...EXEC_DEPS, ...fixture.deps],
       }
 
       const wrappedCommand = await wrapCommandWithSandboxLinux({
-        command: `cat ${outside} 2>/dev/null; true`,
+        command: `${fixture.cat} ${outside} 2>/dev/null; true`,
         needsNetworkRestriction: false,
         readConfig,
         writeConfig: undefined,
+        binShell: fixture.shell,
         allowAllUnixSockets: true,
       })
 
@@ -405,21 +419,23 @@ describe('allowRead carve-out with denyRead at filesystem root (issue #10)', () 
     },
   )
 
-  it.if(isLinux)(
+  run.if(isLinux)(
     'Linux: preserves write binds when denyRead ancestor wipes them',
     async () => {
+      const fixture = rootFixture()
       const writeTarget = join(TEST_DIR, 'written.txt')
       const wrappedCommand = await wrapCommandWithSandboxLinux({
-        command: `echo WRITE_OK > ${writeTarget} && cat ${writeTarget}`,
+        command: `echo WRITE_OK > ${writeTarget} && ${fixture.cat} ${writeTarget}`,
         needsNetworkRestriction: false,
         readConfig: {
           denyOnly: ['/'],
-          allowWithinDeny: [...EXEC_DEPS],
+          allowWithinDeny: [...EXEC_DEPS, ...fixture.deps],
         },
         writeConfig: {
           allowOnly: [TEST_DIR],
           denyWithinAllow: [],
         },
+        binShell: fixture.shell,
         allowAllUnixSockets: true,
       })
 
@@ -722,7 +738,7 @@ describe('rm in allowWrite under denyRead ancestor (issue #171)', () => {
     // #190 fixed the Linux analogue by re-binding allowWrite paths after
     // the denyRead tmpfs wipes them. Verify rm works end-to-end.
 
-    it.if(isLinux)(
+    run.if(isLinux)(
       'should allow rm inside an allowWrite path under a denyRead ancestor',
       async () => {
         const targetFile = join(TEST_PROJECT_DIR, 'deleteme-linux.txt')
@@ -823,7 +839,7 @@ describe('write re-bind under an allowRead ancestor of denyRead', () => {
     }
   })
 
-  it.if(isLinux)(
+  run.if(isLinux)(
     'should start and write in cwd when allowRead ancestors the allowWrite path',
     async () => {
       const wrappedCommand = await wrapCommandWithSandboxLinux({
@@ -849,7 +865,7 @@ describe('write re-bind under an allowRead ancestor of denyRead', () => {
     },
   )
 
-  it.if(isLinux)(
+  run.if(isLinux)(
     'should keep the allowRead ancestor readable and denyRead hidden',
     async () => {
       const wrappedCommand = await wrapCommandWithSandboxLinux({

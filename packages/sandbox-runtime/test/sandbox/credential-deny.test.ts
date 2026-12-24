@@ -1,4 +1,11 @@
-import { describe, it, expect, beforeAll, afterAll } from 'bun:test'
+import { namedSuites, cases, manager } from '../fork-local-checks.js'
+import {
+  describe as nativeDescribe,
+  it,
+  expect,
+  beforeAll,
+  afterAll,
+} from 'bun:test'
 import { spawnSync } from 'node:child_process'
 import {
   existsSync,
@@ -15,6 +22,8 @@ import { wrapCommandWithSandboxMacOS } from '../../src/sandbox/macos-sandbox-uti
 import { normalizePathForSandbox } from '../../src/sandbox/sandbox-utils.js'
 import { loadConfig } from '../../src/utils/config-loader.js'
 import { isLinux, isMacOS, isSupportedPlatform } from '../helpers/platform.js'
+
+const describe = namedSuites(nativeDescribe)
 
 /**
  * Tests for the `credentials` config section (mode: deny).
@@ -34,10 +43,15 @@ function baseConfig(
   }
 }
 
+const localCases = cases(import.meta.path, it, ...manager)
+const onBeforeAll = localCases.hook(beforeAll)
+const onAfterAll = localCases.hook(afterAll)
+
 describe.if(isSupportedPlatform)(
   'credential read-deny normalization (getFsReadConfig)',
   () => {
-    afterAll(async () => {
+    const it = localCases.check
+    onAfterAll(async () => {
       await SandboxManager.reset()
     })
 
@@ -370,6 +384,7 @@ describe.if(isMacOS)('credential deny on macOS (sandbox-exec)', () => {
 })
 
 describe.if(isLinux)('credential deny on Linux (bwrap)', () => {
+  const it = localCases.check
   const TEST_DIR = join(tmpdir(), 'credential-deny-test-' + Date.now())
   const SECRET_FILE = join(TEST_DIR, 'fake-netrc')
   const SECRET_DIR = join(TEST_DIR, 'fake-aws')
@@ -399,7 +414,7 @@ describe.if(isLinux)('credential deny on Linux (bwrap)', () => {
     })
   }
 
-  beforeAll(async () => {
+  onBeforeAll(async () => {
     mkdirSync(SECRET_DIR, { recursive: true })
     writeFileSync(SECRET_FILE, SECRET_CONTENT)
     writeFileSync(SECRET_DIR_FILE, SECRET_CONTENT)
@@ -426,7 +441,7 @@ describe.if(isLinux)('credential deny on Linux (bwrap)', () => {
     )
   })
 
-  afterAll(async () => {
+  onAfterAll(async () => {
     await SandboxManager.reset()
     if (existsSync(TEST_DIR)) {
       rmSync(TEST_DIR, { recursive: true, force: true })

@@ -1,4 +1,5 @@
-import { describe, expect, it } from 'bun:test'
+import { namedSuites, cases, filesystem } from '../fork-local-checks.js'
+import { describe as nativeDescribe, expect, it } from 'bun:test'
 import { spawnSync } from 'node:child_process'
 import {
   deviceBindArgs,
@@ -11,6 +12,8 @@ import {
   cleanupBwrapMountPoints,
 } from '../../src/sandbox/linux-sandbox-utils.js'
 
+const describe = namedSuites(nativeDescribe)
+
 // Synthetic stats exercise validation only, never substitute for real-device E2E.
 const directory = {
   isSymbolicLink: () => false,
@@ -22,6 +25,8 @@ const block = { ...directory, isBlockDevice: () => true }
 const link = { ...directory, isSymbolicLink: () => true }
 const stat = (p: string) =>
   p === '/dev/kvm' || p === '/dev/net/tun' ? character : directory
+
+const test = cases(import.meta.path, it, ...filesystem).check
 
 describe('explicit device validation', () => {
   it('defaults to none and permits empty on other platforms', () => {
@@ -122,7 +127,7 @@ describe('explicit device validation', () => {
 describe.if(process.platform === 'linux')(
   'Linux device namespace command generation',
   () => {
-    it('runs real bubblewrap with basic device access (not extra-device acceptance)', async () => {
+    test('runs real bubblewrap with basic device access (not extra-device acceptance)', async () => {
       const command = await wrapCommandWithSandboxLinux({
         command: 'printf probe >/dev/null && printf DEVICE_PROBE_OK',
         allowDevices: ['/dev/null'],

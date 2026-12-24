@@ -1,4 +1,11 @@
-import { describe, test, expect, beforeAll, afterAll } from 'bun:test'
+import { namedSuites, cases } from '../fork-local-checks.js'
+import {
+  describe as nativeDescribe,
+  test,
+  expect,
+  beforeAll,
+  afterAll,
+} from 'bun:test'
 import { createServer as createHttpsServer } from 'node:https'
 import type { Server, AddressInfo } from 'node:net'
 import type { TLSSocket } from 'node:tls'
@@ -11,6 +18,8 @@ import { createHttpProxyServer } from '../../src/sandbox/http-proxy.js'
 import { createMitmCA, disposeMitmCA } from '../../src/sandbox/mitm-ca.js'
 import { mintLeafCert } from '../../src/sandbox/mitm-leaf.js'
 
+const describe = namedSuites(nativeDescribe)
+
 // Committed test-only CA — see test/fixtures/tls-terminate/README.md.
 const FIXTURE_DIR = join(import.meta.dir, '..', 'fixtures', 'tls-terminate')
 const CA_CERT = join(FIXTURE_DIR, 'ca.crt')
@@ -20,7 +29,11 @@ const CA_PEM = readFileSync(CA_CERT, 'utf8')
 // Drive the proxy with curl so we exercise a real CONNECT-through-proxy
 // client. (Bun's https.request ignores createConnection, so an in-process
 // client would bypass the proxy.)
+const it = test
+const curlCases = cases(import.meta.path, test, 'curl')
+
 describe('tls-terminate-proxy: end-to-end through createHttpProxyServer', () => {
+  const test = curlCases.check
   const ca = createMitmCA({ caCertPath: CA_CERT, caKeyPath: CA_KEY })
 
   // Upstream HTTPS server. Uses a leaf cert for 127.0.0.1 signed by the
@@ -32,7 +45,7 @@ describe('tls-terminate-proxy: end-to-end through createHttpProxyServer', () => 
   let proxy: Server
   let proxyPort: number
 
-  beforeAll(async () => {
+  curlCases.hook(beforeAll)(async () => {
     const upCert = mintLeafCert(ca, '127.0.0.1')
     const upLeafOnly = upCert.certPem.match(
       /-----BEGIN CERTIFICATE-----[\s\S]*?-----END CERTIFICATE-----\r?\n?/,
@@ -60,7 +73,8 @@ describe('tls-terminate-proxy: end-to-end through createHttpProxyServer', () => 
     )
     await new Promise<void>(r => upstream.listen(0, '127.0.0.1', r))
     upstreamPort = (upstream.address() as AddressInfo).port
-
+  })
+  beforeAll(async () => {
     proxy = createHttpProxyServer({
       filter: () => true,
       mitmCA: ca,
@@ -72,6 +86,9 @@ describe('tls-terminate-proxy: end-to-end through createHttpProxyServer', () => 
 
   afterAll(async () => {
     await new Promise<void>(r => proxy.close(() => r()))
+    await disposeMitmCA(ca)
+  })
+  curlCases.hook(afterAll)(async () => {
     await new Promise<void>(r => upstream.close(() => r()))
   })
 
@@ -107,7 +124,7 @@ describe('tls-terminate-proxy: end-to-end through createHttpProxyServer', () => 
     expect(JSON.parse(r.body).path).toBe('/ping')
   })
 
-  test('serves the empty CRL at GET /srt.crl (Schannel revocation)', async () => {
+  it('serves the empty CRL at GET /srt.crl (Schannel revocation)', async () => {
     // CryptoAPI fetches the leaf's cRLDistributionPoints URL as an
     // origin-form GET over plain HTTP with no Proxy-Authorization, so this
     // route sits before both the auth check and the absolute-URI parse.
@@ -198,6 +215,7 @@ describe('tls-terminate-proxy: end-to-end through createHttpProxyServer', () => 
 // bytes) for forge-created CAs, breaking chain verification — caught only
 // when testing against a non-fixture CA.
 describe('tls-terminate-proxy: end-to-end with ephemeral CA', () => {
+  const test = curlCases.check
   test('curl trusts the ephemeral-CA-signed leaf and round-trips', async () => {
     const ca = createMitmCA({})
     // Upstream uses the FIXTURE CA (same as the other describe) so the
@@ -248,6 +266,7 @@ describe('tls-terminate-proxy: end-to-end with ephemeral CA', () => {
     } finally {
       await new Promise<void>(r => proxy.close(() => r()))
       await new Promise<void>(r => upstream.close(() => r()))
+      await disposeMitmCA(fixtureCA)
       await disposeMitmCA(ca)
     }
   })
@@ -261,10 +280,11 @@ describe('tls-terminate-proxy: end-to-end with ephemeral CA', () => {
 // by the fixture CA, while the proxy MITMs with a *different* (ephemeral)
 // CA — the same shape as srt's ephemeral CA vs a real upstream's PKI.
 describe('tls-terminate-proxy: per-host termination opt-out (mTLS upstream)', () => {
+  const test = curlCases.check
   // "Real" PKI the upstream + client belong to (fixture CA).
-  const realCA = createMitmCA({ caCertPath: CA_CERT, caKeyPath: CA_KEY })
+  let realCA: ReturnType<typeof createMitmCA>
   // The proxy's MITM CA — deliberately a different CA.
-  const proxyCA = createMitmCA({})
+  let proxyCA: ReturnType<typeof createMitmCA>
 
   let upstream: Server
   let upstreamPort: number
@@ -272,7 +292,9 @@ describe('tls-terminate-proxy: per-host termination opt-out (mTLS upstream)', ()
   let clientCertPath: string
   let clientKeyPath: string
 
-  beforeAll(async () => {
+  curlCases.hook(beforeAll)(async () => {
+    proxyCA = createMitmCA({})
+    realCA = createMitmCA({ caCertPath: CA_CERT, caKeyPath: CA_KEY })
     const upCert = mintLeafCert(realCA, '127.0.0.1')
     const upLeafOnly = upCert.certPem.match(
       /-----BEGIN CERTIFICATE-----[\s\S]*?-----END CERTIFICATE-----\r?\n?/,
@@ -315,9 +337,10 @@ describe('tls-terminate-proxy: per-host termination opt-out (mTLS upstream)', ()
     writeFileSync(clientKeyPath, client.keyPem)
   })
 
-  afterAll(async () => {
+  curlCases.hook(afterAll)(async () => {
     await new Promise<void>(r => upstream.close(() => r()))
     await disposeMitmCA(proxyCA)
+    await disposeMitmCA(realCA)
     rmSync(tmpDir, { recursive: true, force: true })
   })
 
@@ -456,15 +479,17 @@ describe('tls-terminate-proxy: per-host termination opt-out (mTLS upstream)', ()
 })
 
 describe('tls-terminate-proxy: extraCaCertPaths lets the client verify an excluded host with a site-local root', () => {
+  const test = curlCases.check
   // The "site-local" PKI: the fixture CA plays the role of an internal root
   // (e.g. an internal mTLS CA) that is in no public root store. The
   // upstream's leaf chains to it.
-  const realCA = createMitmCA({ caCertPath: CA_CERT, caKeyPath: CA_KEY })
+  let realCA: ReturnType<typeof createMitmCA>
 
   let upstream: Server
   let upstreamPort: number
 
-  beforeAll(async () => {
+  curlCases.hook(beforeAll)(async () => {
+    realCA = createMitmCA({ caCertPath: CA_CERT, caKeyPath: CA_KEY })
     const upCert = mintLeafCert(realCA, '127.0.0.1')
     const upLeafOnly = upCert.certPem.match(
       /-----BEGIN CERTIFICATE-----[\s\S]*?-----END CERTIFICATE-----\r?\n?/,
@@ -480,7 +505,7 @@ describe('tls-terminate-proxy: extraCaCertPaths lets the client verify an exclud
     upstreamPort = (upstream.address() as AddressInfo).port
   })
 
-  afterAll(async () => {
+  curlCases.hook(afterAll)(async () => {
     await new Promise<void>(r => upstream.close(() => r()))
     await disposeMitmCA(realCA)
   })

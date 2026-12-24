@@ -1,4 +1,27 @@
-import { describe, it, expect, beforeAll, afterAll } from 'bun:test'
+import {
+  namedSuites,
+  type Register,
+  hasZsh,
+  proxyCommand,
+  localParent,
+  checkDnsIsolation,
+  allowedCommand,
+  checkSuccess,
+  filesystem,
+  denialCommand,
+  assertRejection,
+  cases,
+  manager,
+  skipSSH,
+  localMode,
+} from '../fork-local-checks.js'
+import {
+  describe as nativeDescribe,
+  it,
+  expect,
+  beforeAll,
+  afterAll,
+} from 'bun:test'
 import {
   existsSync,
   unlinkSync,
@@ -16,12 +39,15 @@ import { SandboxManager } from '../../src/sandbox/sandbox-manager.js'
 import type { SandboxRuntimeConfig } from '../../src/sandbox/sandbox-config.js'
 import { getApplySeccompBinaryPath } from '../../src/sandbox/generate-seccomp-filter.js'
 
+const describe = namedSuites(nativeDescribe)
+
 /**
  * Create a minimal test configuration for the sandbox with example.com allowed
  */
 function createTestConfig(testDir: string): SandboxRuntimeConfig {
   return {
     network: {
+      ...parent.config(),
       allowedDomains: ['example.com'],
       deniedDomains: [],
     },
@@ -54,18 +80,61 @@ function assertPrecompiledBpfInUse(): void {
 // Main Test Suite
 // ============================================================================
 
+// Let curl and spawnAsync finish before Bun tears down the shared bridge.
+const withHttpBudget =
+  (register: Register) => (name: string, body: () => Promise<void>) =>
+    register(name, body, localMode ? 15000 : undefined)
+const wrapDenial = (cmd: string, url: string, tool?: 'wget') =>
+  SandboxManager.wrapWithSandbox(denialCommand(cmd, url, tool))
+const parent = localParent('curl')
+const consumers = cases(import.meta.path, it, ...manager, 'curl')
+if (localMode && isLinux) {
+  consumers.hook(beforeAll)(parent.start)
+  consumers.hook(afterAll)(parent.close)
+}
+const wrapWildcard = (strict: string) =>
+  wrapNetwork(allowedCommand(strict, 'api.github.com'))
+const wrapNetwork = (cmd: string) =>
+  SandboxManager.wrapWithSandbox(proxyCommand(cmd))
+const fileCases = cases(import.meta.path, it, ...filesystem)
+const localCases = cases(import.meta.path, it, ...manager)
+const onBeforeAll = localCases.hook(beforeAll)
+const onAfterAll = localCases.hook(afterAll)
+const linuxTools = (...tools: string[]) =>
+  isLinux ? [...manager, ...tools] : []
+const sshCase = isLinux
+  ? cases(import.meta.path, it, ...manager, 'ssh').mixed('Git SSH handshake')
+  : it
+const upstreamCase = (part: string) =>
+  withHttpBudget(
+    isLinux ? cases(import.meta.path, it, ...manager, 'curl').mixed(part) : it,
+  )
+const httpCase = upstreamCase('HTTP upstream')
+const curlCase = cases(import.meta.path, it, ...linuxTools('curl')).check
+const sockets = cases(import.meta.path, it, ...linuxTools('nc'))
+const dns = cases(import.meta.path, it, ...linuxTools('python3')).check
+const wgetCase = cases(import.meta.path, it, ...linuxTools('wget')).check
+const timed = cases(import.meta.path, it, ...linuxTools('timeout')).check
+const zshCase = cases(import.meta.path, it, ...linuxTools('zsh')).check
+
 describe.if(isLinux)('Sandbox Integration Tests', () => {
+  const it = localCases.check
   const TEST_SOCKET_PATH = '/tmp/claude-test.sock'
   // Use a directory within the repository (which is the CWD)
   const TEST_DIR = join(process.cwd(), '.sandbox-test-tmp')
   let socketServer: Server | null = null
 
-  beforeAll(async () => {
+  beforeAll(() => {
     // Create test directory
     if (!existsSync(TEST_DIR)) {
       mkdirSync(TEST_DIR, { recursive: true })
     }
+  })
+  afterAll(() => {
+    rmSync(TEST_DIR, { recursive: true, force: true })
+  })
 
+  sockets.hook(beforeAll)(async () => {
     // Create a Unix socket server for testing
     // We'll use Node.js to create a simple socket server
     const net = await import('node:net')
@@ -89,13 +158,14 @@ describe.if(isLinux)('Sandbox Integration Tests', () => {
       })
       socketServer!.on('error', reject)
     })
-
+  })
+  onBeforeAll(async () => {
     // Initialize sandbox (reset first to ensure clean state)
     await SandboxManager.reset()
     await SandboxManager.initialize(createTestConfig(TEST_DIR))
   })
 
-  afterAll(async () => {
+  sockets.hook(afterAll)(() => {
     // Clean up socket server
     if (socketServer) {
       socketServer.close()
@@ -105,12 +175,8 @@ describe.if(isLinux)('Sandbox Integration Tests', () => {
     if (existsSync(TEST_SOCKET_PATH)) {
       unlinkSync(TEST_SOCKET_PATH)
     }
-
-    // Clean up test directory
-    if (existsSync(TEST_DIR)) {
-      rmSync(TEST_DIR, { recursive: true, force: true })
-    }
-
+  })
+  onAfterAll(async () => {
     // Reset sandbox
     await SandboxManager.reset()
   })
@@ -120,12 +186,13 @@ describe.if(isLinux)('Sandbox Integration Tests', () => {
   // ==========================================================================
 
   describe('With Pre-compiled BPF', () => {
-    beforeAll(() => {
+    onBeforeAll(() => {
       console.log('\n=== Testing with Pre-compiled BPF ===')
       assertPrecompiledBpfInUse()
     })
 
     describe('Unix Socket Restrictions', () => {
+      const it = sockets.check
       it('should block Unix socket connections with seccomp', async () => {
         // Wrap command with sandbox
         const command = await SandboxManager.wrapWithSandbox(
@@ -150,9 +217,12 @@ describe.if(isLinux)('Sandbox Integration Tests', () => {
     })
 
     describe('Network Restrictions', () => {
-      it('should block HTTP requests to non-allowlisted domains', async () => {
-        const command = await SandboxManager.wrapWithSandbox(
+      const test = curlCase
+      const it = httpCase
+      test('should block HTTP requests to non-allowlisted domains', async () => {
+        const command = await wrapDenial(
           'curl -s http://blocked-domain.example',
+          'http://blocked-domain.example',
         )
 
         const result = await spawnAsync(command, {
@@ -160,15 +230,17 @@ describe.if(isLinux)('Sandbox Integration Tests', () => {
           encoding: 'utf8',
           timeout: 5000,
         })
+        assertRejection(result, 'http')
 
         const output = (result.stderr || result.stdout || '').toLowerCase()
         expect(output).toContain('blocked by network allowlist')
       })
 
-      it('should block HTTP requests to anthropic.com (not in allowlist)', async () => {
+      test('should block HTTP requests to anthropic.com (not in allowlist)', async () => {
         // Use --max-time to timeout quickly, and --show-error to see proxy errors
-        const command = await SandboxManager.wrapWithSandbox(
+        const command = await wrapDenial(
           'curl -s --show-error --max-time 2 https://www.anthropic.com',
+          'https://www.anthropic.com',
         )
 
         const result = await spawnAsync(command, {
@@ -176,6 +248,7 @@ describe.if(isLinux)('Sandbox Integration Tests', () => {
           encoding: 'utf8',
           timeout: 3000,
         })
+        assertRejection(result, 'connect')
 
         // The proxy blocks the connection, causing curl to timeout or fail
         // Check that the request did not succeed
@@ -191,8 +264,8 @@ describe.if(isLinux)('Sandbox Integration Tests', () => {
 
       it('should allow HTTP requests to allowlisted domains', async () => {
         // Note: example.com should be in the allowlist via .claude/settings.json
-        const command = await SandboxManager.wrapWithSandbox(
-          'curl -s http://example.com',
+        const command = await wrapNetwork(
+          allowedCommand('curl -s http://example.com'),
         )
 
         const result = await spawnAsync(command, {
@@ -201,6 +274,7 @@ describe.if(isLinux)('Sandbox Integration Tests', () => {
           timeout: 10000,
         })
 
+        checkSuccess(result)
         // Should succeed and return HTML
         const output = result.stdout || ''
         expect(result.status).toBe(0)
@@ -209,6 +283,7 @@ describe.if(isLinux)('Sandbox Integration Tests', () => {
     })
 
     describe('Filesystem Restrictions', () => {
+      const test = fileCases.check
       it('should block writes outside current working directory', async () => {
         const testFile = join(tmpdir(), 'sandbox-blocked-write.txt')
 
@@ -304,7 +379,7 @@ describe.if(isLinux)('Sandbox Integration Tests', () => {
         }
       })
 
-      it('should allow writes in seccomp-only mode (no network restrictions)', async () => {
+      test('should allow writes in seccomp-only mode (no network restrictions)', async () => {
         // Import wrapCommandWithSandboxLinux to call directly
         const { wrapCommandWithSandboxLinux } = await import(
           '../../src/sandbox/linux-sandbox-utils.js'
@@ -389,16 +464,9 @@ describe.if(isLinux)('Sandbox Integration Tests', () => {
     })
 
     describe('Shell Selection (binShell parameter)', () => {
-      it('should execute commands with zsh when binShell is specified', async () => {
-        // Check if zsh is available
-        const zshCheck = await spawnAsync('which zsh', {
-          shell: true,
-          encoding: 'utf8',
-        })
-        if (zshCheck.status !== 0) {
-          console.log('zsh not available, skipping test')
-          return
-        }
+      const test = zshCase
+      test('should execute commands with zsh when binShell is specified', async () => {
+        if (!(await hasZsh())) return
 
         // Use a zsh-specific feature: $ZSH_VERSION
         const command = await SandboxManager.wrapWithSandbox(
@@ -417,16 +485,8 @@ describe.if(isLinux)('Sandbox Integration Tests', () => {
         expect(result.stdout).toMatch(/Shell: \d+\.\d+/)
       })
 
-      it('should use zsh syntax successfully with binShell=zsh', async () => {
-        // Check if zsh is available
-        const zshCheck = await spawnAsync('which zsh', {
-          shell: true,
-          encoding: 'utf8',
-        })
-        if (zshCheck.status !== 0) {
-          console.log('zsh not available, skipping test')
-          return
-        }
+      test('should use zsh syntax successfully with binShell=zsh', async () => {
+        if (!(await hasZsh())) return
 
         // Use zsh parameter expansion feature
         const command = await SandboxManager.wrapWithSandbox(
@@ -463,6 +523,7 @@ describe.if(isLinux)('Sandbox Integration Tests', () => {
     })
 
     describe('Security Boundaries', () => {
+      const test = upstreamCase('public HTTP/HTTPS upstream')
       it('should isolate PID namespace - sandboxed processes cannot see host PIDs', async () => {
         // Use /proc to check PID namespace isolation
         // Inside sandbox, should only see sandbox PIDs in /proc
@@ -529,10 +590,11 @@ describe.if(isLinux)('Sandbox Integration Tests', () => {
       // x64-only degradation surfaced after 872e93a and is a test-ordering
       // sensitivity, not a product regression — the rejection body in
       // src/sandbox/http-proxy.ts is unchanged.
-      it('should enforce network restrictions across protocols and ports', async () => {
+      test('should enforce network restrictions across protocols and ports', async () => {
         // Test 1: HTTPS to blocked domain (not just HTTP)
-        const command1 = await SandboxManager.wrapWithSandbox(
+        const command1 = await wrapDenial(
           'curl -s --show-error --max-time 2 --connect-timeout 2 https://blocked-domain.example 2>&1 || echo "curl_failed"',
+          'https://blocked-domain.example',
         )
 
         const result1 = await spawnAsync(command1, {
@@ -540,11 +602,13 @@ describe.if(isLinux)('Sandbox Integration Tests', () => {
           encoding: 'utf8',
           timeout: 4000,
         })
+        assertRejection(result1, 'connect')
 
         // Should fail - curl should not succeed
         const output1 = result1.stdout.toLowerCase()
         // Should either timeout, fail to resolve, or curl should fail
         const didNotSucceed =
+          (localMode && result1.status !== 0) ||
           output1.includes('curl_failed') ||
           output1.includes('timeout') ||
           output1.includes('could not resolve') ||
@@ -553,8 +617,9 @@ describe.if(isLinux)('Sandbox Integration Tests', () => {
         expect(didNotSucceed).toBe(true)
 
         // Test 2: Non-standard port should also be blocked
-        const command2 = await SandboxManager.wrapWithSandbox(
+        const command2 = await wrapDenial(
           'curl -s --show-error --max-time 2 http://blocked-domain.example:8080 2>&1',
+          'http://blocked-domain.example:8080',
         )
 
         const result2 = await spawnAsync(command2, {
@@ -562,6 +627,7 @@ describe.if(isLinux)('Sandbox Integration Tests', () => {
           encoding: 'utf8',
           timeout: 3000,
         })
+        assertRejection(result2, 'http')
 
         // Should be blocked - check output contains block message
         const output2 = result2.stdout.toLowerCase()
@@ -569,8 +635,9 @@ describe.if(isLinux)('Sandbox Integration Tests', () => {
 
         // Test 3: Direct IP addresses should also be blocked
         // The network allowlist blocks ALL domains/IPs not explicitly allowed
-        const command3 = await SandboxManager.wrapWithSandbox(
-          'curl -s --max-time 2 http://1.1.1.1 2>&1', // Cloudflare DNS
+        const command3 = await wrapDenial(
+          'curl -s --max-time 2 http://1.1.1.1 2>&1',
+          'http://1.1.1.1', // Cloudflare DNS
         )
 
         const result3 = await spawnAsync(command3, {
@@ -578,6 +645,7 @@ describe.if(isLinux)('Sandbox Integration Tests', () => {
           encoding: 'utf8',
           timeout: 3000,
         })
+        assertRejection(result3, 'http')
 
         // IP addresses should be blocked by the proxy
         // Note: curl may return 0 even when blocked if it receives a 403 response
@@ -585,8 +653,10 @@ describe.if(isLinux)('Sandbox Integration Tests', () => {
         expect(output3).toContain('blocked by network allowlist')
 
         // Test 4: Verify HTTPS to allowed domain still works
-        const command4 = await SandboxManager.wrapWithSandbox(
-          'curl -s --max-time 5 https://example.com 2>&1',
+        const command4 = await wrapNetwork(
+          localMode
+            ? "curl -fsS --proxytunnel --max-time 5 -w '%{http_connect}:%{http_code}' http://example.com:443/"
+            : 'curl -s --max-time 5 https://example.com 2>&1',
         )
 
         const result4 = await spawnAsync(command4, {
@@ -597,6 +667,11 @@ describe.if(isLinux)('Sandbox Integration Tests', () => {
 
         // HTTPS should work for allowed domain (unless transient network issue)
         // At minimum, it shouldn't be blocked by our proxy
+        if (localMode) {
+          expect(result4.status).toBe(0)
+          expect(result4.stdout).toBe('Example Domain200:200')
+          return
+        }
         const output4 = result4.stdout.toLowerCase()
         expect(output4).not.toContain('blocked by network allowlist')
         if (result4.status === 0) {
@@ -604,7 +679,7 @@ describe.if(isLinux)('Sandbox Integration Tests', () => {
         }
       })
 
-      it('should enforce wildcard domain pattern matching correctly', async () => {
+      test('should enforce wildcard domain pattern matching correctly', async () => {
         // Swap allowedDomains in-place rather than reset()+initialize().
         // The proxy filter reads the live config on every request, so this
         // takes effect immediately and lets us keep the bridge/proxy that
@@ -614,6 +689,7 @@ describe.if(isLinux)('Sandbox Integration Tests', () => {
           ...baseConfig,
           network: {
             ...baseConfig.network,
+            ...parent.config(),
             allowedDomains: ['*.github.com', 'example.com'],
           },
         })
@@ -621,7 +697,7 @@ describe.if(isLinux)('Sandbox Integration Tests', () => {
           // Test 1: Subdomain should match wildcard. We only assert the
           // proxy did NOT block it — the upstream response is irrelevant —
           // so cap the request tightly.
-          const command1 = await SandboxManager.wrapWithSandbox(
+          const command1 = await wrapWildcard(
             'curl -s --connect-timeout 2 --max-time 2 http://api.github.com 2>&1 | head -20',
           )
 
@@ -632,12 +708,14 @@ describe.if(isLinux)('Sandbox Integration Tests', () => {
           })
 
           // Should NOT be blocked - api.github.com matches *.github.com
+          checkSuccess(result1, 'wildcard fixture')
           const output1 = result1.stdout.toLowerCase()
           expect(output1).not.toContain('blocked by network allowlist')
 
           // Test 2: Base domain should NOT match wildcard (*.github.com doesn't match github.com)
-          const command2 = await SandboxManager.wrapWithSandbox(
+          const command2 = await wrapDenial(
             'curl -s --max-time 2 http://github.com 2>&1',
+            'http://github.com',
           )
 
           const result2 = await spawnAsync(command2, {
@@ -645,14 +723,16 @@ describe.if(isLinux)('Sandbox Integration Tests', () => {
             encoding: 'utf8',
             timeout: 3000,
           })
+          assertRejection(result2, 'http')
 
           // Should be blocked - github.com does NOT match *.github.com
           const output2 = result2.stdout.toLowerCase()
           expect(output2).toContain('blocked by network allowlist')
 
           // Test 3: Malicious lookalike domain should NOT match
-          const command3 = await SandboxManager.wrapWithSandbox(
+          const command3 = await wrapDenial(
             'curl -s --max-time 2 http://malicious-github.com 2>&1',
+            'http://malicious-github.com',
           )
 
           const result3 = await spawnAsync(command3, {
@@ -660,14 +740,16 @@ describe.if(isLinux)('Sandbox Integration Tests', () => {
             encoding: 'utf8',
             timeout: 3000,
           })
+          assertRejection(result3, 'http')
 
           // Should be blocked - malicious-github.com does NOT match *.github.com
           const output3 = result3.stdout.toLowerCase()
           expect(output3).toContain('blocked by network allowlist')
 
           // Test 4: Multiple subdomains should match
-          const command4 = await SandboxManager.wrapWithSandbox(
+          const command4 = await wrapDenial(
             'curl -s --max-time 3 http://raw.githubusercontent.com 2>&1 | head -20',
+            'http://raw.githubusercontent.com',
           )
 
           const result4 = await spawnAsync(command4, {
@@ -675,6 +757,7 @@ describe.if(isLinux)('Sandbox Integration Tests', () => {
             encoding: 'utf8',
             timeout: 5000,
           })
+          assertRejection(result4, 'http')
 
           // githubusercontent.com should be blocked (doesn't match *.github.com)
           const output4 = result4.stdout.toLowerCase()
@@ -727,7 +810,7 @@ describe.if(isLinux)('Sandbox Integration Tests', () => {
         expect(endTime - startTime).toBeLessThan(4000)
       })
 
-      it('should kill child processes when sandbox is terminated via SIGTERM (--die-with-parent)', async () => {
+      timed('SIGTERM kills children (--die-with-parent)', async () => {
         // This test verifies the --die-with-parent flag is working.
         // Without it, child processes would continue running after timeout kills bwrap.
         const markerFile = join(TEST_DIR, 'sigterm-test-marker.txt')
@@ -775,7 +858,7 @@ describe.if(isLinux)('Sandbox Integration Tests', () => {
         }
       })
 
-      it('should not leave orphan processes after timeout kills sandbox', async () => {
+      timed('no orphans after timeout', async () => {
         // Create a unique marker that only our test process would have
         const uniqueMarker = `sandbox-orphan-test-${Date.now()}`
         const markerFile = join(TEST_DIR, 'orphan-test.txt')
@@ -973,14 +1056,14 @@ describe.if(isLinux)(
   () => {
     const TEST_DIR = join(process.cwd(), '.sandbox-test-empty-domains')
 
-    beforeAll(async () => {
+    onBeforeAll(async () => {
       // Create test directory
       if (!existsSync(TEST_DIR)) {
         mkdirSync(TEST_DIR, { recursive: true })
       }
     })
 
-    afterAll(async () => {
+    onAfterAll(async () => {
       // Clean up test directory
       if (existsSync(TEST_DIR)) {
         rmSync(TEST_DIR, { recursive: true, force: true })
@@ -990,11 +1073,13 @@ describe.if(isLinux)(
     })
 
     describe('Network blocked with empty allowedDomains', () => {
-      beforeAll(async () => {
+      const test = curlCase
+      onBeforeAll(async () => {
         // Initialize with empty allowedDomains - should block ALL network
         await SandboxManager.reset()
         await SandboxManager.initialize({
           network: {
+            ...parent.config(),
             allowedDomains: [], // Empty = block all network (documented behavior)
             deniedDomains: [],
           },
@@ -1006,10 +1091,11 @@ describe.if(isLinux)(
         })
       })
 
-      it('should block all HTTP requests when allowedDomains is empty', async () => {
+      test('should block all HTTP requests when allowedDomains is empty', async () => {
         // Try to access example.com - should be blocked
-        const command = await SandboxManager.wrapWithSandbox(
+        const command = await wrapDenial(
           'curl -s --max-time 2 --connect-timeout 2 http://example.com 2>&1 || echo "network_failed"',
+          'http://example.com',
         )
 
         const result = await spawnAsync(command, {
@@ -1017,6 +1103,7 @@ describe.if(isLinux)(
           encoding: 'utf8',
           timeout: 5000,
         })
+        assertRejection(result, 'http')
 
         // With empty allowedDomains, network should be completely blocked
         // curl should fail with network-related error
@@ -1041,9 +1128,10 @@ describe.if(isLinux)(
         expect(output).not.toContain('<!doctype')
       })
 
-      it('should block all HTTPS requests when allowedDomains is empty', async () => {
-        const command = await SandboxManager.wrapWithSandbox(
+      test('should block all HTTPS requests when allowedDomains is empty', async () => {
+        const command = await wrapDenial(
           'curl -s --max-time 2 --connect-timeout 2 https://example.com 2>&1 || echo "network_failed"',
+          'https://example.com',
         )
 
         const result = await spawnAsync(command, {
@@ -1051,6 +1139,7 @@ describe.if(isLinux)(
           encoding: 'utf8',
           timeout: 5000,
         })
+        assertRejection(result, 'connect')
 
         const output = (result.stdout + result.stderr).toLowerCase()
 
@@ -1068,7 +1157,9 @@ describe.if(isLinux)(
         expect(networkBlocked).toBe(true)
       })
 
-      it('should block DNS lookups when allowedDomains is empty', async () => {
+      dns('should block DNS lookups when allowedDomains is empty', async () => {
+        if (localMode)
+          return checkDnsIsolation(cmd => SandboxManager.wrapWithSandbox(cmd))
         // Try DNS lookup - should fail with no network
         const command = await SandboxManager.wrapWithSandbox(
           'host example.com 2>&1 || nslookup example.com 2>&1 || echo "dns_failed"',
@@ -1095,9 +1186,11 @@ describe.if(isLinux)(
         expect(dnsBlocked).toBe(true)
       })
 
-      it('should block wget when allowedDomains is empty', async () => {
-        const command = await SandboxManager.wrapWithSandbox(
+      wgetCase('should block wget when allowedDomains is empty', async () => {
+        const command = await wrapDenial(
           'wget -q --timeout=2 -O - http://example.com 2>&1 || echo "wget_failed"',
+          'http://example.com',
+          'wget',
         )
 
         const result = await spawnAsync(command, {
@@ -1105,6 +1198,7 @@ describe.if(isLinux)(
           encoding: 'utf8',
           timeout: 5000,
         })
+        assertRejection(result, 'wget')
 
         const output = (result.stdout + result.stderr).toLowerCase()
 
@@ -1119,6 +1213,7 @@ describe.if(isLinux)(
         expect(wgetBlocked).toBe(true)
       })
 
+      const it = localCases.check
       it('should allow local filesystem operations when network is blocked', async () => {
         // Even with network blocked, filesystem should work
         const testFile = join(TEST_DIR, 'network-blocked-test.txt')
@@ -1146,11 +1241,12 @@ describe.if(isLinux)(
     })
 
     describe('Network allowed with specific domains', () => {
-      beforeAll(async () => {
+      consumers.hook(beforeAll)(async () => {
         // Reinitialize with specific domain allowed
         await SandboxManager.reset()
         await SandboxManager.initialize({
           network: {
+            ...parent.config(),
             allowedDomains: ['example.com'], // Only example.com allowed
             deniedDomains: [],
           },
@@ -1162,9 +1258,9 @@ describe.if(isLinux)(
         })
       })
 
-      it('should allow HTTP to explicitly allowed domain', async () => {
-        const command = await SandboxManager.wrapWithSandbox(
-          'curl -s --max-time 5 http://example.com 2>&1',
+      httpCase('should allow HTTP to explicitly allowed domain', async () => {
+        const command = await wrapNetwork(
+          allowedCommand('curl -s --max-time 5 http://example.com 2>&1'),
         )
 
         const result = await spawnAsync(command, {
@@ -1173,14 +1269,16 @@ describe.if(isLinux)(
           timeout: 10000,
         })
 
+        checkSuccess(result)
         // Should succeed and return HTML
         expect(result.status).toBe(0)
         expect(result.stdout).toContain('Example Domain')
       })
 
-      it('should block HTTP to non-allowed domain', async () => {
-        const command = await SandboxManager.wrapWithSandbox(
+      curlCase('should block HTTP to non-allowed domain', async () => {
+        const command = await wrapDenial(
           'curl -s --max-time 2 http://anthropic.com 2>&1',
+          'http://anthropic.com',
         )
 
         const result = await spawnAsync(command, {
@@ -1188,6 +1286,7 @@ describe.if(isLinux)(
           encoding: 'utf8',
           timeout: 5000,
         })
+        assertRejection(result, 'http')
 
         const output = result.stdout.toLowerCase()
         // Should be blocked by proxy
@@ -1196,10 +1295,11 @@ describe.if(isLinux)(
     })
 
     describe('Contrast: empty vs undefined network config', () => {
-      it('empty allowedDomains should block network', async () => {
+      curlCase('empty allowedDomains should block network', async () => {
         await SandboxManager.reset()
         await SandboxManager.initialize({
           network: {
+            ...parent.config(),
             allowedDomains: [], // Explicitly empty
             deniedDomains: [],
           },
@@ -1210,8 +1310,9 @@ describe.if(isLinux)(
           },
         })
 
-        const command = await SandboxManager.wrapWithSandbox(
+        const command = await wrapDenial(
           'curl -s --max-time 2 http://example.com 2>&1 || echo "blocked"',
+          'http://example.com',
         )
 
         const result = await spawnAsync(command, {
@@ -1219,6 +1320,7 @@ describe.if(isLinux)(
           encoding: 'utf8',
           timeout: 5000,
         })
+        assertRejection(result, 'http')
 
         // Should be blocked
         const output = (result.stdout + result.stderr).toLowerCase()
@@ -1241,9 +1343,11 @@ describe.if(isLinux)(
 // ============================================================================
 
 describe.if(isLinux)('Git over SSH through sandbox proxy', () => {
+  const test = sshCase
+  const it = localCases.check
   const TEST_DIR = join(process.cwd(), '.sandbox-git-ssh-test-tmp')
 
-  beforeAll(async () => {
+  onBeforeAll(async () => {
     if (!existsSync(TEST_DIR)) {
       mkdirSync(TEST_DIR, { recursive: true })
     }
@@ -1262,7 +1366,7 @@ describe.if(isLinux)('Git over SSH through sandbox proxy', () => {
     })
   })
 
-  afterAll(async () => {
+  onAfterAll(async () => {
     if (existsSync(TEST_DIR)) {
       rmSync(TEST_DIR, { recursive: true, force: true })
     }
@@ -1293,13 +1397,15 @@ describe.if(isLinux)('Git over SSH through sandbox proxy', () => {
     expect(gitSshCommand).toContain('-o ControlMaster=no -o ControlPath=none')
   })
 
-  it('should resolve DNS and connect when running git over SSH', async () => {
+  test('should resolve DNS and connect when running git over SSH', async () => {
+    if (await skipSSH('/dev/null', cmd => SandboxManager.wrapWithSandbox(cmd)))
+      return
     // Use /dev/null as identity to force clean publickey rejection without
     // depending on whatever keys or ssh-agent happen to be present in CI.
     // -o StrictHostKeyChecking=no + UserKnownHostsFile=/dev/null avoids known_hosts writes.
     // GIT_SSH_COMMAND is already set by the sandbox; these options stack on top.
     const command = await SandboxManager.wrapWithSandbox(
-      'GIT_SSH_COMMAND="$GIT_SSH_COMMAND -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o IdentitiesOnly=yes -i /dev/null" ' +
+      `GIT_SSH_COMMAND="$GIT_SSH_COMMAND -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o IdentitiesOnly=yes -i /dev/null" ` +
         'git ls-remote ssh://git@github.com/anthropic-experimental/sandbox-runtime.git HEAD 2>&1',
     )
 
@@ -1322,7 +1428,7 @@ describe.if(isLinux)('Git over SSH through sandbox proxy', () => {
     expect(output).toContain('permission denied (publickey)')
   }, 20000)
 
-  it('should run git over SSH when the user ssh config enables ControlMaster', async () => {
+  test('should run git over SSH when the user ssh config enables ControlMaster', async () => {
     // SSH connection multiplexing breaks inside the sandbox: with a ControlPath
     // configured, ssh creates an AF_UNIX socket for the mux client before
     // connecting, and the seccomp filter blocks socket(AF_UNIX, ...), which
@@ -1335,6 +1441,10 @@ describe.if(isLinux)('Git over SSH through sandbox proxy', () => {
       `Host *\n  ControlMaster auto\n  ControlPath ${TEST_DIR}/mux-%C\n`,
     )
 
+    if (
+      await skipSSH(sshConfigPath, cmd => SandboxManager.wrapWithSandbox(cmd))
+    )
+      return
     const command = await SandboxManager.wrapWithSandbox(
       `GIT_SSH_COMMAND="$GIT_SSH_COMMAND -F ${sshConfigPath} -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o IdentitiesOnly=yes -i /dev/null" ` +
         'git ls-remote ssh://git@github.com/anthropic-experimental/sandbox-runtime.git HEAD 2>&1',

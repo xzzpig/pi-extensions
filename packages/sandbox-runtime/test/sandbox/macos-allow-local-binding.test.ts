@@ -1,4 +1,5 @@
-import { describe, it, expect } from 'bun:test'
+import { localMode, cases, namedSuites } from '../fork-local-checks.js'
+import { describe as nativeDescribe, it as nativeIt, expect } from 'bun:test'
 import { spawnSync } from 'node:child_process'
 import { wrapCommandWithSandboxMacOS } from '../../src/sandbox/macos-sandbox-utils.js'
 import { isMacOS } from '../helpers/platform.js'
@@ -56,6 +57,9 @@ cli.connect(('127.0.0.1', port))
 print('IPC', cli.recv(2).decode())
 `
 
+const describe = namedSuites(nativeDescribe)
+const it = cases(import.meta.path, nativeIt, 'python3').check
+
 describe.if(isMacOS)('macOS Seatbelt allowLocalBinding', () => {
   describe('when allowLocalBinding is true', () => {
     it('should allow AF_INET bind to 127.0.0.1', () => {
@@ -89,14 +93,20 @@ describe.if(isMacOS)('macOS Seatbelt allowLocalBinding', () => {
     })
 
     it('should still block outbound TCP to a non-loopback host (#225)', () => {
-      const result = runInSandbox(connectTCP('1.1.1.1', 443), true)
+      const result = runInSandbox(
+        connectTCP(localMode ? '192.0.2.1' : '1.1.1.1', 443),
+        true,
+      )
 
       expect(result.status).not.toBe(0)
       expect(result.stderr).toContain('Operation not permitted')
     })
 
     it('should still block outbound UDP to a non-loopback host (#88)', () => {
-      const result = runInSandbox(sendUDP('1.1.1.1', 53), true)
+      const result = runInSandbox(
+        sendUDP(localMode ? '192.0.2.1' : '1.1.1.1', 53),
+        true,
+      )
 
       expect(result.status).not.toBe(0)
       expect(result.stderr).toContain('Operation not permitted')

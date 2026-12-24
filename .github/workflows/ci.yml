@@ -48,6 +48,7 @@ jobs:
           printf '%s\n' "$prefix/node_modules/.bin" >> "$GITHUB_PATH"
       - run: pnpm install --frozen-lockfile
       - run: pnpm run test:release
+      - run: pnpm run test:sandbox-trace
       - run: pnpm exec prettier --check .
       - name: Check and pack all public plugins (never publish)
         run: node scripts/release.mjs --pack --check-all

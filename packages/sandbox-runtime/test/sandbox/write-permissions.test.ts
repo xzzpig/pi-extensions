@@ -1,5 +1,11 @@
 import {
-  describe,
+  namedSuites,
+  cases,
+  filesystem,
+  manager,
+} from '../fork-local-checks.js'
+import {
+  describe as nativeDescribe,
   it,
   expect,
   beforeAll,
@@ -28,9 +34,14 @@ import {
 import { createSandboxManager } from '../../src/sandbox/sandbox-manager.js'
 import { isLinux, isSupportedPlatform } from '../helpers/platform.js'
 
+const describe = namedSuites(nativeDescribe)
+
+const nativeIt = it
+
 describe.if(isSupportedPlatform)(
   'Filesystem write permissions - Integration Tests',
   () => {
+    const it = cases(import.meta.path, nativeIt, ...filesystem).check
     const TEST_DIR = join(tmpdir(), `mandatory-deny-integration-${Date.now()}`)
     const ORIGINAL_CONTENT = 'ORIGINAL'
     const MODIFIED_CONTENT = 'MODIFIED'
@@ -163,7 +174,7 @@ describe.if(isSupportedPlatform)(
       }
     }
 
-    it.each([
+    const paths = [
       '.bashrc',
       '.bash_profile',
       '.gitconfig',
@@ -172,11 +183,15 @@ describe.if(isSupportedPlatform)(
       '.profile',
       '.ripgreprc',
       '.mcp.json',
-    ])('allows writes to %s unless explicitly denied', async filePath => {
+    ]
+    const checkWrite = async (filePath: string) => {
       const result = await runSandboxedWrite(filePath, MODIFIED_CONTENT)
       expect(result.success).toBe(true)
       expect(readFileSync(filePath, 'utf8').trim()).toBe(MODIFIED_CONTENT)
-    })
+    }
+    for (const file of paths)
+      it(`allows writes to ${file} unless explicitly denied`, () =>
+        checkWrite(file))
 
     it('preserves an explicitly write-denied configuration file', async () => {
       writeFileSync('.mcp.json', ORIGINAL_CONTENT)
@@ -322,6 +337,9 @@ describe.if(isSupportedPlatform)(
     describe.if(isLinux)(
       'Non-existent deny path protection and cleanup (Linux only)',
       () => {
+        const it = cases(import.meta.path, nativeIt, 'bwrap').check
+        const test = cases(import.meta.path, nativeIt, ...manager).check
+        const git = cases(import.meta.path, nativeIt, 'bwrap', 'git').check
         // This tests that:
         // 1. Non-existent deny paths within writable areas are blocked by mounting
         //    /dev/null at the first non-existent component
@@ -493,7 +511,7 @@ describe.if(isSupportedPlatform)(
           }
         })
 
-        it('cleanupBwrapMountPoints is safe to call when there are no mount points', () => {
+        nativeIt('cleanup is safe without mount points', () => {
           // Should not throw
           cleanupBwrapMountPoints()
           cleanupBwrapMountPoints()
@@ -507,7 +525,7 @@ describe.if(isSupportedPlatform)(
         // host detaches the bind mount in the child namespace, so the deny rule
         // stops applying inside the still-running sandbox.
 
-        it('defers mount point cleanup while another sandbox is still running', async () => {
+        test('defers mount point cleanup while another sandbox is still running', async () => {
           const otherManager = createSandboxManager()
           const raceDir = join(TEST_DIR, 'race-test')
           mkdirSync(raceDir, { recursive: true })
@@ -715,7 +733,7 @@ describe.if(isSupportedPlatform)(
           }
         }, 15000)
 
-        it('non-existent .git/hooks deny does not turn .git into a file, breaking git', async () => {
+        git('denying absent .git/hooks preserves git init', async () => {
           // When .git doesn't exist yet, denying .git/hooks causes
           // findFirstNonExistentComponent to return .git itself. bwrap then does
           // --ro-bind /dev/null .git, creating .git as a FILE (not a directory).

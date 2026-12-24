@@ -1,4 +1,16 @@
-import { afterAll, beforeAll, describe, expect, it } from 'bun:test'
+import {
+  namedSuites,
+  cases,
+  localMode,
+  windowsDenial,
+} from '../fork-local-checks.js'
+import {
+  afterAll,
+  beforeAll,
+  describe as nativeDescribe,
+  expect,
+  it,
+} from 'bun:test'
 import { spawn, spawnSync } from 'node:child_process'
 import {
   existsSync,
@@ -33,6 +45,8 @@ import {
   DEFAULT_WINDOWS_PROXY_PORT_RANGE,
 } from '../../src/sandbox/windows-sandbox-utils.js'
 
+const describe = namedSuites(nativeDescribe)
+
 /**
  * Windows network-sandbox integration tests.
  *
@@ -45,6 +59,9 @@ import {
  * `vendor/srt-win-src/ci/smoke-exec.ps1` which runs before this file
  * in CI; this suite proves the TS layer wires correctly on top.
  */
+
+const test = isWindows ? cases(import.meta.path, it).publicOnly() : it
+const webIf = (skip: boolean) => (skip ? it.skip : test)
 
 // Dedicated test sublayer (distinct from smoke.ps1's b2e8a6c4-… and
 // smoke-exec.ps1's 5b0e64f4-… so the three suites are independent).
@@ -747,7 +764,7 @@ describe.if(isWindows)('Windows sandbox: SandboxManager network', () => {
   // first: the JS proxy's filter reads config.network.allowedDomains
   // live, so the allowlist changes without rebinding the proxies.
 
-  it('B1: curl to an allowedDomains host → 200 via proxy', async () => {
+  test('B1: curl to an allowedDomains host → 200 via proxy', async () => {
     SandboxManager.updateConfig(createTestConfig(['example.com']))
     const r = await runSandboxedUntil(
       'curl -s -m 15 -o NUL -w "%{http_code}" https://example.com',
@@ -759,13 +776,19 @@ describe.if(isWindows)('Windows sandbox: SandboxManager network', () => {
 
   it('B2: powershell Invoke-WebRequest to a NON-allowed host → blocked', async () => {
     SandboxManager.updateConfig(createTestConfig(['example.com']))
+    if (localMode) {
+      const denied = await runSandboxed(windowsDenial)
+      expect(denied.status).toBe(0)
+      expect(denied.stdout.trim()).toBe('403')
+      return
+    }
     const r = await runSandboxed(
       `powershell -NoProfile -Command "$ProgressPreference='SilentlyContinue'; try { (Invoke-WebRequest https://google.com -UseBasicParsing -TimeoutSec 8).StatusCode } catch { 'ERR' }"`,
     )
     expect(r.stdout.trim()).not.toBe('200')
   }, 60_000)
 
-  it('B3: cmd /c curl to a SECOND allowed host (github.com) → 200', async () => {
+  test('B3: cmd /c curl to a SECOND allowed host (github.com) → 200', async () => {
     SandboxManager.updateConfig(createTestConfig(['example.com', 'github.com']))
     const r = await runSandboxedUntil(
       'curl -s -m 15 -o NUL -w "%{http_code}" https://github.com',
@@ -775,7 +798,7 @@ describe.if(isWindows)('Windows sandbox: SandboxManager network', () => {
     expect(r.stdout.trim()).toBe('200')
   }, 90_000)
 
-  it.skipIf(!hasTool('node'))(
+  webIf(!hasTool('node'))(
     'B5: node https.get direct egress is BLOCKED (proxy env not honoured)',
     async () => {
       // KEY: Node's built-in https does NOT read HTTPS_PROXY, so it
@@ -795,7 +818,7 @@ describe.if(isWindows)('Windows sandbox: SandboxManager network', () => {
   // Group C — direct-egress / bypass resistance
   // ════════════════════════════════════════════════════════════════
 
-  it('C1: powershell Test-NetConnection 1.1.1.1:80 → blocked at WFP', async () => {
+  test('C1: powershell Test-NetConnection 1.1.1.1:80 → blocked at WFP', async () => {
     SandboxManager.updateConfig(createTestConfig(['example.com']))
     const r = await runSandboxed(
       `powershell -NoProfile -Command "$ErrorActionPreference='SilentlyContinue'; (Test-NetConnection 1.1.1.1 -Port 80 -WarningAction SilentlyContinue).TcpTestSucceeded"`,
@@ -803,7 +826,7 @@ describe.if(isWindows)('Windows sandbox: SandboxManager network', () => {
     expect(r.stdout.trim().toLowerCase()).not.toBe('true')
   }, 60_000)
 
-  it('C4: curl --noproxy "*" strips env → WFP still BLOCKS', async () => {
+  test('C4: curl --noproxy "*" strips env → WFP still BLOCKS', async () => {
     // KEY: clearing the proxy env makes curl attempt direct egress;
     // WFP must still refuse it. Pairs with B5 as the "env-var bypass
     // doesn't defeat WFP" proof.
@@ -814,7 +837,7 @@ describe.if(isWindows)('Windows sandbox: SandboxManager network', () => {
     expectEgressBlocked('C4', r)
   }, 60_000)
 
-  it.skipIf(!hasTool('node'))(
+  webIf(!hasTool('node'))(
     'C5: node raw socket to 1.1.1.1:80 → not CONNECTED',
     async () => {
       SandboxManager.updateConfig(createTestConfig(['example.com']))
@@ -915,7 +938,10 @@ describe.if(isWindows)('Windows sandbox: SandboxManager network', () => {
         }
 
         // Disallowed dest → refused by the filter PRE-DIAL.
-        const blocked = await spawnAsync('curl', socks('https://google.com'), {
+        const deny = localMode
+          ? 'https://blocked.invalid'
+          : 'https://google.com'
+        const blocked = await spawnAsync('curl', socks(deny), {
           timeout: 10_000,
         })
         expectEgressBlocked('D2 disallowed', blocked)
@@ -929,7 +955,7 @@ describe.if(isWindows)('Windows sandbox: SandboxManager network', () => {
   // Group E — bash userland (gated; skip if absent)
   // ════════════════════════════════════════════════════════════════
 
-  it.skipIf(!existsSync(GIT_BASH))(
+  webIf(!existsSync(GIT_BASH))(
     'E1: git-bash curl to an allowed host → 200',
     async () => {
       SandboxManager.updateConfig(createTestConfig(['example.com']))
@@ -942,7 +968,10 @@ describe.if(isWindows)('Windows sandbox: SandboxManager network', () => {
     90_000,
   )
 
-  it.skipIf(!existsSync(GIT_BASH))(
+  const directBash = !existsSync(GIT_BASH)
+    ? it.skip
+    : cases(import.meta.path, it).mixed('direct HTTP')
+  directBash(
     'E4: binShell=bash.exe — direct egress BLOCKED',
     async () => {
       SandboxManager.updateConfig(createTestConfig(['example.com']))
@@ -952,6 +981,7 @@ describe.if(isWindows)('Windows sandbox: SandboxManager network', () => {
         GIT_BASH,
       )
       expect(argv.slice(-3)).toEqual([GIT_BASH, '-c', cmd])
+      if (localMode) return
       const r = await spawnAsync(argv[0], argv.slice(1), {
         timeout: 60_000,
         env,
@@ -980,7 +1010,7 @@ describe.if(isWindows)('Windows sandbox: SandboxManager network', () => {
     90_000,
   )
 
-  it.skipIf(!existsSync(MSYS2_WGET))(
+  webIf(!existsSync(MSYS2_WGET))(
     'E3: msys2 wget to an allowed host → 200',
     async () => {
       SandboxManager.updateConfig(createTestConfig(['example.com']))
@@ -997,7 +1027,7 @@ describe.if(isWindows)('Windows sandbox: SandboxManager network', () => {
     90_000,
   )
 
-  it.skipIf(!hasTool('nslookup'))(
+  webIf(!hasTool('nslookup'))(
     'C2: nslookup with explicit server → direct UDP 53 blocked',
     async () => {
       // nslookup does its OWN direct UDP-53 query (bypasses the DNS
@@ -1025,7 +1055,7 @@ describe.if(isWindows)('Windows sandbox: SandboxManager network', () => {
   // These fail loudly if a future change accidentally CLOSES a
   // documented residual.
 
-  it.skipIf(!hasTool('node'))(
+  webIf(!hasTool('node'))(
     'R1: DNS resolution via getaddrinfo/Dnscache is NOT fenced',
     async () => {
       // getaddrinfo → DNS Client service (NetworkService token) does
@@ -1042,7 +1072,7 @@ describe.if(isWindows)('Windows sandbox: SandboxManager network', () => {
     20_000,
   )
 
-  it('R2: ICMP (ping) is NOT fenced', async () => {
+  test('R2: ICMP (ping) is NOT fenced', async () => {
     SandboxManager.updateConfig(createTestConfig(['example.com']))
     const r = await runSandboxed('ping -n 1 -w 3000 8.8.8.8')
     // ICMP doesn't traverse ALE_AUTH_CONNECT, so the design can't
@@ -1123,7 +1153,7 @@ describe.if(isWindows)(
       expect(r.stdout.toLowerCase()).toContain('srt-sandbox')
     }, 60_000)
 
-    it('H4: direct outbound blocked by F-USER-BLOCK', async () => {
+    test('H4: direct outbound blocked by F-USER-BLOCK', async () => {
       const r = await rexec(
         'set "HTTP_PROXY=" & set "HTTPS_PROXY=" & set "ALL_PROXY=" & ' +
           'curl -sS -m 5 https://example.com',
@@ -1681,7 +1711,7 @@ describe.if(isWindows)('Windows sandbox: tlsTerminate (G)', () => {
     expect(out).toContain('-----BEGIN CERTIFICATE-----')
   })
 
-  it.skipIf(OPENSSL_CURL === undefined)(
+  webIf(OPENSSL_CURL === undefined)(
     'G3: OpenSSL curl trusts the MITM CA via CURL_CA_BUNDLE',
     async () => {
       SandboxManager.updateConfig(createTlsTestConfig(['example.com']))
@@ -1698,7 +1728,7 @@ describe.if(isWindows)('Windows sandbox: tlsTerminate (G)', () => {
     60_000,
   )
 
-  it.skipIf(GIT === undefined)(
+  webIf(GIT === undefined)(
     'G4: git (-c http.sslBackend=openssl) trusts the MITM CA via GIT_SSL_CAINFO',
     async () => {
       SandboxManager.updateConfig(
@@ -1720,7 +1750,7 @@ describe.if(isWindows)('Windows sandbox: tlsTerminate (G)', () => {
     120_000,
   )
 
-  it.skipIf(NODE === undefined)(
+  webIf(NODE === undefined)(
     'G5: node trusts the MITM CA via NODE_EXTRA_CA_CERTS (extends)',
     async () => {
       SandboxManager.updateConfig(createTlsTestConfig(['example.com']))
@@ -1759,7 +1789,7 @@ describe.if(isWindows)('Windows sandbox: tlsTerminate (G)', () => {
     60_000,
   )
 
-  it.skipIf(!hasPythonModule('requests'))(
+  webIf(!hasPythonModule('requests'))(
     'G6: python requests trusts the MITM CA via REQUESTS_CA_BUNDLE',
     async () => {
       SandboxManager.updateConfig(createTlsTestConfig(['example.com']))
@@ -1773,7 +1803,7 @@ describe.if(isWindows)('Windows sandbox: tlsTerminate (G)', () => {
     60_000,
   )
 
-  it.skipIf(PYTHON === undefined)(
+  webIf(PYTHON === undefined)(
     'G7: python stdlib trusts the MITM CA via SSL_CERT_FILE',
     async () => {
       // On Windows `SSL_CERT_FILE` is ADDITIVE for cpython
@@ -1791,7 +1821,7 @@ describe.if(isWindows)('Windows sandbox: tlsTerminate (G)', () => {
     60_000,
   )
 
-  it('G8: System32 curl (Schannel) trusts via the sandbox-user Root install, NOT CURL_CA_BUNDLE', async () => {
+  test('G8: System32 curl (Schannel) trusts via the sandbox-user Root install, NOT CURL_CA_BUNDLE', async () => {
     // Schannel curl ignores CURL_CA_BUNDLE/SSL_CERT_FILE by design
     // — trust comes from the sandbox user's `CurrentUser\Root`,
     // which `windowsTrustCa` populated in beforeAll. Revocation is
@@ -1807,7 +1837,7 @@ describe.if(isWindows)('Windows sandbox: tlsTerminate (G)', () => {
     expect(r.stdout).toContain('200')
   }, 60_000)
 
-  it.skipIf(GIT === undefined)(
+  webIf(GIT === undefined)(
     'G8b: git schannel backend passes revocation via the served CRL (no schannelCheckRevoke=false)',
     async () => {
       // Trust: `-c http.schannelUseSSLCAInfo=true` makes git-schannel
@@ -1846,7 +1876,7 @@ describe.if(isWindows)('Windows sandbox: tlsTerminate (G)', () => {
     120_000,
   )
 
-  it.skipIf(CARGO === undefined)(
+  webIf(CARGO === undefined)(
     'G9: cargo trusts the MITM CA via CARGO_HTTP_CAINFO',
     async () => {
       // cargo's vendored libcurl is Schannel but honors `CAINFO`

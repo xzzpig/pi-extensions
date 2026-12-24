@@ -1,4 +1,11 @@
-import { describe, it, expect, beforeEach, afterEach } from 'bun:test'
+import { namedSuites, cases, filesystem } from '../fork-local-checks.js'
+import {
+  describe as nativeDescribe,
+  it,
+  expect,
+  beforeEach,
+  afterEach,
+} from 'bun:test'
 import { spawnSync } from 'node:child_process'
 import {
   existsSync,
@@ -17,6 +24,8 @@ import {
 } from '../../src/sandbox/linux-sandbox-utils.js'
 import { isLinux } from '../helpers/platform.js'
 
+const describe = namedSuites(nativeDescribe)
+
 /**
  * Regression tests for symlinked deny paths (resolve-before-mask).
  *
@@ -28,6 +37,8 @@ import { isLinux } from '../helpers/platform.js'
  * canonicalized through symlinks and the deny applied to the resolved
  * target, which is the inode writes through the symlink actually reach.
  */
+const run = cases(import.meta.path, it, ...filesystem).check
+
 describe.if(isLinux)('Symlinked deny paths (resolve-before-mask)', () => {
   // realpathSync so exact-string assertions hold even when tmpdir itself
   // contains symlinks.
@@ -244,7 +255,7 @@ describe.if(isLinux)('Symlinked deny paths (resolve-before-mask)', () => {
     }
   })
 
-  it.if(hasBwrap)(
+  run.if(hasBwrap)(
     'e2e: sandbox starts with a symlinked .claude and still denies writes through it',
     async () => {
       const claudeLink = join(PROJ, '.claude')
@@ -314,7 +325,7 @@ describe.if(isLinux)('Symlinked deny paths (resolve-before-mask)', () => {
     )
   })
 
-  it.if(hasBwrap)(
+  run.if(hasBwrap)(
     'e2e: a symlinked read-deny directory starts and hides the target',
     async () => {
       const target = join(BASE, 'run')
@@ -344,7 +355,7 @@ describe.if(isLinux)('Symlinked deny paths (resolve-before-mask)', () => {
     },
   )
 
-  it.if(hasBwrap)(
+  run.if(hasBwrap)(
     'e2e: a cyclic .claude stops the sandbox instead of leaving the path writable',
     async () => {
       const claudeLink = join(PROJ, '.claude')

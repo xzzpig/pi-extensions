@@ -1,4 +1,5 @@
-import { describe, it, expect, beforeAll } from 'bun:test'
+import { namedSuites, cases, manager } from '../fork-local-checks.js'
+import { describe as nativeDescribe, it, expect, beforeAll } from 'bun:test'
 import { spawnSync } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { getApplySeccompBinaryPath } from '../../src/sandbox/generate-seccomp-filter.js'
@@ -7,6 +8,8 @@ import {
   checkLinuxDependencies,
 } from '../../src/sandbox/linux-sandbox-utils.js'
 import { isLinux } from '../helpers/platform.js'
+
+const describe = namedSuites(nativeDescribe)
 
 /**
  * Tests for the nested PID namespace isolation in apply-seccomp.
@@ -36,6 +39,16 @@ function runApplySeccomp(
     stderr: r.stderr?.toString() ?? '',
   }
 }
+
+const nestedPython = cases(
+  import.meta.path,
+  it,
+  ...manager,
+  ...(isLinux ? ['python3'] : []),
+).check
+const test = cases(import.meta.path, it, ...(isLinux ? ['python3'] : [])).check
+const localCases = cases(import.meta.path, it, ...manager)
+const onBeforeAll = localCases.hook(beforeAll)
 
 describe.if(isLinux)('apply-seccomp PID namespace isolation', () => {
   beforeAll(() => {
@@ -90,7 +103,8 @@ describe.if(isLinux)('apply-seccomp PID namespace isolation', () => {
     expect(r.status).toBe(128 + 15)
   })
 
-  it('forwards SIGTERM from the outside through both inits to the command', () => {
+  const timed = cases(import.meta.path, it, 'timeout').check
+  timed('forwards external SIGTERM through both inits', () => {
     // PID 1 drops signals it has no handler for. apply-seccomp's inner init
     // must install handlers so SIGTERM from the caller actually reaches the
     // workload.
@@ -126,7 +140,7 @@ describe.if(isLinux)('apply-seccomp PID namespace isolation', () => {
   // Seccomp still applies inside the nested namespace
   // ------------------------------------------------------------------
 
-  it('blocks AF_UNIX socket creation', () => {
+  test('blocks AF_UNIX socket creation', () => {
     const r = runApplySeccomp([
       'python3',
       '-c',
@@ -138,7 +152,7 @@ describe.if(isLinux)('apply-seccomp PID namespace isolation', () => {
     )
   })
 
-  it('allows AF_INET socket creation', () => {
+  test('allows AF_INET socket creation', () => {
     const r = runApplySeccomp([
       'python3',
       '-c',
@@ -148,7 +162,7 @@ describe.if(isLinux)('apply-seccomp PID namespace isolation', () => {
     expect(r.stdout).toContain('ok')
   })
 
-  it('blocks io_uring_setup (IORING_OP_SOCKET bypass of socket() filter)', () => {
+  test('blocks io_uring_setup (IORING_OP_SOCKET bypass of socket() filter)', () => {
     // IORING_OP_SOCKET (Linux 5.19+) creates sockets in kernel context,
     // bypassing seccomp's socket() rule. The filter must block
     // io_uring_setup so no ring can be created.
@@ -169,7 +183,7 @@ describe.if(isLinux)('apply-seccomp PID namespace isolation', () => {
     expect(r.stdout).toMatch(/fd=-1 errno=1\b/) // EPERM
   })
 
-  it('blocks io_uring_enter (covers inherited ring fd)', () => {
+  test('blocks io_uring_enter (covers inherited ring fd)', () => {
     const r = runApplySeccomp([
       'python3',
       '-c',
@@ -188,7 +202,7 @@ describe.if(isLinux)('apply-seccomp PID namespace isolation', () => {
   // PID 1 is not controllable from the sandboxed command
   // ------------------------------------------------------------------
 
-  it('denies ptrace(PTRACE_ATTACH) against PID 1', () => {
+  test('denies ptrace(PTRACE_ATTACH) against PID 1', () => {
     const r = runApplySeccomp([
       'python3',
       '-c',
@@ -205,7 +219,7 @@ describe.if(isLinux)('apply-seccomp PID namespace isolation', () => {
     expect(r.stdout).toMatch(/r=-1 errno=(1|13)/) // EPERM or EACCES
   })
 
-  it('denies opening /proc/1/mem for writing', () => {
+  test('denies opening /proc/1/mem for writing', () => {
     const r = runApplySeccomp([
       'python3',
       '-c',
@@ -233,7 +247,7 @@ describe.if(isLinux)('apply-seccomp PID namespace isolation', () => {
     expect(r.stdout).toMatch(/CapEff:\s*0+$/m)
   })
 
-  it('denies umount(/proc) from the user command', () => {
+  test('denies umount(/proc) from the user command', () => {
     const r = runApplySeccomp([
       'python3',
       '-c',
@@ -249,7 +263,7 @@ describe.if(isLinux)('apply-seccomp PID namespace isolation', () => {
     expect(r.stdout).toMatch(/r=-1 errno=1\b/) // EPERM
   })
 
-  it('denies process_vm_writev against PID 1', () => {
+  test('denies process_vm_writev against PID 1', () => {
     const r = runApplySeccomp([
       'python3',
       '-c',
@@ -275,7 +289,9 @@ describe.if(isLinux)('apply-seccomp PID namespace isolation', () => {
 describe.if(isLinux)(
   'Full bwrap integration — outer processes are unreachable',
   () => {
-    beforeAll(() => {
+    const it = localCases.check
+    const test = nestedPython
+    onBeforeAll(() => {
       applySeccomp = getApplySeccompBinaryPath()
       expect(applySeccomp).toBeTruthy()
       // CI apt-installs bwrap and socat; if missing the suite would no-op.
@@ -314,7 +330,7 @@ describe.if(isLinux)(
       expect(out).toContain('INNER_SAW=1')
     })
 
-    it('cannot ptrace the real bwrap init from inside the sandbox', async () => {
+    test('cannot ptrace the real bwrap init from inside the sandbox', async () => {
       // With the normal wrapper (seccomp on), PID 1 from the user command's
       // view is apply-seccomp's non-dumpable init, not bwrap.
       const wrapped = await wrapCommandWithSandboxLinux({
@@ -341,7 +357,7 @@ describe.if(isLinux)(
       expect(out).toMatch(/pid1=apply-seccomp/)
     })
 
-    it('cannot open bwrap /proc/1/mem from inside the sandbox', async () => {
+    test('cannot open bwrap /proc/1/mem from inside the sandbox', async () => {
       const wrapped = await wrapCommandWithSandboxLinux({
         command:
           'python3 -c "open(\\"/proc/1/mem\\", \\"r+b\\")" 2>&1 || echo BLOCKED',

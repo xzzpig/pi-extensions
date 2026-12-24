@@ -1,4 +1,12 @@
-import { describe, it, expect } from 'bun:test'
+import {
+  namedSuites,
+  allowedCommand,
+  checkSuccess,
+  proxyCommand,
+  cases,
+  manager,
+} from '../fork-local-checks.js'
+import { describe as nativeDescribe, it, expect } from 'bun:test'
 import { rejects } from 'node:assert/strict'
 import { createServer } from 'node:http'
 import type { Server } from 'node:http'
@@ -12,8 +20,14 @@ import type { SandboxRuntimeConfig } from '../../src/sandbox/sandbox-config.js'
 import { spawnAsync } from '../helpers/spawn.js'
 import { isLinux, isMacOS } from '../helpers/platform.js'
 
+const describe = namedSuites(nativeDescribe)
+
+const wrapNetwork = (cmd: string) =>
+  SandboxManager.wrapWithSandbox(proxyCommand(cmd))
+const localCases = cases(import.meta.path, it, ...manager)
+
 describe('proxy lifecycle', () => {
-  it.if(isLinux || isMacOS)(
+  localCases.check.if(isLinux || isMacOS)(
     'rejects commands after reset instead of silently omitting the proxy',
     async () => {
       const config: SandboxRuntimeConfig = {
@@ -102,7 +116,7 @@ describe('generateProxyEnvVars', () => {
       }
     })
 
-    it.if(isLinux)(
+    cases(import.meta.path, it, ...manager, 'curl').check.if(isLinux)(
       'sandboxed curl to a .local hostname reaches the parent proxy',
       async () => {
         let proxy: Server | undefined
@@ -135,8 +149,9 @@ describe('generateProxyEnvVars', () => {
           await SandboxManager.initialize(config)
           expect(SandboxManager.getProxyPort()).toBe(proxyPort)
 
-          const wrapped = await SandboxManager.wrapWithSandbox(
-            'curl -s --max-time 5 http://srt-test.local:8080/',
+          const target = 'srt-test.local:8080'
+          const wrapped = await wrapNetwork(
+            allowedCommand(`curl -s --max-time 5 http://${target}/`, target),
           )
           const result = await spawnAsync(wrapped, {
             shell: true,
@@ -144,6 +159,7 @@ describe('generateProxyEnvVars', () => {
             timeout: 10000,
           })
 
+          checkSuccess(result, 'ok')
           expect(result.status).toBe(0)
           // Plain HTTP via proxy → absolute-form request line.
           expect(received).toContain('http://srt-test.local:8080/')

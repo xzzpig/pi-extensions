@@ -1,4 +1,18 @@
-import { describe, test, expect, beforeAll, afterAll, spyOn } from 'bun:test'
+import {
+  namedSuites,
+  cases,
+  manager,
+  stepGap,
+  localMode,
+} from '../fork-local-checks.js'
+import {
+  describe as nativeDescribe,
+  test,
+  expect,
+  beforeAll,
+  afterAll,
+  spyOn,
+} from 'bun:test'
 import {
   createServer as createHttpServer,
   type IncomingHttpHeaders,
@@ -21,6 +35,8 @@ import type { SandboxRuntimeConfig } from '../../src/sandbox/sandbox-config.js'
 import { wrapCommandWithSandboxMacOS } from '../../src/sandbox/macos-sandbox-utils.js'
 import { isLinux } from '../helpers/platform.js'
 
+const describe = namedSuites(nativeDescribe)
+
 // Committed test-only CA — see test/fixtures/tls-terminate/README.md.
 const FIXTURE_DIR = join(import.meta.dir, '..', 'fixtures', 'tls-terminate')
 const CA_CERT = join(FIXTURE_DIR, 'ca.crt')
@@ -33,6 +49,12 @@ const REAL_TOKEN = 'ghp_realsecret_abcdef0123456789'
 const eq = (h: string, p: string) => h === p
 /** Host matcher that always allows — for tests of the substitution itself. */
 const any = () => true
+
+const skipCurl = () => stepGap('curl')
+const upstreamCases = cases(import.meta.path, test, ...manager, 'curl')
+const localCases = cases(import.meta.path, test, ...manager)
+const onBeforeAll = localCases.hook(beforeAll)
+const onAfterAll = localCases.hook(afterAll)
 
 describe('SentinelRegistry', () => {
   test('register mints a fake_value_<uuid> sentinel', () => {
@@ -194,8 +216,12 @@ describe('macOS env preamble for masked credentials', () => {
  * with a hand-built mutateHeaders, the same way SandboxManager wires it.
  * Reuses the tls-terminate-proxy.test.ts fixture pattern.
  */
+const proxyTest = upstreamCases.check
+const curlOnly = cases(import.meta.path, test, 'curl')
+
 describe('header injection through the TLS-terminating proxy', () => {
-  const ca = createMitmCA({ caCertPath: CA_CERT, caKeyPath: CA_KEY })
+  const test = curlOnly.check
+  let ca: ReturnType<typeof createMitmCA>
   const reg = new SentinelRegistry()
   const sentinel = reg.register('GH_TOKEN', REAL_TOKEN, ['127.0.0.1'])
 
@@ -205,7 +231,8 @@ describe('header injection through the TLS-terminating proxy', () => {
   let proxyPort: number
   let lastHeaders: IncomingHttpHeaders | undefined
 
-  beforeAll(async () => {
+  curlOnly.hook(beforeAll)(async () => {
+    ca = createMitmCA({ caCertPath: CA_CERT, caKeyPath: CA_KEY })
     const upCert = mintLeafCert(ca, '127.0.0.1')
     const upLeafOnly = upCert.certPem.match(
       /-----BEGIN CERTIFICATE-----[\s\S]*?-----END CERTIFICATE-----\r?\n?/,
@@ -234,7 +261,7 @@ describe('header injection through the TLS-terminating proxy', () => {
     proxyPort = (proxy.address() as AddressInfo).port
   })
 
-  afterAll(async () => {
+  curlOnly.hook(afterAll)(async () => {
     await new Promise<void>(r => proxy.close(() => r()))
     await new Promise<void>(r => upstream.close(() => r()))
     await disposeMitmCA(ca)
@@ -300,6 +327,7 @@ describe('header injection through the TLS-terminating proxy', () => {
 })
 
 describe('header injection on the plain-HTTP path', () => {
+  const test = curlOnly.check
   const reg = new SentinelRegistry()
   const sentinel = reg.register('GH_TOKEN', REAL_TOKEN, ['127.0.0.1'])
   const mutate = (headers: IncomingHttpHeaders, destHost: string) =>
@@ -309,7 +337,7 @@ describe('header injection on the plain-HTTP path', () => {
   let upstreamPort: number
   let lastHeaders: IncomingHttpHeaders | undefined
 
-  beforeAll(async () => {
+  curlOnly.hook(beforeAll)(async () => {
     upstream = createHttpServer((req, res) => {
       lastHeaders = req.headers
       res.writeHead(200)
@@ -319,7 +347,7 @@ describe('header injection on the plain-HTTP path', () => {
     upstreamPort = (upstream.address() as AddressInfo).port
   })
 
-  afterAll(async () => {
+  curlOnly.hook(afterAll)(async () => {
     await new Promise<void>(r => upstream.close(() => r()))
   })
 
@@ -369,6 +397,7 @@ describe('header injection on the plain-HTTP path', () => {
  * command string.
  */
 describe.if(isLinux)('env masking on Linux (bwrap)', () => {
+  const test = localCases.check
   const MASKED_VAR = 'SRT_TEST_MASKED_TOKEN'
 
   function baseConfig(
@@ -381,7 +410,7 @@ describe.if(isLinux)('env masking on Linux (bwrap)', () => {
     }
   }
 
-  beforeAll(async () => {
+  onBeforeAll(async () => {
     process.env[MASKED_VAR] = REAL_TOKEN
     await SandboxManager.reset()
     await SandboxManager.initialize(
@@ -397,7 +426,7 @@ describe.if(isLinux)('env masking on Linux (bwrap)', () => {
     )
   })
 
-  afterAll(async () => {
+  onAfterAll(async () => {
     await SandboxManager.reset()
     delete process.env[MASKED_VAR]
   })
@@ -484,12 +513,13 @@ describe.if(isLinux)('env masking on Linux (bwrap)', () => {
  * so the upstream doesn't need a system-trusted cert.
  */
 describe.if(isLinux)('end-to-end credential masking via SandboxManager', () => {
+  const test = localCases.steps
   const MASKED_VAR = 'SRT_TEST_E2E_TOKEN'
   let upstream: Server
   let upstreamPort: number
   let lastHeaders: IncomingHttpHeaders | undefined
 
-  beforeAll(async () => {
+  upstreamCases.hook(beforeAll)(async () => {
     upstream = createHttpServer((req, res) => {
       lastHeaders = req.headers
       res.writeHead(200)
@@ -497,7 +527,8 @@ describe.if(isLinux)('end-to-end credential masking via SandboxManager', () => {
     })
     await new Promise<void>(r => upstream.listen(0, '127.0.0.1', () => r()))
     upstreamPort = (upstream.address() as AddressInfo).port
-
+  })
+  onBeforeAll(async () => {
     process.env[MASKED_VAR] = REAL_TOKEN
     await SandboxManager.reset()
     await SandboxManager.initialize({
@@ -512,9 +543,11 @@ describe.if(isLinux)('end-to-end credential masking via SandboxManager', () => {
     })
   })
 
-  afterAll(async () => {
+  onAfterAll(async () => {
     await SandboxManager.reset()
     delete process.env[MASKED_VAR]
+  })
+  upstreamCases.hook(afterAll)(async () => {
     await new Promise<void>(r => upstream.close(() => r()))
   })
 
@@ -537,12 +570,14 @@ describe.if(isLinux)('end-to-end credential masking via SandboxManager', () => {
       env: { ...process.env, [MASKED_VAR]: REAL_TOKEN },
     })
     expect(inSandbox.stdout.trim()).toBe(sentinel)
+    expect(inSandbox.status).toBe(0)
 
     // A request carrying the sentinel through SandboxManager's proxy
     // reaches the upstream with the real value.
     const proxyPort = SandboxManager.getProxyPort()!
     const authToken = SandboxManager.getProxyAuthToken()!
     lastHeaders = undefined
+    if (skipCurl()) return
     const r = await curlViaProxy(
       proxyPort,
       `http://localhost:${upstreamPort}/`,
@@ -581,6 +616,8 @@ describe.if(isLinux)('end-to-end credential masking via SandboxManager', () => {
     const proxyPort = SandboxManager.getProxyPort()!
     const authToken = SandboxManager.getProxyAuthToken()!
     lastHeaders = undefined
+    expect(sentinel?.startsWith(SENTINEL_PREFIX)).toBe(true)
+    if (skipCurl()) return
     const r = await curlViaProxy(
       proxyPort,
       `http://localhost:${upstreamPort}/`,
@@ -603,6 +640,7 @@ describe.if(isLinux)('end-to-end credential masking via SandboxManager', () => {
  * hosts are allowlisted.
  */
 describe.if(isLinux)('per-credential injectHosts via SandboxManager', () => {
+  const test = proxyTest
   const GH_VAR = 'SRT_TEST_GH_TOKEN'
   const NPM_VAR = 'SRT_TEST_NPM_TOKEN'
   const GH_REAL = 'gh-real-secret'
@@ -612,7 +650,7 @@ describe.if(isLinux)('per-credential injectHosts via SandboxManager', () => {
   // proxy distinguishes them by the absolute-URI host on the plain-HTTP
   // path, which is what destHost gating sees.
   const GH_HOST = 'localhost'
-  const NPM_HOST = 'localtest.me'
+  const NPM_HOST = localMode ? '127.0.0.1' : 'localtest.me'
 
   let ghUp: Server, ghPort: number, ghHeaders: IncomingHttpHeaders | undefined
   let npmUp: Server,
@@ -621,7 +659,7 @@ describe.if(isLinux)('per-credential injectHosts via SandboxManager', () => {
   let ghSentinel: string, npmSentinel: string
   let proxyPort: number, authToken: string
 
-  beforeAll(async () => {
+  upstreamCases.hook(beforeAll)(async () => {
     ghUp = createHttpServer((req, res) => {
       ghHeaders = req.headers
       res.writeHead(200)
@@ -636,7 +674,8 @@ describe.if(isLinux)('per-credential injectHosts via SandboxManager', () => {
     await new Promise<void>(r => npmUp.listen(0, '127.0.0.1', () => r()))
     ghPort = (ghUp.address() as AddressInfo).port
     npmPort = (npmUp.address() as AddressInfo).port
-
+  })
+  onBeforeAll(async () => {
     process.env[GH_VAR] = GH_REAL
     process.env[NPM_VAR] = NPM_REAL
     await SandboxManager.reset()
@@ -660,15 +699,17 @@ describe.if(isLinux)('per-credential injectHosts via SandboxManager', () => {
     authToken = SandboxManager.getProxyAuthToken()!
   })
 
-  afterAll(async () => {
+  onAfterAll(async () => {
     await SandboxManager.reset()
     delete process.env[GH_VAR]
     delete process.env[NPM_VAR]
+  })
+  upstreamCases.hook(afterAll)(async () => {
     await new Promise<void>(r => ghUp.close(() => r()))
     await new Promise<void>(r => npmUp.close(() => r()))
   })
 
-  test('two masked vars register two distinct sentinels', () => {
+  localCases.check('two masked vars register two distinct sentinels', () => {
     expect(ghSentinel).not.toBe(npmSentinel)
     expect(SandboxManager.getSentinelRegistry().size).toBe(2)
   })
@@ -727,15 +768,16 @@ describe.if(isLinux)('per-credential injectHosts via SandboxManager', () => {
 describe.if(isLinux)(
   'injectHosts defaults to allowedDomains via SandboxManager',
   () => {
+    const test = localCases.steps
     const VAR = 'SRT_TEST_DEFAULT_TOKEN'
     const REAL = 'default-real-secret'
     const HOST_A = 'localhost'
-    const HOST_B = 'localtest.me'
+    const HOST_B = localMode ? '127.0.0.1' : 'localtest.me'
 
     let upA: Server, portA: number, hdrA: IncomingHttpHeaders | undefined
     let upB: Server, portB: number, hdrB: IncomingHttpHeaders | undefined
 
-    beforeAll(async () => {
+    upstreamCases.hook(beforeAll)(async () => {
       upA = createHttpServer((req, res) => {
         hdrA = req.headers
         res.writeHead(200)
@@ -752,9 +794,11 @@ describe.if(isLinux)(
       portB = (upB.address() as AddressInfo).port
     })
 
-    afterAll(async () => {
+    onAfterAll(async () => {
       await SandboxManager.reset()
       delete process.env[VAR]
+    })
+    upstreamCases.hook(afterAll)(async () => {
       await new Promise<void>(r => upA.close(() => r()))
       await new Promise<void>(r => upB.close(() => r()))
     })
@@ -779,6 +823,8 @@ describe.if(isLinux)(
       const authToken = SandboxManager.getProxyAuthToken()!
 
       hdrA = undefined
+      expect(sentinel?.startsWith(SENTINEL_PREFIX)).toBe(true)
+      if (skipCurl()) return
       const r = await curlViaProxy(proxyPort, `http://${HOST_A}:${portA}/`, {
         headers: ['Authorization: Bearer ' + sentinel],
         proxyAuth: `srt:${authToken}`,
@@ -809,6 +855,8 @@ describe.if(isLinux)(
       const authToken = SandboxManager.getProxyAuthToken()!
 
       hdrA = undefined
+      expect(sentinel?.startsWith(SENTINEL_PREFIX)).toBe(true)
+      if (skipCurl()) return
       const ra = await curlViaProxy(proxyPort, `http://${HOST_A}:${portA}/`, {
         headers: ['Authorization: Bearer ' + sentinel],
         proxyAuth: `srt:${authToken}`,
@@ -834,6 +882,7 @@ describe.if(isLinux)(
  * sentinel, so token-parsing clients keep working.
  */
 describe.if(isLinux)('env decode: "jwt" masking on Linux (bwrap)', () => {
+  const test = localCases.check
   const JWT_VAR = 'SRT_TEST_JWT_ENV_TOKEN'
   const b64u = (s: string) => Buffer.from(s, 'utf8').toString('base64url')
   const REAL_JWT =
@@ -852,7 +901,7 @@ describe.if(isLinux)('env decode: "jwt" masking on Linux (bwrap)', () => {
     }
   }
 
-  afterAll(async () => {
+  onAfterAll(async () => {
     await SandboxManager.reset()
     delete process.env[JWT_VAR]
   })
@@ -971,9 +1020,10 @@ describe.if(isLinux)('env decode: "jwt" masking on Linux (bwrap)', () => {
  * non-injectHost receives the fake.
  */
 describe.if(isLinux)('end-to-end env decode masking via SandboxManager', () => {
+  const test = localCases.steps
   const JWT_VAR = 'SRT_TEST_E2E_JWT_TOKEN'
   const HOST_A = 'localhost'
-  const HOST_B = 'localtest.me'
+  const HOST_B = localMode ? '127.0.0.1' : 'localtest.me'
 
   const b64u = (s: string) => Buffer.from(s, 'utf8').toString('base64url')
   const REAL_JWT =
@@ -985,7 +1035,7 @@ describe.if(isLinux)('end-to-end env decode masking via SandboxManager', () => {
   let upstreamPort: number
   let lastHeaders: IncomingHttpHeaders | undefined
 
-  beforeAll(async () => {
+  upstreamCases.hook(beforeAll)(async () => {
     upstream = createHttpServer((req, res) => {
       lastHeaders = req.headers
       res.writeHead(200)
@@ -993,7 +1043,8 @@ describe.if(isLinux)('end-to-end env decode masking via SandboxManager', () => {
     })
     await new Promise<void>(r => upstream.listen(0, '127.0.0.1', () => r()))
     upstreamPort = (upstream.address() as AddressInfo).port
-
+  })
+  onBeforeAll(async () => {
     process.env[JWT_VAR] = REAL_JWT
     await SandboxManager.reset()
     await SandboxManager.initialize({
@@ -1008,9 +1059,11 @@ describe.if(isLinux)('end-to-end env decode masking via SandboxManager', () => {
     })
   })
 
-  afterAll(async () => {
+  onAfterAll(async () => {
     await SandboxManager.reset()
     delete process.env[JWT_VAR]
+  })
+  upstreamCases.hook(afterAll)(async () => {
     await new Promise<void>(r => upstream.close(() => r()))
   })
 
@@ -1036,6 +1089,7 @@ describe.if(isLinux)('end-to-end env decode masking via SandboxManager', () => {
     const proxyPort = SandboxManager.getProxyPort()!
     const authToken = SandboxManager.getProxyAuthToken()!
     lastHeaders = undefined
+    if (skipCurl()) return
     const r = await curlViaProxy(
       proxyPort,
       `http://${HOST_A}:${upstreamPort}/`,
@@ -1056,6 +1110,9 @@ describe.if(isLinux)('end-to-end env decode masking via SandboxManager', () => {
     const proxyPort = SandboxManager.getProxyPort()!
     const authToken = SandboxManager.getProxyAuthToken()!
     lastHeaders = undefined
+    expect(fakeJwt).not.toBe(REAL_JWT)
+    expect(verifyJwt(fakeJwt)).toBe(true)
+    if (skipCurl()) return
     const r = await curlViaProxy(
       proxyPort,
       `http://${HOST_B}:${upstreamPort}/`,
@@ -1078,6 +1135,7 @@ describe.if(isLinux)('end-to-end env decode masking via SandboxManager', () => {
  * mappings (whole fake token → real token, claim sentinel → real claim).
  */
 describe.if(isLinux)('env maskClaims masking on Linux (bwrap)', () => {
+  const test = localCases.check
   const JWT_VAR = 'SRT_TEST_JWT_ENV_CLAIMS'
   const b64u = (s: string) => Buffer.from(s, 'utf8').toString('base64url')
   // Header with a kid so verbatim header reuse is observable (the minted
@@ -1124,7 +1182,7 @@ describe.if(isLinux)('env maskClaims masking on Linux (bwrap)', () => {
     ) as Record<string, unknown>
   }
 
-  afterAll(async () => {
+  onAfterAll(async () => {
     await SandboxManager.reset()
     delete process.env[JWT_VAR]
   })
@@ -1214,9 +1272,10 @@ describe.if(isLinux)('env maskClaims masking on Linux (bwrap)', () => {
  * usage) on egress to the injectHost, and neither at a non-injectHost.
  */
 describe.if(isLinux)('end-to-end env maskClaims via SandboxManager', () => {
+  const test = localCases.steps
   const JWT_VAR = 'SRT_TEST_E2E_JWT_CLAIMS'
   const HOST_A = 'localhost'
-  const HOST_B = 'localtest.me'
+  const HOST_B = localMode ? '127.0.0.1' : 'localtest.me'
 
   const b64u = (s: string) => Buffer.from(s, 'utf8').toString('base64url')
   const REAL_CLAIM = 'e2e-env-claim-secret-0123456789'
@@ -1229,7 +1288,7 @@ describe.if(isLinux)('end-to-end env maskClaims via SandboxManager', () => {
   let upstreamPort: number
   let lastHeaders: IncomingHttpHeaders | undefined
 
-  beforeAll(async () => {
+  upstreamCases.hook(beforeAll)(async () => {
     upstream = createHttpServer((req, res) => {
       lastHeaders = req.headers
       res.writeHead(200)
@@ -1237,7 +1296,8 @@ describe.if(isLinux)('end-to-end env maskClaims via SandboxManager', () => {
     })
     await new Promise<void>(r => upstream.listen(0, '127.0.0.1', () => r()))
     upstreamPort = (upstream.address() as AddressInfo).port
-
+  })
+  onBeforeAll(async () => {
     process.env[JWT_VAR] = REAL_JWT
     await SandboxManager.reset()
     await SandboxManager.initialize({
@@ -1258,9 +1318,11 @@ describe.if(isLinux)('end-to-end env maskClaims via SandboxManager', () => {
     })
   })
 
-  afterAll(async () => {
+  onAfterAll(async () => {
     await SandboxManager.reset()
     delete process.env[JWT_VAR]
+  })
+  upstreamCases.hook(afterAll)(async () => {
     await new Promise<void>(r => upstream.close(() => r()))
   })
 
@@ -1303,6 +1365,7 @@ describe.if(isLinux)('end-to-end env maskClaims via SandboxManager', () => {
     const proxyPort = SandboxManager.getProxyPort()!
     const authToken = SandboxManager.getProxyAuthToken()!
     lastHeaders = undefined
+    if (skipCurl()) return
     const r = await curlViaProxy(
       proxyPort,
       `http://${HOST_A}:${upstreamPort}/`,
@@ -1323,6 +1386,7 @@ describe.if(isLinux)('end-to-end env maskClaims via SandboxManager', () => {
     const proxyPort = SandboxManager.getProxyPort()!
     const authToken = SandboxManager.getProxyAuthToken()!
     lastHeaders = undefined
+    if (skipCurl()) return
     const r = await curlViaProxy(
       proxyPort,
       `http://${HOST_A}:${upstreamPort}/`,
@@ -1341,6 +1405,9 @@ describe.if(isLinux)('end-to-end env maskClaims via SandboxManager', () => {
     const proxyPort = SandboxManager.getProxyPort()!
     const authToken = SandboxManager.getProxyAuthToken()!
     lastHeaders = undefined
+    expect(fakeJwt).not.toBe(REAL_JWT)
+    expect(verifyJwt(fakeJwt)).toBe(true)
+    if (skipCurl()) return
     let r = await curlViaProxy(proxyPort, `http://${HOST_B}:${upstreamPort}/`, {
       headers: ['Authorization: Bearer ' + fakeJwt],
       proxyAuth: `srt:${authToken}`,

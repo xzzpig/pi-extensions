@@ -1,4 +1,11 @@
-import { describe, it, expect, beforeAll, afterAll } from 'bun:test'
+import { namedSuites, cases } from '../fork-local-checks.js'
+import {
+  describe as nativeDescribe,
+  it,
+  expect,
+  beforeAll,
+  afterAll,
+} from 'bun:test'
 import { spawnSync } from 'node:child_process'
 import { existsSync, mkdtempSync, rmSync } from 'node:fs'
 import { connect } from 'node:net'
@@ -11,6 +18,8 @@ import {
   type LinuxViolationMonitor,
 } from '../../src/sandbox/linux-violation-monitor.js'
 import { getApplySeccompBinaryPath } from '../../src/sandbox/generate-seccomp-filter.js'
+
+const describe = namedSuites(nativeDescribe)
 
 const d = isLinux ? describe : describe.skip
 
@@ -122,6 +131,8 @@ d('linux-violation-monitor (listener)', () => {
 const applyPath = isLinux ? getApplySeccompBinaryPath() : null
 const de = applyPath && existsSync(applyPath) ? describe : describe.skip
 
+const run = cases(import.meta.path, it, 'listener').check
+
 de('linux-violation-monitor + apply-seccomp (e2e)', () => {
   const work = mkdtempSync(join(tmpdir(), 'srt-vmon-'))
   const allow = join(work, 'rw')
@@ -142,7 +153,7 @@ de('linux-violation-monitor + apply-seccomp (e2e)', () => {
     rmSync(work, { recursive: true, force: true })
   })
 
-  it('captures write-intent paths from a real workload', async () => {
+  run('captures write-intent paths from a real workload', async () => {
     const r = spawnSync(
       applyPath!,
       ['/bin/sh', '-c', `echo a > ${allow}/ok; echo b > ${deny}/bad`],
@@ -159,7 +170,7 @@ de('linux-violation-monitor + apply-seccomp (e2e)', () => {
     expect(violations.some(v => v.includes(`${allow}/ok`))).toBe(false)
   })
 
-  it('resolves relative paths against the workload cwd', async () => {
+  run('resolves relative paths against the workload cwd', async () => {
     violations.length = 0
     const r = spawnSync(
       applyPath!,

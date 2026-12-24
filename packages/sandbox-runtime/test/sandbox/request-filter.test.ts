@@ -1,23 +1,35 @@
-import { describe, test, expect, beforeAll, afterAll } from 'bun:test'
+import { namedSuites, cases } from '../fork-local-checks.js'
+import {
+  describe as nativeDescribe,
+  test,
+  expect,
+  beforeAll,
+  afterAll,
+} from 'bun:test'
 import { createServer as createHttpsServer } from 'node:https'
 import type { Server, AddressInfo } from 'node:net'
 import { spawn } from 'node:child_process'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { createHttpProxyServer } from '../../src/sandbox/http-proxy.js'
-import { createMitmCA } from '../../src/sandbox/mitm-ca.js'
+import { createMitmCA, disposeMitmCA } from '../../src/sandbox/mitm-ca.js'
 import { mintLeafCert } from '../../src/sandbox/mitm-leaf.js'
 import type {
   FilterRequestCallback,
   RequestDecision,
 } from '../../src/sandbox/request-filter.js'
 
+const describe = namedSuites(nativeDescribe)
+
 const FIXTURE_DIR = join(import.meta.dir, '..', 'fixtures', 'tls-terminate')
 const CA_CERT = join(FIXTURE_DIR, 'ca.crt')
 const CA_KEY = join(FIXTURE_DIR, 'ca.key')
 const CA_PEM = readFileSync(CA_CERT, 'utf8')
 
+const curlCases = cases(import.meta.path, test, 'curl')
+
 describe('network.filterRequest', () => {
+  const test = curlCases.check
   // Every test here drives real TLS (CA mint, MITM re-encrypt) through a
   // spawned curl whose functional watchdog is --max-time 10. The per-test
   // budget must exceed that watchdog: with bun's 5s default, a slow shard
@@ -28,9 +40,10 @@ describe('network.filterRequest', () => {
   let upstream: Server
   let upstreamPort: number
 
-  beforeAll(async () => {
+  curlCases.hook(beforeAll)(async () => {
     const ca0 = createMitmCA({ caCertPath: CA_CERT, caKeyPath: CA_KEY })
     const upCert = mintLeafCert(ca0, '127.0.0.1')
+    await disposeMitmCA(ca0)
     const upLeafOnly = upCert.certPem.match(
       /-----BEGIN CERTIFICATE-----[\s\S]*?-----END CERTIFICATE-----\r?\n?/,
     )![0]
@@ -51,7 +64,7 @@ describe('network.filterRequest', () => {
     upstreamPort = (upstream.address() as AddressInfo).port
   })
 
-  afterAll(async () => {
+  curlCases.hook(afterAll)(async () => {
     await new Promise<void>(r => upstream.close(() => r()))
   })
 
@@ -71,6 +84,7 @@ describe('network.filterRequest', () => {
       await fn((proxy.address() as AddressInfo).port)
     } finally {
       await new Promise<void>(r => proxy.close(() => r()))
+      await disposeMitmCA(ca)
     }
   }
 
@@ -331,6 +345,7 @@ describe('network.filterRequest', () => {
         expect(r.status).toBe(200)
       } finally {
         await new Promise<void>(r => proxy.close(() => r()))
+        await disposeMitmCA(ca)
       }
     },
     TEST_TIMEOUT,

@@ -1,4 +1,11 @@
-import { describe, it, expect, beforeAll, afterAll } from 'bun:test'
+import { namedSuites, cases, manager } from '../fork-local-checks.js'
+import {
+  describe as nativeDescribe,
+  it,
+  expect,
+  beforeAll,
+  afterAll,
+} from 'bun:test'
 import { SandboxManager } from '../../src/sandbox/sandbox-manager.js'
 import {
   SandboxRuntimeConfigSchema,
@@ -10,6 +17,8 @@ import type {
   FsWriteRestrictionConfig,
 } from '../../src/sandbox/sandbox-schemas.js'
 import { isLinux, isMacOS, isSupportedPlatform } from '../helpers/platform.js'
+
+const describe = namedSuites(nativeDescribe)
 
 /**
  * Tests for network.disabled.
@@ -36,6 +45,9 @@ function configWith(disabled?: boolean): SandboxRuntimeConfig {
     },
   }
 }
+
+const localCases = cases(import.meta.path, it, ...manager)
+const onAfterAll = localCases.hook(afterAll)
 
 describe.if(isSupportedPlatform)('network.disabled schema', () => {
   it('accepts disabled true/false/absent', () => {
@@ -66,7 +78,8 @@ describe.if(isSupportedPlatform)('network.disabled schema', () => {
 })
 
 describe.if(isLinux)('network.disabled on Linux', () => {
-  afterAll(async () => {
+  const it = localCases.check
+  onAfterAll(async () => {
     await SandboxManager.reset()
   })
 

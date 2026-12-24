@@ -25,6 +25,10 @@ openspec/changes/archive/2026-12-20-enable-agent-plan-change-creation/design.md
 openspec/changes/archive/2026-12-20-enable-agent-plan-change-creation/specs/pi-openspec-x/spec.md
 openspec/changes/archive/2026-12-22-optimize-pi-sessions-performance/requirements.md
 openspec/changes/archive/2026-12-22-optimize-pi-sessions-performance/design.md
+# Preserve approved sandbox plans and requirements verbatim.
+openspec/changes/archive/2026-12-24-layer-sandbox-runtime-local-checks/design.md
+openspec/changes/archive/2026-12-24-layer-sandbox-runtime-local-checks/requirements.md
+openspec/changes/archive/2026-12-24-layer-sandbox-runtime-local-chplan/requirements.md
 .pi/skills/openspec-apply-change/SKILL.md
 .pi/skills/openspec-archive-change/SKILL.md
 .pi/skills/openspec-explore/SKILL.md

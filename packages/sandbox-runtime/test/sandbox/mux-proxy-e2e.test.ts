@@ -1,7 +1,16 @@
-import { afterAll, beforeAll, describe, expect, it } from 'bun:test'
+import { namedSuites, cases, manager } from '../fork-local-checks.js'
+import {
+  afterAll,
+  beforeAll,
+  describe as nativeDescribe,
+  expect,
+  it,
+} from 'bun:test'
 import { connect, type Socket } from 'node:net'
 import { SandboxManager } from '../../src/sandbox/sandbox-manager.js'
 import type { SandboxRuntimeConfig } from '../../src/sandbox/sandbox-config.js'
+
+const describe = namedSuites(nativeDescribe)
 
 /**
  * End-to-end: SandboxManager.initialize() starts the mux, then we drive
@@ -11,11 +20,16 @@ import type { SandboxRuntimeConfig } from '../../src/sandbox/sandbox-config.js'
  * socket. Uses a denied host so no real egress happens — the test only
  * needs to see the protocol-correct refusal.
  */
+const localCases = cases(import.meta.path, it, ...manager)
+const onBeforeAll = localCases.hook(beforeAll)
+const onAfterAll = localCases.hook(afterAll)
+
 describe('mux-proxy end-to-end via SandboxManager', () => {
+  const it = localCases.check
   let port: number
   let authToken: string
 
-  beforeAll(async () => {
+  onBeforeAll(async () => {
     const config: SandboxRuntimeConfig = {
       network: {
         // Nothing allowed — we only assert the protocol-level response,
@@ -33,7 +47,7 @@ describe('mux-proxy end-to-end via SandboxManager', () => {
     expect(SandboxManager.getSocksProxyPort()).toBe(port)
   })
 
-  afterAll(async () => {
+  onAfterAll(async () => {
     await SandboxManager.reset()
   })
 
@@ -131,9 +145,10 @@ describe('mux-proxy end-to-end via SandboxManager', () => {
 })
 
 describe('unauthenticated SOCKS proxy', () => {
+  const it = localCases.check
   let port: number
 
-  beforeAll(async () => {
+  onBeforeAll(async () => {
     await SandboxManager.initialize({
       network: {
         allowedDomains: [],
@@ -145,7 +160,7 @@ describe('unauthenticated SOCKS proxy', () => {
     port = SandboxManager.getSocksProxyPort()!
   })
 
-  afterAll(async () => {
+  onAfterAll(async () => {
     await SandboxManager.reset()
   })
 

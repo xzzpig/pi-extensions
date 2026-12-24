@@ -1,8 +1,11 @@
-import { describe, test, expect } from 'bun:test'
+import { namedSuites, cases, manager } from './fork-local-checks.js'
+import { describe as nativeDescribe, test, expect } from 'bun:test'
 import { spawnSync } from 'node:child_process'
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+
+const describe = namedSuites(nativeDescribe)
 
 /**
  * Get the path to the CLI entry point
@@ -33,8 +36,11 @@ function runCli(args: string[], options?: { input?: string; debug?: boolean }) {
   }
 }
 
+const localCases = cases(import.meta.path, test, ...manager)
+
 describe('CLI', () => {
   describe('-c flag (command string mode)', () => {
+    const test = localCases.check
     test('executes simple command with -c flag', () => {
       const result = runCli(['-c', 'echo hello'])
       expect(result.stdout.trim()).toBe('hello')
@@ -82,6 +88,7 @@ describe('CLI', () => {
   })
 
   describe('default mode (positional arguments)', () => {
+    const test = localCases.check
     test('executes simple command with positional args', () => {
       const result = runCli(['echo', 'hello'])
       expect(result.stdout.trim()).toBe('hello')
@@ -173,6 +180,7 @@ describe('CLI', () => {
   })
 
   describe('debug output', () => {
+    const test = localCases.check
     test('SRT_DEBUG enables debug output for positional args', () => {
       const result = runCli(['echo', 'test'], { debug: true })
       // Debug mode should show additional logging to stderr

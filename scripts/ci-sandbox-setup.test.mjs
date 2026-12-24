@@ -105,6 +105,7 @@ test("both workflows install native build prerequisites and explicitly prepare t
       path.join(root, `.github/workflows/${name}.yml`),
       "utf8",
     );
+    assert.match(workflow, /run: pnpm run test:sandbox-trace/);
     assert.match(workflow, /gcc libseccomp-dev/);
     assert.match(workflow, /run: bash scripts\/ci-sandbox-setup\.sh/);
     assert.ok(

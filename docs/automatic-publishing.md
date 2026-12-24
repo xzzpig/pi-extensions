@@ -149,6 +149,55 @@ ephemeral shell with a static toolchain (the upstream script invokes `gcc` and
 `strip`, so prefixed cross-toolchains need matching aliases). jq and tar are also
 required. CI installs its compiler and libseccomp development packages explicitly.
 
+## Local sandbox-runtime checks
+
+After archiving the change, when no other active OpenSpec changes remain, compare
+these two runs on a local development machine. Both use the normal archive gate:
+
+```bash
+node scripts/release.mjs --pack --check-all                         # strict
+node scripts/release.mjs --pack --check-all --local-sandbox-checks  # opt in
+```
+
+Only the second command replaces the sandbox-runtime test step. Direct package
+tests and default checks remain strict. CI (`CI` or `GITHUB_ACTIONS` set to a
+nonempty value other than `false` or `0`), publishing, planning and `--only`
+reject this flag. Builds, type checks, other packages, packing, registry lookups,
+upstream checks and startup E2E still run normally: this is not an offline mode.
+
+`pnpm run test:release` checks the selection and reporting logic without
+requiring a Linux tracer. The CI and publishing GitHub Actions workflows also require
+`pnpm run test:sandbox-trace` on Linux. This separate integration gate builds the package, traces both Bun
+groups and their descendants with strace, and rejects non-loopback targets.
+It requires working sandbox namespaces, socat, curl, ssh, Python 3 and the
+seccomp build tools. It does not enable the local flag for a release.
+
+The runner uses a temporary package copy and HOME, isolates control-fd in a
+separate Bun process, uses native per-file isolation where supported, and checks Linux prerequisites without changing kernel
+settings. It needs a writable temporary directory, `cc` on Linux and `nix-store`
+for Nix execution paths. The nested bubblewrap probe is diagnostic only. A
+missing listener or tool affects only cases requiring it. Uncertain dependencies
+are not skipped.
+
+The opted-in test step never probes or contacts the public Internet, even when
+a parent proxy is available. It clears inherited proxy variables in its private
+copy. Loopback fixtures still exercise routing, HTTP forwarding, CONNECT,
+allowlist denials and authentication. SSH configuration is checked without a
+remote handshake. A broken local proxy, an empty denial or a 502 is a failure.
+
+`POLICY SKIP` names each omitted public step. `ENV GAP` identifies missing
+local prerequisites. Counts are unique cases per category and a union across
+categories, not Bun's skip count. Native skips are not added to either count.
+A mixed case can pass its local assertions while omitting a public step.
+Only after all gates succeed does the final summary say `部分验证` when either
+category is nonempty. Probe errors, crashes, assertions and later gate failures
+still exit nonzero. Even zero environment gaps do not prove public connectivity.
+
+Before archive, validate the actual restricted runner and controlled capability
+fixtures. Defer the real zero-environment-gap comparison and full public checks
+to a capable host and strict CI; do not report them as passed based on fixtures.
+Run the two commands above only after **all** active changes are archived.
+
 ## Linux sandbox test prerequisites
 
 Both CI and publishing workflows explicitly run `scripts/ci-sandbox-setup.sh` on

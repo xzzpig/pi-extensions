@@ -6,7 +6,12 @@ import path from "node:path";
 import { createRequire } from "node:module";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { checkScripts, gatePackages } from "./release.mjs";
+import {
+  checkScripts,
+  gatePackages,
+  localSandboxMode,
+  runPackageChecks,
+} from "./release.mjs";
 import {
   planRelease,
   registryJson,
@@ -593,4 +598,73 @@ test("RPC 编译入口与声明不可缺少", () => {
   check(entries);
   for (const missing of entries)
     assert.throws(() => check(entries.filter((e) => e !== missing)), /RPC/);
+});
+
+test("local sandbox checks require explicit local full pack and reject mixed modes", () => {
+  const args = ["--pack", "--check-all", "--local-sandbox-checks"];
+  assert.equal(
+    localSandboxMode(args, { CI: "false", GITHUB_ACTIONS: "0" }),
+    true,
+  );
+  assert.equal(localSandboxMode(args.slice(0, 2), {}), false);
+  for (const env of [{ CI: "1" }, { GITHUB_ACTIONS: "true" }])
+    assert.throws(() => localSandboxMode(args, env), /forbidden/);
+  for (const flag of ["--publish", "--plan", "--dry-run", "--only"])
+    for (const mix of [
+      [flag, ...args],
+      [...args, flag],
+    ])
+      assert.throws(() => localSandboxMode(mix, {}), /forbidden/);
+  for (const missing of [0, 1])
+    assert.throws(() =>
+      localSandboxMode(
+        args.filter((_, i) => i !== missing),
+        {},
+      ),
+    );
+});
+test("only sandbox test is replaced in script order", () => {
+  for (const dir of ["pi-sandbox", "sandbox-runtime"])
+    for (const local of [false, true]) {
+      const p = pkg(dir, {
+        scripts: {
+          "build:seccomp": "cc",
+          build: "tsc",
+          typecheck: "tsc",
+          test: "bun test",
+          prepublishOnly: "build",
+        },
+      });
+      const actual = [];
+      runPackageChecks(
+        p,
+        undefined,
+        local ? () => actual.push("local") : undefined,
+        (_, args) => actual.push(args[1]),
+      );
+      assert.deepEqual(
+        actual,
+        checkScripts(p).map((step) =>
+          step === "test" && local && dir === "sandbox-runtime"
+            ? "local"
+            : step,
+        ),
+      );
+    }
+});
+
+test("a local runner failure is never retried as a strict or successful test", () => {
+  const p = pkg("sandbox-runtime", { scripts: { test: "bun test" } });
+  assert.throws(
+    () =>
+      runPackageChecks(
+        p,
+        undefined,
+        () => {
+          throw Error("runner failure");
+        },
+        () => assert.fail(),
+      ),
+    /runner failure/,
+  );
 });
