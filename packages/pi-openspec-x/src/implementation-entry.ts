@@ -649,6 +649,8 @@ export function registerImplementationEntry(
       ? await confirmOriginalWindow(event, goalId)
       : undefined;
     const assertBinding = () => {
+      if (durable.mode === "direct")
+        entry.explore?.assertDirectResume(sessionId);
       const logical = snapshot();
       launch?.assertCurrent();
       assertWindow?.();
@@ -820,13 +822,22 @@ export function registerImplementationEntry(
       throw new Error(
         "Focus the native Goal-X goal bound to this OpenSpec change before resuming.",
       );
-    const result = await service.request({
-      kind: "resume",
-      identity,
-      reason: "Explicit OpenSpec flow resume.",
-    });
-    if (!result.ok) throw new Error(result.reason);
-    return `Goal-X resumed ${durable.changeId} (${durable.mode}).`;
+    // The existing direct binding can resume without acquiring another lease.
+    // Restore the operator selection before native scheduling in either path.
+    const finish = await entry.explore?.begin(ctx);
+    try {
+      const result = await service.request({
+        kind: "resume",
+        identity,
+        reason: "Explicit OpenSpec flow resume.",
+      });
+      if (!result.ok) throw new Error(result.reason);
+      await finish?.(true);
+      return `Goal-X resumed ${durable.changeId} (${durable.mode}).`;
+    } catch (error) {
+      await finish?.(false);
+      throw error;
+    }
   }
 
   async function inspectReplan(changeId: string, ctx: ExtensionContext) {
@@ -1125,12 +1136,18 @@ export function registerImplementationEntry(
       throw new Error(
         "Planner cleanup is unconfirmed; the handoff did not start.",
       );
-    const lease = await entry.prepareResume(
-      source.changeId,
-      source.mode,
-      ctx,
-      new AbortController().signal,
-    );
+    const finish = await entry.explore?.begin(ctx);
+    const lease = await entry
+      .prepareResume(
+        source.changeId,
+        source.mode,
+        ctx,
+        new AbortController().signal,
+      )
+      .catch(async (error) => {
+        await finish?.(false);
+        throw error;
+      });
     let succeeded = false;
     try {
       const assertCurrent = () => {
@@ -1207,6 +1224,7 @@ export function registerImplementationEntry(
         throw new Error("The bound successor launch is unconfirmed.");
       records.confirmSuccessor(held);
       lease.activate();
+      await finish?.(true);
       succeeded = true;
       pi.sendMessage(
         {
@@ -1246,7 +1264,7 @@ export function registerImplementationEntry(
             `Could not recheck the interrupted successor: ${error instanceof Error ? error.message : String(error)}`,
           );
         } finally {
-          if (!(await lease.release()))
+          if (!(await lease.release().finally(() => finish?.(false))))
             notice(
               "The successor did not start and mode cleanup could not be confirmed.",
             );
@@ -1356,6 +1374,7 @@ export function registerImplementationEntry(
     };
     return {
       assertOwner,
+      beginClear: () => entry.explore?.begin(ctx, "cancel"),
       async release() {
         assertOwner();
         const restored = await entry.release(ctx, goal);

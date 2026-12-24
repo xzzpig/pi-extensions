@@ -131,11 +131,19 @@ export function registerProjectFlowCancel(
     binding: ProjectGoalBinding,
   ) => {
     assertOwner(): void;
+    beginClear?():
+      | Promise<((committed: boolean) => Promise<void>) | undefined>
+      | undefined;
     release(): Promise<boolean>;
   },
   inventory = registerCancelSubagentInventory(pi),
 ) {
-  function prepare(ctx: ExtensionContext, binding: ProjectGoalBinding) {
+  function prepare(
+    ctx: ExtensionContext,
+    binding: ProjectGoalBinding,
+    explicit = false,
+  ) {
+    let finish: ((committed: boolean) => Promise<void>) | undefined;
     const sid = ctx.sessionManager.getSessionId();
     const records = projectRecords(ctx.cwd);
     const owner = prepareClear(ctx, binding);
@@ -168,6 +176,7 @@ export function registerProjectFlowCancel(
         worktree =
           "changes in the goal's execution window were backed up and rolled back";
       assertCurrent();
+      if (explicit) finish = await owner.beginClear?.();
       if (!(await owner.release()))
         throw new Error(
           `Mode cleanup could not be confirmed; ${worktree}. The goal was not archived.`,
@@ -175,7 +184,11 @@ export function registerProjectFlowCancel(
       assertBinding();
       return true;
     };
-    return { beforeArchive, result: () => worktree };
+    return {
+      beforeArchive,
+      result: () => worktree,
+      finish: (committed: boolean) => finish?.(committed),
+    };
   }
 
   pi.events.on("pi-goal:before-native-workflow-clear:v1", (raw) => {
@@ -219,15 +232,17 @@ export function registerProjectFlowCancel(
       throw new Error(
         "Goal-X does not provide the supported bound clear capability.",
       );
-    const prepared = prepare(ctx, binding);
+    const prepared = prepare(ctx, binding, true);
     const request: GoalWorkflowClearRequest = {
       identity,
       beforeArchive: prepared.beforeArchive,
     };
-    const didArchive: boolean = await module.requestGoalWorkflowClear(
-      sid,
-      request,
-    );
+    let didArchive = false;
+    try {
+      didArchive = await module.requestGoalWorkflowClear(sid, request);
+    } finally {
+      await prepared.finish(didArchive);
+    }
     return didArchive
       ? `Goal-X archived the goal for ${binding.changeId}; ${prepared.result()}.`
       : "Cancel did not clear the bound goal.";

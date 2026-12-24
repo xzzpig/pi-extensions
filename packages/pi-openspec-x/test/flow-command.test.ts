@@ -40,7 +40,7 @@ function fixture(exploring = false) {
     },
     {
       explore,
-      exploring: () => exploring,
+      exploreTransition: () => exploring,
       planNew,
       replan,
       selectChange,
@@ -100,7 +100,7 @@ it("routes only current actions; management notices do not start the model", asy
   );
 });
 
-it("does not turn active exploration into planning or implementation", async () => {
+it("prevents a second transition while exploration is starting", async () => {
   const f = fixture(true);
   await f.run("plan");
   await f.run("plan change-a");
@@ -522,4 +522,28 @@ it.each([
   for (const fn of [f.plan, f.planNew, f.selectChange, f.replan, f.implement])
     expect(fn).not.toHaveBeenCalled();
   expect(f.sendMessage).toHaveBeenCalledOnce();
+});
+
+it("dispatches explicit transitions during discussion and rechecks the picker", async () => {
+  const f = fixture();
+  await f.run("explore compare");
+  f.isIdle.mockReturnValue(false);
+  await f.run("plan --agent change-a");
+  expect(f.planNew).not.toHaveBeenCalled();
+  await f.run("implement --direct change-a");
+  expect(f.implement).toHaveBeenCalledOnce();
+  await f.run("resume change-a");
+  await f.run("cancel change-a");
+  expect(f.resume).toHaveBeenCalledOnce();
+  expect(f.cancel).toHaveBeenCalledOnce();
+  f.isIdle.mockReturnValue(true);
+  f.selectChange.mockResolvedValue({
+    kind: "existing",
+    changeId: "change-a",
+    assertCurrent() {
+      throw new Error("stale selection");
+    },
+  });
+  await f.run("plan");
+  expect(f.plan).not.toHaveBeenCalled();
 });

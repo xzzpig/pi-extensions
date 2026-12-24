@@ -27,7 +27,10 @@ import {
 } from "../src/project-flow-status.ts";
 import { registerImplementationEntry } from "../src/implementation-entry.ts";
 import { registerFlowCommand } from "../src/flow-command.ts";
-import { getSandboxService } from "../../pi-sandbox/src/service.ts";
+import {
+  getSandboxService,
+  registerSandboxService,
+} from "../../pi-sandbox/src/service.ts";
 import { buildSandboxProfiles } from "../src/sandbox-profiles.ts";
 import { registerFlowExplore } from "../src/flow-explore.ts";
 import { CREATE_PLAN_CHANGE, registerPlanCreate } from "../src/plan-create.ts";
@@ -115,15 +118,35 @@ async function grantNativeSessionWrite(
 }
 
 test.each([
+  "handoff-approved",
+  "handoff-busy-research",
+  "handoff-busy-control",
+  "handoff-refused",
+  "handoff-skeleton",
+  "handoff-failed",
+  "handoff-changed",
+  "handoff-baseline",
+  "handoff-recovery",
+  "handoff-rollback",
+  "explore-plan-aborted",
+  "explore-queued-lost",
   "explore-prefix",
+  "explore-queued",
+  "explore-native",
+  "explore-native-control",
   "explore",
   "explore-input-handled",
   "explore-auth-failed",
   "explore-temp-default",
   "explore-named-override",
   "explore-profile-changed",
+  "explore-delayed",
   "explore-profile-reapplied",
   "explore-existing-planner",
+  "explore-existing-planner-replaced",
+  "explore-plan-busy",
+  "explore-plan-agent",
+  "explore-plan-reject",
   "explore-interrupted",
   "explore-switch-before-delivery",
   "explore-switch-running",
@@ -225,17 +248,22 @@ test.each([
       if (scenario === "blocked-handoff")
         records.beginReplan(binding, "previous-session");
     };
-    const focusedExplore = [
-      "explore-active",
-      "explore-paused",
-      "explore-keep",
-      "explore-dismiss",
-      "explore-headless",
-      "explore-changed-focus",
-      "explore-isolation-off",
-      "explore-bash-missing",
-      "explore-foreign-bash",
-    ].includes(scenario);
+    const auto = scenario.startsWith("explore-native");
+    const focusedExplore =
+      auto ||
+      [
+        "explore-active",
+        "explore-paused",
+        "explore-keep",
+        "explore-dismiss",
+        "explore-headless",
+        "explore-changed-focus",
+        "explore-isolation-off",
+        "explore-bash-missing",
+        "explore-foreign-bash",
+      ].includes(scenario);
+    const busyResearch = scenario.startsWith("handoff-busy-");
+    const handoff = scenario.startsWith("handoff-");
     const explores = scenario.startsWith("explore");
     const checkPrefix = scenario === "explore-prefix";
     const snapshots: Message[][] = [];
@@ -288,8 +316,10 @@ test.each([
       "specs/fixture.md": "Specification fixture\n",
     };
     if (
+      busyResearch ||
       scenario === "named-review" ||
-      scenario === "explore-existing-planner"
+      scenario.startsWith("explore-existing-planner") ||
+      scenario.startsWith("explore-plan-")
     ) {
       fs.mkdirSync(path.join(directory, "specs"), { recursive: true });
       fs.writeFileSync(path.join(directory, "requirements.md"), "已确认需求");
@@ -350,6 +380,8 @@ test.each([
         modelsStorePath: path.join(agentDir, "cache.json"),
       });
       let calls = 0;
+      const changedProfiles: (string | undefined)[] = [];
+      const nativeRuns: unknown[] = [];
       let beginSwitch!: () => void;
       const switchReady = new Promise<void>((resolve) => {
         beginSwitch = resolve;
@@ -493,7 +525,14 @@ test.each([
           },
         ],
         streamSimple(model, context) {
-          if (checkPrefix) snapshots.push(structuredClone(context.messages));
+          if (
+            scenario.startsWith("explore-plan-") ||
+            handoff ||
+            checkPrefix ||
+            auto ||
+            scenario.startsWith("explore-queued")
+          )
+            snapshots.push(structuredClone(context.messages));
           if (!calls) firstInput = JSON.stringify(context.messages);
           if (
             ["explore", "explore-active", "explore-paused"].includes(scenario)
@@ -503,7 +542,7 @@ test.each([
                 "Ground in the CLI first",
               ),
             );
-            expect(instructions).toHaveLength(1);
+            expect(instructions).toHaveLength(starts.length);
             expect(instructions[0]?.role).toBe("user");
             const body = JSON.stringify(instructions[0]?.content);
             for (const phrase of [
@@ -525,7 +564,7 @@ test.each([
               /OpenSpec exploration:|Do not create an OpenSpec change during exploration/,
             );
           }
-          if (explores || research || scenario === "research-retry")
+          if (handoff || explores || research || scenario === "research-retry")
             providerPolicies.push(
               getSandboxService(manager.getSessionId())?.getPolicySnapshot()
                 .selectedProfile,
@@ -598,6 +637,7 @@ test.each([
             next: Pick<typeof sdk.AgentSession.prototype, "sendUserMessage">,
           ) => Promise<void>)
         | undefined;
+      let signalSelection!: () => void;
       const loaderOptions = {
         noExtensions: true,
         noSkills: true,
@@ -616,17 +656,29 @@ test.each([
                   registerGoalCommands(core);
                   registerGoalEvents(core);
                   registerGoalTools(core);
+                  if (auto)
+                    pi.on("agent_settled", (e, ctx) => {
+                      const g = core.state.goal;
+                      if (!g) return;
+                      nativeRuns.push([
+                        e.aborted,
+                        g.status,
+                        g.scheduler?.used,
+                        g.usage.tokensUsed,
+                      ]);
+                      core.pauseActiveGoal(ctx);
+                    });
                   pi.registerCommand("fixture-focus", {
-                    description: "Create a non-autonomous native goal",
+                    description: "Create a native fixture goal",
                     async handler(_args, ctx) {
                       core.lifecycle.create(
                         {
                           objective: "Fixture goal",
-                          autoContinue: false,
+                          autoContinue: auto,
                           sisyphus: false,
                         },
                         ctx,
-                        false,
+                        auto,
                       );
                     },
                   });
@@ -701,7 +753,7 @@ test.each([
                 if (event.source === "extension") return { action: "handled" };
               });
             }
-            if (explores || scenario === "activation-lost") {
+            if (handoff || explores || scenario === "activation-lost") {
               pi.sendUserMessage = (content, options) => {
                 if (scenario === "explore-switch-before-delivery") {
                   const runInLaunch = AsyncLocalStorage.snapshot();
@@ -770,6 +822,12 @@ test.each([
             });
             pi.on("session_shutdown", () => unregisterResponder());
             const planner = registerPlanEntry(pi);
+            if (scenario.startsWith("explore-existing-planner"))
+              pi.events.on("pi-sandbox:profile-changed:v1", () => {
+                changedProfiles.push(
+                  getSandboxService(manager.getSessionId())?.getProfile(),
+                );
+              });
             registerNativePlanReviewTool(pi, planner);
             pi.events.on(SUBAGENT_DELEGATION_REQUEST_EVENT, (event) => {
               const request = event as SubagentDelegationRequest;
@@ -793,15 +851,21 @@ test.each([
               });
             });
             let cancel = scenario === "cancelled";
-            const explore = registerFlowExplore(pi);
+            const planNew = registerPlanCreate(
+              pi,
+              planner,
+              registerImplementationEntry(pi, planner).assertAgentCreation,
+            );
+            signalSelection = () =>
+              pi.events.emit("pi-sandbox:profile-changed:v1", {
+                sessionId: manager.getSessionId(),
+              });
+            const explore = registerFlowExplore(pi, planner);
+            planner.explore = explore;
             registerFlowCommand(pi, {
               explore: explore.start,
-              exploring: explore.isInProgress,
-              planNew: registerPlanCreate(
-                pi,
-                planner,
-                registerImplementationEntry(pi, planner).assertAgentCreation,
-              ),
+              exploreTransition: explore.isTransitioning,
+              planNew,
               selectChange: registerFlowChangeSelection(
                 pi,
                 createCurrentChangeReader(pi, planner),
@@ -861,13 +925,80 @@ test.each([
               );
               planning = () => planner.planning(ctx)?.changeId;
               releasePlanning = () => planner.release(ctx);
-              if (scenario === "explore-interrupted") ctx.abort();
+              if (
+                scenario === "explore-interrupted" &&
+                !calls &&
+                starts.length === 1
+              )
+                ctx.abort();
               if (cancel) {
                 cancel = false;
                 ctx.abort();
               }
             });
             pi.on("tool_result", async (event, ctx) => {
+              if (
+                scenario.startsWith("explore-queued") &&
+                event.toolCallId === "fixture-call-1"
+              ) {
+                await host.session.followUp("Queued discussion");
+                if (scenario === "explore-queued-lost") {
+                  const tools = pi.getAllTools();
+                  pi.getAllTools = () => tools.filter((t) => t.name !== "bash");
+                }
+              }
+              if (
+                (scenario === "explore-plan-busy" || busyResearch) &&
+                event.toolName === "bash" &&
+                !event.parentToolCallId
+              ) {
+                await host.session.prompt("/opsx:flow plan --agent new-change");
+                await host.session.prompt("/opsx:flow plan new-change");
+              }
+              if (
+                handoff &&
+                event.toolName === "bash" &&
+                event.parentToolCallId &&
+                !event.isError
+              ) {
+                if (scenario === "handoff-rollback") {
+                  const config = path.join(agentDir, "sandbox.json");
+                  const fixture = JSON.parse(fs.readFileSync(config, "utf8"));
+                  delete fixture.profiles.operator;
+                  fs.writeFileSync(config, JSON.stringify(fixture));
+                  fs.mkdirSync(path.join(directory, "requirements.md"));
+                }
+                if (scenario === "handoff-skeleton")
+                  fs.mkdirSync(path.join(directory, "requirements.md"));
+                if (scenario === "handoff-changed")
+                  await (
+                    await loadVersionedSandboxService(
+                      ctx.sessionManager.getSessionId(),
+                    )
+                  ).setProfile(undefined);
+              }
+              if (
+                scenario === "handoff-failed" &&
+                event.toolName === CREATE_PLAN_CHANGE
+              )
+                await host.session.followUp("After failure");
+              if (
+                scenario === "handoff-approved" &&
+                event.toolName === CREATE_PLAN_CHANGE &&
+                !event.isError
+              )
+                await host.session.followUp("After activation");
+              if (
+                scenario === "handoff-recovery" &&
+                event.toolName === CREATE_PLAN_CHANGE
+              ) {
+                const config = path.join(agentDir, "sandbox.json");
+                const fixture = JSON.parse(fs.readFileSync(config, "utf8"));
+                fixture.profiles["opsx-explore"] = {
+                  filesystem: { allowWrite: "bad" },
+                };
+                fs.writeFileSync(config, JSON.stringify(fixture));
+              }
               if (event.toolCallId === "fixture-call-1") {
                 if (finishGrant) expect(finishGrant()).toBe(true);
                 if (scenario === "research-bash-lost") {
@@ -1048,9 +1179,20 @@ test.each([
               },
               async select(title, options) {
                 if (title.includes("requirements.md")) {
+                  if (scenario === "handoff-baseline") {
+                    const service = await loadVersionedSandboxService(
+                      manager.getSessionId(),
+                    );
+                    expect(service.getProfile()).toBe("opsx-explore");
+                    await service.setProfile("operator");
+                    return "取消";
+                  }
                   if (scenario === "blocked-confirm") seedBinding();
                   if (research && calls === 1) return "提供反馈";
-                  return scenario === "refuse-body" ? "取消" : "确认写入";
+                  return scenario === "refuse-body" ||
+                    scenario === "handoff-refused"
+                    ? "取消"
+                    : "确认写入";
                 }
                 expect(title).toBe("Select an OpenSpec change");
                 expect(options.slice(0, 2)).toEqual([
@@ -1102,6 +1244,386 @@ test.each([
           )
             expect((await sandbox.setProfile("operator")).ok).toBe(true);
         }
+        if (scenario === "explore-delayed") {
+          const session = host.session;
+          requests.length = 0;
+          // Model Sandbox exposing a tentative name before its async refresh
+          // settles. The real host still delivers settled, input and context.
+          const sid = manager.getSessionId();
+          const original = sandbox!;
+          const initial = original.getPolicySnapshot();
+          let applied = initial.selectedProfile,
+            generation = initial.generation;
+          let pendingName: string | undefined,
+            failed = false;
+          let rollback!: () => void;
+          const delayed = new Promise<void>((resolve) => {
+            rollback = resolve;
+          });
+          const svc = {
+            ...original,
+            getProfile: () => pendingName ?? applied,
+            getPolicySnapshot: () => {
+              const actual = {
+                ...initial,
+                selectedProfile: applied,
+                generation,
+              };
+              return pendingName || failed
+                ? {
+                    ...actual,
+                    selectedProfile: pendingName ?? actual.selectedProfile,
+                    initialized: false,
+                    filesystemEnforced: false,
+                  }
+                : actual;
+            },
+            async setProfile(name: string | undefined) {
+              if (name !== "operator") {
+                failed = false;
+                applied = name;
+                generation++;
+                signalSelection();
+                return { ok: true };
+              }
+              pendingName = name;
+              await delayed;
+              pendingName = undefined;
+              failed = true;
+              signalSelection();
+              return { ok: false };
+            },
+          };
+          const dispose = registerSandboxService(sid, svc);
+          try {
+            await session.prompt("/opsx:flow explore Temporary profile");
+            await userDelivery;
+            await session.waitForIdle();
+            const pending = svc.setProfile("operator");
+            expect(svc.getProfile()).toBe("operator");
+            await session.extensionRunner.emit({
+              type: "agent_settled",
+              aborted: false,
+            });
+            rollback();
+            expect((await pending).ok).toBe(false);
+            expect(svc.getProfile()).toBe("opsx-explore");
+            expect(svc.getPolicySnapshot().filesystemEnforced).toBe(false);
+            await session.prompt("Without isolation");
+            expect(calls).toBe(1);
+            expect((await svc.setProfile("opsx-explore")).ok).toBe(true);
+            await session.prompt("After recovery");
+            expect(calls).toBe(2);
+            expect(
+              manager
+                .getBranch()
+                .filter(
+                  (r) =>
+                    r.type === "custom_message" &&
+                    r.customType === "pi-openspec-x/explore-instructions",
+                ),
+            ).toHaveLength(2);
+          } finally {
+            dispose();
+            registerSandboxService(sid, original);
+          }
+          return;
+        }
+        if (scenario.startsWith("explore-plan-")) {
+          const session = host.session;
+          requests.length = scenario === "explore-plan-busy" ? 1 : 0;
+          await session.prompt("/opsx:flow explore Before plan");
+          await userDelivery;
+          await session.waitForIdle();
+          if (scenario !== "explore-plan-busy") {
+            expect(sandbox?.getProfile()).toBe("opsx-explore");
+            await session.prompt("/opsx:flow status");
+            expect(sandbox?.getProfile()).toBe("opsx-explore");
+            if (scenario === "explore-plan-aborted") {
+              const config = path.join(agentDir, "sandbox.json");
+              const fixture = JSON.parse(fs.readFileSync(config, "utf8"));
+              fixture.profiles["opsx-planner"] = {
+                filesystem: { allowWrite: "bad" },
+              };
+              fs.writeFileSync(config, JSON.stringify(fixture));
+              await session.prompt("/opsx:flow plan new-change");
+              await userDelivery;
+              await session.waitForIdle();
+              expect(sandbox?.getProfile()).toBe("opsx-explore");
+              await session.prompt("After rejected startup");
+              const history = snapshots.at(-1)!;
+              expect(JSON.stringify(history)).toContain("OPSX PLAN START");
+              expect(JSON.stringify(history)).toContain(
+                "After rejected startup",
+              );
+              expect(
+                JSON.stringify(history).split("OpenSpec exploration: discuss"),
+              ).toHaveLength(3);
+              expect(JSON.stringify(history.at(-1))).toContain(
+                "OpenSpec exploration: discuss",
+              );
+              return;
+            }
+            if (scenario === "explore-plan-reject") {
+              const runner = session.extensionRunner;
+              runner.setUIContext(
+                { ...runner.getUIContext(), select: async () => undefined },
+                "rpc",
+              );
+              await session.prompt("/opsx:flow plan");
+              expect(sandbox?.getProfile()).toBe("opsx-explore");
+              await session.prompt("Still exploring");
+              expect(
+                JSON.stringify(snapshots.at(-1)).split(
+                  "Ground in the CLI first",
+                ),
+              ).toHaveLength(3);
+              return;
+            }
+            await session.prompt("/opsx:flow plan --agent new-change");
+            await session.waitForIdle();
+          }
+          expect(
+            providerPolicies.at(-1),
+            JSON.stringify(manager.getBranch().slice(-2)).slice(-300),
+          ).toBe("opsx-planner");
+          expect(
+            JSON.stringify(snapshots.at(-1)).split(
+              "OpenSpec exploration: discuss",
+            ),
+          ).toHaveLength(2);
+          expect(await releasePlanning?.()).toBe(true);
+          expect(sandbox?.getProfile()).toBe("operator");
+          return;
+        }
+        if (busyResearch) {
+          const session = host.session;
+          await sandbox!.setProfile("operator");
+          requests.length = 0;
+          if (scenario === "handoff-busy-research") {
+            await session.prompt("/opsx:flow explore Before research");
+            await userDelivery;
+            await session.waitForIdle();
+          }
+          requests[calls] = {
+            name: "bash",
+            arguments: { command: "echo research" },
+          };
+          await session.prompt("/opsx:flow plan fresh-plan");
+          await session.waitForIdle();
+          expect(providerPolicies.slice(-3)).toEqual([
+            "opsx-explore",
+            "opsx-explore",
+            "opsx-planner",
+          ]);
+          expect(planning?.()).toBe("new-change");
+          expect(JSON.stringify(snapshots.at(-1))).toContain("OPSX PLAN START");
+          expect(await releasePlanning?.()).toBe(true);
+          expect(sandbox?.getProfile()).toBe("operator");
+          return;
+        }
+        if (handoff) {
+          const session = host.session;
+          await sandbox!.setProfile("operator");
+          requests.length = 0;
+          await session.prompt("/opsx:flow explore Before creation");
+          await userDelivery;
+          await session.waitForIdle();
+          expect(sandbox?.getProfile()).toBe("opsx-explore");
+          requests[calls] = request;
+          if (scenario === "handoff-approved")
+            requests[calls + 2] = {
+              name: "bash",
+              arguments: { command: "echo planner-query-ok" },
+            };
+          if (scenario === "handoff-recovery") fs.mkdirSync(directory);
+          if (scenario === "handoff-failed") {
+            fs.mkdirSync(directory);
+            requests[calls + 2] = review;
+          }
+          await session.prompt("/opsx:flow plan");
+          await session.waitForIdle();
+          if (scenario === "handoff-baseline") {
+            expect(sandbox?.getProfile()).toBe("operator");
+            await session.prompt("Manual exit");
+            expect(providerPolicies.at(-1)).toBe("operator");
+            expect(
+              JSON.stringify(snapshots.at(-1)).split(
+                "OpenSpec exploration: discuss",
+              ),
+            ).toHaveLength(2);
+            return;
+          }
+          if (
+            scenario === "handoff-recovery" ||
+            scenario === "handoff-rollback"
+          ) {
+            if (scenario === "handoff-rollback") {
+              expect(sandbox?.getProfile()).toBe("opsx-planner");
+              expect(pickerNotifications.join(" ")).toContain(
+                "Target policy cleanup",
+              );
+            }
+            const before = calls;
+            await session.prompt("No unprotected request");
+            expect(calls, JSON.stringify(pickerNotifications)).toBe(before);
+            expect(pickerNotifications.join(" ")).toContain("recovery failed");
+            if (scenario === "handoff-rollback") {
+              const residual = sandbox!.getPolicySnapshot();
+              expect((await sandbox!.setProfile("missing")).ok).toBe(false);
+              expect(sandbox!.getPolicySnapshot()).toEqual(residual);
+              await session.prompt("Still blocked after invalid selection");
+              expect(calls).toBe(before);
+              expect((await sandbox!.setProfile(undefined)).ok).toBe(true);
+              await session.prompt("After verified manual selection");
+              expect(calls).toBe(before + 1);
+              expect(providerPolicies.at(-1)).toBeUndefined();
+            }
+            return;
+          }
+          const approved = scenario === "handoff-approved";
+          const changed = scenario === "handoff-changed";
+          const creation = results.find((r) => r.tool === CREATE_PLAN_CHANGE);
+          if (scenario === "handoff-refused")
+            expect(creation?.output).toContain("已取消");
+          else expect(creation?.error).toBe(!approved);
+          if (scenario === "handoff-skeleton")
+            expect(fs.existsSync(path.join(directory, ".openspec.yaml"))).toBe(
+              true,
+            );
+          const expected = approved
+            ? "opsx-planner"
+            : changed
+              ? undefined
+              : "opsx-explore";
+          expect(sandbox?.getProfile()).toBe(expected);
+          if (approved) {
+            const first = snapshots.findIndex((ms) =>
+              JSON.stringify(ms).includes("After activation"),
+            );
+            expect(first).toBeGreaterThan(0);
+            expect(providerPolicies[first]).toBe("opsx-planner");
+            expect(
+              JSON.stringify(snapshots[first]).split(
+                "OpenSpec exploration: discuss",
+              ),
+            ).toHaveLength(2);
+            const query = results.findLast((r) => r.tool === "bash");
+            expect(query?.output).toContain("planner-query-ok");
+            expect(query?.error).toBe(false);
+          }
+          if (scenario === "handoff-failed") {
+            expectBlockedWorkflowTool(
+              manager.getBranch(),
+              OPSX_REVIEW_SPEC_TOOL,
+            );
+            const first = snapshots.findIndex((ms) =>
+              JSON.stringify(ms).includes("After failure"),
+            );
+            expect(first).toBeGreaterThan(0);
+            expect(providerPolicies[first]).toBe("opsx-explore");
+            const seen = (i: number) =>
+              JSON.stringify(snapshots[i]).split(
+                "OpenSpec exploration: discuss",
+              ).length - 1;
+            expect([seen(first - 1), seen(first), seen(first + 1)]).toEqual([
+              1, 2, 2,
+            ]);
+            expect(
+              snapshots[first + 1]?.slice(0, snapshots[first]!.length),
+            ).toStrictEqual(snapshots[first]);
+            expect(providerPolicies.at(-1)).toBe("opsx-explore");
+          }
+          const notes = () =>
+            JSON.stringify(snapshots.at(-1)).split("Ground in the CLI first")
+              .length - 1;
+          const prior = notes();
+          await session.prompt("After creation");
+          expect(notes()).toBe(prior + Number(!approved && !changed));
+          expect(providerPolicies.at(-1)).toBe(expected);
+          if (approved) {
+            expect(await releasePlanning?.()).toBe(true);
+            expect(sandbox?.getProfile()).toBe("operator");
+          }
+          return;
+        }
+        if (auto) {
+          requests.length = 0;
+          const session = host.session;
+          if (scenario === "explore-native") {
+            await session.prompt("/opsx:flow explore Before native");
+            await userDelivery;
+            await session.waitForIdle();
+          }
+          await session.prompt("/fixture-focus");
+          const before = calls;
+          await session.prompt("/goal-focus");
+          await vi.waitFor(() => expect(nativeRuns).toHaveLength(1), {
+            timeout: 4000,
+          });
+          await session.waitForIdle();
+          expect(calls).toBe(before + 1);
+          expect(nativeRuns).toEqual([[false, "active", 1, 2]]);
+          expect(
+            JSON.stringify(snapshots.at(-1)).split("Ground in the CLI first")
+              .length - 1,
+          ).toBe(before);
+          expect(sandbox?.getProfile()).toBe(
+            before ? "opsx-explore" : "operator",
+          );
+          return;
+        }
+        if (scenario.startsWith("explore-queued")) {
+          requests.length = 1;
+          requests[2] = review;
+          await host.session.prompt("/opsx:flow explore Queue discussion");
+          await userDelivery;
+          await host.session.waitForIdle();
+          expect(starts).toEqual(["Queue discussion"]);
+          if (scenario === "explore-queued-lost") {
+            expect(JSON.stringify(manager.getBranch())).toContain(
+              "Queued discussion",
+            );
+            expect(JSON.stringify(snapshots)).not.toContain(
+              "Queued discussion",
+            );
+            expect(snapshots.length).toBe(2);
+            return;
+          }
+          expect(
+            snapshots.map(
+              (messages) =>
+                JSON.stringify(messages).split("Ground in the CLI first")
+                  .length - 1,
+            ),
+          ).toEqual([1, 1, 2, 2]);
+          expect(JSON.stringify(snapshots[2])).toContain("Queued discussion");
+          expectBlockedWorkflowTool(manager.getBranch(), OPSX_REVIEW_SPEC_TOOL);
+          await host.session.extensionRunner.emit({
+            type: "session_tree",
+            oldLeafId: null,
+            newLeafId: null,
+          });
+          expect(sandbox?.getProfile()).toBe("operator");
+          await host.session.prompt("After tree");
+          expect(providerPolicies.at(-1)).toBe("operator");
+          await host.session.prompt("/opsx:flow explore Before shutdown");
+          await userDelivery;
+          await host.session.waitForIdle();
+          expect(sandbox?.getProfile()).toBe("opsx-explore");
+          await host.session.extensionRunner.emit({
+            type: "session_shutdown",
+            reason: "reload",
+          });
+          expect(sandbox?.getProfile()).toBe("operator");
+          await host.session.extensionRunner.emit({
+            type: "session_start",
+            reason: "reload",
+          });
+          await host.session.prompt("After restart");
+          expect(providerPolicies.at(-1)).toBe("operator");
+          return;
+        }
         if (checkPrefix) {
           const session = host.session;
           const skills = () =>
@@ -1134,7 +1656,7 @@ test.each([
             await session.prompt(`/opsx:flow explore ${topic}`);
             await userDelivery;
             await session.waitForIdle();
-            expect(sandbox!.getProfile()).toBe("operator");
+            expect(sandbox!.getProfile()).toBe("opsx-explore");
           };
           const topic = "Compare  alternatives";
           requests[calls] = {
@@ -1144,12 +1666,15 @@ test.each([
           await explore(topic);
           await session.prompt("Ordinary follow-up");
           await explore("Another exploration");
+          await sandbox!.setProfile("operator");
+          await session.prompt("Outside explore");
           expect(providerPolicies.slice(2)).toEqual([
             "operator",
             "opsx-explore",
             "opsx-explore",
-            "operator",
             "opsx-explore",
+            "opsx-explore",
+            "operator",
           ]);
           expect(skills()).toEqual(frozen);
           const rounds = snapshots.slice(2);
@@ -1164,7 +1689,7 @@ test.each([
             const methods = appended.filter((m) =>
               JSON.stringify(m.content).includes("Ground in the CLI first"),
             );
-            expect(methods).toHaveLength(i === 1 || i === 4 ? 1 : 0);
+            expect(methods).toHaveLength([1, 3, 4].includes(i) ? 1 : 0);
           }
           const branch = manager.getBranch();
           const notes = branch.filter(
@@ -1172,7 +1697,7 @@ test.each([
               row.type === "custom_message" &&
               row.customType === "pi-openspec-x/explore-instructions",
           );
-          expect(notes).toHaveLength(2);
+          expect(notes).toHaveLength(3);
           expect(notes[0]).toMatchObject({
             display: false,
             content: expect.stringContaining("expire when this run ends"),
@@ -1263,9 +1788,9 @@ test.each([
           }
           expect(planning?.()).toBeUndefined();
           expect(delegated).toBe(0);
-          expect(implementationAttempts).toBe(0);
+          expect(implementationAttempts).toBe(1);
           expect(JSON.stringify(manager.getBranch())).toContain(
-            "Finish OpenSpec exploration before starting or changing a flow.",
+            "Unexpected implementation start",
           );
           expect(reviewRequests).toEqual([]);
           expect(snapshot()).toEqual(originalGoals);
@@ -1273,11 +1798,11 @@ test.each([
           expect(
             fs.readFileSync(path.join(agentDir, "sandbox.json"), "utf8"),
           ).toBe(originalConfig);
-          expect(sandbox!.getProfile()).toBe("operator");
+          expect(sandbox!.getProfile()).toBe("opsx-explore");
           expect(errors).toEqual([]);
           return;
         }
-        if (scenario === "explore-existing-planner") {
+        if (scenario.startsWith("explore-existing-planner")) {
           // Finish the planner's first round with no tools, but keep its mode.
           const exploreRequests = requests.splice(0);
           await host.session.prompt("/opsx:flow plan new-change");
@@ -1298,7 +1823,7 @@ test.each([
           expect(providerPolicies.slice(1)).toEqual(
             Array(exploreRequests.length + 1).fill("opsx-explore"),
           );
-          expect(sandbox!.getProfile()).toBe("opsx-planner");
+          expect(sandbox!.getProfile()).toBe("opsx-explore");
           expect(sandbox!.getPolicySnapshot().generation).toBeGreaterThan(
             before.generation,
           );
@@ -1315,6 +1840,22 @@ test.each([
           ).toBe(false);
           expect(reviewRequests).toEqual([]);
           expect(errors).toEqual([]);
+          const replacement = scenario.endsWith("-replaced");
+          if (replacement) await sandbox!.setProfile(undefined);
+          changedProfiles.length = 0;
+          const beforeExit = sandbox!.getPolicySnapshot().generation;
+          await host.session.extensionRunner.emit({
+            type: "session_before_fork",
+            entryId: "fixture",
+            position: "at",
+          });
+          expect(sandbox!.getProfile()).toBe(
+            replacement ? undefined : "operator",
+          );
+          expect(changedProfiles).toEqual(replacement ? [] : ["operator"]);
+          expect(
+            sandbox!.getPolicySnapshot().generation,
+          ).toBeGreaterThanOrEqual(beforeExit);
           return;
         }
         if (focusedExplore) {
@@ -1363,7 +1904,13 @@ test.each([
           await session.prompt("/opsx:flow explore Path  with  spacing?");
           await session.waitForIdle();
           expect(selections).toBe(scenario === "explore-headless" ? 0 : 1);
-          expect(sandbox?.getProfile()).toBe(sandbox ? "operator" : undefined);
+          expect(sandbox?.getProfile()).toBe(
+            ["explore-active", "explore-paused"].includes(scenario)
+              ? "opsx-explore"
+              : sandbox
+                ? "operator"
+                : undefined,
+          );
           if (deniedExplore) {
             expect(JSON.stringify(manager.getBranch())).toContain(
               scenario === "explore-bash-missing"
@@ -1396,6 +1943,44 @@ test.each([
             expect(JSON.stringify(manager.getBranch())).toContain(
               "OpenSpec exploration does not authorize workflow operations.",
             );
+            await session.prompt("/goal-focus");
+            const baseline = snapshot();
+            const refocused = control.getIdentity();
+            const previousCalls = calls;
+            const warnings: string[] = [];
+            runner.setUIContext(
+              {
+                ...runner.getUIContext(),
+                notify: (message) => {
+                  warnings.push(message);
+                },
+                async select(_title, options) {
+                  selections++;
+                  if (selections === 2) return options[0];
+                  if (selections === 3 && scenario === "explore-active")
+                    await session.prompt("/fixture-focus");
+                  return options[1];
+                },
+              },
+              "rpc",
+            );
+            await session.prompt("/opsx:flow explore Declined");
+            await session.prompt("Blocked while focused");
+            expect(warnings.join(" ")).toContain("/goal-unfocus");
+            await session.prompt("/opsx:flow status");
+            expect(calls).toBe(previousCalls);
+            expect(snapshot()).toEqual(baseline);
+            expect(control.getIdentity()).toEqual(refocused);
+            await session.prompt("/opsx:flow explore Retry");
+            await session.waitForIdle();
+            expect(sandbox?.getProfile()).toBe("opsx-explore");
+            if (scenario === "explore-active") {
+              expect(control.getIdentity()?.goalId).not.toBe(focus.goalId);
+              expect(starts).toHaveLength(1);
+            } else {
+              expect(control.getFocus?.()).toBeNull();
+              expect(starts).toEqual(["Path  with  spacing?", "Retry"]);
+            }
           } else {
             expect(calls).toBe(0);
             expect(starts).toEqual([]);
@@ -1706,6 +2291,11 @@ test.each([
         expect(starts).toHaveLength(1);
         if (scenario === "explore-restore-refused") {
           expect(sandbox!.getProfile()).toBe("opsx-explore");
+          await host.session.extensionRunner.emit({
+            type: "session_before_fork",
+            entryId: "fixture",
+            position: "at",
+          });
           expect(notices).toEqual(
             expect.arrayContaining([
               expect.stringContaining(
@@ -1718,15 +2308,17 @@ test.each([
           await userDelivery;
           await host.session.waitForIdle();
           expect(starts).toEqual(["Path  with  spacing?", "Explicit retry"]);
-          expect(sandbox!.getProfile()).toBeUndefined();
+          expect(sandbox!.getProfile()).toBe("opsx-explore");
           return;
         }
         if (explores)
           expect(sandbox?.getProfile()).toBe(
-            scenario === "explore-profile-changed" ? undefined : "operator",
+            scenario === "explore-profile-changed" ? undefined : "opsx-explore",
           );
         if (scenario === "explore-interrupted") {
           expect(calls).toBe(0);
+          await host.session.prompt("Continue after Esc");
+          expect(providerPolicies.at(-1)).toBe("opsx-explore");
           return;
         }
         if (scenario === "named-review" || scenario === "success") {

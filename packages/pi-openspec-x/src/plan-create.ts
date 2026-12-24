@@ -35,12 +35,13 @@ const INSTRUCTIONS = `Start formal OpenSpec planning from this conversation. ${f
 
 type Planner = Pick<
   ReturnType<typeof registerPlanEntry>,
-  "assertCanCreate" | "createInRun"
+  "assertCanCreate" | "createInRun" | "explore" | "endResearch"
 >;
 interface Permit extends ResearchPolicy {
   running: Set<string>;
   handoff: boolean;
   restore?: Promise<void>;
+  finishExplore?: (committed: boolean) => Promise<void>;
   waitForIdle: () => Promise<void>;
   selecting: boolean;
   requestedId?: string;
@@ -246,12 +247,21 @@ export function registerPlanCreate(
         "warning",
       );
     } finally {
-      if (permits.get(permit.id) === permit) permits.delete(permit.id);
+      if (permits.get(permit.id) === permit) {
+        permits.delete(permit.id);
+        await permit.finishExplore?.(permit.activated);
+      }
     }
   }
   const clear = async (_event: unknown, ctx: ExtensionContext) => {
     const permit = permits.get(sid(ctx));
     if (permit) await release(permit, ctx);
+  };
+  // The planner context hook runs first. Return a live research permit before
+  // a queued startup takes a policy snapshot, not when the whole run settles.
+  planner.endResearch = async (ctx) => {
+    const permit = permits.get(sid(ctx));
+    if (permit && !permit.activated) await release(permit, ctx);
   };
   // Provider retries continue after agent_end without a new start hook.
   pi.on("agent_settled", clear);
@@ -299,7 +309,7 @@ export function registerPlanCreate(
       await release(permit, ctx);
     }
   });
-  pi.on("context", (event, ctx) => {
+  pi.on("context", async (event, ctx) => {
     const id = sid(ctx);
     const permit = permits.get(id);
     const latestInput = event.messages.findLast(
@@ -310,8 +320,10 @@ export function registerPlanCreate(
     if (
       permit?.live &&
       (latestInput?.role !== "custom" || latestInput.details !== permit.token)
-    )
+    ) {
       permit.live = false;
+      if (permit.activated || permit.finishExplore) await release(permit, ctx);
+    }
     return {
       messages: event.messages.filter(
         (message) =>
@@ -414,6 +426,7 @@ export function registerPlanCreate(
         permit.agentPlanning,
       );
       permit.activated = true;
+      await permit.finishExplore?.(true);
       return {
         content: [
           {
@@ -467,7 +480,12 @@ export function registerPlanCreate(
           throw new Error("OpenSpec creation context changed.");
       }
       const service = await loadVersionedSandboxService(id);
-      await acquireResearch(pi, permit, service);
+      permit.finishExplore = await planner.explore?.begin(ctx, "research");
+      await acquireResearch(
+        pi,
+        permit,
+        planner.explore?.ownedService(id, service) ?? service,
+      );
       if (
         !ctx.isIdle() ||
         sid(ctx) !== id ||

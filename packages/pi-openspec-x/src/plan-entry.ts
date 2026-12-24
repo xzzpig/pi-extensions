@@ -1,3 +1,4 @@
+import type { registerFlowExplore } from "./flow-explore.ts";
 import { withPlanMessage } from "./plan-message.ts";
 import { protectRequirements } from "./sandbox-profiles.ts";
 import { writeInitialRequirements } from "./requirements.ts";
@@ -328,6 +329,8 @@ export function registerPlanEntry(
         else await entry.releaseGuard();
         entry.releaseGuard = undefined;
       }
+      if (transaction && options.keepOperatorPolicy)
+        await runtime.explore?.releaseCovered(entry.id, transaction);
       const lease = transaction?.currentLease();
       const offer = options.keepOperatorPolicy
         ? transaction?.keepSelectionOffer(options.preserveIdentity)
@@ -421,7 +424,7 @@ export function registerPlanEntry(
           flowInstanceId: entry.token,
           contextEpoch: 0,
         }),
-        service: sandbox,
+        service: runtime.explore?.ownedService(entry.id, sandbox) ?? sandbox,
         readIdentity: () => readSessionRole(ctx),
         writeIdentity: (identity) => {
           assertPolicyContext(identity !== restrictedRole);
@@ -444,6 +447,8 @@ export function registerPlanEntry(
       entry.releaseGuard = entry.transaction
         ? await entry.transaction.withWriteGuard(guard)
         : await guard();
+      if (entry.mode === "direct" && entry.releaseGuard)
+        runtime.explore?.acceptDirectGuard(entry.id, file);
       assertPolicyContext();
       if (entry.transaction && !entry.transaction.hasValidLease())
         throw new Error("Sandbox policy changed while protecting requirements");
@@ -614,6 +619,10 @@ export function registerPlanEntry(
         ? undefined
         : { messages };
     }
+    // Later context handlers still run after abort; do not reclassify this
+    // exact latest-user delivery as a discussion question on rollback.
+    if (deliveredInputs.some((text) => queuedInputs.get(text) === "follow-up"))
+      runtime.explore?.markFormalDelivery(id);
     for (const text of deliveredInputs) queuedInputs.delete(text);
     if (deliveredInputs.length !== 1) {
       ctx.abort();
@@ -653,11 +662,15 @@ export function registerPlanEntry(
       return;
     }
     entry.state = "entering";
+    let finish: ((committed: boolean) => Promise<void>) | undefined;
     try {
       assertContext(ctx, entry);
       if (options.implementationActive?.(ctx))
         throw new Error("An implementation is already active.");
       entry.implementation?.assertReviewed(ctx);
+      await runtime.endResearch?.(ctx);
+      finish = await runtime.explore?.begin(ctx);
+      assertContext(ctx, entry);
       const previous = entry.previousPlan;
       if (previous) {
         assertContext(ctx, previous);
@@ -689,6 +702,7 @@ export function registerPlanEntry(
         run.planner = entry;
       }
       activate(entry);
+      await finish?.(true);
       return {
         messages: [
           ...messages,
@@ -699,6 +713,7 @@ export function registerPlanEntry(
     } catch (error) {
       ctx.abort();
       await release(entry, { preserveIdentity: entry.expired });
+      await finish?.(false);
       report(
         `OpenSpec ${entry.implementation ? "implementation" : "plan"} aborted: ${error instanceof Error ? error.message : "startup failed"}`,
       );
@@ -715,7 +730,29 @@ export function registerPlanEntry(
       );
   }
 
-  return {
+  const runtime = {
+    explore: undefined as ReturnType<typeof registerFlowExplore> | undefined,
+    endResearch: undefined as
+      | ((ctx: ExtensionContext) => Promise<void>)
+      | undefined,
+    coveredMode(ctx: ExtensionContext) {
+      const entry = activeEntry(ctx.sessionManager.getSessionId());
+      if (
+        entry?.state !== "active" ||
+        !matchesBranch(ctx, entry, false) ||
+        !entry.transaction?.hasValidLease()
+      )
+        return;
+      return entry.transaction;
+    },
+    isStartup(id: string, text: unknown) {
+      const entry = entries.get(id);
+      return (
+        typeof text === "string" &&
+        queuedInputs.has(text) &&
+        (entry?.text === text || entry?.supplement?.text === text)
+      );
+    },
     assertCanCreate,
     createInRun(
       ctx: PlanContext,
@@ -930,4 +967,5 @@ export function registerPlanEntry(
       return release(entry, { keepOperatorPolicy: true });
     },
   };
+  return runtime;
 }

@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.5.0 — 2026-12-24
+
+### Breaking Changes
+
+- `/opsx:flow explore` now stays active across replies and Esc interruptions in the current session. If you relied on the previous Sandbox profile returning automatically, use `/sandbox-profile <previous-profile>` (or `/sandbox-profile none` if no profile was selected) before resuming ordinary work. Esc stops the current reply, not exploration.
+- **Changed:** Ask follow-up questions directly or repeat `explore` with a new topic. A successful `plan`, `implement`, `resume` or `cancel` ends exploration. Checking `status`, dismissing a picker or declining a new plan does not.
+
 ## 0.4.8 — 2026-12-22
 
 - Cancellation and plan review now use shared event helpers. Stop requests still require a separate exit check, and review progress and results stay scoped to the original delegation.

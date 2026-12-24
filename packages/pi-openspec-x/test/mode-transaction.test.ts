@@ -379,3 +379,22 @@ test("cleanup restores the still-owned policy without writing a replaced role", 
   expect(f.writes).toEqual(["opsx-planner"]);
   expect(f.tx.currentLease()).toBeUndefined();
 });
+
+test.each(["plan", "agent"] as const)(
+  "joint %s cleanup does not reauthorize the intermediate profile",
+  async (mode) => {
+    const f = fixture();
+    await f.tx.enter(mode);
+    const lease = f.tx.currentLease()!;
+    await f.service.setProfile("opsx-explore");
+    expect(f.tx.hasValidLease()).toBe(false);
+    await f.service.setProfile(lease.baselinePolicy.selectedProfile);
+    expect(f.tx.hasValidLease()).toBe(false);
+    expect(
+      await f.tx.release({ keepSelection: f.tx.keepSelectionOffer() }),
+    ).toMatchObject({ ok: true, keptPolicy: true });
+    expect(f.selections.slice(1)).toEqual(["opsx-explore", "operator"]);
+    expect(f.tx.currentLease()).toBeUndefined();
+    expect(f.identity()).toBe("operator-role");
+  },
+);

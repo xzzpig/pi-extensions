@@ -21,7 +21,7 @@ type ReadOrManage = (
   changeId?: string,
 ) => Promise<string>;
 interface FlowActions {
-  exploring?(ctx: ExtensionCommandContext): boolean;
+  exploreTransition?(ctx: ExtensionCommandContext): boolean;
   explore?(topic: string, ctx: ExtensionCommandContext): void | Promise<void>;
   replan?(
     changeId: string,
@@ -104,14 +104,9 @@ function readStatus(
   return actions.status(ctx, changeId);
 }
 
-function assertNotExploring(
-  actions: FlowActions,
-  ctx: ExtensionCommandContext,
-) {
-  if (actions.exploring?.(ctx))
-    throw new Error(
-      "Finish OpenSpec exploration before starting or changing a flow.",
-    );
+function assertCanSwitch(actions: FlowActions, ctx: ExtensionCommandContext) {
+  if (actions.exploreTransition?.(ctx))
+    throw new Error("OpenSpec exploration is still switching modes.");
 }
 
 type TargetedCommand = Extract<
@@ -143,7 +138,7 @@ async function runTargeted(
     try {
       selection = await actions.selectChange(ctx, allowNew);
       if (!selection) return;
-      assertNotExploring(actions, ctx);
+      assertCanSwitch(actions, ctx);
       // This re-read must be synchronous at the handoff, not a resolved
       // snapshot from before the selection promise settled.
       selection.assertCurrent();
@@ -224,7 +219,7 @@ export function registerFlowCommand(
           await actions.explore(command.topic, ctx);
           return;
         }
-        if (command.kind !== "status") assertNotExploring(actions, ctx);
+        if (command.kind !== "status") assertCanSwitch(actions, ctx);
         if (command.kind === "plan" || command.kind === "implement") {
           await runTargeted(command, ctx, actions, (text, level) => {
             if (ctx.hasUI) ctx.ui.notify(text, level);

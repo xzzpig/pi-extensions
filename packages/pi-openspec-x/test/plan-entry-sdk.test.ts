@@ -1,3 +1,6 @@
+import { loadVersionedSandboxService } from "../src/dependencies.ts";
+import { buildSandboxProfiles } from "../src/sandbox-profiles.ts";
+import { KEEP_WORKTREE } from "../src/project-flow-rollback.ts";
 import { fileURLToPath } from "node:url";
 import { createHash } from "node:crypto";
 import { shouldDeferGoalAutoContinue } from "../../pi-goal-x/extensions/goal-auto-continue-gate.ts";
@@ -1383,6 +1386,10 @@ test.each([
 
 test.each([
   "direct",
+  "explore-direct",
+  "explore-direct-fresh",
+  "explore-direct-changed",
+  "explore-agent",
   "direct-during-supplement",
   "direct-during-revising-supplement",
   "direct-during-supplement-before-context",
@@ -1402,6 +1409,11 @@ test.each([
     );
     const fixtureGoals: string[] = [];
     const goalDir = path.join(cwd, "goals");
+    const nested = scenario.startsWith("explore-");
+    const sandboxEntry = path.resolve(
+      import.meta.dirname,
+      "../../pi-sandbox/index.ts",
+    );
     const replans = scenario.endsWith("replan-probe");
     const duringSupplement = scenario.startsWith("direct-during-");
     const beforeContext = scenario.endsWith("-before-context");
@@ -1409,6 +1421,18 @@ test.each([
     try {
       const agentDir = path.join(cwd, "agent");
       fs.mkdirSync(agentDir);
+      if (nested) {
+        vi.stubEnv("PI_CODING_AGENT_DIR", agentDir);
+        fs.writeFileSync(
+          path.join(agentDir, "sandbox.json"),
+          JSON.stringify({
+            enabled: true,
+            network: { disabled: true },
+            filesystem: { allowWrite: [cwd] },
+            profiles: { operator: { filesystem: { allowWrite: [cwd] } } },
+          }),
+        );
+      }
       fs.mkdirSync(path.join(cwd, ".pi"));
       fs.writeFileSync(
         path.join(cwd, ".pi/pi-goal-x-settings.json"),
@@ -1456,6 +1480,7 @@ test.each([
         },
       });
       const verified =
+        nested ||
         scenario === "agent" ||
         scenario === "direct" ||
         scenario === "unresumed" ||
@@ -1501,11 +1526,23 @@ test.each([
         modelsStorePath: path.join(agentDir, "cache.json"),
       });
       const mode =
+        scenario === "explore-agent" ||
         scenario === "agent" ||
         scenario === "agent-off" ||
         scenario === "agent-replan-probe"
           ? "agent"
           : "direct";
+      let live:
+        | Awaited<ReturnType<typeof loadVersionedSandboxService>>
+        | undefined;
+      let discussing = false;
+      const selections: (string | undefined)[] = [];
+      let releaseResume!: () => void;
+      const waitResume = new Promise<void>((resolve) => {
+        releaseResume = resolve;
+      });
+      let preparing = false;
+      let pendingProbe: Promise<{ block?: boolean } | undefined> | undefined;
       let profile = "operator",
         generation = 0,
         calls = 0,
@@ -1566,7 +1603,9 @@ test.each([
           },
         ],
         streamSimple(model, context) {
-          calls++;
+          if (live) profile = live.getProfile() ?? "";
+          if (discussing) expect(profile).toBe("opsx-explore");
+          else calls++;
           if (captureSuccessor && !successorInput)
             successorInput = JSON.stringify(context.messages);
           if (planningReplan && !firstReplanInput)
@@ -1577,7 +1616,8 @@ test.each([
             (revisesPlan && calls === 3);
           const expectedProfile =
             mode === "agent" && !completed ? "opsx-agent" : "operator";
-          expect(profile).toBe(planning ? "opsx-planner" : expectedProfile);
+          if (!discussing)
+            expect(profile).toBe(planning ? "opsx-planner" : expectedProfile);
           if (calls === planTurns + 1 && profile !== "opsx-planner") {
             const handoff = JSON.stringify(context.messages);
             for (const step of [
@@ -1672,6 +1712,7 @@ test.each([
           cwd: project,
           agentDir,
           noExtensions: true,
+          additionalExtensionPaths: nested ? [sandboxEntry] : [],
           noSkills: true,
           noContextFiles: true,
           noPromptTemplates: true,
@@ -1715,6 +1756,19 @@ test.each([
                   };
                 },
               });
+              if (nested)
+                pi.events.on(GOAL_WORKFLOW_BEFORE_RESUME_EVENT, () => {
+                  pendingProbe = session.extensionRunner.emitToolCall({
+                    type: "tool_call",
+                    toolName: "update_goal",
+                    toolCallId: "during-resume",
+                    input: { status: "complete" },
+                  });
+                });
+              if (scenario === "explore-direct-changed")
+                pi.events.on(GOAL_WORKFLOW_BEFORE_RESUME_EVENT, () => {
+                  void live?.setProfile(undefined);
+                });
               if (replans) {
                 pi.events.on(GOAL_WORKFLOW_BEFORE_RESUME_EVENT, (raw) => {
                   const event = raw as GoalWorkflowResumeEvent;
@@ -1746,7 +1800,7 @@ test.each([
                   evidence: task?.evidence,
                 };
               };
-              if (replans)
+              if (replans || nested)
                 pi.registerCommand("fixture-unfocus", {
                   description: "Drop native focus",
                   handler: async (_args, ctx) => {
@@ -1791,6 +1845,7 @@ test.each([
               const entry = registerPlanEntry(pi, {
                 service: async (sessionId) => {
                   reads++;
+                  if (live) return live;
                   return {
                     getProfile: () => profile,
                     listProfiles: () => ["operator", "opsx-agent"],
@@ -1887,7 +1942,7 @@ test.each([
                 );
               }
               const inventory =
-                replans || scenario === "unresumed"
+                nested || replans || scenario === "unresumed"
                   ? registerCancelSubagentInventory(pi)
                   : undefined;
               if (inventory)
@@ -1928,6 +1983,14 @@ test.each([
                           },
                   });
                 });
+              if (scenario === "explore-direct-fresh") {
+                const prepare = entry.prepareResume.bind(entry);
+                entry.prepareResume = async (...args) => {
+                  preparing = true;
+                  await waitResume;
+                  return prepare(...args);
+                };
+              }
               const implementation = registerImplementationEntry(
                 pi,
                 entry,
@@ -1960,8 +2023,15 @@ test.each([
                   });
               });
               const readStatus = createProjectFlowStatus(entry);
+              if (nested)
+                pi.events.on("pi-sandbox:profile-changed:v1", () => {
+                  selections.push(live?.getProfile());
+                });
+              entry.explore = registerFlowExplore(pi, entry);
               registerFlowCommand(pi, {
-                explore: registerFlowExplore(pi).start,
+                explore: entry.explore.start,
+                exploreTransition: entry.explore.isTransitioning,
+                resume: implementation.resume,
                 selectChange: registerFlowChangeSelection(
                   pi,
                   createCurrentChangeReader(pi, entry),
@@ -1984,7 +2054,8 @@ test.each([
                 },
                 implement: implementation.start,
                 status: readStatus,
-                ...(scenario === "rollback-replan-probe" && inventory
+                ...((nested || scenario === "rollback-replan-probe") &&
+                inventory
                   ? {
                       cancel: registerProjectFlowCancel(
                         pi,
@@ -2022,6 +2093,7 @@ test.each([
           model: modelRuntime.getModel("lean-implementation", "local"),
           sessionManager,
           tools: [
+            ...(nested ? ["bash"] : []),
             "create_goal",
             "set_goal_tasks",
             "update_goal_task",
@@ -2035,6 +2107,14 @@ test.each([
           }),
         });
         await session.bindExtensions({
+          commandContextActions: {
+            waitForIdle: () => session.waitForIdle(),
+            newSession: async () => ({ cancelled: true }),
+            fork: async () => ({ cancelled: true }),
+            switchSession: async () => ({ cancelled: true }),
+            navigateTree: (id, opts) => session.navigateTree(id, opts),
+            reload: async () => {},
+          },
           mode: "print",
           abortHandler: () => {
             void session.abort();
@@ -2046,6 +2126,32 @@ test.each([
       let session = await openSession();
       try {
         expect(session.getActiveToolNames()).toContain("create_goal");
+        const discuss = async () => {
+          discussing = true;
+          const runner = session.extensionRunner;
+          const ui = runner.getUIContext();
+          runner.setUIContext(
+            { ...ui, notify: (message) => errors.push(message) },
+            "rpc",
+          );
+          await session.prompt("/opsx:flow explore Discuss");
+          await vi.waitFor(() =>
+            expect(
+              live?.getProfile(),
+              JSON.stringify([calls, selections, errors]).slice(-520),
+            ).toBe("opsx-explore"),
+          );
+          await session.waitForIdle();
+          runner.setUIContext(ui, "print");
+          discussing = false;
+        };
+        if (nested) {
+          const peer = await import(/* @vite-ignore */ sandboxEntry);
+          peer.registerSandboxProfiles(buildSandboxProfiles());
+          live = await loadVersionedSandboxService(manager.getSessionId());
+          expect((await live.setProfile("operator")).ok).toBe(true);
+          await discuss();
+        }
         const implement = `/opsx:flow implement --${mode} change-a`;
         if (scenario === "direct") {
           const unrelated = {
@@ -2204,6 +2310,121 @@ test.each([
                 );
               })
               .join("\n");
+          if (nested) {
+            const control = readGoalWorkflowService(
+              await loadGoalWorkflowPeerFacet(),
+              manager.getSessionId(),
+            );
+            expect(
+              await control.request({
+                kind: "pause",
+                identity: control.getIdentity()!,
+                reason: "Explore handoff",
+              }),
+            ).toMatchObject({ ok: true });
+            if (scenario === "explore-direct-fresh") {
+              const leaf = manager.getLeafId();
+              await session.extensionRunner.emit({
+                type: "session_tree",
+                oldLeafId: leaf,
+                newLeafId: leaf,
+              });
+              expect(
+                live?.getPolicySnapshot().writeBoundary.denyWrite,
+              ).not.toContain(path.join(change, "requirements.md"));
+            }
+            await session.prompt("/fixture-unfocus");
+            await discuss();
+            await session.prompt("/goal-focus");
+            await session.prompt("/opsx:flow resume wrong-id");
+            expect(live?.getProfile()).toBe("opsx-explore");
+            if (mode === "direct") {
+              const restoring = session.prompt("/opsx:flow resume change-a");
+              if (scenario === "explore-direct-fresh") {
+                const runner = session.extensionRunner,
+                  ui = runner.getUIContext();
+                const notices: string[] = [];
+                try {
+                  await vi.waitFor(() => expect(preparing).toBe(true));
+                  runner.setUIContext(
+                    { ...ui, notify: (message) => notices.push(message) },
+                    "rpc",
+                  );
+                  const snapshot = control.getSnapshot(),
+                    count = calls,
+                    leaf = manager.getLeafId();
+                  const file = fs
+                    .readdirSync(goalDir)
+                    .find(
+                      (n) => n.startsWith("active_goal_") && n.endsWith(".md"),
+                    )!;
+                  const record = fs.readFileSync(path.join(goalDir, file));
+                  await session.prompt(
+                    "Ordinary input while resume is pending",
+                  );
+                  expect(notices.join(" ")).toContain("/goal-unfocus");
+                  expect(calls).toBe(count);
+                  expect(manager.getLeafId()).toBe(leaf);
+                  expect(control.getSnapshot()).toEqual(snapshot);
+                  expect(fs.readFileSync(path.join(goalDir, file))).toEqual(
+                    record,
+                  );
+                } finally {
+                  runner.setUIContext(ui, "print");
+                  releaseResume();
+                }
+              }
+              await restoring;
+              expect(await pendingProbe).toMatchObject({
+                block: true,
+                reason:
+                  scenario === "explore-direct-fresh"
+                    ? expect.stringContaining("not confirmed the native audit")
+                    : "OpenSpec policy handoff is pending.",
+              });
+              if (scenario === "explore-direct-changed") {
+                expect(control.getIdentity()?.status).toBe("paused");
+                expect(live?.getProfile()).toBeUndefined();
+                expect(selections.slice(-2)).toEqual(["operator", undefined]);
+                return;
+              }
+              expect(
+                control.getIdentity()?.status,
+                transcript().slice(-350),
+              ).toBe("active");
+              expect(live?.getProfile()).toBe("operator");
+              expect(
+                live?.getPolicySnapshot().writeBoundary.denyWrite,
+              ).toContain(path.join(change, "requirements.md"));
+              await session.prompt("After resume");
+              expect(profile).toBe("operator");
+            } else {
+              const runner = session.extensionRunner;
+              let allow = false;
+              runner.setUIContext(
+                {
+                  ...runner.getUIContext(),
+                  confirm: async () => allow,
+                  select: async () => KEEP_WORKTREE,
+                },
+                "rpc",
+              );
+              await session.prompt("/opsx:flow cancel change-a");
+              expect(control.getIdentity()?.status).toBe("paused");
+              expect(live?.getProfile()).toBe("opsx-explore");
+              allow = true;
+              selections.length = 0;
+              await session.prompt("/opsx:flow cancel change-a");
+              expect(
+                control.getIdentity(),
+                transcript().slice(-350),
+              ).toBeUndefined();
+              expect(live?.getProfile()).toBe("operator");
+              expect(selections).toEqual(["operator"]);
+            }
+            expect(errors).toEqual([]);
+            return;
+          }
           await session.prompt("/fixture-read-only-status");
           expect(calls).toBe(startupCalls);
           expect(errors).toEqual([]);
@@ -3466,9 +3687,10 @@ test.each([
         });
         session.dispose();
         await modelRuntime.settleCredentialWrites();
-        expect(profile).toBe("operator");
+        if (!nested) expect(profile).toBe("operator");
       }
     } finally {
+      if (nested) vi.unstubAllEnvs();
       for (const id of fixtureGoals) clearGoalAuditorOverride(id);
       fs.rmSync(cwd, { recursive: true, force: true });
     }
