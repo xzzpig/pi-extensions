@@ -501,6 +501,9 @@ test("trace rejects external destinations, even alongside loopback", () => {
   for (const bad of [
     "",
     local + " htons(53)",
+    // Keep rejecting wildcard destinations, including on the sandbox proxy ports.
+    '3469  connect(5, {sa_family=AF_INET6, sin6_port=htons(1080), sin6_flowinfo=htonl(0), inet_pton(AF_INET6, "::", &sin6_addr), sin6_scope_id=0}, 28 <unfinished ...>',
+    'connect(5, {sa_family=AF_INET, sin_port=htons(3128), sin_addr=inet_addr("0.0.0.0")}, 16) = 0',
     local + ' inet_addr("192.0.2.1")',
     'sa_family=AF_INET6, inet_pton(AF_INET6, "2001:db8::1")',
   ])

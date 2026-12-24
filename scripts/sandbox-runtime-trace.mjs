@@ -53,6 +53,9 @@ if (
     (cwd, env, report) => {
       const trace = path.join(path.dirname(report), "network.trace");
       const traces = [];
+      // Dual-stack TCP-LISTEN can trigger glibc UDP address-selection probes
+      // to :: and 0.0.0.0. Pin socat listeners only in the traced test copy.
+      env.SOCAT_DEFAULT_LISTEN_IP = "4";
       runGroups(cwd, env, report, (cmd, args, opts) => {
         const result = spawnSync(
           "strace",
