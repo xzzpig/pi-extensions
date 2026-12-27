@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
+import { buildAuditChecklist, initialAuditChecks } from "../extensions/fork-audit-checklist.ts";
 import { goalLocalSettingsPath, invalidateGoalSettingsCache } from "../extensions/goal-settings.ts";
 import { clearGoalAuditorOverride, loadGoalSettingsWithAuditorOverride, setGoalAuditorOverride } from "../extensions/goal-auditor-override.ts";
 import { resolveAuditorDelegationOverrides, resolveAuditorTerminalTimeoutMs } from "../extensions/goal-auditor-delegation.ts";
@@ -37,5 +38,38 @@ test("auditor request composes local model, shared checklist, global settings an
 		settings = loadGoalSettingsWithAuditorOverride(cwd, goal.id, env);
 		assert.equal(resolveAuditorDelegationOverrides(settings).model, "provider/override");
 		assert.match(buildGoalAuditorPrompt({ goal, detailedSummary: "done", settings }), /shared-evidence-check/);
+	} finally { clearGoalAuditorOverride(goal.id); invalidateGoalSettingsCache(); fs.rmSync(cwd, { recursive: true, force: true }); }
+});
+
+test("OPSX final review shares ordered extras with Dashboard without accumulating on retry", () => {
+	const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "goal-opsx-"));
+	const env = { PI_GOAL_GLOBAL_SETTINGS_FILE: path.join(cwd, "global.json"), PI_GOAL_SETTINGS_FILE: path.join(cwd, "project.json") };
+	const goal = createGoal({ objective: "Review change", autoContinue: true, sisyphus: false });
+	// Mirror the final-gate payload without depending on the OPSX package.
+	const checks = [
+		"Plan conformance: every task and requirement in tasks.md/design is verifiably satisfied or reported as a finding.",
+		"Code quality: the change is coherent, follows project conventions, and has no obvious defects.",
+		"Verification evidence: every claim is backed by real, reproducible command output.",
+		"Scope fidelity: every changed file belongs to the plan; unrequested changes are findings.",
+	];
+	const instructions = "Review OpenSpec change sample at reviewed revision abc. Use the actual Goal-X execution window, not unrelated prior dirt.";
+	try {
+		fs.mkdirSync(path.dirname(goalLocalSettingsPath(cwd)), { recursive: true });
+		fs.writeFileSync(env.PI_GOAL_GLOBAL_SETTINGS_FILE, JSON.stringify({ auditor: { checklist: ["main"], checklistExtra: ["first"], instructions: "user-only" } }));
+		fs.writeFileSync(env.PI_GOAL_SETTINGS_FILE, JSON.stringify({ auditor: { checklistExtra: ["first", "shared"] } }));
+		fs.writeFileSync(goalLocalSettingsPath(cwd), JSON.stringify({ auditor: { checklistExtra: ["local", checks[0]] } }));
+		setGoalAuditorOverride(goal.id, { agent: "opsx-reviewer", checklistExtra: checks, instructions });
+		for (const id of [goal.id, goal.id, "ordinary"]) {
+			const settings = loadGoalSettingsWithAuditorOverride(cwd, id, env);
+			const checklist = buildAuditChecklist({ goal, settings });
+			const dashboard = initialAuditChecks(checklist);
+			const prompt = buildGoalAuditorPrompt({ goal, settings, checklist, detailedSummary: "done" });
+			const ordinary = id === "ordinary";
+			assert.equal(settings.auditor?.agent, ordinary ? "goal-auditor" : "opsx-reviewer");
+			assert.equal(prompt.includes(instructions), !ordinary);
+			assert.equal(prompt.includes("user-only"), ordinary);
+			assert.deepEqual(dashboard.map(item => item.label), ["main", "first", "shared", "local", ...(ordinary ? checks.slice(0, 1) : checks)]);
+			assert.deepEqual(prompt.split("\n").filter(line => line.includes("[checkId=")).map(line => line.replace(/^\d+\. /, "")), dashboard.map(item => `${item.label} [checkId=${item.id}]`));
+		}
 	} finally { clearGoalAuditorOverride(goal.id); invalidateGoalSettingsCache(); fs.rmSync(cwd, { recursive: true, force: true }); }
 });

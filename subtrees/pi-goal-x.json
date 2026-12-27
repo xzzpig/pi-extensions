@@ -306,6 +306,7 @@
     }
   ],
   "reapplyOnSync": [
+    "保留 goal-settings.ts 在 track 和 effectiveSettingsReport 中基于三份原始层调用 additiveSetting 的接缝：五个追加字段稳定去重，仅报告实际贡献层，审计列表只显示数量。",
     "goal-shell.ts: replay the latest light session_tree context as a fresh session_start on cold engine load so workflow control and clear listeners are installed before the first tool.",
     "Keep the 50000-character light shell gate, fork engine 85-file/730000-character gate and lazy-module assertions. Keep fork-audit-registry.ts synchronous and shared; register the default auditor at session start but load completion on demand with session/focus/draft checks.",
     "在 goal-state.ts 的焦点赋值路径上保留最小会话级焦点变更通知接缝；实际变更且有当前会话时才发出，协议与异常隔离在 fork-only 模块中。",
@@ -374,6 +375,7 @@
     "保留 goal-auditor-delegation.ts 的 subscribeMatching 和 goal-audit-supervisor-flow.test.ts 生命周期回归。"
   ],
   "doNotReintroduce": [
+    "不得用高层空列表清空追加字段、对合并值重施单层上限或将继承项写回；目标级 checklistExtra 与 evidenceRequests 追加，instructions 仍覆盖。",
     "不要把焦点通知变成控制请求、持久化事件或授权证明；通知失败不改变原生焦点操作与调度。",
     "不要在任何审计反馈渠道把报告、标签或旧返工指令变成授权；保留旧裁决协议和历史分页正文，不让动态拒绝截断稳定请求前缀。",
     "带正文恢复不能在旧轮中止收尾前激活目标，也不能同时启动自动 kickoff 或把正文插入旧轮；无参恢复保持原行为。",

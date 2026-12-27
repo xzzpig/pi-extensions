@@ -39,6 +39,16 @@ The previous mixed log placed the following fork baseline-capture notes under up
 - The auditor's tool whitelist, its `structured_output` verdict contract, the
   completion transaction, and the dashboard phase semantics are unchanged.
 
+## [0.14.0] - 2026-12-28
+
+### Fork changes
+
+- OPSX 最终审计保留用户附加清单。目标级 `checklistExtra` 和 `evidenceRequests` 追加去重，`instructions` 仍覆盖。有效配置报告列出实际贡献层。
+
+### Upgrade notes
+
+- **Breaking Changes**: `auditor.checklistExtra`、`auditor.evidenceRequests`、`auditor.defaultReads`、`auditor.excludeTools` 和 `networkRecovery.recoverableErrors` 按全局、项目、本地顺序追加去重。`[]` 不再清空继承项，请在原配置层移除不需要的条目。条数上限按层计算。
+
 ## [0.13.4] - 2026-12-22
 
 - Goal audits now share event filtering and cleanup with OPSX. Pausing an audit keeps the same child and its original deadline.

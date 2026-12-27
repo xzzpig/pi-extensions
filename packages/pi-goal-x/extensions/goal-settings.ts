@@ -35,7 +35,7 @@
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { hasSettingsPath, mergeSettingsLayers } from "./fork-settings-layers.ts";
+import { additiveSetting, hasSettingsPath, mergeSettingsLayers } from "./fork-settings-layers.ts";
 import { renameAtomicSync } from "./storage/atomic-rename.ts";
 import { GOAL_COMMANDS, GOAL_KEY_ACTIONS, PAUSE_ORDERS, parseCommandPaths, parseGoalKeybinding, type GoalCommands, type GoalKeybinding, type PauseOrder } from "./goal-controls.ts";
 
@@ -1053,6 +1053,8 @@ function resolvedSettingsSnapshot(cwd: string, env: NodeJS.ProcessEnv): Settings
 
 	const provenance = new Map<string, ResolvedSetting<unknown>>();
 	const track = <T>(key: string, resolved: ResolvedSetting<T>): T => {
+		const combined = additiveSetting(key, [global.layer, projectFile.layer, local.layer]);
+		if (combined) resolved = { ...resolved, value: combined.items as T };
 		if (resolved.source === "project" && hasSettingsPath(local.layer, key)) resolved = { ...resolved, source: "local" };
 		provenance.set(key, resolved as ResolvedSetting<unknown>);
 		return resolved.value;
@@ -1773,6 +1775,8 @@ export function effectiveSettingsReport(cwd: string, env: NodeJS.ProcessEnv = pr
 		let source: string;
 		if (resolved?.source === "environment") source = `env (${resolved.envVar})`;
 		else source = resolved?.source ?? "default";
+		const combined = additiveSetting(row.key, [snapshot.global.layer, snapshot.project.layer, snapshot.local.layer]);
+		if (combined) source = combined.contributors.map(i => ["global", "project", "local"][i]).join(" + ") || "no contributors";
 		lines.push(`  ${row.label}: ${row.format()} (${source})`);
 	}
 	if (snapshot.value.auditorProjectResources === true) {

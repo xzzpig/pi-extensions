@@ -5,7 +5,7 @@
 // point (goal-completion.ts). This module lets a consumer extension (for
 // example pi-openspec-x) attach an auditor-settings override to ONE goal id so
 // the completion audit for that goal merges goal-level values over the global
-// settings, leaf by leaf (goal-level wins). Goals without an override get the
+// settings, leaf by leaf (goal-level wins except additive lists). Goals without an override get the
 // exact global settings object back — the plain /goal path is byte-identical.
 //
 // Storage is an in-process registry on globalThis keyed by Symbol.for (same
@@ -24,6 +24,7 @@
 // default goal-auditor registration and is therefore rejected here — an
 // agent-level customization belongs to the cross-extension resolver's
 // RuntimeAgentDefinition (see ./goal-auditor-agent-resolver.ts).
+import { collectUnique } from "./fork-settings-layers.ts";
 import {
 	AUDITOR_STRICTNESS_LEVELS,
 	MAX_AUDITOR_LIST_ITEMS,
@@ -263,10 +264,11 @@ export function getGoalAuditorOverride(goalId: string): GoalAuditorOverride | un
 export function mergeGoalAuditorOverride(settings: GoalSettings, goalId: string): GoalSettings {
 	const override = validateOverrideForRead(overrideRegistry().get(goalId));
 	if (!override) return settings;
-	return {
-		...settings,
-		auditor: { ...(settings.auditor ?? {}), ...override },
-	};
+	const auditor = { ...settings.auditor, ...override };
+	for (const key of ["checklistExtra", "evidenceRequests"] as const) {
+		if (override[key]) auditor[key] = collectUnique([settings.auditor?.[key], override[key]]).items;
+	}
+	return { ...settings, auditor };
 }
 
 /**

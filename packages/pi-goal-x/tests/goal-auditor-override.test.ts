@@ -3,7 +3,7 @@
 //   - no override → the exact global settings (same reference), so the plain
 //     /goal completion path stays byte-identical;
 //   - an override merges goal-level auditor leaves over the global resolution
-//     (goal wins per leaf, untouched leaves keep the global value);
+//     (goal wins except additive lists, untouched leaves keep the global value);
 //   - a corrupt override (out-of-band garbage or invalid leaves) falls back to
 //     the global settings instead of blocking or altering a completion;
 //   - setGoalAuditorOverride validates atomically and rejects definition-tier
@@ -61,7 +61,7 @@ test("S1: no override merges to the exact global settings object (plain /goal pa
 	});
 });
 
-test("S1: goal-level leaves win over global; untouched leaves keep the global resolution", () => {
+test("S1: goal-level extras append; untouched leaves keep the global resolution", () => {
 	withTempDir((dir) => {
 		const globalSettingsPath = path.join(dir, "global.json");
 		fs.writeFileSync(globalSettingsPath, JSON.stringify({
@@ -81,7 +81,7 @@ test("S1: goal-level leaves win over global; untouched leaves keep the global re
 		});
 		const merged = mergeGoalAuditorOverride(settings, "goal-overridden");
 		assert.equal(merged.auditor?.agent, "opsx-reviewer", "the goal-level agent wins");
-		assert.deepEqual(merged.auditor?.checklistExtra, ["Plan-conformance check", "Scope-fidelity check"], "the goal-level checklist wins");
+		assert.deepEqual(merged.auditor?.checklistExtra, ["Global extra item", "Plan-conformance check", "Scope-fidelity check"]);
 		assert.equal(merged.auditor?.reportFormat, "Two paragraphs.", "untouched prompt leaves keep the global value");
 		assert.equal(merged.auditor?.disabled, false, "resolved defaults survive the merge");
 		assert.equal(merged.auditor?.changeManifest, "auto", "resolved defaults survive the merge");
@@ -163,4 +163,19 @@ test("S1: the completion seam still reads the override through the flow module",
 		"the completion settings read point goes through the S1 merge exactly once",
 	);
 	assert.match(seamSource, /from "\.\/goal-auditor-override\.ts"/, "the fork merge module is imported by the completion flow");
+});
+
+test("S1: extra checks and evidence append once beyond the input cap; the main checklist replaces", () => {
+	withTempDir(dir => {
+		const base = Array.from({ length: 32 }, (_, i) => `entry-${i}`);
+		const settings = { ...loadGoalSettings(dir), auditor: { checklist: ["old"], checklistExtra: base, evidenceRequests: base } };
+		const extra = ["entry-0", "new", "new"];
+		setGoalAuditorOverride("goal-overridden", { checklist: ["replacement"], checklistExtra: extra, evidenceRequests: extra });
+		const { auditor } = mergeGoalAuditorOverride(settings, "goal-overridden");
+		assert.deepEqual(auditor?.checklist, ["replacement"]);
+		for (const key of ["checklistExtra", "evidenceRequests"] as const) {
+			assert.deepEqual(auditor?.[key], [...base, "new"]);
+			assert.deepEqual(mergeGoalAuditorOverride(settings, "other").auditor?.[key], base);
+		}
+	});
 });

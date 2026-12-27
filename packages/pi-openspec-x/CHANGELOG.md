@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.5.1 — 2026-12-28
+
+- **Changed:** Accept Goal-X 0.14.x alongside 0.13.x. With 0.14.x, final reviews retain user checklist extras alongside OPSX checks. OPSX audit instructions still take precedence.
+
 ## 0.5.0 — 2026-12-24
 
 ### Breaking Changes

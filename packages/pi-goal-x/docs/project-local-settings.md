@@ -10,7 +10,22 @@ variables take precedence where supported, followed by:
 
 Defaults apply when a field is absent from every layer. The local path always
 uses the working directory, even when the shared project path is overridden.
-Fields inherit individually; lists replace the lower list rather than append.
+Fields inherit individually. Most lists replace the lower list, including
+`auditor.checklist`, `tools`, `mcpDirectTools`, `extensions`,
+`subagentOnlyExtensions`, `skills` and `skillPath` under `auditor`.
+
+Five lists instead append in global → project → local order:
+`auditor.checklistExtra`, `auditor.evidenceRequests`, `auditor.defaultReads`,
+`auditor.excludeTools` and `networkRecovery.recoverableErrors`. Each keeps the
+first occurrence of each exact validated string, including within one file.
+Omission and `[]` contribute nothing; neither clears inherited entries. Remove
+unwanted entries wherever configured. Limits apply to individual inputs (32
+for auditor lists, 20 for error patterns), not their combined result.
+`/goal-status verbose` lists sources that contributed new entries; audit lists
+show counts only, while error patterns remain visible. Editing a scope does
+not copy inherited entries. Per-goal overrides append only `checklistExtra`
+and `evidenceRequests`; `instructions` still replaces the previous value.
+
 Explicit valid `false`, `0`, and empty lists are values. Remove a field to
 inherit it again. Existing aliases remain supported; the nested spelling wins
 within a file. The legacy auditor model environment variables are not supported.
@@ -30,7 +45,7 @@ the local file contains only:
 Configure Git to ignore the local file yourself, such as in your repository's
 `.gitignore` or `.git/info/exclude`. Goal-X never edits Git configuration.
 This file is not a credential store: use the provider's normal authentication
-mechanism. Local overrides can replace shared settings, including audit lists;
+mechanism. Local overrides can replace shared settings, including the main audit checklist;
 shared configuration is not an enforced organization policy.
 
 Open `/goal-settings` to inspect effective values and sources. The menu starts

@@ -21,7 +21,7 @@ test("three settings layers combine per leaf and preserve provenance", () => {
 		assert.equal(snap.value.disableTasks, false);
 		assert.equal(snap.value.auditor?.provider, "provider");
 		assert.equal(snap.value.auditor?.model, "local");
-		assert.deepEqual(snap.value.auditor?.checklistExtra, []);
+		assert.deepEqual(snap.value.auditor?.checklistExtra, ["global", "shared"]);
 		assert.equal(snap.value.oracle?.enabled, true);
 		assert.equal(snap.value.oracle?.provider, "oracle");
 		assert.equal(snap.value.networkRecovery?.maxAttempts, 0);
