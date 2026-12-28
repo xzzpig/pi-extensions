@@ -128,7 +128,8 @@ export function trackReviewQuestions(supervisor: PlanReviewSupervisor) {
           runId,
           agent,
           childIndex,
-          message: outcome.message,
+          // Native supervisor routing trims the reply before delivery.
+          message: outcome.message.trim(),
         });
       }
       return outcome;

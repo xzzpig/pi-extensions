@@ -1,6 +1,8 @@
+import { captureConversation, PREFIX } from "../src/conversation.ts";
 import { normalizeContext } from "@earendil-works/pi-ai";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
 import {
+  confirmsNativeReviewReply,
   decodeReviewReply,
   providerPrefix,
   reviewAffinity,
@@ -1529,3 +1531,77 @@ test("fork shares only enabled same-model affinity and respects explicit routing
     expect(stream.mock.lastCall?.[2]).toBe(custom);
   }
 });
+
+test.each([
+  ["尾空格", " ", "valid"],
+  ["尾换行", "\n", "valid"],
+  ["缺记录", " ", "missing"],
+  ["身份不符", " ", "foreign"],
+  ["内部空白不同", " ", "internal"],
+  ["投递记录多出空白", " ", "extra"],
+] as const)(
+  "核对截断到 8100 字节的查询答复：%s",
+  async (_, suffix, delivery) => {
+    files();
+    const session = SessionManager.inMemory();
+    const label = "[row] user: ";
+    const text = "lookup ".padEnd(8099 - label.length, "x");
+    const expected = label + text;
+    const query = captureConversation([
+      {
+        id: "row",
+        parentId: null,
+        type: "message",
+        timestamp: new Date(0).toISOString(),
+        message: { role: "user", content: text + suffix + "cut", timestamp: 0 },
+      },
+    ]);
+    const question = ask(PREFIX + JSON.stringify({ query: "lookup" }));
+    const fixture = transport((_, finish) => {
+      const responder = fixture.registration()!;
+      void Promise.resolve(responder.respond(question))
+        .then((outcome) => {
+          if (outcome.kind !== "reply") throw new Error("missing reply");
+          expect(outcome.message).toBe(expected + suffix);
+          const message = outcome.message.trim();
+          expect(message).toBe(expected);
+          if (delivery !== "missing")
+            session.appendCustomEntry("subagent_supervisor_reply", {
+              ...question,
+              runId: delivery === "foreign" ? "other" : question.runId,
+              message:
+                delivery === "internal"
+                  ? message.replace("lookup ", "lookup  ")
+                  : delivery === "extra"
+                    ? message + " "
+                    : message,
+            });
+          finish();
+        })
+        .catch((error) => responder.onFailure?.(error));
+    });
+    const result = fullReview(fixture, {
+      supervisor: {
+        sessionId: "fixture",
+        query,
+        confirmsReply: (reply) =>
+          confirmsNativeReviewReply(session.getBranch(), reply),
+      },
+    });
+    if (delivery !== "valid") {
+      await expect(result).rejects.toThrow(
+        "Native plan review ended before its supervisor reply was confirmed delivered; no verdict was recorded.",
+      );
+      expect(
+        projectRecords(project).readReview(
+          changeId,
+          readPlanRevision(project, changeId).revisionHash,
+        ),
+      ).toBeUndefined();
+      return;
+    }
+    await expect(result).resolves.toMatchObject({
+      decision: { verdict: "OKAY" },
+    });
+  },
+);

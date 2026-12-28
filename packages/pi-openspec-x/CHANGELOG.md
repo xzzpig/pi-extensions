@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.5.2 — 2026-12-28
+
+- **Fixed:** `opsx_review_spec` no longer discards a completed review when native delivery trims leading or trailing whitespace from a supervisor reply. Every reply still requires a matching delivery record.
+
 ## 0.5.1 — 2026-12-28
 
 - **Changed:** Accept Goal-X 0.14.x alongside 0.13.x. With 0.14.x, final reviews retain user checklist extras alongside OPSX checks. OPSX audit instructions still take precedence.
