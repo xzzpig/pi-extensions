@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.5.3 — 2026-12-31
+
+- **Fixed:** `/opsx:flow plan --agent` no longer repeats startup instructions after each tool result. If the delegation plan needs no changes and the current review already covers it, the planner is instructed to report that and finish instead of waiting or repeating checks.
+
 ## 0.5.2 — 2026-12-28
 
 - **Fixed:** `opsx_review_spec` no longer discards a completed review when native delivery trims leading or trailing whitespace from a supervisor reply. Every reply still requires a matching delivery record.

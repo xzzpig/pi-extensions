@@ -76,6 +76,10 @@ test.each([
   ["plan-create-start", create],
   ["delegation-start", start],
   ["delegation-start", supplement],
+  [
+    "delegation-start",
+    "[OPSX PLAN SUPPLEMENT token]\nSupplement the plan for change-a using the instructions attached to this request.",
+  ],
 ])("projects only user text from %s %s", (kind, template) => {
   const text = "不支持离线\n\n用户补充：\n--agent  原文";
   const content = withPlanMessage(template, text);

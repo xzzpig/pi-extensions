@@ -5,6 +5,7 @@ import { writeInitialRequirements } from "./requirements.ts";
 import { randomUUID } from "node:crypto";
 import type {
   AgentEndEvent,
+  ContextEvent,
   ExtensionAPI,
   ExtensionContext,
 } from "@earendil-works/pi-coding-agent";
@@ -284,6 +285,38 @@ function createActivityReader(activeEntry: (id: string) => Entry | undefined) {
   return { assertActiveEntry, checkedActivity, observeActivity };
 }
 
+type DelegationRun = {
+  text: string;
+  planner?: Entry;
+  responded?: boolean;
+  projection?: { id: string; contracts: ContextEvent["messages"] };
+};
+
+// Pi rebuilds context and may deliver the ordinary contract after a tool.
+// Reposition only this run's contracts; a compacted start is not a new request.
+function projectDelegation(
+  messages: ContextEvent["messages"],
+  run: DelegationRun,
+) {
+  if (!run.projection) return messages;
+  const { id, contracts } = run.projection;
+  const anchor = messages.find(
+    (m) => m.role === "custom" && isStartupMessage(m, run.text),
+  );
+  if (!anchor) return messages;
+  const view = messages.filter(
+    (m) =>
+      !(
+        m.role === "custom" &&
+        m.customType === CONTRACT &&
+        (m.details as { delegationId?: string } | undefined)?.delegationId ===
+          id
+      ),
+  );
+  view.splice(view.indexOf(anchor) + 1, 0, ...contracts);
+  return view;
+}
+
 /** In-memory plan admission. No OpenSpec workflow state is read from or written to session JSONL. */
 export function registerPlanEntry(
   pi: ExtensionAPI,
@@ -291,10 +324,7 @@ export function registerPlanEntry(
 ) {
   const entries = new Map<string, Entry>();
   const queuedInputs = new Map<string, "delegation" | "follow-up">();
-  const delegationRuns = new Map<
-    string,
-    { text: string; planner?: Entry; responded?: boolean }
-  >();
+  const delegationRuns = new Map<string, DelegationRun>();
   const delegationContract = (planner: Entry) => ({
     customType: CONTRACT,
     display: true,
@@ -516,7 +546,7 @@ export function registerPlanEntry(
     if (entry.supplement) return false;
     const prefix = ctx.sessionManager.getBranch().map(({ id }) => id);
     const text = withPlanMessage(
-      `[OPSX PLAN SUPPLEMENT ${randomUUID()}]\nSupplement the plan for ${entry.changeId} only after this request receives its committed planning instructions.`,
+      `[OPSX PLAN SUPPLEMENT ${randomUUID()}]\nSupplement the plan for ${entry.changeId} using the instructions attached to this request.`,
       message,
     );
     entry.supplement = {
@@ -595,11 +625,30 @@ export function registerPlanEntry(
         message.customType !== DELEGATION_START ||
         message.content === run?.text,
     );
-    const delegationMessage = (planner: Entry) => ({
-      ...delegationContract(planner),
-      role: "custom" as const,
-      timestamp: Date.now(),
-    });
+    function deliver(
+      run: DelegationRun,
+      planner: Entry,
+      ordinary?: ReturnType<typeof delegationContract>,
+    ) {
+      const details = { delegationId: randomUUID() };
+      const timestamp = Date.now();
+      run.planner = planner;
+      run.projection = {
+        id: details.delegationId,
+        contracts: [
+          ...(ordinary ? [ordinary] : []),
+          delegationContract(planner),
+        ].map((contract) => ({
+          ...contract,
+          role: "custom" as const,
+          timestamp,
+          details,
+        })),
+      };
+      if (ordinary)
+        pi.sendMessage({ ...ordinary, details }, { triggerTurn: false });
+      return { messages: projectDelegation(messages, run) };
+    }
     // Keep the ordinary path's latest-user semantics. Historical startup inputs
     // can remain in the transcript even if Pi failed before delivering context.
     const lastUser = messages.findLast((message) => message.role === "user");
@@ -614,7 +663,7 @@ export function registerPlanEntry(
     if (!deliveredInputs.length) {
       const planner = activeEntry(id);
       if (run?.planner && run.planner === planner && !planner.expired)
-        return { messages: [...messages, delegationMessage(planner)] };
+        return { messages: projectDelegation(messages, run) };
       return messages.length === event.messages.length
         ? undefined
         : { messages };
@@ -645,8 +694,7 @@ export function registerPlanEntry(
           throw new Error(
             "The planning request was not delivered to this run.",
           );
-        run.planner = planningOwner;
-        return { messages: [...messages, delegationMessage(planningOwner)] };
+        return deliver(run, planningOwner);
       } catch (error) {
         planningOwner.supplement = undefined;
         ctx.abort();
@@ -693,23 +741,23 @@ export function registerPlanEntry(
           ? entry.implementation.instructions(policy)
           : renderPlanModeContract(entry.changeId, policy),
       };
-      pi.sendMessage(message, { triggerTurn: false });
-      const isDelegationStart = run?.text === delivered;
-      if (isDelegationStart) {
-        // The ongoing run can review delegation immediately, but a failed
-        // request must not make later, unrelated turns delegation planning.
+      let result: { messages: ContextEvent["messages"] };
+      if (run?.text === delivered) {
+        // Only the running request can review delegation until settlement.
         entry.agentPlanning = false;
-        run.planner = entry;
+        result = deliver(run, entry, message);
+      } else {
+        pi.sendMessage(message, { triggerTurn: false });
+        result = {
+          messages: [
+            ...messages,
+            { ...message, role: "custom", timestamp: Date.now() },
+          ],
+        };
       }
       activate(entry);
       await finish?.(true);
-      return {
-        messages: [
-          ...messages,
-          { ...message, role: "custom", timestamp: Date.now() },
-          ...(isDelegationStart ? [delegationMessage(entry)] : []),
-        ],
-      };
+      return result;
     } catch (error) {
       ctx.abort();
       await release(entry, { preserveIdentity: entry.expired });

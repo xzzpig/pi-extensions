@@ -88,6 +88,7 @@ test.each([
   "replaced",
   "lost-role-write",
   "agent-plan",
+  "agent-roundtrip",
   "cold-plan-busy",
   "cold-plan-busy-direct",
   "supplement-idle",
@@ -293,14 +294,22 @@ test.each([
             ).toHaveLength(0);
             policyChangedCalls++;
           }
-          const tool = reviewRequested
-            ? {
-                type: "toolCall" as const,
-                id: `review-${calls}`,
-                name: "opsx_review_spec",
-                arguments: { kind: "review" },
-              }
-            : undefined;
+          const tool: AssistantMessage["content"][number] | undefined =
+            scenario === "agent-roundtrip" && calls % 3 !== 0
+              ? {
+                  type: "toolCall" as const,
+                  id: "probe-" + calls,
+                  name: "read",
+                  arguments: { path: "probe.txt" },
+                }
+              : reviewRequested
+                ? {
+                    type: "toolCall" as const,
+                    id: `review-${calls}`,
+                    name: "opsx_review_spec",
+                    arguments: { kind: "review" },
+                  }
+                : undefined;
           reviewRequested = false;
           const message: AssistantMessage = {
             role: "assistant",
@@ -330,7 +339,11 @@ test.each([
           const stream = createAssistantMessageEventStream();
           void (async () => {
             stream.push({ type: "start", partial: message });
-            if (firstBusyTurn || busyBeforeSupplement) {
+            if (
+              firstBusyTurn ||
+              busyBeforeSupplement ||
+              (scenario === "agent-roundtrip" && calls === 1)
+            ) {
               started();
               await finishFirst;
             }
@@ -603,7 +616,12 @@ test.each([
         sessionManager: manager,
         resourceLoader: loader,
         model,
-        tools: scenario === "refreshed-policy" ? ["opsx_review_spec"] : [],
+        tools:
+          scenario === "agent-roundtrip"
+            ? ["read"]
+            : scenario === "refreshed-policy"
+              ? ["opsx_review_spec"]
+              : [],
         settingsManager: sdk.SettingsManager.inMemory({
           retry: { enabled: false },
           compaction: {
@@ -827,6 +845,9 @@ test.each([
             routeRequests.slice(before).map((request) => request.hasDelegation),
           ).not.toContain(true);
           expect(delegationContracts()).toHaveLength(0);
+          expect(inputs.at(-1)).not.toContain(
+            "These delegation instructions are active",
+          );
           const leaseAcquiredBeforeError =
             coldNoCredentials && !routeAuthFailure;
           expect(generation).toBe(
@@ -850,6 +871,9 @@ test.each([
           await session.prompt(agentCommand);
           await session.waitForIdle();
           expect(calls).toBe(beforeExplicitRetry + 1);
+          expect(
+            inputs.at(-1)?.split("These delegation instructions are active"),
+          ).toHaveLength(2);
           expect(delegationStarts).toBe(2);
           expect(routeRequests.at(-1)?.hasDelegation).toBe(true);
           expect(delegationContracts()).toHaveLength(1);
@@ -1026,7 +1050,20 @@ test.each([
           }
           await session.prompt(agentCommand + " -- REVIEWED_NOTE");
           await session.waitForIdle();
-          expect(inputs.at(-1)).toContain("REVIEWED_NOTE");
+          const request = inputs.at(-1);
+          expect(request).toContain("REVIEWED_NOTE");
+          expect(request).not.toContain("only after this request receives");
+          expect(request).toContain("do not wait or poll");
+          expect(request).toContain("explicitly requested adjustments first");
+          expect(request).toContain(
+            "a confirmed OKAY covers delegation for this revision",
+          );
+          expect(request).toContain(
+            "report that no changes are needed and end this turn",
+          );
+          expect(request).toContain(
+            "if it changed or lacks a confirmed OKAY covering delegation",
+          );
           expect(inputs.at(-1)).toContain("add or revise only this section");
           expect(calls).toBe(warm ? 2 : 1);
           expect(delegationStarts).toBe(1);
@@ -1176,6 +1213,71 @@ test.each([
           expect(
             admitted.filter((line) => line.includes("plan_started")),
           ).toHaveLength(1);
+          expect(errors).toEqual([]);
+          return;
+        }
+        if (scenario === "agent-roundtrip") {
+          fs.writeFileSync(path.join(cwd, "probe.txt"), "PROBE_RESULT");
+          for (let run = 0; run < 3; run++) {
+            await session.prompt(agentCommand + " -- RUN_NOTE_" + run);
+            if (run === 0) {
+              try {
+                await firstStarted;
+                const raw = session.messages.filter(
+                  (m) =>
+                    m.role !== "custom" ||
+                    m.customType !== "pi-openspec-x/plan-mode-contract",
+                );
+                const projected = await runner.emitContext(raw);
+                const contracts = projected.filter(
+                  (m) =>
+                    m.role === "custom" &&
+                    m.customType === "pi-openspec-x/plan-mode-contract",
+                );
+                expect(contracts).toHaveLength(2);
+                expect(JSON.stringify(contracts[0])).toContain(
+                  "OPSX PLAN MODE",
+                );
+                expect(JSON.stringify(contracts[1])).toContain("## 委托编排");
+                expect(
+                  await runner.emitContext(structuredClone(projected)),
+                ).toEqual(projected);
+                expect(await runner.emitContext(raw)).toEqual(projected);
+                const compacted = [
+                  {
+                    role: "user" as const,
+                    content: "summary",
+                    timestamp: Date.now(),
+                  },
+                ];
+                expect(await runner.emitContext(compacted)).toEqual(compacted);
+              } finally {
+                done();
+              }
+            }
+            await session.waitForIdle();
+            expect(inputs).toHaveLength((run + 1) * 3);
+            for (const [step, input] of inputs.slice(run * 3).entries()) {
+              const current = input.slice(input.lastIndexOf("RUN_NOTE_" + run));
+              expect(current.split("## 委托编排")).toHaveLength(2);
+              expect(input.split("## 委托编排")).toHaveLength(run + 2);
+              expect(current.split("PROBE_RESULT")).toHaveLength(step + 1);
+              if (step) {
+                expect
+                  .soft(
+                    current.indexOf("## 委托编排"),
+                    "run " + run + " step " + step,
+                  )
+                  .toBeLessThan(current.indexOf("probe-"));
+                const rows = JSON.parse(input);
+                expect.soft(rows.at(-1)).toMatchObject({
+                  role: "toolResult",
+                  toolCallId: "probe-" + (run * 3 + step),
+                });
+                expect.soft(rows.at(-2).role).toBe("assistant");
+              }
+            }
+          }
           expect(errors).toEqual([]);
           return;
         }

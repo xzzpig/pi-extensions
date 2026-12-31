@@ -38,6 +38,7 @@ export function renderDelegationPlanningInstructions(
   supplementId?: string,
 ): string {
   return [
+    "These delegation instructions are active for this request. Proceed now; do not wait or poll for further instructions.",
     ...(supplementId
       ? [
           "Read requirements.md first; use only opsx_update_requirements for changes. If other artifacts are complete:",
@@ -47,6 +48,7 @@ export function renderDelegationPlanningInstructions(
       : []),
     `Prepare a single \`## ${DELEGATION_HEADING}\` section in design.md. Use existing tasks.md IDs. Separate required predecessors and their outputs from optional batching and worker context reuse. Identify independent parallel work with disjoint writes and mutable resources, or say to run serially if none is safe. Do not write runtime IDs.`,
     "If the other planning artifacts are already complete, add or revise only this section: preserve the other design text, specifications, and tasks. Otherwise continue the existing plan and fill missing artifacts. If an unrelated blocker prevents supplementation, report it rather than expanding the requested scope.",
+    "Address any explicitly requested adjustments first. If the section is complete, no changes are needed, the revision is unchanged and a confirmed OKAY covers delegation for this revision, report that no changes are needed and end this turn without repeating successful checks or review.",
     "Submit the resulting revision to opsx_review_spec for independent review if it changed or lacks a confirmed OKAY covering delegation. Do not request another review solely because this command was repeated. This request prepares delegation only: do not start implementation, create a goal or dispatch implementation workers.",
   ].join("\n");
 }
