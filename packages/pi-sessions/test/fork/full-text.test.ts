@@ -1,3 +1,4 @@
+import {fileSnapshot, observationFor, type RemoteSessionRef} from "../../src/fork/storage/file-snapshot.ts";
 import assert from "node:assert/strict";
 import {
   existsSync,
@@ -5647,7 +5648,7 @@ test("Full queue replays temporarily omitted remote references and rejects new s
       },
       archived: true,
       actionable: true,
-      remote,
+      observation:observationFor(remote as unknown as RemoteSessionRef),
     }) as never;
   let scans = 0,
     verified = 0,
@@ -5660,19 +5661,19 @@ test("Full queue replays temporarily omitted remote references and rejects new s
   });
   const queue = new FullTextQueue({
     verifyCached(record) {
-      if (bodyRef === record.remote) return true;
+      if (bodyRef === fileSnapshot(record.observation)) return true;
       bodyRef = undefined;
       return false;
     },
     async scan(record) {
       scans++;
       if (scans === 1) await firstGate;
-      bodyRef = record.remote;
+      bodyRef = fileSnapshot(record.observation);
       return "remote body";
     },
     markVerified(record) {
-      if (bodyRef !== record.remote) return false;
-      passRef = record.remote;
+      if (bodyRef !== fileSnapshot(record.observation)) return false;
+      passRef = fileSnapshot(record.observation);
       return true;
     },
     isCurrent() {
@@ -5938,7 +5939,7 @@ test("Full queue ignores late old verification completion after a newer same-fin
       companions: [],
     },
   }) as unknown as NonNullable<
-    import("../../src/types.ts").SessionRecord["remote"]
+    RemoteSessionRef
   >;
   const remoteRecord = (remote: ReturnType<typeof makeRemote>) =>
     ({
@@ -5954,7 +5955,7 @@ test("Full queue ignores late old verification completion after a newer same-fin
       },
       archived: true,
       actionable: true,
-      remote,
+      observation:observationFor(remote as unknown as RemoteSessionRef),
     }) as never;
   const waitFor = async (predicate: () => boolean) => {
     for (let index = 0; index < 1000; index++) {
@@ -5990,7 +5991,7 @@ test("Full queue ignores late old verification completion after a newer same-fin
     let passRef: object | undefined;
     const queue = new FullTextQueue({
       verifyCached(record) {
-        if (record.remote === oldRemote) {
+        if (fileSnapshot(record.observation) === oldRemote) {
           oldVerifyCalls++;
           oldStarted();
           return oldGate;
@@ -5999,21 +6000,21 @@ test("Full queue ignores late old verification completion after a newer same-fin
         return false;
       },
       async scan(record) {
-        if (record.remote !== newRemote)
+        if (fileSnapshot(record.observation) !== newRemote)
           throw new Error("superseded verification task must not scan");
         scans++;
         return "new remote body";
       },
       markVerified(record) {
-        if (record.remote !== newRemote) return false;
+        if (fileSnapshot(record.observation) !== newRemote) return false;
         passRef = newRemote;
         return true;
       },
       isCurrent(record) {
-        return record.remote === currentRemote;
+        return fileSnapshot(record.observation) === currentRemote;
       },
       onVerified(record) {
-        if (record.remote === newRemote) verified++;
+        if (fileSnapshot(record.observation) === newRemote) verified++;
       },
       onFailed() {
         failed++;

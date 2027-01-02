@@ -14,7 +14,7 @@ import { resolve } from "node:path";
 
 import { twinPaths } from "./paths.ts";
 import type { OperationKind, SubtreePlan } from "./fork/subtree-plan.ts";
-import { PickerRows, type PickerRowsInput } from "./fork/picker-rows.ts";
+import { PickerRows, selectionKey, type PickerRowsInput } from "./fork/picker-rows.ts";
 import {
 	descendantCounts,
 	descendantRecords,
@@ -217,7 +217,7 @@ export class PickerState {
 		this.rowCache.noteUserSelection();
 		const rows = this.rows();
 		if (rows.length === 0) return;
-		const current = rows.findIndex((row) => resolve(row.record.info.path) === this.selectedKey);
+		const current = rows.findIndex((row) => selectionKey(row.record) === this.selectedKey);
 		const next = Math.max(0, Math.min(rows.length - 1, current + delta));
 		this.select(rows, next);
 	}
@@ -283,7 +283,7 @@ export class PickerState {
 
 	/** True for the session file the session manager is still writing. */
 	isCurrent(record: SessionRecord): boolean {
-		return this.currentPath !== undefined && resolve(record.info.path) === this.currentPath;
+		return !record.archiveRef && this.currentPath !== undefined && resolve(record.info.path) === this.currentPath;
 	}
 
 	/**
@@ -421,7 +421,7 @@ export class PickerState {
 	/** Make row `index` of `rows` the selection, remembering path and index. */
 	private select(rows: TreeRow[], index: number): void {
 		const row = rows[index];
-		this.selectedKey = resolve(row.record.info.path);
+		this.selectedKey = selectionKey(row.record);
 		this.selectedIndex = index;
 	}
 }

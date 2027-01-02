@@ -1,3 +1,6 @@
+import { usableObservation } from "./storage/file-snapshot.ts";
+import { observationKey as snapshotKey } from "./storage/file-snapshot.ts";
+import { archiveCacheKey } from "./storage/backend.ts";
 import { resolve } from "node:path";
 import {
   buildRows,
@@ -33,7 +36,7 @@ export interface PickerRowsInput {
 interface SelectionAnchor {
   path: string;
   identity: string;
-  remoteRef?: NonNullable<SessionRecord["remote"]>;
+  remoteRef?: NonNullable<SessionRecord["observation"]>;
   query: string;
   fullText: boolean;
   generation: number;
@@ -44,24 +47,16 @@ interface CachedRows {
   rows: TreeRow[];
 }
 
+export function selectionKey(record: SessionRecord): string {
+  return record.archiveRef
+    ? archiveCacheKey(record.archiveRef)
+    : resolve(record.info.path);
+}
+
 function anchorIdentity(record: SessionRecord): string {
-  if (record.remote !== undefined) {
-    const remote = record.remote;
-    const summary = remote.summary;
-    return [
-      "remote",
-      remote.layout.location.target,
-      remote.layout.jsonlPath,
-      summary?.version ?? "",
-      summary?.jsonl.size ?? "",
-      summary?.modified ?? "",
-      summary?.archivedAt ?? "",
-      remote.jsonl?.size ?? "",
-      remote.jsonl?.modTime ?? "",
-      remote.summaryFile?.size ?? "",
-      remote.summaryFile?.modTime ?? "",
-    ].join("\0");
-  }
+  if (record.archiveRef) return archiveCacheKey(record.archiveRef);
+  if (usableObservation(record.observation))
+    return snapshotKey(record.observation);
   const published = record.physicalIdentity;
   return [
     "local",
@@ -113,7 +108,7 @@ export class PickerRows {
     if (
       anchor.path === record.info.path &&
       anchor.identity === anchorIdentity(record) &&
-      anchor.remoteRef === record.remote
+      anchor.remoteRef === record.observation
     )
       this.anchor = undefined;
   }
@@ -145,9 +140,9 @@ export class PickerRows {
     this.anchor = {
       path: selectedRecord.info.path,
       identity: anchorIdentity(selectedRecord),
-      ...(selectedRecord.remote === undefined
+      ...(selectedRecord.observation === undefined
         ? {}
-        : { remoteRef: selectedRecord.remote }),
+        : { remoteRef: selectedRecord.observation }),
       query: input.query,
       fullText: input.fullText,
       generation: this.selectionGeneration,
@@ -182,7 +177,8 @@ export class PickerRows {
           this.anchor = undefined;
         } else if (
           anchorIdentity(record) !== anchor.identity ||
-          (record.remote !== undefined && record.remote !== anchor.remoteRef)
+          (record.observation !== undefined &&
+            record.observation !== anchor.remoteRef)
         ) {
           this.anchor = undefined;
         } else if (!(input.isVerified?.(record) ?? true)) {
@@ -196,7 +192,7 @@ export class PickerRows {
           if (index >= 0) {
             this.anchor = undefined;
             return {
-              selectedKey: resolve(record.info.path),
+              selectedKey: selectionKey(record),
               selectedIndex: index,
             };
           }
@@ -209,17 +205,17 @@ export class PickerRows {
       return { selectedKey, selectedIndex };
     }
     const found = rows.findIndex(
-      (row) => resolve(row.record.info.path) === selectedKey,
+      (row) => selectionKey(row.record) === selectedKey,
     );
     if (found >= 0)
       return {
-        selectedKey: resolve(rows[found]!.record.info.path),
+        selectedKey: selectionKey(rows[found]!.record),
         selectedIndex: found,
       };
     if (!loading) {
       const index = Math.min(selectedIndex, rows.length - 1);
       return {
-        selectedKey: resolve(rows[index]!.record.info.path),
+        selectedKey: selectionKey(rows[index]!.record),
         selectedIndex: index,
       };
     }

@@ -47,9 +47,10 @@ export interface BatchTargetSnapshot {
   /** Raw PI_SESSIONS_ARCHIVE_DIR value as seen by the host. */
   archiveConfig: string | undefined;
   /** Parsed archive location. */
-  location: ArchiveLocation;
+  location?: ArchiveLocation;
   /** Canonical resolved archive target path or rclone target. */
-  resolvedPath: string;
+  resolvedPath?: string;
+  libraryId?: string;
 }
 
 export interface HostSnapshot extends BatchTargetSnapshot {
@@ -74,6 +75,7 @@ export function sameBatchTarget(
   target: BatchTargetSnapshot,
 ): boolean {
   return (
+    snapshot.libraryId === target.libraryId &&
     snapshot.archiveConfig === target.archiveConfig &&
     JSON.stringify(snapshot.location) === JSON.stringify(target.location) &&
     snapshot.resolvedPath === target.resolvedPath
@@ -114,9 +116,10 @@ export interface BatchTreeSummary {
 }
 
 export interface BatchPreviewSummary {
+  descriptor: import("../storage/backend.ts").ArchiveDescriptor;
   trees: BatchTreeSummary[];
   skipped: string[];
-  location: ArchiveLocation;
+  location?: ArchiveLocation;
   target: string;
   archiveConfig: string | undefined;
   treeCount: number;

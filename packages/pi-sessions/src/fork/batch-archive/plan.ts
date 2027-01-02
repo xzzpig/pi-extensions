@@ -1,3 +1,4 @@
+import { withLiveDiscovery } from "../storage/config.ts";
 import { existsSync, realpathSync, statSync } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
 import { cwdDirName, sessionsRoot } from "../../paths.ts";
@@ -10,14 +11,16 @@ import {
 } from "../lite-session-info.ts";
 import { planSubtree } from "../subtree-plan.ts";
 import {
-  resolveArchiveLocation,
-  resolvedProspective,
-  type ArchiveLocation,
-  type RcloneArchiveLocation,
-} from "../storage/config.ts";
-import { createRcloneClient } from "../rclone/client.ts";
-import { ambiguousRemoteParentKeys } from "../remote-parent-safety.ts";
-import { preflightRemoteArchiveSources } from "../remote-operations.ts";
+  archiveSnapshot,
+  createArchiveBackend,
+  type ArchiveFactory,
+} from "../storage/factory.ts";
+import type {
+  ArchiveDescriptor,
+  SessionArchiveBackend,
+  ArchivePlan,
+} from "../storage/backend.ts";
+import { ambiguousArchiveParentKeys } from "../remote-parent-safety.ts";
 import {
   emitBatchProgress,
   type BatchAction,
@@ -60,21 +63,21 @@ export function releaseBatchIndex(index: BatchIndex | undefined): void {
   index.entries.clear();
   releaseRelationIndex(index.relation);
 }
-export function createLocalHost(req: Request): HostSnapshotProvider {
+export function createLocalHost(
+  req: Request,
+  factory?: ArchiveFactory,
+): HostSnapshotProvider {
+  if (factory)
+    return {
+      snapshot: () => ({
+        current: req.current(),
+        archiveConfig: undefined,
+        libraryId: factory().descriptor.id,
+      }),
+    };
   return {
     snapshot(_checkpoint?: HostSnapshotCheckpoint) {
-      const archiveConfig = process.env.PI_SESSIONS_ARCHIVE_DIR;
-      const location = resolveArchiveLocation();
-      const resolvedPath =
-        location.kind === "local"
-          ? resolvedProspective(location.root)
-          : location.target;
-      return {
-        current: req.current(),
-        archiveConfig,
-        location,
-        resolvedPath,
-      };
+      return { ...archiveSnapshot(), current: req.current() };
     },
   };
 }
@@ -112,6 +115,7 @@ export function directories(req: Request) {
   return [...dirs.values()].sort();
 }
 export interface ScanOptions {
+  liveOnly?: boolean;
   current?: string;
   onProgress?: BatchProgressListener;
   phase?: BatchPhase;
@@ -203,7 +207,9 @@ function scanPartition(
       reason,
     };
   });
-  return refreshRelationPartition(index.relation, dir, members);
+  return withLiveDiscovery(options.liveOnly ?? false, () =>
+    refreshRelationPartition(index.relation, dir, members),
+  );
 }
 export function scan(
   dir: string,
@@ -224,6 +230,7 @@ export function scanRoot(
 }
 export type Tree = ReturnType<typeof scan>[number];
 export interface PrepareOptions {
+  previewOnly?: boolean;
   host?: HostSnapshotProvider;
   progress?: BatchProgressListener;
   progressContext?: {
@@ -233,12 +240,24 @@ export interface PrepareOptions {
     completed: number;
   };
 }
-function localCheck(tree: Tree, current: string | undefined) {
+function localCheck(
+  tree: Tree,
+  current: string | undefined,
+  descriptor: ArchiveDescriptor,
+) {
   const id = fileIdentity(tree.root);
   if (!unchanged([...tree.snapshot.keys()], tree.snapshot))
     return { reason: "changed or ambiguous" };
   const protect = current ? [current] : [];
-  const plan = planSubtree(tree.root, "archive", protect, current, id);
+  const plan = planSubtree(
+    tree.root,
+    "archive",
+    protect,
+    current,
+    id,
+    undefined,
+    descriptor,
+  );
   if (plan.kind !== "ok")
     return { reason: plan.kind === "refused" ? plan.reason : plan.kind };
   if (!unchanged(plan.paths, tree.snapshot))
@@ -263,86 +282,101 @@ function prepareProgress(
     path: root,
   };
 }
+export class Changed extends Error {}
 export async function prepare(
   tree: Tree,
   req: Request,
-  location: ArchiveLocation,
+  backend: SessionArchiveBackend,
+  beforeWrite: (paths: string[]) => void,
   options: PrepareOptions = {},
 ) {
   const id = fileIdentity(tree.root);
-  const client = location.kind === "rclone" ? createRcloneClient() : undefined;
+  const transfer = !backend.descriptor.capabilities.nativeMove;
   let ambiguous: Set<string> | undefined;
-  if (client && location.kind === "rclone") {
+  if (transfer) {
     emitBatchProgress(
       options.progress,
       prepareProgress(options, "remote-parents", tree.root),
     );
-    ambiguous = await ambiguousRemoteParentKeys(client, location, tree.root, {
+    ambiguous = await ambiguousArchiveParentKeys(backend, tree.root, {
       members: tree.members,
     });
   }
   // A remote listing can yield while an approved source is replaced.
   if (!unchanged([...tree.snapshot.keys()], tree.snapshot))
     return { reason: "changed or ambiguous" };
-  const current = (options.host ?? createLocalHost(req)).snapshot("current").current;
+  const current = (options.host ?? createLocalHost(req)).snapshot(
+    "current",
+  ).current;
   const protect = current ? [current] : [];
-  const plan = planSubtree(tree.root, "archive", protect, current, id, ambiguous);
+  const plan = planSubtree(
+    tree.root,
+    "archive",
+    protect,
+    current,
+    id,
+    ambiguous,
+    backend.descriptor,
+  );
   if (plan.kind !== "ok")
     return { reason: plan.kind === "refused" ? plan.reason : plan.kind };
   if (!unchanged(plan.paths, tree.snapshot))
     return { reason: "changed or ambiguous" };
-  let remote:
-    | {
-        client: ReturnType<typeof createRcloneClient>;
-        location: RcloneArchiveLocation;
-        plans: Awaited<ReturnType<typeof preflightRemoteArchiveSources>>;
-      }
-    | undefined;
-  if (client && location.kind === "rclone") {
+  if (transfer)
     emitBatchProgress(
       options.progress,
       prepareProgress(options, "preflight", tree.root),
     );
-    // A previous target probe may have yielded while a later source changed.
-    // Do not reinterpret a transport error as a source change.
-    const drift = new Error("Source changed during preflight");
-    try {
-      const plans = await preflightRemoteArchiveSources(
-        client,
-        location,
-        plan.paths,
+  const drift = new Changed("Source changed during preflight");
+  let prepared: ArchivePlan;
+  try {
+    prepared = await backend.prepare(
+      {
+        action: "archive",
+        sources: [tree.root, ...plan.paths.slice(1)],
         protect,
-        id,
-        (path) => {
+      },
+      {
+        beforeWrite,
+        checkSource(path) {
           if (
             !statSync(path, { throwIfNoEntry: false }) ||
             tree.snapshot.get(realpathSync(path)) !== fingerprint(path)
           )
             throw drift;
         },
-      );
-      remote = { client, location, plans };
-    } catch (error) {
-      if (error instanceof Error && error.cause === drift)
-        return { reason: "changed or ambiguous" };
-      throw error;
-    }
-    if (!unchanged(plan.paths, tree.snapshot))
+      },
+    );
+  } catch (error) {
+    if (error === drift || (error instanceof Error && error.cause === drift))
       return { reason: "changed or ambiguous" };
+    if (options.previewOnly)
+      return { reason: error instanceof Error ? error.message : String(error) };
+    throw error;
   }
-  return { paths: plan.paths, remote, protect, id };
+  if (!unchanged(plan.paths, tree.snapshot))
+    return { reason: "changed or ambiguous" };
+  return { paths: plan.paths, prepared, protect };
 }
 export interface PreviewOptions {
+  factory?: ArchiveFactory;
   host?: HostSnapshotProvider;
   progress?: BatchProgressListener;
 }
 export async function preview(req: Request, options: PreviewOptions = {}) {
+  const original = req;
+  req = { ...req, current: () => original.current() };
   const index = createBatchIndex();
-  const host = options.host ?? createLocalHost(req);
+  const host = options.host ?? createLocalHost(req, options.factory);
   try {
     const snapshot = host.snapshot("preview");
     const location = snapshot.location;
-    const target = snapshot.resolvedPath;
+
+    const backend = options.factory
+      ? options.factory()
+      : createArchiveBackend(location);
+    const descriptor = structuredClone(backend.descriptor);
+    const target = snapshot.resolvedPath ?? descriptor.displayName;
     const trees: Tree[] = [];
     const skipped: string[] = [];
     const dirs = directories(req);
@@ -356,6 +390,7 @@ export async function preview(req: Request, options: PreviewOptions = {}) {
         path: dir,
       });
       const scanned = scan(dir, req, index, {
+        liveOnly: !descriptor.capabilities.nativeMove,
         current: host.snapshot("current").current,
         onProgress: options.progress,
         phase: "preview",
@@ -379,7 +414,21 @@ export async function preview(req: Request, options: PreviewOptions = {}) {
           treeTotal: eligible.length,
           path: dir,
         });
-        const local = localCheck(tree, host.snapshot("current").current);
+        // Verified logical stores check the entire tree now. Never retain or execute
+        // the preview plan: execution must obtain fresh evidence after confirmation.
+        const local =
+          descriptor.capabilities.batchPreview === "verified" &&
+          !descriptor.capabilities.nativeMove
+            ? await prepare(
+                tree,
+                req,
+                backend,
+                () => {
+                  throw new Error("Preview cannot write");
+                },
+                { host, previewOnly: true },
+              )
+            : localCheck(tree, host.snapshot("current").current, descriptor);
         checked++;
         if (!local.paths) skipped.push(local.reason);
         else trees.push(tree);
@@ -406,6 +455,8 @@ export async function preview(req: Request, options: PreviewOptions = {}) {
     }
     return {
       req,
+      descriptor,
+      libraryId: snapshot.libraryId,
       location,
       trees,
       skipped,
@@ -417,4 +468,25 @@ export async function preview(req: Request, options: PreviewOptions = {}) {
     releaseBatchIndex(index);
     throw error;
   }
+}
+
+export function previewSummary(
+  batch: Awaited<ReturnType<typeof preview>>,
+): import("./protocol.ts").BatchPreviewSummary {
+  return {
+    trees: batch.trees.map((tree) => ({
+      root: tree.root,
+      sessions: tree.snapshot.size,
+    })),
+    skipped: batch.skipped,
+    descriptor: batch.descriptor,
+    location: batch.location,
+    target: batch.target,
+    archiveConfig: batch.archiveConfig,
+    treeCount: batch.trees.length,
+    sessionCount: batch.trees.reduce(
+      (count, tree) => count + tree.snapshot.size,
+      0,
+    ),
+  };
 }

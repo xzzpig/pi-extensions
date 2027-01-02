@@ -7,8 +7,6 @@
  * deferred archive is only completed by the `session_shutdown` hook - and not
  * when the shutdown is a reload or a switch to the same file.
  */
-import { existsSync } from "node:fs";
-
 import type {
 	ExtensionAPI,
 	ExtensionContext,
@@ -17,28 +15,16 @@ import type {
 } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 
-import { runArchiveWithResult } from "./archive.ts";
 import { deferArchive, runSessions } from "./commands.ts";
 import { batchCommand } from "./fork/batch-archive/command.ts";
 import { registerMove } from "./fork/move/command.ts";
 import { runUndo } from "./undo.ts";
-import { archiveRoot, isArchived, sessionsRoot } from "./paths.ts";
 import { clearPending, readPending } from "./state.ts";
 import { assertDistinctSessionRoots } from "./fork/session-catalog.ts";
-import { ArchiveConfigError, CrossDeviceArchiveError } from "./fork/storage/config.ts";
+import { ArchiveConfigError } from "./fork/storage/config.ts";
 import { reportShutdownFailure } from "./fork/shutdown-failure.ts";
-import { managedSessionPath, sameFile } from "./fork/file-identity.ts";
-import { publishMutation } from "./fork/mutation-events.ts";
-import {
-	archivePendingSessionToRemote,
-	isLocallyArchivedSession,
-	remoteShutdownLocation,
-} from "./fork/remote-shutdown.ts";
-
-/** A thrown value's message, for a one-line notification. */
-function errorMessage(error: unknown): string {
-	return error instanceof Error ? error.message : String(error);
-}
+import { sameFile } from "./fork/file-identity.ts";
+import { archivePendingSession, isLocallyArchivedSession } from "./fork/remote-shutdown.ts";
 
 /**
  * Forget a deferred archive whose session is already archived: the request was
@@ -85,31 +71,7 @@ function sessionShutdown(pi: ExtensionAPI, event: SessionShutdownEvent, ctx: Ext
 	if (event.reason === "reload") return;
 	const file = ctx.sessionManager.getSessionFile();
 	if (!file || (event.targetSessionFile !== undefined && sameFile(event.targetSessionFile, file))) return;
-	const remoteLocation = remoteShutdownLocation();
-	if (remoteLocation !== undefined)
-		return archivePendingSessionToRemote(pi, event, ctx, id, file, remoteLocation);
-	if (isArchived(file) || managedSessionPath(file, archiveRoot()) !== undefined || !existsSync(file)) {
-		clearPending(id);
-		return;
-	}
-	const managed = managedSessionPath(file, sessionsRoot());
-	if (!managed) { ctx.ui.notify("Invalid session destination", "warning"); return; }
-	const result = runArchiveWithResult(managed, {
-		name: pi.getSessionName(), pendingKey: id,
-			protect: event.targetSessionFile === undefined ? [] : [event.targetSessionFile],
-		});
-	publishMutation(result.mutationResult);
-	const crossDeviceFailure = result.error instanceof CrossDeviceArchiveError;
-	if (result.mutationResult.conflicts.length) {
-		reportShutdownFailure(ctx, event, "Archive continuation conflict; session files were retained for manual repair", "warning");
-	} else if (result.error && result.mutationResult.performed && result.mutationResult.partial) {
-		reportShutdownFailure(ctx, event, `Archive failed after partial changes: ${errorMessage(result.error)}`, "warning", { stderrOnQuit: crossDeviceFailure });
-	} else if (result.error) {
-		reportShutdownFailure(ctx, event, `Archive failed: ${errorMessage(result.error)}`, "error", { stderrOnQuit: crossDeviceFailure });
-	} else if (result.mutationResult.refusal) {
-		const reason = result.mutationResult.refusal === "invalid-destination" ? "Invalid session destination" : result.mutationResult.refusal === "protected" ? "A protected file cannot be archived" : result.mutationResult.refusal;
-		reportShutdownFailure(ctx, event, `Archive failed: ${reason}`, "warning");
-	}
+	return archivePendingSession(pi, event, ctx, id, file);
 }
 
 export default function piSessions(pi: ExtensionAPI): void {

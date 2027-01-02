@@ -1,8 +1,5 @@
-import {
-  lstatSync,
-  realpathSync,
-  statSync,
-} from "node:fs";
+import { lstatSync, realpathSync, statSync } from "node:fs";
+import { AsyncLocalStorage } from "node:async_hooks";
 import { homedir } from "node:os";
 import {
   basename,
@@ -140,11 +137,7 @@ export function parseRcloneLocation(uri: string): RcloneArchiveLocation {
       "Archive rclone location must use rclone://<remote>/<directory>",
     );
   const rest = uri.slice("rclone://".length);
-  if (
-    rest === "" ||
-    /\p{Cc}/u.test(rest) ||
-    /[?#\\]/.test(rest)
-  )
+  if (rest === "" || /\p{Cc}/u.test(rest) || /[?#\\]/.test(rest))
     throw new ArchiveConfigError(
       "Archive rclone location contains unsupported characters or options",
     );
@@ -167,10 +160,7 @@ export function parseRcloneLocation(uri: string): RcloneArchiveLocation {
   if (
     parts.some(
       (part) =>
-        part === "" ||
-        part === "." ||
-        part === ".." ||
-        part.includes(":"),
+        part === "" || part === "." || part === ".." || part.includes(":"),
     )
   )
     throw new ArchiveConfigError(
@@ -243,6 +233,8 @@ export function localArchiveRoot(options: ArchiveLocationOptions = {}): string {
 
 /** paths.ts seam: syntax/remote validation stays here; overlap stays in assertDistinctSessionRoots. */
 export function archiveRootForPaths(): string {
+  if (liveDiscovery.getStore())
+    throw new ArchiveConfigError("No mounted archive in live-only discovery");
   return localArchiveRoot({ validateOverlap: false });
 }
 
@@ -318,4 +310,21 @@ export function crossDeviceError(cause?: unknown): CrossDeviceArchiveError {
     `Cannot move session files across filesystems (EXDEV). ${CROSS_DEVICE_HINT}`,
     { cause },
   );
+}
+
+// Bind legacy synchronous path/twin helpers to the selected operation without
+// mutating process.env or leaking the selection to concurrent pickers.
+const liveDiscovery = new AsyncLocalStorage<boolean>();
+export function withLiveDiscovery<T>(onlyLive: boolean, read: () => T): T {
+  return liveDiscovery.run(onlyLive, read);
+}
+export function mountedArchiveRoot(): string | undefined {
+  if (liveDiscovery.getStore()) return undefined;
+  const location = resolveArchiveLocation({ validateOverlap: false });
+  return location.kind === "local" ? location.root : undefined;
+}
+
+/** A configured alias and its effective target must both survive confirmation. */
+export function localLibraryId(root: string): string {
+  return `local:${JSON.stringify([root, resolvedProspective(root)])}`;
 }

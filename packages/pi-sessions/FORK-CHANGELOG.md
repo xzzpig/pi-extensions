@@ -4,6 +4,14 @@ Release history for `@xzzpig/pi-sessions`; version headings refer only to this f
 Upstream does not provide CHANGELOG.md at the recorded baseline.
 Current upstream baseline (not a claim about older releases): [0.2.0 / 8e81d7560748](https://github.com/Sion10032/pi-extensions/tree/8e81d75607488466c6c4362f21f8e809ae122a6c).
 
+## [0.3.5] - 2027-01-02
+
+### Fork changes
+
+- 本地和 rclone 归档统一通过包内存储接口处理。现有命令、快捷键、配置和归档格式不变，无需迁移数据。
+- 修复切换归档库或替换会话后可能复用旧搜索结果、操作错误副本的问题。恢复并进入前再次核对会话身份和工作目录。
+- 批量归档在写入前发现成员变化时跳过该树，继续处理后续未变化的树。部分操作失败时区分已完成、残留和未尝试的项目。
+
 ## [0.3.4] - 2026-12-22
 
 ### Fork changes

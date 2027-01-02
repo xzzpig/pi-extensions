@@ -2893,3 +2893,119 @@ test("strict restore and delete plans previews reject same-fingerprint summary o
     assert.equal(existsSync(remoteBodyPath), false);
     assert.equal(existsSync(remoteSummaryPath), false);
   }));
+
+test("file backend: shallow browse, targeted lookup, streaming and restore", () =>
+  withFixture(async fixture => {
+    const { RcloneArchiveBackend } = await import("../../src/fork/storage/rclone-backend.ts");
+    const { RcloneFileSystem } = await import("../../src/fork/storage/rclone-filesystem.ts");
+    const backend = new RcloneArchiveBackend(LOCATION, new RcloneFileSystem(makeClient(fixture)));
+    const file = liveFile(ID);
+    const body = seedSession(file, ID);
+    const plan = await backend.prepare({ action: "archive", sources: [file] });
+    assert.equal((await plan.execute())[0]?.status, "completed");
+    clearLog(fixture);
+    const rows = [];
+    for await (const entry of backend.listSessions({ cwd: CWD })) rows.push(entry);
+    assert.equal(rows.length, 1);
+    assert.ok(!readInvocations(fixture).some(i => i.args.includes("--recursive") || (i.command === "cat" && i.args.at(-1)?.endsWith(".jsonl"))));
+    const ref = rows[0]!.ref;
+    assert.deepEqual((await backend.findParentCandidates([file]))[0]?.ref, ref);
+    const chunks = [];
+    for await (const chunk of backend.readSession(ref)) chunks.push(chunk);
+    assert.equal(Buffer.concat(chunks).toString(), body);
+    const restore = await backend.prepare({ action: "restore", records: [ref] });
+    assert.equal((await restore.execute())[0]?.installed, file);
+    assert.equal(readFileSync(file, "utf8"), body);
+  }));
+
+test('file backend binds requested group at preparation and before delete',()=>withFixture(async fixture=>{
+ const {RcloneArchiveBackend}=await import('../../src/fork/storage/rclone-backend.ts');const {RcloneFileSystem}=await import('../../src/fork/storage/rclone-filesystem.ts');
+ const backend=new RcloneArchiveBackend(LOCATION,new RcloneFileSystem(makeClient(fixture)));
+ const parent=liveFile(ID);seedSession(parent,ID);await (await backend.prepare({action:'archive',sources:[parent]})).execute();
+ const root=(await backend.findParentCandidates([parent]))[0]!.ref;
+ const plan=await backend.prepare({action:'delete',records:[root]});
+ const child=liveFile('child');seedSession(child,'child',['child'],{parent});await (await backend.prepare({action:'archive',sources:[child]})).execute();clearLog(fixture);
+ await assert.rejects(plan.execute(),/group changed/);await assert.rejects(backend.prepare({action:'restore',records:[root]}),/group changed/);
+ assert.ok(!readInvocations(fixture).some(i=>i.command==='deletefile'||i.command==='copyto'));
+}));
+
+for(const changed of ['source','target'])test(`M13: rclone group rechecks second ${changed} before the first upload`,()=>withFixture(async fixture=>{
+ const {RcloneArchiveBackend}=await import('../../src/fork/storage/rclone-backend.ts');const {RcloneFileSystem}=await import('../../src/fork/storage/rclone-filesystem.ts');
+ const backend=new RcloneArchiveBackend(LOCATION,new RcloneFileSystem(makeClient(fixture)));
+ const parent=liveFile(ID);seedSession(parent,ID);const child=liveFile('child');seedSession(child,'child',['child'],{parent});
+ const plan=await backend.prepare({action:'archive',sources:[parent,child]});
+ if(changed==='source'){fs.copyFileSync(child,child+'.replacement');fs.renameSync(child+'.replacement',child);}else{
+ const {localSessionLayout}=await import('../../src/fork/storage/remote.ts');const target=remoteLocal(fixture,localSessionLayout(LOCATION,child).jsonlPath);mkdirSync(dirname(target),{recursive:true});writeFileSync(target,'occupied');}
+ clearLog(fixture);await assert.rejects(plan.execute(),/changed|already exists/);assert.ok(existsSync(parent)&&existsSync(child));assert.ok(!readInvocations(fixture).some(i=>i.command==='copyto'||i.command==='deletefile'));
+}));
+
+test('M13: restore refuses overlapping exclusive companion roots before transfer',()=>withFixture(async fixture=>{
+ const client=makeClient(fixture);const parent=liveFile(ID);const child=join(dirname(parent),`b_${ID}.jsonl`);
+ for(const file of [parent,child]){
+ seedSession(file,ID,['message'],file===child?{parent}:{});await archiveSessionToRemote(client,LOCATION,file);
+ }
+ for(const file of [parent,child]){
+ const layout=remoteSessionLayout(LOCATION,{slug,filename:basename(file)});const path=`.pi-agent-browser-artifacts/${ID}/${basename(file)}.png`;const target=remoteLocal(fixture,remotePathFor(layout,path));mkdirSync(dirname(target),{recursive:true});writeFileSync(target,'x');const summaryPath=remoteLocal(fixture,layout.summaryPath);const summary=parseRemoteSummary(readFileSync(summaryPath,'utf8'),layout);writeFileSync(summaryPath,serializeRemoteSummary({...summary,companions:[{path,size:1}]}));
+ }
+ clearLog(fixture);const result=await restoreRemoteSubtree(client,LOCATION,{slug,filename:basename(parent)});assert.equal(result.kind,'refused');assert.ok(!readInvocations(fixture).some(i=>['copyto','deletefile','copy'].includes(i.command)));assert.ok(!existsSync(parent)&&!existsSync(child));
+}));
+test('cancel during final archive preflight reaches the in-flight stat',()=>withFixture(async fixture=>{
+ const {RcloneArchiveBackend}=await import('../../src/fork/storage/rclone-backend.ts');const {RcloneFileSystem}=await import('../../src/fork/storage/rclone-filesystem.ts');const client=makeClient(fixture);const backend=new RcloneArchiveBackend(LOCATION,new RcloneFileSystem(client));const file=liveFile(ID);seedSession(file,ID);
+ const controller=new AbortController();let observed:AbortSignal|undefined;
+ client.stat=async(_,options)=>{observed=options?.signal;controller.abort();observed?.throwIfAborted();return undefined};
+ await assert.rejects(backend.prepare({action:'archive',sources:[file]},{signal:controller.signal}),{name:'AbortError'});assert.equal(observed,controller.signal);assert.ok(existsSync(file));
+}));
+
+for (const mode of ['batch','pending']) test(`M13: ${mode} transfer observes progress and explicit cancellation between items`,()=>withFixture(async fixture=>{
+ const {RcloneArchiveBackend}=await import('../../src/fork/storage/rclone-backend.ts');const {RcloneFileSystem}=await import('../../src/fork/storage/rclone-filesystem.ts');const client=makeClient(fixture);const backend=new RcloneArchiveBackend(LOCATION,new RcloneFileSystem(client));
+ const sources=[ID,ID2,'last'].map(liveFile);for(const [i,file] of sources.entries())seedSession(file,[ID,ID2,'last'][i]!);
+ const controller=new AbortController();const plan=await backend.prepare({action:'archive',sources},mode==='batch'?{beforeWrite:()=>{}}:{pendingId:ID,signal:controller.signal});
+ const counts:number[]=[];const results=await plan.execute({signal:mode==='batch'?controller.signal:undefined,progress(n){counts.push(n);controller.abort()}});
+ assert.deepEqual(counts,[1]);assert.deepEqual(results.map(item=>item.status),['completed','failed','unattempted']);assert.deepEqual(sources.map(file=>existsSync(file)),[false,true,true]);
+}));
+
+test('pending transfer cancellation during copy reaches the client and retains source',()=>withFixture(async fixture=>{
+ const {RcloneArchiveBackend}=await import('../../src/fork/storage/rclone-backend.ts');const {RcloneFileSystem}=await import('../../src/fork/storage/rclone-filesystem.ts');const client=makeClient(fixture);const backend=new RcloneArchiveBackend(LOCATION,new RcloneFileSystem(client));
+ const file=liveFile(ID);seedSession(file,ID);const controller=new AbortController();const plan=await backend.prepare({action:'archive',sources:[file]},{pendingId:ID});let observed:AbortSignal|undefined;
+ client.copyto=async(_source,_destination,options)=>{observed=options?.signal;controller.abort();observed?.throwIfAborted()};
+ const [result]=await plan.execute({signal:controller.signal});assert.equal(observed,controller.signal);assert.equal(result?.status,'failed');assert.ok(existsSync(file));
+}));
+
+for (const action of ['restore', 'delete'] as const)
+  test(`backend ${action} reports completed parent, interrupted child and unattempted grandchild`, () =>
+    withFixture(async fixture => {
+      const { RcloneArchiveBackend } = await import('../../src/fork/storage/rclone-backend.ts');
+      const { RcloneFileSystem } = await import('../../src/fork/storage/rclone-filesystem.ts');
+      const layout = layoutFor('child');
+      const client = makeClient(fixture, {
+        FAKE_RCLONE_FAIL_COMMAND: 'deletefile',
+        FAKE_RCLONE_FAIL_MATCH: layout.summaryPath,
+        FAKE_RCLONE_FAIL_STDERR: 'child cleanup failed',
+      });
+      const backend = new RcloneArchiveBackend(LOCATION, new RcloneFileSystem(client));
+      const parent = liveFile(ID);
+      const child = liveFile('child');
+      const later = liveFile('later');
+      seedSession(parent, ID);
+      seedSession(child, 'child', ['child'], {parent});
+      seedSession(later, 'later', ['later'], {parent:child});
+      const sources = [parent,child,later];
+      await (await backend.prepare({action:'archive',sources})).execute();
+      const records = [];
+      for (const path of sources) records.push((await backend.findParentCandidates([path]))[0]!.ref);
+      const plan = await backend.prepare({action,records});
+      const progress: number[][] = [];
+      const results = await plan.execute({progress:(n,total)=>progress.push([n,total])});
+      assert.deepEqual(progress, [[1,3]]);
+      assert.deepEqual(results.map(item=>item.status), ['completed','partial','unattempted']);
+      assert.deepEqual(results.map(item=>item.source), records);
+      assert.equal(results[1]?.stage, action==='restore'?'cleanup':'delete');
+      assert.ok(results[1]?.residuals?.includes(layout.summaryPath));
+      if(action==='restore') {
+        assert.equal(results[0]?.installed,parent);
+        assert.equal(results[1]?.installed,child);
+        assert.ok(existsSync(child));
+      }
+      assert.ok(!existsSync(later));
+      assert.ok(existsSync(remoteLocal(fixture,layoutFor('later').jsonlPath)));
+    }));

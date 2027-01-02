@@ -1,3 +1,5 @@
+import { usableObservation } from "./storage/file-snapshot.ts";
+import { archiveCacheKey } from "./storage/backend.ts";
 import { resolve } from "node:path";
 import type { SessionRecord } from "../types.ts";
 import { noteRead } from "./io-probe.ts";
@@ -91,13 +93,15 @@ export class FullTextQueueIdentity {
   private nextRemoteId = 1;
 
   key(record: SessionRecord): string {
-    if (record.remote !== undefined) {
-      let id = this.remoteIds.get(record.remote);
+    if (record.archiveRef && !record.observation)
+      return archiveCacheKey(record.archiveRef);
+    if (record.observation !== undefined) {
+      let id = this.remoteIds.get(record.observation);
       if (id === undefined) {
         id = this.nextRemoteId++;
-        this.remoteIds.set(record.remote, id);
+        this.remoteIds.set(record.observation, id);
       }
-      return `remote\0${record.info.path}\0${remoteFingerprint(record) ?? ""}\0${id}`;
+      return `remote\0${remoteBaseKey(record)}\0${id}`;
     }
     const published = record.physicalIdentity;
     return `local\0${resolve(record.info.path)}\0${published?.realPath ?? ""}\0${published?.dev ?? ""}\0${published?.ino ?? ""}\0${published?.size ?? ""}\0${published?.mtimeMs ?? ""}`;
@@ -109,8 +113,10 @@ export class FullTextQueueIdentity {
 
   sameLocal(a: SessionRecord, b: SessionRecord): boolean {
     return (
-      a.remote === undefined &&
-      b.remote === undefined &&
+      !a.archiveRef &&
+      !b.archiveRef &&
+      a.observation === undefined &&
+      b.observation === undefined &&
       resolve(a.info.path) === resolve(b.info.path) &&
       sameLocalIdentity(a.physicalIdentity, b.physicalIdentity)
     );
@@ -232,7 +238,7 @@ export class FullTextQueue {
     for (const record of records) {
       const key = this.identity.key(record);
       if (!incoming.has(key)) incoming.set(key, record);
-      const base = this.remoteBaseKey(record);
+      const base = remoteBaseKey(record);
       if (base !== undefined && !incomingRemoteBases.has(base))
         incomingRemoteBases.set(base, key);
     }
@@ -260,7 +266,7 @@ export class FullTextQueue {
         member.pendingRound = undefined;
         this.host.discardBody?.(member.record);
       } else {
-        const base = this.remoteBaseKey(member.record);
+        const base = remoteBaseKey(member.record);
         if (
           base !== undefined &&
           incomingRemoteBases.has(base) &&
@@ -281,20 +287,16 @@ export class FullTextQueue {
     this.schedule();
   }
 
-  private remoteBaseKey(record: SessionRecord): string | undefined {
-    if (record.remote === undefined) return undefined;
-    const fingerprint = remoteFingerprint(record);
-    if (fingerprint === undefined) return undefined;
-    return `${record.info.path}\0${fingerprint}`;
-  }
-
   private enqueue(member: QueueMember): void {
     if (!this.active || this.stopped || !member.present) return;
     if (member.attempted) return;
     if (member.pendingRound === this.currentRound) return;
     if (member.activeTask?.round === this.currentRound) return;
-    const remote = member.record.remote;
-    if (remote && (!remote.summary || member.record.actionable === false)) {
+    const remote = member.record.observation;
+    if (
+      remote &&
+      (!usableObservation(remote) || member.record.actionable === false)
+    ) {
       member.attempted = true;
       return;
     }
@@ -392,10 +394,7 @@ export class FullTextQueue {
           await previous.promise.catch(() => {});
         if (!this.isLive(entry, member, task, context)) return;
         noteRead({ kind: "fullTextQueueItem", path: member.record.info.path });
-        const verification = this.host.verifyCached(
-          member.record,
-          context,
-        );
+        const verification = this.host.verifyCached(member.record, context);
         const cached =
           typeof (verification as { then?: unknown } | null)?.then ===
           "function"
@@ -494,4 +493,13 @@ export class FullTextQueue {
       this.host.isCurrent(member.record, context)
     );
   }
+}
+
+function remoteBaseKey(record: SessionRecord): string | undefined {
+  if (record.observation === undefined) return undefined;
+  const fingerprint = remoteFingerprint(record);
+  if (fingerprint === undefined) return undefined;
+  return record.archiveRef
+    ? archiveCacheKey(record.archiveRef)
+    : `${record.info.path}\0${fingerprint}`;
 }

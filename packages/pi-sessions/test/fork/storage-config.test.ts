@@ -729,3 +729,66 @@ test("an unexpected EXDEV rename failure reports the rclone hint and leaves the 
       syncBuiltinESMExports();
     }
   }));
+
+test("archive factory: stable descriptors, capabilities and no implicit probes or fallback", () =>
+  withAgent(async dir => {
+    const { createArchiveBackend } = await import("../../src/fork/storage/factory.ts");
+    const { createRcloneClient } = await import("../../src/fork/rclone/client.ts");
+    const local = createArchiveBackend();
+    assert.equal(local.descriptor.displayName, join(dir, "sessions-archive"));
+    assert.equal(local.descriptor.capabilities.rename, true);
+    assert.equal(local.descriptor.capabilities.batchPreview, "verified");
+    assert.deepEqual(structuredClone(local.descriptor), createArchiveBackend().descriptor);
+    process.env[ARCHIVE_DIR_ENV] = join(dir, "custom");
+    assert.notEqual(createArchiveBackend().descriptor.id, local.descriptor.id);
+    process.env[ARCHIVE_DIR_ENV] = "rclone://nas/sessions";
+    let accessed = false;
+    const client = new Proxy(createRcloneClient(), {
+      get(target, key) { accessed = true; return Reflect.get(target, key); },
+    });
+    const remote = createArchiveBackend(undefined, client);
+    assert.equal(remote.descriptor.displayName, process.env[ARCHIVE_DIR_ENV]);
+    assert.deepEqual(remote.descriptor.capabilities, {
+      rename: false, batchPreview: "deferred", deleteScope: "selected-side",
+    });
+    assert.equal(accessed, false);
+    process.env[ARCHIVE_DIR_ENV] = "rclone://invalid";
+    assert.throws(() => createArchiveBackend(), ArchiveConfigError);
+  }));
+
+for (const batch of [false, true]) {
+  test(`native plan reports the completed parent, EXDEV child and unattempted sibling (batch=${batch})`, () =>
+    withAgent(async () => {
+      const { createArchiveBackend } = await import('../../src/fork/storage/factory.ts');
+      const backend = createArchiveBackend();
+      const dir = join(sessionsRoot(), slug);
+      const parent = join(dir, `a_parent_${ID}.jsonl`);
+      seed(parent, 'parent-id');
+      for (const name of ['b', 'c']) seed(join(dir, `${name}_child_${ID}.jsonl`), name, parent);
+      const children = descendantFiles(dir, parent);
+      assert.equal(children.length, 2);
+      const sources = [parent, ...children];
+      const plan = await backend.prepare({ action: 'archive', sources }, batch ? { beforeWrite() {} } : {});
+      const original = fs.renameSync;
+      const mutable = fs as unknown as { renameSync: typeof fs.renameSync };
+      mutable.renameSync = ((source: fs.PathLike, target: fs.PathLike) => {
+        if (String(source).endsWith(basename(children[0]!)))
+          throw Object.assign(new Error('cross-device'), { code: 'EXDEV' });
+        original(source, target);
+      }) as typeof fs.renameSync;
+      syncBuiltinESMExports();
+      try {
+        const progress: number[] = [];
+        const results = await plan.execute({ progress: (done) => progress.push(done) });
+        assert.deepEqual(results.map(item => item.status), ['completed', 'failed', 'unattempted']);
+        assert.deepEqual(progress, [1]);
+        assert.equal((await backend.getSession(results[0]!.published!)).metadata?.id, 'parent-id');
+        assert.equal(results[1]?.stage, 'publish');
+        assert.match(results[1]?.error ?? '', /rclone/i);
+        assert.deepEqual(sources.map(path => existsSync(path)), [false, true, true]);
+      } finally {
+        mutable.renameSync = original;
+        syncBuiltinESMExports();
+      }
+    }));
+}

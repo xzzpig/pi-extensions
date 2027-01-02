@@ -29,7 +29,7 @@ export class MoveDialog {
     initial = "",
     family = false,
   ) {
-    check(!record?.remote && !record?.archived, "归档会话请先恢复");
+    check(!record?.observation && !record?.archived, "归档会话请先恢复");
     check(record || ctx.sessionManager.getSessionFile(), "没有持久会话");
     this.family = family;
     this.input.setValue(initial);

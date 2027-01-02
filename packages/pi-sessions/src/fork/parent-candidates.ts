@@ -18,7 +18,7 @@ import {
 } from "./file-identity.ts";
 import { hasSessionHeader, type RawId } from "./lite-session-info.ts";
 import { readSidecar } from "./archive-sidecar.ts";
-import { resolveArchiveLocation } from "./storage/config.ts";
+import { mountedArchiveRoot } from "./storage/config.ts";
 import {
   localManagedRoots,
   parseRelativeParentKey,
@@ -268,9 +268,7 @@ export function resolveParentReference(
     if (path !== undefined) return { status: "direct", path };
     let remoteArchive = false;
     try {
-      remoteArchive = resolveArchiveLocation({
-        validateOverlap: false,
-      }).kind === "rclone";
+      remoteArchive = mountedArchiveRoot() === undefined;
     } catch {
       /* A broken archive configuration has no remote candidates. */
     }

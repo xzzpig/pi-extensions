@@ -13,17 +13,15 @@ function confirmationMessage(
   const reasons = summary.skipped.length
     ? `Skipped ${summary.skipped.length}: ${[...new Set(summary.skipped)].join(", ")}`
     : "";
-  const target =
-    summary.location.kind === "local"
-      ? summary.target
-      : `rclone://${summary.location.remote}/${summary.location.directory}`;
+  const deferred = summary.descriptor.capabilities.batchPreview === "deferred";
+  const target = deferred ? summary.descriptor.displayName : summary.target;
   const lines = [
     `Scope: ${all ? "all" : ctx.cwd}`,
     `Before: ${new Date(cutoff).toString()}`,
     `Archive: ${target}`,
     `${summary.treeCount} trees, ${summary.sessionCount} sessions`,
   ];
-  if (summary.location.kind === "rclone")
+  if (deferred)
     lines.push(
       "Remote archive target is not verified yet; the counts above are a local candidate upper bound. Remote parent relations and target conflicts are checked per tree after confirmation, so the actual archived count may be lower.",
     );
@@ -38,6 +36,7 @@ export async function batchCommand(
   ctx: ExtensionCommandContext,
   args: string,
   pickerAll?: boolean,
+  factory?: import("../storage/factory.ts").ArchiveFactory,
 ) {
   try {
     const parsed = parseBatch(args);
@@ -47,16 +46,20 @@ export async function batchCommand(
       throw new Error("Interactive confirmation required");
     const all = pickerAll ?? parsed.all;
     const cutoff = parsed.cutoff;
-    const host = createLocalHost({
-      cwd: ctx.cwd,
-      current: () => ctx.sessionManager.getSessionFile(),
-      all,
-      cutoff,
-    });
+    const host = createLocalHost(
+      {
+        cwd: ctx.cwd,
+        current: () => ctx.sessionManager.getSessionFile(),
+        all,
+        cutoff,
+      },
+      factory,
+    );
     const controller = new BatchUiController({
       ctx,
       request: { cwd: ctx.cwd, all, cutoff },
       host,
+      factory,
     });
     try {
       const summary = await controller.preview();

@@ -186,7 +186,7 @@ export class SessionPicker implements Component {
 				],
 			rows: () => state.rows().map((row): ListRow => {
 				const { info } = row.record;
-				if (row.record.remote?.error) return { key: rowKey(row), label: displayTitle(info) };
+				if (row.record.observation?.error) return { key: rowKey(row), label: displayTitle(info) };
 				const rightParts: string[] = [];
 				if (row.record.archived) rightParts.push("[archived]");
 				if (state.showPath) rightParts.unshift(info.path);
@@ -538,7 +538,7 @@ export class SessionPicker implements Component {
 		}
 		// Count every loaded descendant, as the archive prompt does: a query or a
 		// hidden subagent subtree must not make the number lie.
-		this.confirming = { kind: "delete", record, children: plan?.kind === "ok" ? Math.max(0, plan.sessions - 1) : state.descendantCount(record), sessions: plan?.kind === "ok" ? plan.sessions : undefined, ...(record.remote === undefined ? {} : { shared: true }) };
+		this.confirming = { kind: "delete", record, children: plan?.kind === "ok" ? Math.max(0, plan.sessions - 1) : state.descendantCount(record), sessions: plan?.kind === "ok" ? plan.sessions : undefined, ...(record.observation === undefined ? {} : { shared: true }) };
 	}
 
 	private beginAsyncPlan(record: SessionRecord, kind: "archive" | "delete", promise: Promise<SubtreePlan>): void {

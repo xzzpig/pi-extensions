@@ -29,6 +29,7 @@ export interface DeleteOps {
 }
 
 export interface DeleteOptions {
+	deleteScope?: "selected-side" | "local-pair";
 	mutation?: MutationScope;
 	expectedIdentity?: Pick<FileIdentity, "realPath" | "dev" | "ino">;
 	/**

@@ -1,6 +1,8 @@
+import {fileSnapshot} from "./file-snapshot.ts";
+import type {ArchiveObservation} from "./backend.ts";
 import { comparableSize } from "./remote-companion-check.ts";
 import { RcloneError, type RcloneClient } from "../rclone/client.ts";
-import type { SessionRecord } from "../../types.ts";
+import type {RemoteSessionRef as RemoteRef} from "./file-snapshot.ts";
 import type { MutationResult } from "../mutation-log.ts";
 import type { RcloneArchiveLocation } from "./config.ts";
 import {
@@ -15,7 +17,7 @@ import {
 
 export const BROWSE_SUMMARY_TTL_MS = 300_000;
 
-type RemoteRef = NonNullable<SessionRecord["remote"]>;
+
 
 interface BrowseSummaryEntry {
   target: string;
@@ -363,8 +365,8 @@ export function markRemoteSummaryReused(
   reusedSummaryCaches.set(remote, cache);
 }
 
-export function isRemoteSummaryReused(remote: RemoteRef): boolean {
-  return reusedSummaryCaches.has(remote);
+export function isRemoteSummaryReused(remote: ArchiveObservation): boolean {
+  return reusedSummaryCaches.has(fileSnapshot(remote)??remote as RemoteRef);
 }
 
 function invalidateCacheForRemote(remote: RemoteRef): void {
@@ -372,8 +374,8 @@ function invalidateCacheForRemote(remote: RemoteRef): void {
   cache.invalidateEntry(remote.layout.location, remote.layout);
 }
 
-export function invalidateRemoteBrowseSummary(remote: RemoteRef): void {
-  invalidateCacheForRemote(remote);
+export function invalidateRemoteBrowseSummary(remote: ArchiveObservation): void {
+  invalidateCacheForRemote(fileSnapshot(remote)??remote as RemoteRef);
 }
 
 export function invalidateRemoteBrowseForLayout(

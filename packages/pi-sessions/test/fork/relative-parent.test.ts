@@ -137,7 +137,7 @@ test("remote path spellings never collapse a different-id local cwd alias", () =
       assert.deepEqual(
         capturedPaths({
           info: { path: remoteSpelling },
-          remote: {},
+          observation: {},
         } as never),
         [],
       );
@@ -256,6 +256,26 @@ test("an existing ordinary external parent stays authoritative over a relative-k
     const childRow = rows.find((row) => row.rawId === "child-id")!;
     assert.equal(childRow.resolvedParentPath, unrelated);
     assert.equal(childRow.relation, "fork");
+    const {MemoryStore} = await import("./memory-backend.ts");
+    const {withLiveHandoff} = await import("../../src/fork/storage/handoff.ts");
+    const backend = withLiveHandoff(new MemoryStore());
+    for (const sources of [["live"], ["live", "archive"]] as const) {
+      let published = false;
+      const injected = await new SessionCatalog({backend}).load("current", "/project", {
+        sources: [...sources],
+        onProgress(items) {
+          const row = items.find(item => item.rawId === "child-id");
+          if (!row) return;
+          published = true;
+          assert.equal(row.resolvedParentPath, unrelated);
+          assert.equal(row.relation, "fork");
+        },
+      });
+      assert.ok(published);
+      const row = injected.find(item => item.rawId === "child-id")!;
+      assert.equal(row.resolvedParentPath, unrelated);
+      assert.equal(row.relation, "fork");
+    }
     assert.deepEqual(descendantFiles(dirname(parent), parent), []);
     const archivePlan = planSubtree(parent, "archive");
     if (archivePlan.kind === "ok") assert.deepEqual(archivePlan.paths, [parent]);

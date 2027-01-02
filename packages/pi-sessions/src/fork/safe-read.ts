@@ -11,7 +11,7 @@ import {
 import { isAbsolute, relative, sep } from "node:path";
 import { StringDecoder } from "node:string_decoder";
 import { sessionsRoot, underRoot } from "../paths.ts";
-import { resolveArchiveLocation } from "./storage/config.ts";
+import { mountedArchiveRoot } from "./storage/config.ts";
 import type { FileIdentity } from "./file-identity.ts";
 import { hostCapabilities } from "./host-capabilities.ts";
 import { readGuardedFd } from "./guarded-fd-read.ts";
@@ -19,12 +19,10 @@ import { noteRead } from "./io-probe.ts";
 import { JsonlLineSplitter } from "./jsonl-lines.ts";
 
 function sessionRootFor(file: string): string {
-  const location = resolveArchiveLocation({ validateOverlap: false });
-  if (location.kind === "local")
-    return underRoot(location.root, file) !== undefined
-      ? location.root
-      : sessionsRoot();
   if (underRoot(sessionsRoot(), file) !== undefined) return sessionsRoot();
+  const mounted = mountedArchiveRoot();
+  if (mounted !== undefined)
+    return underRoot(mounted, file) !== undefined ? mounted : sessionsRoot();
   throw new Error("Unsafe session access");
 }
 
@@ -104,6 +102,7 @@ export function readSafeSessionFile(
 export function readSdkHeaderId(
   file: string,
   expected?: FileIdentity,
+  expectedCwd?: string,
 ): string | undefined {
   let fd: number | undefined;
   try {
@@ -120,7 +119,9 @@ export function readSdkHeaderId(
         const value: unknown = JSON.parse(line);
         if (!value) return undefined;
         if (typeof value !== "object") return { valid: false };
-        const entry = value as { type?: unknown; id?: unknown };
+        const entry = value as { type?: unknown; id?: unknown; cwd?: unknown };
+        if (expectedCwd !== undefined && entry.cwd !== expectedCwd)
+          return { valid: false };
         return entry.type === "session" && typeof entry.id === "string"
           ? { valid: true, id: entry.id }
           : { valid: false };

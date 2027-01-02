@@ -5,11 +5,15 @@ import {
   type MessagePort,
 } from "node:worker_threads";
 import { execute } from "./execute.ts";
-import { preview, releaseBatchIndex, type Request } from "./plan.ts";
+import {
+  preview,
+  previewSummary,
+  releaseBatchIndex,
+  type Request,
+} from "./plan.ts";
 import { subscribeMutations } from "../mutation-events.ts";
 import type {
   BatchExecuteSummary,
-  BatchPreviewSummary,
   BatchProgressEvent,
   BatchRequestData,
   HostSnapshotProvider,
@@ -130,21 +134,7 @@ async function runPreview(request: BatchRequestData): Promise<void> {
       return;
     }
     phase = "await-auth";
-    const summary: BatchPreviewSummary = {
-      trees: batch.trees.map((tree) => ({
-        root: tree.root,
-        sessions: tree.snapshot.size,
-      })),
-      skipped: batch.skipped,
-      location: batch.location,
-      target: batch.target,
-      archiveConfig: batch.archiveConfig,
-      treeCount: batch.trees.length,
-      sessionCount: batch.trees.reduce(
-        (count, tree) => count + tree.snapshot.size,
-        0,
-      ),
-    };
+    const summary = previewSummary(batch);
     post({ type: "preview-result", summary });
     const authorized = await new Promise<boolean>((resolve) => {
       authorizeResolver = resolve;

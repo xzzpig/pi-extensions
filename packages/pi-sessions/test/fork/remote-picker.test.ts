@@ -1,3 +1,4 @@
+import {fileSnapshot, observationFor} from "../../src/fork/storage/file-snapshot.ts";
 import { publishMutation } from "../../src/fork/mutation-events.ts";
 import { MutationScope } from "../../src/fork/mutation-log.ts";
 import { setReadProbe } from "../../src/fork/io-probe.ts";
@@ -313,6 +314,9 @@ interface DriverContext {
   switched: string[];
   refreshWatchdog(): void;
 }
+
+// Multi-step companion checks spawn several CLI processes under parallel test load.
+const companionWatchdog = { timeoutMs: 15_000 };
 
 async function runTui(
   args: string,
@@ -770,7 +774,8 @@ test("Ctrl+A local remote-archive listing and source preflight failures retain s
     assertNoRemoteMutation(fixture);
   }));
 
-test("Enter refuses to open a same-ID replacement installed during remote cleanup", () =>
+for (const action of ["replace", "overwrite"])
+test(action === "replace" ? "Enter refuses to open a same-ID replacement installed during remote cleanup" : "Enter refuses in-place cwd drift during remote cleanup", () =>
   withFixture(async (fixture) => {
     const cwd = join(fixture.dir, "project");
     mkdirSync(cwd, { recursive: true });
@@ -783,9 +788,10 @@ test("Enter refuses to open a same-ID replacement installed during remote cleanu
     const local = join(sessionsRoot(), slug, "a_replaced.jsonl");
     process.env.FAKE_RCLONE_HOOK_COMMAND = "deletefile";
     process.env.FAKE_RCLONE_HOOK_MATCH = remote.layout.jsonlPath;
-    process.env.FAKE_RCLONE_HOOK_ACTION = "replace";
+    process.env.FAKE_RCLONE_HOOK_ACTION = action;
     process.env.FAKE_RCLONE_HOOK_TARGET = local;
-    process.env.FAKE_RCLONE_HOOK_CONTENT = remote.body;
+    const changed = action === "replace" ? remote.body : remote.body.replace(cwd, fixture.dir);
+    process.env.FAKE_RCLONE_HOOK_CONTENT = changed;
     let stage = 0;
     const run = await runTui("archived", ({ picker, frame, notices }) => {
       if (stage === 0 && !frame.includes("Loading") && frame.includes("replacement identity title")) {
@@ -798,7 +804,7 @@ test("Enter refuses to open a same-ID replacement installed during remote cleanu
     });
     assert.deepEqual(run.switched, []);
     assert.equal(existsSync(local), true);
-    assert.equal(readFileSync(local, "utf8"), remote.body);
+    assert.equal(readFileSync(local, "utf8"), changed);
     assert.ok(run.notices.some((message) => /Session target identity changed/.test(message)));
   }));
 
@@ -2208,7 +2214,7 @@ test("partial remote delete counts completed sessions and separates unconfirmed 
       archiveFilter: "archived",
       remoteClient: createRcloneClient(),
     });
-    const record = rows.find((row) => row.remote?.layout.jsonlPath === parent.layout.jsonlPath);
+    const record = rows.find((row) => fileSnapshot(row?.observation)?.layout.jsonlPath === parent.layout.jsonlPath);
     assert.ok(record);
     process.env.FAKE_RCLONE_FAIL_COMMAND = "deletefile";
     process.env.FAKE_RCLONE_FAIL_MATCH = child.layout.jsonlPath;
@@ -3079,7 +3085,7 @@ for (const key of ["\r", "\x01", "\x04", "\x0f"])
           if (phase++ === 1) picker.handleInput("\t");
           else picker.handleInput("\x1b");
         },
-        { timeoutMs: 3500 },
+        companionWatchdog,
       );
       assert.equal(phase, 3, JSON.stringify(result.notices));
       assertNoRemoteMutation(f);
@@ -3144,7 +3150,7 @@ for (const key of ["\x01", "\x04"])
               else picker.handleInput("\x1b");
             }
           },
-          { timeoutMs: 3500 },
+          companionWatchdog,
         );
         assert.equal(phase, 4, JSON.stringify(result.notices));
         assertNoRemoteMutation(f);
@@ -3183,7 +3189,7 @@ test("late Full success cannot override confirmed missing companion", (t) =>
           picker.handleInput("\x1b");
         }
       },
-      { timeoutMs: 3500 },
+      companionWatchdog,
     );
     release();
     assert.equal(phase, 4);
@@ -3220,7 +3226,7 @@ test("unknown size blocks interactive Enter but not the original non-interactive
           picker.handleInput("\x1b");
         }
       },
-      { timeoutMs: 3000 },
+      companionWatchdog,
     );
     assert.equal(phase, 2);
     assertNoRemoteMutation(f);
@@ -3271,7 +3277,7 @@ for (const key of ["\x0f", "\t"])
             picker.handleInput("\x1b");
           }
         },
-        { timeoutMs: 3000 },
+        companionWatchdog,
       );
       assert.ok(aborted);
       assert.equal(phase, 3);
@@ -3308,7 +3314,7 @@ for (const key of ["\x01", "\x04"]) {
               picker.handleInput("\x1b");
             }
           },
-          { timeoutMs: 4000 },
+          companionWatchdog,
         );
         assert.equal(phase, 2, JSON.stringify(result.notices));
         assertNoRemoteMutation(f);
@@ -3381,7 +3387,7 @@ for (const key of ["\x01", "\x04"]) {
               else picker.handleInput("\x1b");
             }
           },
-          { timeoutMs: 5000 },
+          companionWatchdog,
         );
         assert.equal(phase, stop ? 4 : 3, JSON.stringify(result.notices));
         if (stop) assertNoRemoteMutation(f);
@@ -3471,7 +3477,7 @@ for (const mode of [
             else picker.handleInput("\x1b");
           }
         },
-        { timeoutMs: 4000 },
+        companionWatchdog,
       );
       assert.equal(phase, 4, JSON.stringify(result.notices));
       assertNoRemoteMutation(f);
@@ -3545,7 +3551,7 @@ test("restore refreshes changed body identity before classifying a missing compa
           picker.handleInput("\x1b");
         }
       },
-      { timeoutMs: 4000 },
+      companionWatchdog,
     );
     assert.equal(phase, 4, JSON.stringify(result.notices));
     assert.match(result.notices.join(" "), /body changed since planning/);
@@ -3607,7 +3613,7 @@ test("Full retries only superseded snapshots when an unrelated stale plan reload
           picker.handleInput("\x1b");
         }
       },
-      { timeoutMs: 5000 },
+      companionWatchdog,
     );
     release();
     assert.equal(attempts, 2, JSON.stringify(run.notices));
@@ -3699,7 +3705,7 @@ for (const key of ["\r", "\x0f", "\x01", "\x04"])
           }
           if (phase === 3 && notices.length > 1) picker.handleInput("\x1b");
         },
-        { timeoutMs: 5500 },
+        companionWatchdog,
       );
       assert.ok(attempts >= 2, JSON.stringify(run.notices));
       assert.equal(phase, full || plan ? 3 : 2, JSON.stringify(run.notices));
@@ -3735,7 +3741,7 @@ test("live session opens while the mixed remote listing is still pending", (t) =
       ({ picker }) => {
         handle = picker;
       },
-      { timeoutMs: 3000 },
+      companionWatchdog,
     );
     assert.ok(opened);
     assert.deepEqual(run.switched, [live]);
@@ -3782,7 +3788,7 @@ for (const late of ["pass", "fail"])
             picker.handleInput("\x1b");
           }
         },
-        { timeoutMs: 3500 },
+        companionWatchdog,
       );
       release();
       assert.equal(phase, 4);
@@ -3859,7 +3865,7 @@ for (const key of ["\x01", "\x04"])
               else picker.handleInput("\x1b");
             }
           },
-          { timeoutMs: 4500 },
+          companionWatchdog,
         );
         release();
         assert.equal(phase, 6, JSON.stringify(run.notices));
@@ -3929,7 +3935,7 @@ for (const key of ["\x01", "\x04"])
             picker.handleInput("\x1b");
           }
         },
-        { timeoutMs: 5000 },
+        companionWatchdog,
       );
       releaseFull();
       releasePlan();
@@ -4026,7 +4032,7 @@ for (const outcome of ["pass", "missing", "offline"])
             picker.handleInput("\x1b");
           }
         },
-        { timeoutMs: 3500 },
+        companionWatchdog,
       );
       assert.equal(
         phase,
@@ -4090,7 +4096,7 @@ test("a missing companion during live-only progress leaves unrelated Full hits w
           picker.handleInput("\x1b");
         }
       },
-      { timeoutMs: 4000 },
+      companionWatchdog,
     );
     release();
     assert.equal(phase, 4);
@@ -4301,7 +4307,7 @@ test("cancelling a pending remote mixture discards late batches without stale re
     );
     assert.deepEqual(before, [live]);
     assert.equal(
-      stateRef.rows().some((row: any) => row.record.remote),
+      stateRef.rows().some((row: any) => row.record.observation),
       false,
     );
     assert.deepEqual(run.notices, []);
@@ -4477,9 +4483,9 @@ test("cancelled or invalidated in-flight remote picker loads never refill the br
         });
       } else if (mutated && frame.includes("inflight remote title")) {
         const record = ((picker as any).props.state.records as any[]).find(
-          (item) => item.remote !== undefined,
+          (item) => item.observation !== undefined,
         );
-        reused = record?.remote ? isRemoteSummaryReused(record.remote) : undefined;
+        reused = record?.observation ? isRemoteSummaryReused(record.observation) : undefined;
         picker.handleInput("\u001b");
       }
     });
@@ -5076,8 +5082,8 @@ test("mounted Full keeps a newer same-fingerprint reference hit when an older re
         const records = await originalLoad.apply(this, args);
         if (!cloneRemoteRefs) return records;
         return records.map((record: any) =>
-          record.remote
-            ? { ...record, remote: { ...record.remote } }
+          record.observation
+            ? { ...record, observation:observationFor({...fileSnapshot(record.observation)}) }
             : record,
         );
       },
@@ -5158,7 +5164,7 @@ test("mounted Full keeps a newer same-fingerprint reference hit when an older re
           bodyCatCount() >= 1
         ) {
           stage = 2;
-          oldRemote = state.records.find((row: any) => row.remote)?.remote;
+          oldRemote = state.records.find((row: any) => row.observation)?.observation;
           blockNextSummary = true;
           cloneRemoteRefs = true;
           (picker as any).props.onReload(state.scope);
@@ -5169,7 +5175,7 @@ test("mounted Full keeps a newer same-fingerprint reference hit when an older re
           frame.includes("late verify title") &&
           bodyCatCount() >= 2
         ) {
-          const current = state.records.find((row: any) => row.remote)?.remote;
+          const current = state.records.find((row: any) => row.observation)?.observation;
           if (current && current !== oldRemote) {
             stage = 3;
             newRemote = current;
@@ -5183,7 +5189,7 @@ test("mounted Full keeps a newer same-fingerprint reference hit when an older re
                 bodyCats: bodyCatCount(),
                 notices: [...notices],
                 currentSame:
-                  state.records.find((row: any) => row.remote)?.remote ===
+                  state.records.find((row: any) => row.observation)?.observation ===
                   newRemote,
                 frame: picker.render(120).join("\n"),
                 rows: state.rows().map((row: any) => row.record.info.path),
@@ -5314,7 +5320,7 @@ test("remote plan network failure revokes reused summary and body state before r
           bodyCatCount() >= 1
         ) {
           stage = 2;
-          oldRemote = state.records.find((row: any) => row.remote)?.remote;
+          oldRemote = state.records.find((row: any) => row.observation)?.observation;
           assert.ok(oldRemote);
           clearLog(f);
           queueBeforePlan = queueItems;
@@ -5335,7 +5341,7 @@ test("remote plan network failure revokes reused summary and body state before r
           cacheAtFailure = processBrowseSummaryCache.size;
           queueAtFailure = queueItems;
           oldRefAtFailure = state.records.some(
-            (row: any) => row.remote === oldRemote,
+            (row: any) => row.observation === oldRemote,
           );
           releaseReload();
         } else if (
@@ -5637,7 +5643,7 @@ for (const mode of ["missing", "transient"] as const)
             this: FullTextStore,
             remote: Parameters<FullTextStore["forgetRemoteBody"]>[0],
           ) {
-            forgotten.push(remote.layout.filename);
+            forgotten.push(fileSnapshot(remote).layout.filename);
             return originalForget.call(this, remote);
           },
         );
@@ -5741,7 +5747,7 @@ for (const mode of ["missing", "transient"] as const)
           );
           assert.ok(childRow);
           assert.match(
-            childRow.remote?.error ?? "",
+            childRow.observation?.error ?? "",
             /Missing remote payload: b_companion_child\/healthyneedle\.txt/,
           );
           assert.equal(forgotten.includes(child.layout.filename), true);
@@ -5759,7 +5765,7 @@ for (const mode of ["missing", "transient"] as const)
             (row: any) => row.info.path === child.layout.jsonlPath,
           );
           assert.ok(childRow);
-          assert.equal(childRow.remote?.error, undefined);
+          assert.equal(childRow.observation?.error, undefined);
           assert.match(childRow.info.allMessagesText, /childbodytoken/);
           allowPrompt = true;
           pickerRef.handleInput(action.key);

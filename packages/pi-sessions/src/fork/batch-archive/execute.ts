@@ -1,18 +1,15 @@
-import { hasProtectedCompanion } from "../companions.ts";
-import { sameFile } from "../file-identity.ts";
-import { noteRead } from "../io-probe.ts";
-import { publishMutation } from "../mutation-events.ts";
-import { beginMutation } from "../mutation-log.ts";
-import { executeRemoteArchivePlans } from "../remote-operations.ts";
-import { forgetAfterMutation } from "../archive-with-mutation.ts";
+import { ArchiveGroupError, requireComplete } from "../storage/group-result.ts";
 import {
-  resolveArchiveLocation,
-  resolvedProspective,
-} from "../storage/config.ts";
+  archiveSnapshot,
+  createArchiveBackend,
+  type ArchiveFactory,
+} from "../storage/factory.ts";
+import { noteRead } from "../io-probe.ts";
 import { dirname } from "node:path";
 import { statSync } from "node:fs";
-import { runArchiveWithResultImpl } from "../archive-with-mutation.ts";
+
 import {
+  Changed,
   createLocalHost,
   prepare,
   releaseBatchIndex,
@@ -36,8 +33,8 @@ import {
   type TreePermitProvider,
 } from "./protocol.ts";
 
-class Changed extends Error {}
 export interface ExecuteOptions {
+  factory?: ArchiveFactory;
   host?: HostSnapshotProvider;
   permits?: TreePermitProvider;
   progress?: BatchProgressListener;
@@ -51,12 +48,13 @@ export async function execute(
   options: ExecuteOptions = {},
 ) {
   const { req, location, trees, index } = batch;
-  const host = options.host ?? createLocalHost(req);
+  const host = options.host ?? createLocalHost(req, options.factory);
   const permits = options.permits ?? alwaysPermit;
   const approvedTarget: BatchTargetSnapshot = {
     archiveConfig: batch.archiveConfig,
     location,
-    resolvedPath: batch.target,
+    libraryId: batch.libraryId,
+    resolvedPath: batch.libraryId === undefined ? batch.target : undefined,
   };
   const result = {
     completed: 0,
@@ -85,24 +83,18 @@ export async function execute(
     });
   const readHost = (checkpoint?: HostSnapshotCheckpoint) =>
     host.snapshot(checkpoint);
-  const checkTarget = (snapshot: HostSnapshot) => {
+  const checkTarget = (snapshot: BatchTargetSnapshot) => {
     if (!sameBatchTarget(snapshot, approvedTarget))
       throw new Error("Archive target changed");
   };
   const checkWorkerTarget = () => {
-    const archiveConfig = process.env.PI_SESSIONS_ARCHIVE_DIR;
-    const location = resolveArchiveLocation();
-    const resolvedPath =
-      location.kind === "local"
-        ? resolvedProspective(location.root)
-        : location.target;
-    if (
-      !sameBatchTarget(
-        { archiveConfig, location, resolvedPath },
-        approvedTarget,
-      )
-    )
+    const backend = options.factory
+      ? options.factory(batch.descriptor)
+      : createArchiveBackend(batch.location);
+    if (!options.factory) checkTarget(archiveSnapshot());
+    if (backend.descriptor.id !== batch.descriptor.id)
       throw new Error("Archive target changed");
+    return backend;
   };
   try {
     for (const [position, tree] of trees.entries()) {
@@ -136,7 +128,7 @@ export async function execute(
       try {
         // The backend resolves archiveRoot() from the worker's own environment,
         // independently of the host snapshot used before the permit.
-        checkWorkerTarget();
+        const backend = checkWorkerTarget();
         const dir = dirname(tree.root);
         function verify(
           paths: string[],
@@ -158,6 +150,7 @@ export async function execute(
           const fresh =
             statSync(dir, { throwIfNoEntry: false }) &&
             scanRoot(dir, req, index, tree.root, {
+              liveOnly: !batch.descriptor.capabilities.nativeMove,
               current: snapshot.current,
             });
           if (
@@ -177,7 +170,17 @@ export async function execute(
           return endSnapshot;
         }
         verify([...tree.snapshot.keys()]);
-        const plan = await prepare(tree, req, location, {
+        const transfer = !batch.descriptor.capabilities.nativeMove;
+        const action = transfer ? "upload" : "local-archive";
+        const beforeWrite = (paths: string[]) => {
+          verify(paths, {
+            expectedCurrent: plan.protect?.[0],
+            endCheckpoint: transfer ? "verify" : "beforeWrite",
+          });
+          checkWorkerTarget();
+          emitTree(action, treeIndex, { path: tree.root });
+        };
+        const plan = await prepare(tree, req, backend, beforeWrite, {
           host,
           progress: options.progress,
           progressContext: {
@@ -189,87 +192,28 @@ export async function execute(
         });
         if (!plan.paths) {
           if (
-            ["changed or ambiguous", "protected", "current", "deferred"].includes(
-              plan.reason,
-            )
+            [
+              "changed or ambiguous",
+              "protected",
+              "current",
+              "deferred",
+            ].includes(plan.reason)
           )
             throw new Changed(plan.reason);
           throw new Error(plan.reason);
         }
-        if (plan.remote) {
-          const { plans, client, location: target } = plan.remote;
-          const endSnapshot = verify(plans.map((p) => p.source));
-          // Target probes yield to Pi; protect the current session at handoff,
-          // including nested files in the prepared companion directories.
-          const current = endSnapshot.current;
-          const protect = current ? [current] : [];
-          if (
-            current &&
-            plans.some(
-              (p) =>
-                sameFile(p.source, current) ||
-                hasProtectedCompanion(p.snapshot.companions.roots, protect),
-            )
-          )
-            throw new Changed("protected");
-          // Final remote handoff check against the worker's effective target.
-          checkWorkerTarget();
-          const mutation = beginMutation();
-          try {
-            emitTree("upload", treeIndex, { path: tree.root });
-            const r = await executeRemoteArchivePlans(
-              client,
-              target,
-              plans,
-              protect,
-              mutation,
-            );
-            if (r.pendingFailure)
-              throw new Error(
-                `Completed transfers: ${r.moved.join(", ")}; pending marker cleanup failed for completed path ${r.pendingFailure}; not attempted: ${r.remaining.join(", ")}`,
-              );
-            if (r.failedPath || r.moved.length !== plans.length)
-              throw new Error(
-                `Completed: ${r.moved.join(", ")}; failed: ${r.failedPath ?? "incomplete transfer"}; not attempted: ${r.remaining.join(", ")}. ${r.failure ?? ""}`,
-              );
-          } finally {
-            const outcome = mutation.endMutation();
-            forgetAfterMutation(outcome);
-            publishMutation(outcome);
-          }
-        } else {
-          // Even local preparation yields before the backend can reject a missing root.
+        if (plan.prepared.backendId !== batch.descriptor.id)
+          throw new Error("Archive target changed");
+        if (!transfer) {
           verify(plan.paths, { expectedCurrent: plan.protect[0] });
-          emitTree("local-archive", treeIndex, { path: tree.root });
-          const {
-            moved,
-            error,
-            mutationResult: m,
-          } = runArchiveWithResultImpl(tree.root, {
-            protect: plan.protect,
-            expectedIdentity: plan.id,
-            beforeWrite: (paths) => {
-              verify(paths, {
-                expectedCurrent: plan.protect[0],
-                endCheckpoint: "beforeWrite",
-              });
-              // Final local handoff check and restore the write action after verify.
-              checkWorkerTarget();
-              emitTree("local-archive", treeIndex, { path: tree.root });
-            },
-          });
-          publishMutation(m);
-          if (error) throw error;
-          if (
-            m.partial ||
-            m.refusal ||
-            m.mutationUncertain ||
-            moved.length !== tree.snapshot.size
-          )
-            throw new Error(
-              `Partial archive (${moved.length}/${tree.snapshot.size}): ${m.refusal ?? moved.join(", ")}`,
-            );
+          emitTree(action, treeIndex, { path: tree.root });
         }
+        const results = await plan.prepared.execute();
+        if (results.some((item) => item.pendingFailure))
+          throw new ArchiveGroupError(results);
+        requireComplete(results);
+        if (results.length !== tree.snapshot.size)
+          throw new Error("Incomplete archive group");
         result.completed++;
         outcome = { kind: "completed", treeIndex, root: tree.root };
       } catch (error) {

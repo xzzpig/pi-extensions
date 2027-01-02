@@ -1,3 +1,25 @@
+import { RcloneFileSystem } from "./rclone-filesystem.ts";
+import {
+  inside,
+  safeComponent,
+  companionRootsFor,
+  subagentRunName,
+  snapshotRegularFile,
+  verifyApprovedLocalFile,
+  sameLocalFile,
+  collectCompanionFiles,
+  recheckLocalPayload,
+  inspectLocalTarget,
+  ensureSafeParentDirectories,
+  installNoOverwrite,
+  type LocalPayloadSnapshot,
+  isSafeRemoteRelativePath,
+  isAllowedCompanionRelativePath,
+} from "./live-handoff.ts";
+export {
+  isSafeRemoteRelativePath,
+  isAllowedCompanionRelativePath,
+} from "./live-handoff.ts";
 import {
   beginInteractiveWrite,
   comparableSize,
@@ -6,30 +28,19 @@ import {
 } from "./remote-companion-check.ts";
 import {
   chmodSync,
-  linkSync,
   lstatSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
-  readdirSync,
   realpathSync,
   rmSync,
-  statSync,
   rmdirSync,
   unlinkSync,
   utimesSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import {
-  basename,
-  dirname,
-  isAbsolute,
-  join,
-  relative,
-  resolve,
-  sep,
-} from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 
 import { sessionsRoot, sessionIdFromFile, underRoot } from "../../paths.ts";
 import {
@@ -170,6 +181,7 @@ export interface RemoteTransferOptions {
 }
 
 export interface RemoteArchiveOptions extends RemoteTransferOptions {
+  beforeUpload?: () => void;
   prepared?: RemoteArchiveSourcePlan;
   now?: Date | string;
   archivedAt?: Date | string;
@@ -335,9 +347,7 @@ class ReportBuilder {
   }
 
   isCompleted(item: RemoteTransferItem): boolean {
-    return this.maps.completed.has(
-      `${item.side}\0${item.role}\0${item.path}`,
-    );
+    return this.maps.completed.has(`${item.side}\0${item.role}\0${item.path}`);
   }
 
   private list(category: ReportCategory): RemoteTransferItem[] {
@@ -360,10 +370,7 @@ class ReportBuilder {
     return parts.length > 0 ? parts.join("; ") : "no files changed";
   }
 
-  snapshot(
-    phase: RemoteTransferPhase,
-    message: string,
-  ): RemoteTransferReport {
+  snapshot(phase: RemoteTransferPhase, message: string): RemoteTransferReport {
     return {
       operation: this.operation,
       phase,
@@ -430,45 +437,10 @@ function runOptionsFrom(options: RemoteTransferOptions): RcloneRunOptions {
   };
 }
 
-function inside(root: string, path: string): boolean {
-  const part = relative(root, path);
-  return (
-    part === "" ||
-    (!isAbsolute(part) && part !== ".." && !part.startsWith(`..${sep}`))
-  );
-}
-
-export function isSafeRemoteRelativePath(value: string): boolean {
-  if (
-    value === "" ||
-    value.startsWith("/") ||
-    value.includes("\\") ||
-    /\p{Cc}/u.test(value)
-  )
-    return false;
-  return value
-    .split("/")
-    .every((part) => part !== "" && part !== "." && part !== "..");
-}
-
-function safeComponent(value: string): boolean {
-  return (
-    value !== "" &&
-    value !== "." &&
-    value !== ".." &&
-    !value.includes("/") &&
-    !value.includes("\\") &&
-    !/\p{Cc}/u.test(value)
-  );
-}
-
 function validateSessionKey(key: RemoteSessionKey): void {
   if (!safeComponent(key.slug))
     throw new Error(`Invalid remote session directory name: ${key.slug}`);
-  if (
-    key.filename !== basename(key.filename) ||
-    !isSessionName(key.filename)
-  )
+  if (key.filename !== basename(key.filename) || !isSessionName(key.filename))
     throw new Error(`Invalid remote session filename: ${key.filename}`);
   const stem = basename(key.filename, ".jsonl");
   if (!safeComponent(stem))
@@ -533,57 +505,6 @@ export function remotePathFor(
   return `${layout.directory}/${relativePath}`;
 }
 
-export function isAllowedCompanionRelativePath(
-  relativePath: string,
-  filename: string,
-): boolean {
-  if (!isSafeRemoteRelativePath(relativePath)) return false;
-  const stem = basename(filename, ".jsonl");
-  const id = sessionIdFromFile(filename);
-  const parts = relativePath.split("/");
-  if (
-    safeComponent(stem) &&
-    stem !== "subagent-artifacts" &&
-    stem !== ".pi-agent-browser-artifacts" &&
-    parts.length >= 2 &&
-    parts[0] === stem
-  )
-    return true;
-  if (
-    safeComponent(id) &&
-    parts.length >= 2 &&
-    parts[0] === ".pi-agent-browser-artifacts" &&
-    parts[1] === id
-  )
-    return true;
-  if (
-    safeComponent(id) &&
-    parts.length === 2 &&
-    parts[0] === "subagent-artifacts" &&
-    /^(?:.*)_(?:input\.md|output\.md|meta\.json|transcript\.jsonl)$/.test(
-      parts[1]!,
-    )
-  )
-    return true;
-  return false;
-}
-
-function companionRootsFor(
-  filename: string,
-  relativePaths: readonly string[],
-): string[] {
-  const stem = basename(filename, ".jsonl");
-  const roots = new Set<string>();
-  for (const relativePath of relativePaths) {
-    const parts = relativePath.split("/");
-    if (parts[0] === stem) roots.add(parts[0]!);
-    else if (parts[0] === ".pi-agent-browser-artifacts")
-      roots.add(parts.slice(0, 2).join("/"));
-    else roots.add(relativePath);
-  }
-  return [...roots].sort();
-}
-
 function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value);
 }
@@ -646,7 +567,9 @@ export function assertValidRemoteSummary(
   if (value.parentPresent && value.parentSessionPath === undefined)
     invalidSummary("missing parentSessionPath when parentPresent is true");
   if (!value.parentPresent && value.parentSessionPath !== null)
-    invalidSummary("parentSessionPath must be null when parentPresent is false");
+    invalidSummary(
+      "parentSessionPath must be null when parentPresent is false",
+    );
   if (!(value.firstEntryId === null || typeof value.firstEntryId === "string"))
     invalidSummary("invalid firstEntryId");
   if (
@@ -683,29 +606,11 @@ export function assertValidRemoteSummary(
     const entry: unknown = value.companions[index];
     if (!isRecord(entry))
       invalidSummary(`companion entry ${index} is not an object`);
-    if (
-      typeof entry.path !== "string" ||
-      !isSafeRemoteRelativePath(entry.path)
-    )
-      invalidSummary(
-        `unsafe companion payload path: ${String(entry.path)}`,
-      );
+    if (typeof entry.path !== "string" || !isSafeRemoteRelativePath(entry.path))
+      invalidSummary(`unsafe companion payload path: ${String(entry.path)}`);
     if (!isSize(entry.size))
-      invalidSummary(
-        `invalid companion payload size for ${entry.path}`,
-      );
+      invalidSummary(`invalid companion payload size for ${entry.path}`);
   }
-}
-
-const SUBAGENT_ARTIFACT_NAME =
-  /^(.*)_(?:input\.md|output\.md|meta\.json|transcript\.jsonl)$/;
-
-function subagentRunName(relativePath: string): string | undefined {
-  const parts = relativePath.split("/");
-  if (parts.length !== 2 || parts[0] !== "subagent-artifacts")
-    return undefined;
-  const match = SUBAGENT_ARTIFACT_NAME.exec(parts[1]!);
-  return match?.[1];
 }
 
 function assertSubagentManifestComplete(summary: RemoteSummary): void {
@@ -859,7 +764,8 @@ export function matchesPlannedAttributes(
   expected: RemoteObservedAttributes,
   actual: RemoteObservedAttributes,
 ): boolean {
-  if (expected.size !== undefined && expected.size !== actual.size) return false;
+  if (expected.size !== undefined && expected.size !== actual.size)
+    return false;
   if (expected.modTime !== undefined && expected.modTime !== actual.modTime)
     return false;
   if (expected.version !== undefined && expected.version !== actual.version)
@@ -894,9 +800,7 @@ function assertExpectedRemoteIdentity(args: {
       expected.layout.summaryPath !== layout.summaryPath ||
       expected.layout.localJsonlPath !== layout.localJsonlPath)
   )
-    throw new Error(
-      `Planned remote layout does not match ${layout.jsonlPath}`,
-    );
+    throw new Error(`Planned remote layout does not match ${layout.jsonlPath}`);
   if (expected.summary && !sameRemoteSummary(expected.summary, summary))
     throw new Error(
       `Remote session summary changed since planning: ${layout.summaryPath}`,
@@ -935,7 +839,8 @@ async function assertSubagentManifestOwnership(
       text = await readMetadata(metadataRelative);
     } catch (error) {
       if (check) {
-        const missing = error instanceof RcloneError && error.kind === "not-found";
+        const missing =
+          error instanceof RcloneError && error.kind === "not-found";
         check.failure = new CompanionFailure(
           check.inspecting ?? { layout, summary },
           missing
@@ -984,12 +889,18 @@ async function assertStagedCompanionOwnership(
   summary: RemoteSummary,
   stagingCompanions: ReadonlyMap<string, string>,
 ): Promise<void> {
-  await assertSubagentManifestOwnership(layout, summary, async (relativePath) => {
-    const staged = stagingCompanions.get(relativePath);
-    if (!staged)
-      throw new RemoteSummaryError(`Missing staged companion: ${relativePath}`);
-    return readFileSync(staged, "utf8");
-  });
+  await assertSubagentManifestOwnership(
+    layout,
+    summary,
+    async (relativePath) => {
+      const staged = stagingCompanions.get(relativePath);
+      if (!staged)
+        throw new RemoteSummaryError(
+          `Missing staged companion: ${relativePath}`,
+        );
+      return readFileSync(staged, "utf8");
+    },
+  );
 }
 
 function isoDate(value: Date): string | null {
@@ -1043,245 +954,13 @@ function summaryMatchesInfo(
     (summary.name ?? undefined) === info.name &&
     summary.cwd === info.cwd &&
     summary.parentPresent === (info.parentSessionPath !== undefined) &&
-    (summary.parentSessionPath ?? null) ===
-      (info.parentSessionPath ?? null) &&
+    (summary.parentSessionPath ?? null) === (info.parentSessionPath ?? null) &&
     (summary.firstEntryId ?? undefined) === info.firstEntryId &&
     (summary.firstMessage ?? undefined) === info.firstMessage &&
     summary.created === isoDate(info.created) &&
     summary.modified === isoDate(info.modified) &&
     summary.messageCount === info.messageCount
   );
-}
-
-interface LocalAncestorSnapshot {
-  path: string;
-  dev: number;
-  ino: number;
-  realPath: string;
-  symbolicLink: boolean;
-}
-
-interface LocalFileSnapshot {
-  path: string;
-  relative: string;
-  role: "jsonl" | "companion";
-  dev: number;
-  ino: number;
-  size: number;
-  mtimeMs: number;
-  ctimeMs: number;
-  realPath: string;
-  ancestors: LocalAncestorSnapshot[];
-}
-
-interface CompanionSnapshot {
-  files: LocalFileSnapshot[];
-  roots: string[];
-  dirs: string[];
-}
-
-interface LocalPayloadSnapshot {
-  dir: string;
-  jsonl: LocalFileSnapshot;
-  companions: CompanionSnapshot;
-}
-
-function snapshotRegularFile(
-  path: string,
-  relativePath: string,
-  role: LocalFileSnapshot["role"],
-): LocalFileSnapshot {
-  const absolute = resolve(path);
-  const stat = lstatSync(absolute);
-  if (stat.isSymbolicLink())
-    throw new Error(`Session or companion is a symbolic link: ${absolute}`);
-  if (!stat.isFile())
-    throw new Error(`Session or companion is not a regular file: ${absolute}`);
-  const realPath = realpathSync(absolute);
-  if (
-    !Number.isSafeInteger(stat.dev) ||
-    !Number.isSafeInteger(stat.ino) ||
-    !Number.isFinite(stat.mtimeMs)
-  )
-    throw new Error(`Reliable source attributes are unavailable: ${absolute}`);
-  const rootPath = resolve(sessionsRoot());
-  const rootReal = realpathSync(rootPath);
-  const ancestors: LocalAncestorSnapshot[] = [];
-  let parent = dirname(absolute);
-  while (true) {
-    const parentStat = lstatSync(parent);
-    if (!parentStat.isDirectory() && !parentStat.isSymbolicLink())
-      throw new Error(`Session or companion ancestor is not a directory: ${parent}`);
-    const parentReal = realpathSync(parent);
-    if (!inside(rootReal, parentReal))
-      throw new Error(`Session or companion ancestor escapes the session root: ${parent}`);
-    ancestors.push({
-      path: parent,
-      dev: parentStat.dev,
-      ino: parentStat.ino,
-      realPath: parentReal,
-      symbolicLink: parentStat.isSymbolicLink(),
-    });
-    if (parent === rootPath) break;
-    const next = dirname(parent);
-    if (next === parent)
-      throw new Error(`Session or companion is outside the session root: ${absolute}`);
-    parent = next;
-  }
-  return {
-    path: absolute,
-    relative: relativePath,
-    role,
-    dev: stat.dev,
-    ino: stat.ino,
-    size: stat.size,
-    mtimeMs: stat.mtimeMs,
-    ctimeMs: stat.ctimeMs,
-    realPath,
-    ancestors,
-  };
-}
-
-function verifyApprovedLocalFile(snapshot: LocalFileSnapshot): void {
-  const root = realpathSync(sessionsRoot());
-  const current = snapshotRegularFile(
-    snapshot.path,
-    snapshot.relative,
-    snapshot.role,
-  );
-  if (!inside(root, current.realPath) || !sameLocalFile(snapshot, current))
-    throw new Error(`Approved local source changed or escaped: ${snapshot.path}`);
-}
-
-function sameLocalFile(
-  left: LocalFileSnapshot,
-  right: LocalFileSnapshot,
-): boolean {
-  return (
-    left.path === right.path &&
-    left.relative === right.relative &&
-    left.realPath === right.realPath &&
-    left.dev === right.dev &&
-    left.ino === right.ino &&
-    left.size === right.size &&
-    left.mtimeMs === right.mtimeMs &&
-    left.ctimeMs === right.ctimeMs &&
-    left.ancestors.length === right.ancestors.length &&
-    left.ancestors.every((ancestor, index) => {
-      const next = right.ancestors[index];
-      return (
-        next !== undefined &&
-        ancestor.path === next.path &&
-        ancestor.dev === next.dev &&
-        ancestor.ino === next.ino &&
-        ancestor.realPath === next.realPath &&
-        ancestor.symbolicLink === next.symbolicLink
-      );
-    })
-  );
-}
-
-function collectCompanionFiles(
-  dir: string,
-  file: string,
-  roots: readonly string[],
-): CompanionSnapshot {
-  const rootReal = realpathSync(sessionsRoot());
-  const files: LocalFileSnapshot[] = [];
-  const dirs: string[] = [];
-  const rootList: string[] = [];
-  const filename = basename(file);
-  const visit = (path: string): void => {
-    const absolute = resolve(path);
-    const stat = lstatSync(absolute);
-    if (stat.isSymbolicLink())
-      throw new Error(
-        `Companion payload contains a symbolic link, refusing remote transfer: ${absolute}`,
-      );
-    const real = realpathSync(absolute);
-    if (!inside(rootReal, real))
-      throw new Error(`Companion escapes the session root: ${absolute}`);
-    if (stat.isDirectory()) {
-      dirs.push(absolute);
-      for (const name of readdirSync(absolute).sort())
-        visit(join(absolute, name));
-      return;
-    }
-    if (!stat.isFile())
-      throw new Error(`Unsupported companion entry: ${absolute}`);
-    const relativePath = relative(resolve(dir), absolute)
-      .split(sep)
-      .join("/");
-    if (
-      !isSafeRemoteRelativePath(relativePath) ||
-      !isAllowedCompanionRelativePath(relativePath, filename)
-    )
-      throw new Error(`Unsafe companion payload path: ${relativePath}`);
-    files.push(snapshotRegularFile(absolute, relativePath, "companion"));
-  };
-  for (const root of roots) {
-    const absolute = resolve(root);
-    rootList.push(absolute);
-    visit(absolute);
-  }
-  files.sort((a, b) => a.relative.localeCompare(b.relative));
-  dirs.sort(
-    (a, b) =>
-      b.split(sep).length - a.split(sep).length || b.localeCompare(a),
-  );
-  return {
-    files,
-    roots: [...new Set(rootList)].sort(),
-    dirs: [...new Set(dirs)],
-  };
-}
-
-function recheckLocalPayload(
-  source: string,
-  snapshot: LocalPayloadSnapshot,
-): string | undefined {
-  try {
-    const currentJsonl = snapshotRegularFile(
-      source,
-      snapshot.jsonl.relative,
-      "jsonl",
-    );
-    if (!sameLocalFile(snapshot.jsonl, currentJsonl))
-      return `local session file changed: ${source}`;
-    const roots = safeCompanions(
-      snapshot.dir,
-      source,
-      sessionsRoot(),
-    );
-    if (!roots)
-      return `local companions are unavailable or unsafe: ${snapshot.dir}`;
-    const current = collectCompanionFiles(snapshot.dir, source, roots);
-    if (
-      snapshot.companions.roots.length !== current.roots.length ||
-      snapshot.companions.roots.some(
-        (root, index) => root !== current.roots[index],
-      )
-    )
-      return `local companion set changed: ${snapshot.dir}`;
-    const before = new Map(
-      snapshot.companions.files.map((entry) => [entry.relative, entry]),
-    );
-    for (const entry of current.files) {
-      const previous = before.get(entry.relative);
-      if (!previous)
-        return `new local companion payload appeared: ${entry.path}`;
-      if (!sameLocalFile(previous, entry))
-        return `local companion changed: ${entry.path}`;
-      before.delete(entry.relative);
-    }
-    if (before.size > 0) {
-      const missing = [...before.values()][0]!;
-      return `local companion payload disappeared: ${missing.path}`;
-    }
-    return undefined;
-  } catch (error) {
-    return `local source recheck failed: ${errorMessage(error)}`;
-  }
 }
 
 function cleanupLocalPayload(
@@ -1294,7 +973,11 @@ function cleanupLocalPayload(
     } catch (error) {
       report.mark(
         "retained",
-        localItem(entry.path, "companion", `cleanup failed: ${errorMessage(error)}`),
+        localItem(
+          entry.path,
+          "companion",
+          `cleanup failed: ${errorMessage(error)}`,
+        ),
       );
       fail(
         "cleanup",
@@ -1379,7 +1062,7 @@ function remoteTargetList(
   return [...targets.values()];
 }
 
-function localTargetList(
+export function localTargetList(
   layout: RemoteSessionLayout,
   summary: RemoteSummary,
 ): RemoteTarget[] {
@@ -1397,46 +1080,9 @@ function localTargetList(
     summary.companions.map((entry) => entry.path),
   )) {
     const path = join(layout.localDir, ...root.split("/"));
-    if (!targets.has(path))
-      targets.set(path, { path, role: "companion" });
+    if (!targets.has(path)) targets.set(path, { path, role: "companion" });
   }
   return [...targets.values()];
-}
-
-type LocalTargetState = "missing" | "exists" | "unsafe";
-
-function inspectLocalTarget(path: string, root: string): LocalTargetState {
-  try {
-    const rootAbs = resolve(root);
-    const target = resolve(path);
-    const part = relative(rootAbs, target);
-    if (
-      part === "" ||
-      part === ".." ||
-      part.startsWith(`..${sep}`) ||
-      isAbsolute(part)
-    )
-      return "unsafe";
-    const pieces = part.split(sep);
-    let current = rootAbs;
-    for (let index = 0; index < pieces.length; index++) {
-      current = join(current, pieces[index]!);
-      let stat: ReturnType<typeof lstatSync>;
-      try {
-        stat = lstatSync(current);
-      } catch (error) {
-        if ((error as NodeJS.ErrnoException).code === "ENOENT")
-          return "missing";
-        return "unsafe";
-      }
-      if (stat.isSymbolicLink()) return "unsafe";
-      if (index < pieces.length - 1 && !stat.isDirectory()) return "unsafe";
-      if (index === pieces.length - 1) return "exists";
-    }
-    return "missing";
-  } catch {
-    return "unsafe";
-  }
 }
 
 function markLocalTargetObservation(
@@ -1495,90 +1141,6 @@ export function remoteRestoreTargetConflict(
   return undefined;
 }
 
-function ensureManagedRoot(root: string): void {
-  const rootAbs = resolve(root);
-  let rootStat: ReturnType<typeof lstatSync> | undefined;
-  try {
-    rootStat = lstatSync(rootAbs);
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
-  }
-  if (rootStat?.isSymbolicLink()) {
-    if (!statSync(rootAbs).isDirectory())
-      throw new Error(`Sessions root is not a directory: ${rootAbs}`);
-    return;
-  }
-  if (rootStat !== undefined) {
-    if (!rootStat.isDirectory())
-      throw new Error(`Sessions root is not a directory: ${rootAbs}`);
-    return;
-  }
-  const parent = dirname(rootAbs);
-  if (!statSync(parent).isDirectory())
-    throw new Error(`Sessions root parent is not a directory: ${parent}`);
-  try {
-    mkdirSync(rootAbs);
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
-  }
-  const created = lstatSync(rootAbs);
-  if (created.isSymbolicLink() || !created.isDirectory())
-    throw new Error(`Sessions root is unsafe: ${rootAbs}`);
-}
-
-function ensureSafeParentDirectories(parent: string, root: string): void {
-  ensureManagedRoot(root);
-  const rootAbs = resolve(root);
-  const parentAbs = resolve(parent);
-  const part = relative(rootAbs, parentAbs);
-  if (
-    part === ".." ||
-    part.startsWith(`..${sep}`) ||
-    isAbsolute(part)
-  )
-    throw new Error(`Restore target escapes the sessions root: ${parent}`);
-  if (part === "") return;
-  let current = rootAbs;
-  for (const piece of part.split(sep)) {
-    current = join(current, piece);
-    try {
-      const stat = lstatSync(current);
-      if (stat.isSymbolicLink())
-        throw new Error(`Unsafe symbolic link in restore path: ${current}`);
-      if (!stat.isDirectory())
-        throw new Error(`Restore path component is not a directory: ${current}`);
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
-      try {
-        mkdirSync(current);
-      } catch (mkdirError) {
-        if ((mkdirError as NodeJS.ErrnoException).code !== "EEXIST")
-          throw mkdirError;
-        const stat = lstatSync(current);
-        if (stat.isSymbolicLink() || !stat.isDirectory())
-          throw new Error(
-            `Restore path component is unsafe: ${current}`,
-          );
-      }
-    }
-  }
-}
-
-function installNoOverwrite(source: string, target: string): void {
-  try {
-    linkSync(source, target);
-  } catch (error) {
-    const code = (error as NodeJS.ErrnoException).code;
-    if (code === "EEXIST")
-      throw new Error(`Restore target already exists: ${target}`);
-    if (code === "EXDEV")
-      throw new Error(
-        `Restore staging is not on the destination filesystem (EXDEV): ${source} -> ${target}`,
-      );
-    throw error;
-  }
-}
-
 interface RemoteSourceSnapshot extends RemoteObservedAttributes {
   remotePath: string;
   role: RemoteTransferRole;
@@ -1615,7 +1177,10 @@ async function snapshotRemoteSource(
   options: RcloneRunOptions,
   report: ReportBuilder,
   check?: InteractiveCheck,
-  verifyIdentity?: (summary: RemoteSourceSnapshot, body: RemoteSourceSnapshot) => void,
+  verifyIdentity?: (
+    summary: RemoteSourceSnapshot,
+    body: RemoteSourceSnapshot,
+  ) => void,
 ): Promise<RemoteSourceSnapshot[]> {
   const entries: Array<{ remotePath: string; role: RemoteTransferRole }> = [
     { remotePath: layout.summaryPath, role: "summary" },
@@ -1645,7 +1210,9 @@ async function snapshotRemoteSource(
     } catch (error) {
       if (check && entry.role === "companion")
         check.failure ??= new CompanionFailure(
-          { layout, summary }, `Cannot verify ${entry.remotePath}`, false,
+          { layout, summary },
+          `Cannot verify ${entry.remotePath}`,
+          false,
         );
       markRemoteObservation(
         report,
@@ -1669,14 +1236,33 @@ async function snapshotRemoteSource(
       const companion = summary.companions[index - 2]!;
       const target = check.inspecting ?? { layout, summary };
       if (!value || value.IsDir)
-        check.failure = new CompanionFailure(target, `Missing remote payload: ${companion.path}`);
+        check.failure = new CompanionFailure(
+          target,
+          `Missing remote payload: ${companion.path}`,
+        );
       else if (!comparableSize(value.Size)) {
-        check.failure = new CompanionFailure(target, `Cannot verify size: ${companion.path}`, false);
-        markRemoteObservation(report, entry.remotePath, entry.role, "unconfirmed", check.failure.reason);
-        markUninspected(index + 1, "not inspected after an earlier restore preflight failure");
+        check.failure = new CompanionFailure(
+          target,
+          `Cannot verify size: ${companion.path}`,
+          false,
+        );
+        markRemoteObservation(
+          report,
+          entry.remotePath,
+          entry.role,
+          "unconfirmed",
+          check.failure.reason,
+        );
+        markUninspected(
+          index + 1,
+          "not inspected after an earlier restore preflight failure",
+        );
         throw check.failure;
       } else if (value.Size !== companion.size)
-        check.failure = new CompanionFailure(target, `Remote payload size mismatch: ${companion.path}`);
+        check.failure = new CompanionFailure(
+          target,
+          `Remote payload size mismatch: ${companion.path}`,
+        );
     }
     if (!value) {
       markRemoteObservation(
@@ -2133,12 +1719,34 @@ export async function preflightRemoteArchiveSource(
   return plan;
 }
 
+/** Recheck all planned payloads after remote target queries yield, before the first copy.
+ * The first target is checked by archiveSessionToRemote before it writes. */
+export async function recheckRemoteGroup(
+  client: RcloneClient,
+  location: RcloneArchiveLocation,
+  plans: readonly RemoteArchiveSourcePlan[],
+  protect?: readonly string[],
+  signal?: AbortSignal,
+  checkSource?: (path:string)=>void,
+) {
+  if (plans.length < 2) return;
+  for (const plan of plans.slice(1)) {
+    signal?.throwIfAborted();
+    await checkArchiveTargets(client, plan, signal ? { signal } : {});
+  }
+  signal?.throwIfAborted();
+  if (checkSource) for(const plan of plans)checkSource(plan.source);
+  for (const prepared of plans)
+    prepareRemoteArchive(location, prepared.source, { prepared, protect }, []);
+}
+
 export async function archiveSessionToRemote(
   client: RcloneClient,
   location: RcloneArchiveLocation,
   file: string,
   options: RemoteArchiveOptions = {},
 ): Promise<RemoteArchiveResult> {
+  const files = new RcloneFileSystem(client);
   const report = new ReportBuilder("archive");
   let phase: RemoteTransferPhase = "preflight";
   let tempDir: string | undefined;
@@ -2161,10 +1769,11 @@ export async function archiveSessionToRemote(
       phase = "conflict";
       await checkArchiveTargets(client, plan, runOptions, report);
 
+      options.beforeUpload?.();
       phase = "upload";
       try {
         verifyApprovedLocalFile(snapshot.jsonl);
-        await client.copyto(sourcePath, layout.jsonlPath, {
+        await files.copyTo(sourcePath, layout.jsonlPath, {
           ...runOptions,
           payload: true,
         });
@@ -2189,7 +1798,7 @@ export async function archiveSessionToRemote(
         const remotePath = remotePathFor(layout, entry.relative);
         try {
           verifyApprovedLocalFile(entry);
-          await client.copyto(entry.path, remotePath, {
+          await files.copyTo(entry.path, remotePath, {
             ...runOptions,
             payload: true,
           });
@@ -2218,7 +1827,7 @@ export async function archiveSessionToRemote(
         mode: 0o600,
       });
       try {
-        await client.copyto(tempSummary, layout.summaryPath, runOptions);
+        await files.copyTo(tempSummary, layout.summaryPath, runOptions);
       } catch (error) {
         report.mark(
           "unconfirmed",
@@ -2246,6 +1855,7 @@ export async function archiveSessionToRemote(
       }
 
       phase = "cleanup";
+      options.signal?.throwIfAborted();
       cleanupLocalPayload(snapshot, report);
       result = {
         operation: "archive",
@@ -2317,6 +1927,7 @@ export async function restoreSessionFromRemote(
   key: RemoteSessionKey,
   options: RemoteRestoreOptions = {},
 ): Promise<RemoteRestoreResult> {
+  const files = new RcloneFileSystem(client);
   const report = new ReportBuilder("restore");
   let phase: RemoteTransferPhase = "preflight";
   let stagingDir: string | undefined;
@@ -2459,14 +2070,20 @@ export async function restoreSessionFromRemote(
               "existing target; not overwritten",
             ),
           );
-          fail("conflict", `Local restore target already exists: ${target.path}`);
+          fail(
+            "conflict",
+            `Local restore target already exists: ${target.path}`,
+          );
         }
         if (state === "unsafe") {
           report.mark(
             "residual",
             localItem(target.path, target.role, "unsafe target path"),
           );
-          fail("conflict", `Local restore target path is unsafe: ${target.path}`);
+          fail(
+            "conflict",
+            `Local restore target path is unsafe: ${target.path}`,
+          );
         }
       }
 
@@ -2539,7 +2156,7 @@ export async function restoreSessionFromRemote(
       chmodSync(stagingDir, 0o700);
       const stagingJsonl = join(stagingDir, layout.filename);
       try {
-        await client.copyto(layout.jsonlPath, stagingJsonl, {
+        await files.copyTo(layout.jsonlPath, stagingJsonl, {
           ...runOptions,
           payload: true,
         });
@@ -2556,7 +2173,7 @@ export async function restoreSessionFromRemote(
         mkdirSync(dirname(stagingPath), { recursive: true });
         const remotePath = remotePathFor(layout, entry.path);
         try {
-          await client.copyto(remotePath, stagingPath, {
+          await files.copyTo(remotePath, stagingPath, {
             ...runOptions,
             payload: true,
           });
@@ -2669,7 +2286,10 @@ export async function restoreSessionFromRemote(
       };
       const sdkHeaderId = readSdkHeaderId(liveJsonl, installedIdentity);
       if (sdkHeaderId === undefined)
-        fail("install", `Installed session header is not readable: ${liveJsonl}`);
+        fail(
+          "install",
+          `Installed session header is not readable: ${liveJsonl}`,
+        );
 
       phase = "recheck";
       const changed = await recheckRemoteSource(
@@ -2706,7 +2326,7 @@ export async function restoreSessionFromRemote(
       ];
       for (const entry of remoteCleanup) {
         try {
-          await client.deletefile(entry.path, runOptions);
+          await files.remove(entry.path, runOptions);
         } catch (error) {
           let state: "missing" | "present" | "unknown";
           try {

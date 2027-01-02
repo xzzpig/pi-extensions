@@ -1,3 +1,4 @@
+import {fileSnapshot} from "../src/fork/storage/file-snapshot.ts";
 import {
   chmodSync,
   existsSync,
@@ -1470,7 +1471,7 @@ function normalizeRemoteRow(
   },
 ): Record<string, unknown> {
   const info = row.record.info;
-  const remote = row.record.remote;
+  const remote = fileSnapshot(row.record.observation);
   const layout = remote?.layout;
   return {
     path: layout ? `${layout.slug}/${layout.filename}` : info.path,

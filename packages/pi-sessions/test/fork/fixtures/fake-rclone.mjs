@@ -158,6 +158,10 @@ function maybeHook(commandName, source, destination) {
     appendFileSync(target, content);
     return;
   }
+  if (action === "overwrite") {
+    writeFileSync(target, content);
+    return;
+  }
   if (action === "replace") {
     const temporary = `${target}.replace-${process.pid}-${Date.now()}-${Math.random().toString(16).slice(2)}`;
     try {

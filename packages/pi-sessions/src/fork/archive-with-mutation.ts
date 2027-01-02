@@ -213,7 +213,7 @@ export function forgetAfterMutation(result: MutationResult): void {
 
 export function archiveSessionFileImpl(
   file: string,
-  options: ArchiveOptions = {},
+  options: CheckedOptions = {},
 ): string[] {
   const mutation = options.mutation ?? beginMutation();
   try {
@@ -223,7 +223,9 @@ export function archiveSessionFileImpl(
   }
 }
 
-type CheckedOptions = ArchiveOptions & { beforeWrite?: (paths: string[]) => void };
+type CheckedOptions = ArchiveOptions & {
+  beforeWrite?: (paths: string[]) => void;
+};
 export function runArchiveWithResultImpl(
   file: string,
   options: Omit<CheckedOptions, "mutation"> = {},
@@ -359,6 +361,9 @@ function archiveWithMutation(
   );
   options.beforeWrite?.(sessionFiles);
   for (const [position, sessionFile] of sessionFiles.entries()) {
+    const item = mutation.startMove(
+      identities.get(sessionFile)?.realPath ?? sessionFile,
+    );
     if (
       !matchesIdentity(sessionFile, identities.get(sessionFile)) ||
       !regularSession(sessionFile, sessionsRoot())
@@ -394,15 +399,18 @@ function archiveWithMutation(
       if (physicalSource !== sessionFile) mutation.recordTouched(sessionFile);
       forgetScanCache([sessionFile, archived]);
     } catch (error) {
+      item.error = String(error);
       mutation.markPartial();
       if (isExdev(error)) throw crossDeviceError(error);
       if (position === 0) throw error;
       continue;
     }
+    item.destination = archived;
     moved.push(archived);
     const physicalCompanions = companions
       .get(sessionFile)
       ?.map((path) => join(physicalDir, relative(dir, path)));
+    item.companions = physicalCompanions;
     moveCompanions(
       physicalDir,
       archivedDir,
@@ -412,11 +420,14 @@ function archiveWithMutation(
       approvedCompanions,
       sessionsRoot(),
     );
+    mutation.finishMove();
   }
   for (const key of pendingKeys) {
     try {
       clearPending(key);
-    } catch {
+    } catch (error) {
+      const root = mutation.moves.values().next().value;
+      if (root) root.pendingFailure = String(error);
       mutation.markPartial();
     }
   }
@@ -614,6 +625,9 @@ function restoreWithMutation(
   );
   for (const [position, sessionFile] of sessionFiles.entries()) {
     if (skipped.has(sessionFile)) continue;
+    const item = mutation.startMove(
+      identities.get(sessionFile)?.realPath ?? sessionFile,
+    );
     if (
       !matchesIdentity(sessionFile, identities.get(sessionFile)) ||
       !regularSession(sessionFile, archiveRoot())
@@ -668,16 +682,19 @@ function restoreWithMutation(
       mutation.recordTouched(sessionFile);
       mutation.recordTouched(target);
     } catch (error) {
+      item.error = String(error);
       mutation.markPartial();
       if (isExdev(error)) throw crossDeviceError(error);
       if (position === 0) throw error;
       continue;
     }
+    item.destination = target;
     moved.push(target);
     forgetScanCache([sessionFile, target]);
     const physicalCompanions = companions
       .get(sessionFile)
       ?.map((path) => join(physicalDir, relative(archivedDir, path)));
+    item.companions = physicalCompanions;
     moveCompanions(
       physicalDir,
       liveDir,
@@ -708,11 +725,16 @@ function restoreWithMutation(
     } catch {
       mutation.markPartial();
     }
+    mutation.finishMove();
   }
   for (const path of moved) {
     try {
       clearPending(sessionIdFromFile(path));
-    } catch {
+    } catch (error) {
+      const item = [...mutation.moves.values()].find(
+        (move) => move.destination === path,
+      );
+      if (item) item.pendingFailure = String(error);
       mutation.markPartial();
     }
   }

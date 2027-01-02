@@ -4,20 +4,19 @@ import {
   CompanionFailure,
   type InteractiveCheck,
 } from "./remote-companion-check.ts";
-import { noteRead } from "../io-probe.ts";
+import { collectArchiveSubtree } from "../archive-relations.ts";
 import { lstatSync } from "node:fs";
 import { sessionIdFromFile, sessionsRoot } from "../../paths.ts";
 import { clearPending, readPending } from "../../state.ts";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
 
-import type { RemoteSessionRef } from "../../types.ts";
-import { hasSessionHeader, type RawId } from "../lite-session-info.ts";
+import type { RemoteSessionRef } from "./file-snapshot.ts";
+import type { RawId } from "../lite-session-info.ts";
 import { fileIdentity, regularSession } from "../file-identity.ts";
 import { readSdkHeaderId } from "../safe-read.ts";
 import type { MutationScope } from "../mutation-log.ts";
 import {
   parseRelativeParentKey,
-  resolveRelativeParent,
 } from "../relative-parent.ts";
 import {
   redactRcloneText,
@@ -40,7 +39,7 @@ import {
   remotePathFor,
   remoteSessionLayout,
   restoreSessionFromRemote,
-  remoteRestoreTargetConflict,
+  remoteRestoreTargetConflict,localTargetList,
   RemoteTransferError,
   type RemoteArchiveSourcePlan,
   type RemoteTransferReport,
@@ -156,6 +155,7 @@ export type RemoteRestoreOutcome =
   | { kind: "refused"; reason: RemoteRefusalReason };
 
 export interface RemoteOperationOptions {
+  verifyGroup?(targets:readonly RemotePlannedSession[]):void;
   interactive?: InteractiveCheck | undefined;
   signal?: AbortSignal;
   expected?: RemoteSessionRef;
@@ -371,44 +371,12 @@ function collectRemoteSubtree(
   selected: ActionableRemoteEntry,
   prune?: (entry: ActionableRemoteEntry) => boolean,
 ): ActionableRemoteEntry[] {
-  const descriptors = candidates.map((entry, index) => ({
-    path: entry.layout.jsonlPath,
-    remote: true,
-    key: `${entry.layout.slug}/${entry.layout.filename}`,
+  return collectArchiveSubtree(candidates, selected, entry => ({
+    identity: entry.layout.jsonlPath,
+    origin: `${entry.layout.slug}/${entry.layout.filename}`,
+    parentSession: entry.summary.parentSessionPath,
     id: summaryId(entry.summary),
-    idKnown: true,
-    kind: "session" as const,
-    preference: index,
-  }));
-  const headerCache = new Map<string, ReturnType<typeof hasSessionHeader>>();
-  const children = new Map<string, ActionableRemoteEntry[]>();
-  for (const child of candidates) {
-    const reference = child.summary.parentSessionPath;
-    if (child === selected || !reference) continue;
-    noteRead({ kind: "parentResolution", path: child.layout.jsonlPath });
-    const resolution = resolveRelativeParent(reference, {
-      candidates: descriptors,
-      excludePaths: [child.layout.jsonlPath],
-      headerCache,
-    });
-    if (resolution.status !== "matched") continue;
-    for (const path of resolution.candidates ?? []) {
-      const list = children.get(path);
-      if (list) list.push(child);
-      else children.set(path, [child]);
-    }
-  }
-  const included = new Set([selected.layout.jsonlPath]);
-  const result = [selected];
-  // Append to the traversal queue in catalog order to preserve breadth-first plans.
-  for (const parent of result) {
-    for (const child of children.get(parent.layout.jsonlPath) ?? []) {
-      if (included.has(child.layout.jsonlPath)) continue;
-      included.add(child.layout.jsonlPath);
-      if (!prune?.(child)) result.push(child);
-    }
-  }
-  return result;
+  }), prune);
 }
 
 function checkListedIssues(
@@ -514,6 +482,7 @@ export async function planRemoteDelete(
     deletePaths: sessionDeletePaths(parent),
   }));
 
+  options.verifyGroup?.(targets);
   await checkTargets(client, targets, options, evidence);
 
   const deletePaths: string[] = [];
@@ -698,6 +667,14 @@ export async function planRemoteRestore(
       };
     }
     targets.push(plannedSession(entry));
+  }
+  options.verifyGroup?.(targets);
+  const reserved = new Set<string>();
+  for(const target of targets){
+    for(const {path} of localTargetList(target.layout,target.summary)){
+      if(reserved.has(path))return {kind:'refused',reason:'invalid-destination'};
+      reserved.add(path);
+    }
   }
   await checkTargets(client, targets, options, evidence);
   return {

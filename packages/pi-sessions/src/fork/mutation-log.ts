@@ -26,8 +26,29 @@ export interface MutationResult {
 
 let nextOperationId = 0;
 
+export interface NativeMove {
+  companions?: readonly string[];
+  destination?: string;
+  partial?: boolean;
+  finished?: boolean;
+  error?: string;
+  pendingFailure?: string;
+  conflicts: string[];
+}
 /** Explicit per-operation scope: nested shutdown and resume must never share a drain. */
 export class MutationScope {
+  readonly moves = new Map<string, NativeMove>();
+  private moving?: NativeMove;
+  startMove(source: string): NativeMove {
+    const item: NativeMove = { conflicts: [] };
+    this.moves.set(source, item);
+    this.moving = item;
+    return item;
+  }
+  finishMove() {
+    if (this.moving) this.moving.finished = true;
+    this.moving = undefined;
+  }
   private readonly operationId = `mutation-${++nextOperationId}`;
   private readonly touched = new Set<string>();
   private readonly intents = new Set<string>();
@@ -54,12 +75,14 @@ export class MutationScope {
 
   markPartial(): void {
     this.assertOpen();
+    if (this.moving) this.moving.partial = true;
     this.partial = true;
   }
 
   markUncertain(): void {
     this.assertOpen();
     this.uncertain = true;
+    if (this.moving) this.moving.partial = true;
     this.partial = true;
   }
 
@@ -70,7 +93,9 @@ export class MutationScope {
 
   recordConflict(path: string): void {
     this.assertOpen();
+    this.moving?.conflicts.push(path);
     this.conflicts.add(path);
+    if (this.moving) this.moving.partial = true;
     this.partial = true;
   }
 

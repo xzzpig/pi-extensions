@@ -1,3 +1,4 @@
+import {fileSnapshot} from "../../../src/fork/storage/file-snapshot.ts";
 import assert from "node:assert/strict";
 import { spawn, type ChildProcess } from "node:child_process";
 import {
@@ -356,8 +357,8 @@ test("A archives over loopback WebDAV; B lists, searches Full text, and restores
     assert.equal(row.info.path, layout.jsonlPath);
     assert.equal(row.info.cwd, CWD);
     assert.equal(row.info.firstMessage, "WebDAV alpha intro");
-    assert.equal(row.remote?.location.target, LOCATION.target);
-    assert.equal(row.remote?.summary?.id, ID1);
+    assert.equal(fileSnapshot(row?.observation)?.location.target, LOCATION.target);
+    assert.equal(fileSnapshot(row?.observation)?.summary?.id, ID1);
 
     const titleHits = filterRecords(rows, {
       archiveFilter: "archived",
@@ -563,12 +564,12 @@ test("abnormal remote summaries stay non-actionable and orphan summaries produce
     assert.ok(missingRow);
     assert.ok(invalidRow);
     assert.equal(missingRow.actionable, false);
-    assert.equal(missingRow.remote?.summary, undefined);
+    assert.equal(fileSnapshot(missingRow?.observation)?.summary, undefined);
     assert.equal(missingRow.info.messageCount, 0);
     assert.match(missingRow.info.name ?? "", /Missing remote summary metadata/);
     assert.equal(invalidRow.actionable, false);
-    assert.equal(invalidRow.remote?.summary, undefined);
-    assert.match(invalidRow.remote?.error ?? "", /summary/i);
+    assert.equal(fileSnapshot(invalidRow?.observation)?.summary, undefined);
+    assert.match(invalidRow.observation?.error ?? "", /summary/i);
 
     const store = new FullTextStore({ remoteClient: clientB });
     for (const row of [missingRow, invalidRow]) {

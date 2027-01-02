@@ -1,3 +1,4 @@
+import {fileSnapshot} from "../../src/fork/storage/file-snapshot.ts";
 import assert from "node:assert/strict";
 import {
   chmodSync,
@@ -20,7 +21,7 @@ import type {
   ExtensionCommandContext,
 } from "@earendil-works/pi-coding-agent";
 
-import { ambiguousRemoteParentKeys } from "../../src/fork/remote-parent-safety.ts";
+import { ambiguousRemoteParentKeys } from "./file-parent-fixture.ts";
 import { runSessions } from "../../src/commands.ts";
 import { FullTextStore } from "../../src/fork/full-text.ts";
 import {
@@ -471,7 +472,7 @@ test("current scope limits remote calls to the current slug and batches summarie
     for (const row of rows) {
       assert.equal(row.archived, true);
       assert.equal(row.actionable, true);
-      assert.ok(row.remote?.summary);
+      assert.ok(fileSnapshot(row?.observation)?.summary);
       assert.ok(row.info.path.startsWith(`${LOCATION.target}/${slug}/`));
       assert.equal(row.physicalIdentity, undefined);
     }
@@ -586,7 +587,7 @@ test("abnormal remote rows are non-actionable, never download bodies, and ignore
     const validRow = byPath.get(valid.layout.jsonlPath);
     assert.ok(validRow);
     assert.equal(validRow.actionable, true);
-    assert.equal(validRow.remote?.summary?.id, "valid-id");
+    assert.equal(fileSnapshot(validRow?.observation)?.summary?.id, "valid-id");
 
     const expectations: Array<[string, RegExp]> = [
       [missingSummary.layout.jsonlPath, /Missing remote summary metadata/],
@@ -602,8 +603,8 @@ test("abnormal remote rows are non-actionable, never download bodies, and ignore
       const row = byPath.get(path);
       assert.ok(row, path);
       assert.equal(row.actionable, false);
-      assert.equal(row.remote?.summary, undefined);
-      assert.match(row.remote?.error ?? "", pattern);
+      assert.equal(fileSnapshot(row?.observation)?.summary, undefined);
+      assert.match(row.observation?.error ?? "", pattern);
       assert.match(row.info.name ?? "", /\.jsonl/);
       assert.match(row.info.name ?? "", pattern);
     }
@@ -795,6 +796,12 @@ test("remote Full reads chunks progressively and cancellation releases in-flight
     );
     assert.equal(store.has(row), true);
     assert.equal(store.project([row], true)[0]?.info.allMessagesText, expected);
+    assert.ok(row.archiveRef);
+    const revised={...row,archiveRef:{...row.archiveRef,revision:'different-summary'}};
+    assert.equal(store.has(revised),false);
+    assert.equal(store.project([revised],true)[0]?.info.allMessagesText,row.titleText);
+    assert.equal(store.verifyCached(revised),false);
+    assert.equal(store.has(row),true);
     assert.equal(
       store.project([row], false)[0]?.info.allMessagesText,
       row.titleText,
@@ -913,7 +920,7 @@ test("remote Full cache refreshes on observed attributes and late scans stay sco
         remoteClient: client,
       });
     const [oldRow] = await load();
-    assert.ok(oldRow?.remote?.jsonl?.version);
+    assert.ok(fileSnapshot(oldRow?.observation)?.jsonl?.version);
 
     let releaseOld!: () => void;
     let capturedOld!: () => void;
@@ -945,10 +952,10 @@ test("remote Full cache refreshes on observed attributes and late scans stay sco
     catalog.forgetRemote();
     const [newRow] = await load();
     assert.ok(newRow);
-    assert.equal(newRow.remote?.jsonl?.size, oldRow!.remote?.jsonl?.size);
+    assert.equal(fileSnapshot(newRow?.observation)?.jsonl?.size, fileSnapshot(oldRow!.observation)?.jsonl?.size);
     assert.notEqual(
-      newRow.remote?.jsonl?.version,
-      oldRow!.remote?.jsonl?.version,
+      fileSnapshot(newRow?.observation)?.jsonl?.version,
+      fileSnapshot(oldRow!.observation)?.jsonl?.version,
     );
     store.prune([newRow]);
     assert.equal(store.has(newRow), false);
@@ -1830,7 +1837,7 @@ test("interactive snapshots publish top-level counts before cat without inspecti
     );
     const strict = await new SessionCatalog().load("current", CWD, options);
     assert.match(
-      strict.find((r) => r.info.path === a.layout.jsonlPath)?.remote?.error ??
+      strict.find((r) => r.info.path === a.layout.jsonlPath)?.observation?.error ??
         "",
       /Missing remote payload/,
     );
@@ -1912,14 +1919,14 @@ test("a companion failure survives subsequent batches but not a new snapshot", (
       onProgress(rows, progress) {
         if (progress.loaded === 1) {
           catalog.rejectCheck(new CompanionFailure(first, "missing"), rows);
-          assert.equal(catalog.acceptCheck(rows[0]!.remote!), false);
+          assert.equal(catalog.acceptCheck(rows[0]!.observation!), false);
         }
       },
     });
     for (const rows of [final, await catalog.load("current", CWD, options)]) {
       const row = rows.find((item) => item.info.path === first.layout.jsonlPath);
       assert.equal(row?.actionable, false);
-      assert.equal(row?.remote?.error, "missing");
+      assert.equal(row?.observation?.error, "missing");
     }
     catalog.forgetRemote();
     const fresh = await catalog.load("current", CWD, options);
@@ -1969,7 +1976,7 @@ test("interactive browse cache reuses summaries within TTL without renewal and a
     assert.equal(first.length, 2);
     assert.equal(summaryCatCount(readInvocations(fixture)), 2);
     assert.equal(listingCount(readInvocations(fixture)), 1);
-    assert.ok(first.every((row) => row.remote && !isRemoteSummaryReused(row.remote)));
+    assert.ok(first.every((row) => row.observation && !isRemoteSummaryReused(row.observation)));
     assert.equal(cache.size, 2);
 
     clearLog(fixture);
@@ -1981,7 +1988,7 @@ test("interactive browse cache reuses summaries within TTL without renewal and a
     );
     assert.equal(summaryCatCount(readInvocations(fixture)), 0);
     assert.equal(listingCount(readInvocations(fixture)), 1);
-    assert.ok(near.every((row) => row.remote && isRemoteSummaryReused(row.remote)));
+    assert.ok(near.every((row) => row.observation && isRemoteSummaryReused(row.observation)));
     assert.equal(cache.size, 2);
 
     // Hitting at 299999ms must not renew the 1000ms fetch timestamp.
@@ -1991,7 +1998,7 @@ test("interactive browse cache reuses summaries within TTL without renewal and a
     assert.equal(expired.length, 2);
     assert.equal(summaryCatCount(readInvocations(fixture)), 2);
     assert.equal(listingCount(readInvocations(fixture)), 1);
-    assert.ok(expired.every((row) => row.remote && !isRemoteSummaryReused(row.remote)));
+    assert.ok(expired.every((row) => row.observation && !isRemoteSummaryReused(row.observation)));
 
     // The fresh fetch at 301000ms establishes a new fixed window.
     clearLog(fixture);
@@ -1999,7 +2006,7 @@ test("interactive browse cache reuses summaries within TTL without renewal and a
     const renewed = await load();
     assert.equal(renewed.length, 2);
     assert.equal(summaryCatCount(readInvocations(fixture)), 0);
-    assert.ok(renewed.every((row) => row.remote && isRemoteSummaryReused(row.remote)));
+    assert.ok(renewed.every((row) => row.observation && isRemoteSummaryReused(row.observation)));
   }));
 
 test("interactive browse cache invalidates changed, missing, invalid and conflicting entries", () =>
@@ -2048,8 +2055,8 @@ test("interactive browse cache invalidates changed, missing, invalid and conflic
     );
     const rowA = afterMtime.find((row) => row.rawId === "change-a")!;
     const rowB = afterMtime.find((row) => row.rawId === "change-b")!;
-    assert.equal(isRemoteSummaryReused(rowA.remote!), false);
-    assert.equal(isRemoteSummaryReused(rowB.remote!), true);
+    assert.equal(isRemoteSummaryReused(rowA.observation!), false);
+    assert.equal(isRemoteSummaryReused(rowB.observation!), true);
 
     // Missing summary attributes on the current listing must not reuse cache.
     const originalLsjson = client.lsjson.bind(client);
@@ -2086,9 +2093,9 @@ test("interactive browse cache invalidates changed, missing, invalid and conflic
           entry.args.at(-1) === b.layout.summaryPath,
       ),
     );
-    const abnormal = conflicted.find((row) => row.remote?.layout.filename === "b.jsonl")!;
+    const abnormal = conflicted.find((row) => fileSnapshot(row?.observation)?.layout.filename === "b.jsonl")!;
     assert.equal(abnormal.actionable, false);
-    assert.match(abnormal.remote?.error ?? "", /Remote body size/);
+    assert.match(abnormal.observation?.error ?? "", /Remote body size/);
     assert.equal(cache.size, 1);
     writeFileSync(b.bodyPath, originalBody);
     clearLog(fixture);
@@ -2105,10 +2112,10 @@ test("interactive browse cache invalidates changed, missing, invalid and conflic
     const missingSummary = await load();
     assert.equal(summaryCatCount(readInvocations(fixture)), 0);
     const missingRow = missingSummary.find(
-      (row) => row.remote?.layout.filename === "a.jsonl",
+      (row) => fileSnapshot(row?.observation)?.layout.filename === "a.jsonl",
     )!;
     assert.equal(missingRow.actionable, false);
-    assert.match(missingRow.remote?.error ?? "", /Missing remote summary/);
+    assert.match(missingRow.observation?.error ?? "", /Missing remote summary/);
     assert.equal(cache.size, 1);
     rmSync(a.bodyPath);
     clearLog(fixture);
@@ -2116,7 +2123,7 @@ test("interactive browse cache invalidates changed, missing, invalid and conflic
     const orphan = await load();
     assert.equal(summaryCatCount(readInvocations(fixture)), 0);
     assert.equal(
-      orphan.some((row) => row.remote?.layout.filename === "a.jsonl"),
+      orphan.some((row) => fileSnapshot(row?.observation)?.layout.filename === "a.jsonl"),
       false,
     );
     assert.equal(cache.size, 1);
@@ -2135,9 +2142,9 @@ test("interactive browse cache invalidates changed, missing, invalid and conflic
     assert.ok(
       invalid.some(
         (row) =>
-          row.remote?.layout.filename === "c.jsonl" &&
+          fileSnapshot(row?.observation)?.layout.filename === "c.jsonl" &&
           row.actionable === false &&
-          /Invalid remote summary/.test(row.remote?.error ?? ""),
+          /Invalid remote summary/.test(row.observation?.error ?? ""),
       ),
     );
     assert.equal(cache.size, 1);
@@ -2178,7 +2185,7 @@ test("non-interactive catalogs and strict preflight bypass browse cache", () =>
     });
     assert.equal(nonInteractive.length, 1);
     assert.equal(summaryCatCount(readInvocations(fixture)), 1);
-    assert.equal(isRemoteSummaryReused(nonInteractive[0]!.remote!), false);
+    assert.equal(isRemoteSummaryReused(nonInteractive[0]!.observation!), false);
 
     clearLog(fixture);
     const plan = await planRemoteRestore(client, LOCATION, {
@@ -2332,14 +2339,14 @@ test("same-batch missing or invalid summaries do not block a healthy sibling fro
     assert.ok(
       first.some(
         (row) =>
-          row.remote?.layout.filename === "b_missing.jsonl" &&
+          fileSnapshot(row?.observation)?.layout.filename === "b_missing.jsonl" &&
           row.actionable === false,
       ),
     );
     assert.ok(
       first.some(
         (row) =>
-          row.remote?.layout.filename === "c_invalid.jsonl" &&
+          fileSnapshot(row?.observation)?.layout.filename === "c_invalid.jsonl" &&
           row.actionable === false,
       ),
     );
@@ -2354,7 +2361,7 @@ test("same-batch missing or invalid summaries do not block a healthy sibling fro
     assert.equal(secondCats.includes(invalid.layout.summaryPath), true);
     assert.equal(secondCats.includes(noAttrs.layout.summaryPath), true);
     const secondHealthy = second.find((row) => row.rawId === "healthy-id")!;
-    assert.equal(isRemoteSummaryReused(secondHealthy.remote!), true);
+    assert.equal(isRemoteSummaryReused(secondHealthy.observation!), true);
     assert.equal(cache.size, 1);
   }));
 
@@ -2733,3 +2740,72 @@ test("browse cache releases in-flight tokens on cancellation, release, invalidat
     await assert.rejects(cancelled, { name: "AbortError" });
     assert.equal(inFlightTokenCount(cache), 0);
   }));
+
+test('M18: delayed previous library cannot publish or poison the warm catalog', () =>
+  withFixture(async fixture => {
+    seedRemoteSession(fixture, {filename:'a.jsonl',id:'alpha'});
+    const client=makeClient(fixture);
+    const list=client.lsjson.bind(client);
+    let release!:()=>void, started!:()=>void;
+    const gate=new Promise<void>(resolve=>{release=resolve});
+    const waiting=new Promise<void>(resolve=>{started=resolve});
+    client.lsjson=async(path,options)=>{
+      const entries=await list(path,options);
+      if(path===LOCATION.target+'/'+slug){started();await gate;}
+      return entries;
+    };
+    const catalog=new SessionCatalog();let stale=0;
+    const load=(old=false)=>catalog.load('current',CWD,{sources:['archive'],remoteClient:client,onProgress:rows=>{if(old)stale+=rows.length}});
+    const alpha=load(true);await waiting;
+    process.env[ARCHIVE_DIR_ENV]='rclone://beta/pi-sessions';
+    seedRemoteSession(fixture,{filename:'a.jsonl',id:'beta'});
+    const first=await load();release();assert.deepEqual(await alpha,[]);assert.equal(stale,0);
+    for(const rows of [first,await load()]){
+      assert.equal(rows[0]?.info.id,'beta');assert.equal(rows[0]?.archiveRef?.backendId,'rclone:beta:pi-sessions');assert.match(rows[0]!.info.path,/^beta:/);
+    }
+  }));
+
+for(const successor of ['live','invalid'])test(`M18: ${successor} successor retires delayed remote listing without probing`,()=>withFixture(async fixture=>{
+  seedRemoteSession(fixture,{filename:'a.jsonl',id:'old'});
+  const client=makeClient(fixture), list=client.lsjson.bind(client);
+  let started!:()=>void, release!:()=>void, calls=0, published=0;
+  const waiting=new Promise<void>(r=>{started=r}), gate=new Promise<void>(r=>{release=r});
+  client.lsjson=async(path,options)=>{
+    const result=await list(path,options);
+    if(++calls===1){started();await gate;if(successor==='invalid')throw new Error('late failure');}
+    return result;
+  };
+  const catalog=new SessionCatalog();const old=catalog.load('current',CWD,{sources:['archive'],remoteClient:client,onProgress:rows=>{published+=rows.length}});
+  await waiting;process.env[ARCHIVE_DIR_ENV]=successor==='live'?'rclone://beta/pi-sessions':'invalid-relative';
+  await catalog.load('current',CWD,{sources:successor==='live'?['live']:['live','archive'],remoteClient:client});assert.equal(calls,1);
+  release();assert.deepEqual(await old,[]);assert.equal(published,0);
+  process.env[ARCHIVE_DIR_ENV]='rclone://nas/pi-sessions';seedRemoteSession(fixture,{filename:'b.jsonl',id:'fresh'});
+  const rows=await catalog.load('current',CWD,{sources:['archive'],remoteClient:client});assert.ok(rows.some(row=>row.rawId==='fresh'));assert.ok(calls>1);
+}));
+
+test('M18: superseded interactive all announcement cannot populate the next library slug index',()=>withFixture(async fixture=>{
+  seedRemoteSession(fixture,{filename:'new.jsonl',slug:otherSlug,id:'new'});
+  const client=makeClient(fixture), list=client.lsjson.bind(client);const calls:string[]=[];
+  client.lsjson=async(path,options)=>{calls.push(path);return list(path,options)};
+  const catalog=new SessionCatalog({interactive:true});const opts={sources:['archive'] as ['archive'],remoteClient:client};
+  let release!:()=>void,started!:()=>void;const waiting=new Promise<void>(r=>{started=r}),gate=new Promise<void>(r=>{release=r});
+  const old=catalog.load('all',CWD,{...opts,onProgress:()=>{started();return gate}});await waiting;
+  process.env[ARCHIVE_DIR_ENV]='rclone://beta/pi-sessions';await catalog.load('current',CWD,opts);release();assert.deepEqual(await old,[]);
+  const rows=await catalog.load('all',CWD,opts);assert.ok(rows.some(r=>r.rawId==='new'));assert.ok(calls.includes('beta:pi-sessions'));assert.ok(!calls.some(path=>path.startsWith('nas:')));
+}));
+
+for(const action of ['archive','delete'] as const)test(`M08: live ${action} remains bound to the remote library across confirmation`,()=>withFixture(async fixture=>{
+  const {planLiveFile}=await import('../../src/fork/storage/file-interaction.ts');
+  const {toggleArchive,deleteSession}=await import('../../src/commands.ts');
+  const file=seedLive('a_abc.jsonl','abc');const twin=file.replace('/sessions/','/sessions-archive/');
+  if(action==='delete'){mkdirSync(dirname(twin),{recursive:true});writeFileSync(twin,readFileSync(file));}
+  const [row]=await new SessionCatalog().load('current',CWD,{sources:['live'],remoteClient:makeClient(fixture)});
+  assert.equal((await planLiveFile(row!,action))?.kind,'ok');delete process.env[ARCHIVE_DIR_ENV];
+  const {ctx,notices}=fakeCtx('tui');
+  if(action==='delete'){
+    await deleteSession(ctx,row!);assert.ok(existsSync(twin));
+  }else{
+    await toggleArchive({} as ExtensionAPI,ctx,row!);assert.ok(!existsSync(twin));assert.ok(existsSync(remoteLocal(fixture,remoteSessionLayout(LOCATION,{slug,filename:'a_abc.jsonl'}).jsonlPath)),notices.join(' '));
+  }
+  assert.ok(!existsSync(file),notices.join(' '));
+}));

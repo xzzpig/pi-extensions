@@ -1,3 +1,4 @@
+import { withLiveDiscovery } from "./storage/config.ts";
 import { reportShutdownFailure } from "./shutdown-failure.ts";
 import { lstatSync } from "node:fs";
 import { dirname, resolve } from "node:path";
@@ -8,30 +9,21 @@ import type {
 } from "@earendil-works/pi-coding-agent";
 
 import { descendantFiles, movableFiles, protectedKeys } from "../archive.ts";
-import {
-  archiveRoot,
-  isArchived,
-  sessionsRoot,
-} from "../paths.ts";
+import { sessionsRoot } from "../paths.ts";
+import { clearPending } from "../state.ts";
 import {
   managedSessionPath,
   regularSession,
   sameFile,
 } from "./file-identity.ts";
 import { forgetScanCache } from "./lite-session-info.ts";
-import { beginMutation } from "./mutation-log.ts";
 import { publishMutation } from "./mutation-events.ts";
-import { createRcloneClient, redactRcloneText } from "./rclone/client.ts";
-import {
-  resolveArchiveLocation,
-  type RcloneArchiveLocation,
-} from "./storage/config.ts";
+import { redactRcloneText } from "./rclone/client.ts";
+import { CrossDeviceArchiveError } from "./storage/config.ts";
+import { createArchiveBackend } from "./storage/factory.ts";
+import type { SessionArchiveBackend } from "./storage/backend.ts";
 import { clearRemotePending } from "./storage/remote-actions.ts";
-import {
-  executeRemoteArchivePlans,
-  preflightRemoteArchiveSources,
-} from "./remote-operations.ts";
-import { ambiguousRemoteParentKeys } from "./remote-parent-safety.ts";
+import { ambiguousArchiveParentKeys } from "./remote-parent-safety.ts";
 
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
@@ -50,43 +42,91 @@ function reportFailure(
   reportShutdownFailure(ctx, event, message, level, { stderrOnQuit: true });
 }
 
-/** Whether the current execution-time configuration selects an rclone remote. */
-export function remoteShutdownLocation(): RcloneArchiveLocation | undefined {
-  const location = resolveArchiveLocation({ validateOverlap: false });
-  return location.kind === "rclone" ? location : undefined;
-}
-
-/** Local session_start cleanup, safe to evaluate while a remote root is configured. */
 export function isLocallyArchivedSession(file: string): boolean {
   try {
-    const location = resolveArchiveLocation({ validateOverlap: false });
-    if (location.kind !== "local") return false;
-    return (
-      isArchived(file) ||
-      managedSessionPath(file, archiveRoot()) !== undefined
-    );
+    const backend: SessionArchiveBackend = createArchiveBackend();
+    return backend.containsSession?.(file) ?? false;
   } catch {
     return false;
   }
 }
 
-/**
- * Archive the pending current session to a remote location at shutdown.
- *
- * The pending entry stores no target: the execution-time location and the
- * execution-time same-root subtree are used. Existing pending entries survive
- * a failed root transfer while the local source remains, so a later shutdown
- * after a configuration change targets the new location without re-authorization.
- */
-export async function archivePendingSessionToRemote(
+/** Resolve the library at shutdown, never at the time the marker was created. */
+export function archivePendingSession(
   pi: ExtensionAPI,
   event: SessionShutdownEvent,
   ctx: ExtensionContext,
   id: string,
   file: string,
-  location: RcloneArchiveLocation,
-): Promise<void> {
-  void pi;
+  factory: () => SessionArchiveBackend = createArchiveBackend,
+) {
+  const backend = factory();
+  if (!backend.archivePendingSync)
+    return withLiveDiscovery(true, () =>
+      transferPending(backend, event, ctx, id, file),
+    );
+  let result;
+  try {
+    result = backend.archivePendingSync(
+      file,
+      id,
+      pi.getSessionName(),
+      event.targetSessionFile ? [event.targetSessionFile] : [],
+    );
+  } catch (error) {
+    reportFailure(event, ctx, errorMessage(error), "warning");
+    return;
+  }
+  if (!result) {
+    clearPending(id);
+    return;
+  }
+  publishMutation(result.mutationResult);
+  const crossDeviceFailure = result.error instanceof CrossDeviceArchiveError;
+  if (result.mutationResult.conflicts.length) {
+    reportShutdownFailure(
+      ctx,
+      event,
+      "Archive continuation conflict; session files were retained for manual repair",
+      "warning",
+    );
+  } else if (
+    result.error &&
+    result.mutationResult.performed &&
+    result.mutationResult.partial
+  ) {
+    reportShutdownFailure(
+      ctx,
+      event,
+      `Archive failed after partial changes: ${errorMessage(result.error)}`,
+      "warning",
+      { stderrOnQuit: crossDeviceFailure },
+    );
+  } else if (result.error) {
+    reportShutdownFailure(
+      ctx,
+      event,
+      `Archive failed: ${errorMessage(result.error)}`,
+      "error",
+      { stderrOnQuit: crossDeviceFailure },
+    );
+  } else if (result.mutationResult.refusal) {
+    const reason =
+      result.mutationResult.refusal === "invalid-destination"
+        ? "Invalid session destination"
+        : result.mutationResult.refusal === "protected"
+          ? "A protected file cannot be archived"
+          : result.mutationResult.refusal;
+    reportShutdownFailure(ctx, event, `Archive failed: ${reason}`, "warning");
+  }
+}
+async function transferPending(
+  backend: SessionArchiveBackend,
+  event: SessionShutdownEvent,
+  ctx: ExtensionContext,
+  id: string,
+  file: string,
+) {
   try {
     lstatSync(file);
   } catch (error) {
@@ -122,10 +162,7 @@ export async function archivePendingSessionToRemote(
   const protect =
     event.targetSessionFile === undefined ? [] : [event.targetSessionFile];
   const keys = protectedKeys(protect);
-  if (
-    keys.has(source) ||
-    protect.some((path) => sameFile(path, source))
-  ) {
+  if (keys.has(source) || protect.some((path) => sameFile(path, source))) {
     reportFailure(
       event,
       ctx,
@@ -135,10 +172,9 @@ export async function archivePendingSessionToRemote(
     return;
   }
 
-  const client = createRcloneClient();
   let ambiguous: Set<string>;
   try {
-    ambiguous = await ambiguousRemoteParentKeys(client, location, source);
+    ambiguous = await ambiguousArchiveParentKeys(backend, source);
   } catch (error) {
     reportFailure(
       event,
@@ -162,51 +198,56 @@ export async function archivePendingSessionToRemote(
     return;
   }
 
-  let plans;
+  let results;
   try {
-    plans = await preflightRemoteArchiveSources(
-      client,
-      location,
-      sessionFiles,
-      protect,
+    const plan = await backend.prepare(
+      { action: "archive", sources: sessionFiles, protect },
+      { pendingId: id },
     );
+    results = await plan.execute();
   } catch (error) {
     reportFailure(event, ctx, sanitizedError(error), "error");
     return;
   }
-
-  const mutation = beginMutation();
-  const { moved, failure, pendingFailure, failedPath, remaining } =
-    await executeRemoteArchivePlans(
-      client,
-      location,
-      plans,
-      protect,
-      mutation,
-      id,
-    );
-  const mutationResult = mutation.endMutation();
-  if (mutationResult.performed || mutationResult.mutationUncertain)
-    publishMutation(mutationResult);
-
-  if (moved.length === plans.length && failure === undefined && pendingFailure === undefined) return;
-  if (mutationResult.touched.length > 0) {
-    forgetScanCache(mutationResult.touched);
-  }
-  const detail = failure === undefined
-    ? pendingFailure === undefined ? "" : `Pending archive marker not cleared for completed path ${pendingFailure}. `
-    : sanitizedError(failure);
+  const moved = results
+    .filter((r) => r.status === "completed")
+    .map((r) => String(r.source));
+  const pendingFailure = results.find((r) => r.pendingFailure)?.pendingFailure;
+  const issue = results.find(
+    (r) => r.status === "failed" || r.status === "partial",
+  );
+  const failedPath = issue?.source;
+  const failure = issue?.error;
+  const remaining = results
+    .filter((r) => r.status === "unattempted")
+    .map((r) => r.source);
+  forgetScanCache(moved);
+  if (moved.length === sessionFiles.length && !pendingFailure) return;
+  const detail =
+    failure === undefined
+      ? pendingFailure === undefined
+        ? ""
+        : `Pending archive marker not cleared for completed path ${pendingFailure}. `
+      : sanitizedError(failure);
   const completed = moved.length
     ? `Completed ${moved.length} session${moved.length === 1 ? "" : "s"}: ${moved.join(", ")}. `
     : "Completed 0 sessions. ";
-  const failed = failedPath ? `Failed session: ${failedPath}. ` : "";
+  const partial = issue?.status === "partial";
+  const published = issue?.published
+    ? `${issue.published.backendId} / ${issue.published.key}`
+    : issue?.publishedTarget;
+  const failed = partial
+    ? `Partial session: ${failedPath}; stage: ${issue.stage ?? "unknown"}; ${published ? `published target: ${published}; ` : ""}residuals: ${issue.residuals?.join(", ") || "unconfirmed"}; pending marker retained. `
+    : failedPath
+      ? `Failed session: ${failedPath}. `
+      : "";
   const unattempted = remaining.length
     ? `Not attempted (${remaining.length}): ${remaining.join(", ")}. `
     : "";
   reportFailure(
     event,
     ctx,
-    `${pendingFailure !== undefined ? "Archive bookkeeping failed" : "Archive failed"}${moved.length ? " after partial changes" : ""}: ${completed}${failed}${unattempted}${detail}`,
-    moved.length ? "warning" : "error",
+    `${pendingFailure !== undefined ? "Archive bookkeeping failed" : "Archive failed"}${moved.length || partial ? " after partial changes" : ""}: ${completed}${failed}${unattempted}${detail}`,
+    moved.length || partial ? "warning" : "error",
   );
 }

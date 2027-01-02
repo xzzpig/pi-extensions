@@ -1,3 +1,5 @@
+import { withLiveDiscovery } from "./storage/config.ts";
+import { usableObservation } from "./storage/file-snapshot.ts";
 import type { InteractiveCheck } from "./storage/remote-companion-check.ts";
 import { existsSync, realpathSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
@@ -10,12 +12,9 @@ import {
   type DeleteOps,
 } from "../delete.ts";
 import type { SessionRecord } from "../types.ts";
-import { createRcloneClient } from "./rclone/client.ts";
-import { resolveArchiveLocation } from "./storage/config.ts";
-import {
-  RemoteDeleteError,
-  deleteRemoteSubtree,
-} from "./storage/remote-actions.ts";
+import { selectionBackend } from "./remote-operations.ts";
+import { mountedArchiveRoot } from "./storage/config.ts";
+import { RemoteDeleteError } from "./storage/remote-actions.ts";
 import { assertDistinctSessionRoots } from "./session-catalog.ts";
 import {
   fileIdentity,
@@ -66,9 +65,12 @@ function unique(paths: string[]): string[] {
   return result;
 }
 
+type NativeDeleteOptions = DeleteOptions & {
+  onDeleteGroup?(source: string, paths: readonly string[]): void;
+};
 export function deleteWithMutation(
   file: string,
-  options: DeleteOptions,
+  options: NativeDeleteOptions,
   mutation: MutationScope,
 ): DeleteResult {
   if (!hostCapabilities().jsonl) {
@@ -76,220 +78,242 @@ export function deleteWithMutation(
     return { deleted: [], failed: [], refused: true };
   }
   try {
-    assertDistinctSessionRoots();
+    if (options.deleteScope !== "selected-side") assertDistinctSessionRoots();
   } catch {
     mutation.refuse("invalid-destination");
     return { deleted: [], failed: [], refused: true };
   }
   let remote = false;
   try {
-    remote =
-      resolveArchiveLocation({ validateOverlap: false }).kind === "rclone";
+    remote = options.deleteScope
+      ? options.deleteScope === "selected-side"
+      : mountedArchiveRoot() === undefined;
   } catch {
     mutation.refuse("invalid-destination");
     return { deleted: [], failed: [], refused: true };
   }
-  const treeFor = (path: string): string =>
-    remote ? sessionsRoot() : isArchived(path) ? archiveRoot() : sessionsRoot();
-  const root = resolve(file);
-  const selectedIdentity = options.expectedIdentity ?? fileIdentity(root);
-  const tree = treeFor(root);
-  if (
-    !isSessionName(basename(root)) ||
-    underRoot(tree, root) === undefined ||
-    !regularSession(root, tree)
-  ) {
-    mutation.refuse("invalid-destination");
-    return { deleted: [], failed: [], refused: true };
-  }
-  const protect = protectedKeys(options.protect);
-  if (
-    protect.has(root) ||
-    (options.protect ?? []).some((path) => sameFile(path, root))
-  ) {
-    mutation.refuse("protected");
-    return { deleted: [], failed: [], refused: true };
-  }
-
-  // Session files first, root first: their twins and descendants follow.
-  // Remote mode deletes only the selected local side, never a remote twin.
-  const sessions = unique([
-    root,
-    ...descendantFiles(
-      dirname(root),
-      root,
-      options.ambiguousForeignParentKeys,
-    ),
-  ]);
-  const sessionFiles = unique(
-    remote
-      ? sessions
-      : sessions.flatMap((sessionFile) =>
-          physicalTwinCandidates(sessionFile).filter((twin) =>
-            existsSync(twin),
-          ),
-        ),
-  );
-  if (
-    sessionFiles.some(
-      (path) =>
-        protect.has(path) ||
-        (options.protect ?? []).some((item) => sameFile(item, path)),
-    )
-  ) {
-    mutation.refuse("protected");
-    return { deleted: [], failed: [], refused: true };
-  }
-  const foundCompanions: string[] = [];
-  for (const sessionFile of sessionFiles) {
-    const sourceTree = treeFor(sessionFile);
-    const found = safeCompanions(dirname(sessionFile), sessionFile, sourceTree);
-    if (!found) {
+  return withLiveDiscovery(remote, (): DeleteResult => {
+    const treeFor = (path: string): string =>
+      remote
+        ? sessionsRoot()
+        : isArchived(path)
+          ? archiveRoot()
+          : sessionsRoot();
+    const root = resolve(file);
+    const selectedIdentity = options.expectedIdentity ?? fileIdentity(root);
+    const tree = treeFor(root);
+    if (
+      !isSessionName(basename(root)) ||
+      underRoot(tree, root) === undefined ||
+      !regularSession(root, tree)
+    ) {
       mutation.refuse("invalid-destination");
       return { deleted: [], failed: [], refused: true };
     }
-    if (hasProtectedCompanion(found, options.protect ?? [])) {
+    const protect = protectedKeys(options.protect);
+    if (
+      protect.has(root) ||
+      (options.protect ?? []).some((path) => sameFile(path, root))
+    ) {
       mutation.refuse("protected");
       return { deleted: [], failed: [], refused: true };
     }
-    foundCompanions.push(...found);
-  }
-  const companions = unique(foundCompanions);
-  if (
-    [...sessionFiles, ...companions].some(
-      (path) =>
-        protect.has(path) ||
-        (options.protect ?? []).some((item) => sameFile(item, path)),
-    )
-  ) {
-    mutation.refuse("protected");
-    return { deleted: [], failed: [], refused: true };
-  }
-  const identities = new Map(
-    sessionFiles.map((path) => [path, fileIdentity(path)]),
-  );
-  const pendingKeys = new Map<string, string[]>();
-  for (const session of sessionFiles) {
-    const sessionTree = treeFor(session);
-    const header = hasSessionHeader(session, sessionTree);
-    for (const [key, pending] of Object.entries(readPending())) {
-      if (typeof pending.path !== "string" || pending.path.trim() === "")
-        continue;
-      const pendingTree = treeFor(pending.path);
-      const pendingHeader = hasSessionHeader(pending.path, pendingTree);
-      const sameId =
-        header.kind === "session" &&
-        pendingHeader.kind === "session" &&
-        Boolean(header.id) &&
-        header.id === pendingHeader.id;
-      if (sameFile(session, pending.path) || sameId)
-        pendingKeys.set(session, [...(pendingKeys.get(session) ?? []), key]);
-    }
-  }
 
-  const base = defaultDeleteOps();
-  const ops: DeleteOps = resolveDeleteOps(base, options.ops);
-  const deleted: string[] = [];
-  const failed: string[] = [];
-
-  // Trash handles the whole set in one call, companions included: a delete
-  // that can be undone should be undone for the subagent artifacts and
-  // screenshots too, not just for the JSONL files. A trash that cannot take
-  // directories fails on the call and every path is removed individually.
-  if (
-    !matchesIdentity(root, selectedIdentity) ||
-    sessionFiles.some((path) => !matchesIdentity(path, identities.get(path)))
-  ) {
-    mutation.refuse("invalid-destination");
-    return { deleted: [], failed: [], refused: true };
-  }
-  const aliases = new Map<string, string>();
-  for (const path of sessionFiles)
-    aliases.set(identities.get(path)!.realPath, path);
-  for (const path of companions)
-    aliases.set(join(realpathSync(dirname(path)), basename(path)), path);
-  const all = [...aliases.keys()];
-  const deleteIdentities = new Map(
-    all.map((path) => [
-      path,
-      captureDeleteIdentity(
-        path,
-        treeFor(aliases.get(path) ?? path),
+    // Session files first, root first: their twins and descendants follow.
+    // Remote mode deletes only the selected local side, never a remote twin.
+    const sessions = unique([
+      root,
+      ...descendantFiles(
+        dirname(root),
+        root,
+        options.ambiguousForeignParentKeys,
       ),
-    ]),
-  );
-  for (const [physical, alias] of aliases) {
-    mutation.noteWriteIntent(physical);
-    mutation.noteWriteIntent(alias);
-  }
-  const markDeleted = (path: string): void => {
-    if (deleted.includes(path)) return;
-    deleted.push(path);
-    mutation.recordTouched(path);
-    const alias = aliases.get(path) ?? path;
-    if (alias !== path) mutation.recordTouched(alias);
-    const identity = identities.get(alias);
-    if (identity)
-      mutation.recordSession({
-        canonicalPath: identity.realPath,
-        dev: identity.dev,
-        ino: identity.ino,
-      });
-  };
-  if (all.length > 0) {
-    if (ops.trash(all)) {
-      for (const path of all) markDeleted(path);
-    } else {
-      for (const path of all) {
-        if (!existsSync(path)) {
-          mutation.markPartial();
-          markDeleted(path);
+    ]);
+    const groups = sessions.map((session) =>
+      remote
+        ? [session]
+        : physicalTwinCandidates(session).filter((twin) => existsSync(twin)),
+    );
+    const sessionFiles = unique(groups.flat());
+    if (
+      sessionFiles.some(
+        (path) =>
+          protect.has(path) ||
+          (options.protect ?? []).some((item) => sameFile(item, path)),
+      )
+    ) {
+      mutation.refuse("protected");
+      return { deleted: [], failed: [], refused: true };
+    }
+    const foundCompanions: string[] = [];
+    const owned = new Map<string, readonly string[]>();
+    for (const sessionFile of sessionFiles) {
+      const sourceTree = treeFor(sessionFile);
+      const found = safeCompanions(
+        dirname(sessionFile),
+        sessionFile,
+        sourceTree,
+      );
+      if (!found) {
+        mutation.refuse("invalid-destination");
+        return { deleted: [], failed: [], refused: true };
+      }
+      if (hasProtectedCompanion(found, options.protect ?? [])) {
+        mutation.refuse("protected");
+        return { deleted: [], failed: [], refused: true };
+      }
+      foundCompanions.push(...found);
+      owned.set(sessionFile, found);
+    }
+    const companions = unique(foundCompanions);
+    if (
+      [...sessionFiles, ...companions].some(
+        (path) =>
+          protect.has(path) ||
+          (options.protect ?? []).some((item) => sameFile(item, path)),
+      )
+    ) {
+      mutation.refuse("protected");
+      return { deleted: [], failed: [], refused: true };
+    }
+    const identities = new Map(
+      sessionFiles.map((path) => [path, fileIdentity(path)]),
+    );
+    const pendingKeys = new Map<string, string[]>();
+    for (const session of sessionFiles) {
+      const sessionTree = treeFor(session);
+      const header = hasSessionHeader(session, sessionTree);
+      for (const [key, pending] of Object.entries(readPending())) {
+        if (typeof pending.path !== "string" || pending.path.trim() === "")
           continue;
-        }
-        try {
-          if (!deleteIdentityMatches(path, deleteIdentities.get(path)!)) {
-            // The pathname changed or cannot be verified after trash. Do not
-            // count a deletion, but invalidate caches for the write intents.
-            mutation.refuse("invalid-destination");
-            mutation.markUncertain();
-            failed.push(path);
+        const pendingTree = treeFor(pending.path);
+        const pendingHeader = hasSessionHeader(pending.path, pendingTree);
+        const sameId =
+          header.kind === "session" &&
+          pendingHeader.kind === "session" &&
+          Boolean(header.id) &&
+          header.id === pendingHeader.id;
+        if (sameFile(session, pending.path) || sameId)
+          pendingKeys.set(session, [...(pendingKeys.get(session) ?? []), key]);
+      }
+    }
+
+    const base = defaultDeleteOps();
+    const ops: DeleteOps = resolveDeleteOps(base, options.ops);
+    const deleted: string[] = [];
+    const failed: string[] = [];
+
+    // Trash handles the whole set in one call, companions included: a delete
+    // that can be undone should be undone for the subagent artifacts and
+    // screenshots too, not just for the JSONL files. A trash that cannot take
+    // directories fails on the call and every path is removed individually.
+    if (
+      !matchesIdentity(root, selectedIdentity) ||
+      sessionFiles.some((path) => !matchesIdentity(path, identities.get(path)))
+    ) {
+      mutation.refuse("invalid-destination");
+      return { deleted: [], failed: [], refused: true };
+    }
+    const aliases = new Map<string, string>();
+    for (const path of sessionFiles)
+      aliases.set(identities.get(path)!.realPath, path);
+    for (const path of companions)
+      aliases.set(join(realpathSync(dirname(path)), basename(path)), path);
+    if (options.onDeleteGroup) {
+      const physical = new Map(
+        [...aliases].map(([path, alias]) => [alias, path]),
+      );
+      for (const [index, session] of sessions.entries()) {
+        const targets = groups[index]!.flatMap((file) => [
+          file,
+          ...(owned.get(file) ?? []),
+        ]);
+        options.onDeleteGroup(
+          physical.get(session)!,
+          targets.map((path) => physical.get(path)!),
+        );
+      }
+    }
+    const all = [...aliases.keys()];
+    const deleteIdentities = new Map(
+      all.map((path) => [
+        path,
+        captureDeleteIdentity(path, treeFor(aliases.get(path) ?? path)),
+      ]),
+    );
+    for (const [physical, alias] of aliases) {
+      mutation.noteWriteIntent(physical);
+      mutation.noteWriteIntent(alias);
+    }
+    const markDeleted = (path: string): void => {
+      if (deleted.includes(path)) return;
+      deleted.push(path);
+      mutation.recordTouched(path);
+      const alias = aliases.get(path) ?? path;
+      if (alias !== path) mutation.recordTouched(alias);
+      const identity = identities.get(alias);
+      if (identity)
+        mutation.recordSession({
+          canonicalPath: identity.realPath,
+          dev: identity.dev,
+          ino: identity.ino,
+        });
+    };
+    if (all.length > 0) {
+      if (ops.trash(all)) {
+        for (const path of all) markDeleted(path);
+      } else {
+        for (const path of all) {
+          if (!existsSync(path)) {
+            mutation.markPartial();
+            markDeleted(path);
             continue;
           }
-          ops.remove(path);
-          markDeleted(path);
+          try {
+            if (!deleteIdentityMatches(path, deleteIdentities.get(path)!)) {
+              // The pathname changed or cannot be verified after trash. Do not
+              // count a deletion, but invalidate caches for the write intents.
+              mutation.refuse("invalid-destination");
+              mutation.markUncertain();
+              failed.push(path);
+              continue;
+            }
+            ops.remove(path);
+            markDeleted(path);
+          } catch {
+            failed.push(path);
+            mutation.markPartial();
+          }
+        }
+      }
+    }
+
+    forgetScanCache(deleted);
+
+    // Sidecars are best-effort cleanup after successful JSONL deletion.
+    for (const path of deleted) {
+      const alias = aliases.get(path) ?? path;
+      if (!identities.has(alias)) continue;
+      if (!remote && underRoot(archiveRoot(), alias) !== undefined) {
+        try {
+          removeSidecar(alias, mutation);
         } catch {
-          failed.push(path);
           mutation.markPartial();
         }
       }
     }
-  }
-
-  forgetScanCache(deleted);
-
-  // Sidecars are best-effort cleanup after successful JSONL deletion.
-  for (const path of deleted) {
-    const alias = aliases.get(path) ?? path;
-    if (!identities.has(alias)) continue;
-    if (!remote && underRoot(archiveRoot(), alias) !== undefined) {
-      try {
-        removeSidecar(alias, mutation);
-      } catch {
-        mutation.markPartial();
+    for (const path of deleted) {
+      for (const key of pendingKeys.get(aliases.get(path) ?? path) ?? []) {
+        try {
+          clearPending(key);
+        } catch {
+          mutation.markPartial();
+        }
       }
     }
-  }
-  for (const path of deleted) {
-    for (const key of pendingKeys.get(aliases.get(path) ?? path) ?? []) {
-      try {
-        clearPending(key);
-      } catch {
-        mutation.markPartial();
-      }
-    }
-  }
 
-  return { deleted, failed, refused: false };
+    return { deleted, failed, refused: false };
+  });
 }
 
 function errorMessage(error: unknown): string {
@@ -323,18 +347,19 @@ export async function deleteRemoteSession(
   let failure: unknown;
   let detail: MutationResult;
   try {
-    const remote = record.remote;
-    if (!remote || record.actionable === false || !remote.summary) {
+    const remote = record.observation;
+    if (!remote || record.actionable === false || !usableObservation(remote)) {
       mutation.refuse("invalid-destination");
       result = { ...result, refused: true };
     } else {
-      const client = createRcloneClient();
-      const outcome = await deleteRemoteSubtree(
-        client,
-        remote.location,
-        { slug: remote.layout.slug, filename: remote.layout.filename },
-        { expected: remote, interactive },
-      );
+      const backend = selectionBackend(record);
+      if (!backend.deleteMounted)
+        throw new Error("Invalid session destination");
+      const outcome = await backend.deleteMounted({
+        record,
+        interactive,
+        mutation,
+      });
       result = {
         ...result,
         deleted: outcome.deletedPaths,
@@ -382,7 +407,7 @@ export async function deleteRemoteSession(
 
 export function deleteSessionFileImpl(
   file: string,
-  options: DeleteOptions = {},
+  options: NativeDeleteOptions = {},
 ): DeleteResult {
   const mutation = options.mutation ?? beginMutation();
   try {

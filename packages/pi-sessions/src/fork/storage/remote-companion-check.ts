@@ -1,4 +1,4 @@
-import type { RemoteSessionRef } from "../../types.ts";
+import type { RemoteSessionRef } from "./file-snapshot.ts";
 import type { RcloneClient } from "../rclone/client.ts";
 import {
   remotePathFor,

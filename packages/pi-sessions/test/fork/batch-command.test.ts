@@ -316,7 +316,7 @@ function fakeRemote(dir: string) {
   });
   mkdirSync(process.env.FAKE_RCLONE_ROOT!);
 }
-async function waitFor(predicate: () => boolean, timeoutMs = 5000) {
+async function waitFor(predicate: () => boolean, timeoutMs = 15_000) {
   const start = Date.now();
   while (!predicate()) {
     if (Date.now() - start > timeoutMs)

@@ -18,10 +18,8 @@ import type {
 	ExtensionCommandContext,
 } from "@earendil-works/pi-coding-agent";
 
-import { archiveSessionFile, restoreSessionFile } from "./archive.ts";
 import { deleteSessionFile, type DeleteResult } from "./delete.ts";
 import {
-	archiveRoot,
 	displayTitle,
 	relativeTime,
 	sessionsRoot,
@@ -33,7 +31,9 @@ import { assertDistinctSessionRoots } from "./fork/session-catalog.ts";
 import { hostCapabilities } from "./fork/host-capabilities.ts";
 import { fileIdentity, managedSessionPath, regularSession, sameFile, twinInTree } from "./fork/file-identity.ts";
 import { forgetScanCache } from "./fork/lite-session-info.ts";
-import { toggleRemoteArchive } from "./fork/remote-operations.ts";
+import { activeDeleteCheck, availableFileRecord } from "./fork/storage/file-interaction.ts";
+import { deleteArchivedSelection } from "./fork/archive-entry.ts";
+import { toggleSelection } from "./fork/remote-operations.ts";
 import { ArchiveConfigError } from "./fork/storage/config.ts";
 import type { InteractiveCheck } from "./fork/storage/remote-companion-check.ts";
 import { resume } from "./fork/resume.ts";
@@ -111,29 +111,11 @@ export async function toggleArchive(
 	let pendingFailures: string[] = [];
 	let detail: MutationResult;
 	try {
-		assertDistinctSessionRoots();
-		const remote = await toggleRemoteArchive(ctx, record, mutation, () => deferArchive(pi, ctx), interactive);
-		if (remote !== undefined) {
-			moved = remote.moved;
-			deferred = remote.deferred;
-			pendingFailures = remote.pendingFailures ?? [];
-		} else {
-			const tree = record.archived ? archiveRoot() : sessionsRoot();
-			if (!regularSession(record.info.path, tree) || !publishedIdentityMatches(record)) mutation.refuse("invalid-destination");
-			else {
-				const currentFile = ctx.sessionManager.getSessionFile();
-				const protect = currentFile === undefined ? [] : [currentFile];
-				if (!record.archived && currentFile !== undefined && sameFile(record.info.path, currentFile)) {
-					deferred = deferArchive(pi, ctx);
-				} else if (record.archived && currentFile !== undefined && sameFile(record.info.path, currentFile)) {
-					mutation.refuse("current");
-				} else if (record.archived) {
-					moved = restoreSessionFile(record.info.path, { protect, mutation, expectedIdentity: record.physicalIdentity });
-				} else {
-					moved = archiveSessionFile(record.info.path, { name: record.info.name, protect, mutation, expectedIdentity: record.physicalIdentity });
-				}
-			}
-		}
+		const result = await toggleSelection(ctx, record, mutation, () => deferArchive(pi, ctx, record.archiveTarget), interactive);
+		moved = result.moved;
+		deferred = result.deferred;
+		if ("failure" in result) failure = result.failure;
+		pendingFailures = result.pendingFailures ?? [];
 	} catch (error) { failure = error; }
 	finally {
 		detail = mutation.endMutation();
@@ -142,7 +124,7 @@ export async function toggleArchive(
 	}
 	if (pendingFailures.length > 0) {
 		ctx.ui.notify(
-			`Restored ${moved.length} session${moved.length === 1 ? "" : "s"}; pending archive marker cleanup failed for: ${pendingFailures.join(", ")}`,
+			`${record.archived ? "Restored" : "Archived"} ${moved.length} session${moved.length === 1 ? "" : "s"}; pending archive marker cleanup failed for: ${pendingFailures.join(", ")}${failure ? `; ${errorMessage(failure)}` : ""}`,
 			"warning",
 		);
 	} else if (moved.length && (failure !== undefined || detail.partial || detail.refusal || detail.conflicts.length)) {
@@ -171,8 +153,8 @@ export async function toggleArchive(
  * file lives outside `sessions/` (a custom `--session-dir`): the archive move
  * could never run for it, so arming a pending entry would only mislead.
  */
-export function deferArchive(_pi: ExtensionAPI, ctx: SessionCtx): boolean {
-	try { assertDistinctSessionRoots(); } catch (error) {
+export function deferArchive(_pi: ExtensionAPI, ctx: SessionCtx, target?:SessionRecord["archiveTarget"]): boolean {
+	try { if (!target) assertDistinctSessionRoots(); } catch (error) {
 		ctx.ui.notify(error instanceof ArchiveConfigError ? "Invalid archive configuration (PI_SESSIONS_ARCHIVE_DIR)" : "Session roots overlap", "warning");
 		return false;
 	}
@@ -220,7 +202,7 @@ export function errorMessage(error: unknown): string {
 }
 
 export function capturedPaths(record: SessionRecord): string[] {
-	if (record.remote !== undefined) return [];
+	if (record.archiveRef || record.observation !== undefined) return [];
 	const source = fileIdentity(record.info.path);
 	if (!source) return [];
 	let twins: string[] = [source.realPath];
@@ -248,22 +230,35 @@ export { renameSession } from "./fork/command-operations.ts";
  * the file pi is still writing. The count in the notice is the sessions, not
  * every companion file that went with them.
  */
-export function deleteSession(ctx: SessionCtx, record: SessionRecord, onMutation?: (result: MutationResult) => void, ambiguousForeignParentKeys?: ReadonlySet<string>): DeleteResult {
+export function deleteSession(ctx: SessionCtx, record: SessionRecord & {archiveBackend?: undefined; archiveTarget?: undefined}, onMutation?: (result: MutationResult) => void): DeleteResult;
+export function deleteSession(ctx: SessionCtx, record: SessionRecord, onMutation?: (result: MutationResult) => void): DeleteResult | Promise<DeleteResult>;
+export function deleteSession(ctx: SessionCtx, record: SessionRecord, onMutation?: (result: MutationResult) => void): DeleteResult | Promise<DeleteResult> {
+	if (record.archiveBackend && !record.archiveBackend.deleteSync) return deleteArchivedSelection(ctx, record, onMutation);
+	const check = activeDeleteCheck(record);
+	if (!check) return deleteChecked(ctx, record, onMutation);
+	return check.then(keys => deleteChecked(ctx, record, onMutation, keys), error => {
+		ctx.ui.notify(`Failed to check session delete: ${errorMessage(error)}`, "error");
+		return { deleted: [], failed: [], refused: true };
+	});
+}
+
+function deleteChecked(ctx: SessionCtx, record: SessionRecord, onMutation?: (result: MutationResult) => void, ambiguousForeignParentKeys?: ReadonlySet<string>): DeleteResult {
 	const currentFile = ctx.sessionManager.getSessionFile();
 	const mutation = beginMutation();
 	let result: DeleteResult = { deleted: [], failed: [], refused: false };
 	let failure: unknown;
 	let detail: MutationResult;
 	try {
-		const root = record.archived ? archiveRoot() : sessionsRoot();
-		if (!publishedIdentityMatches(record) || !regularSession(record.info.path, root)) {
+		if (record.archiveBackend?.deleteSync) {
+			result = record.archiveBackend.deleteSync(record, { mutation, protect: currentFile ? [currentFile] : [] }, deleteSessionFile);
+		} else if (!publishedIdentityMatches(record) || !availableFileRecord(record)) {
 			mutation.refuse("invalid-destination");
 			result = { deleted: [], failed: [], refused: true };
 		} else if (currentFile !== undefined && sameFile(record.info.path, currentFile)) {
 			mutation.refuse("current");
 			result = { deleted: [], failed: [], refused: true };
 		} else {
-			result = deleteSessionFile(record.info.path, { protect: currentFile === undefined ? [] : [currentFile], mutation, expectedIdentity: record.physicalIdentity, ambiguousForeignParentKeys });
+			result = deleteSessionFile(record.info.path, { deleteScope: record.archiveTarget?.descriptor.capabilities.deleteScope, protect: currentFile === undefined ? [] : [currentFile], mutation, expectedIdentity: record.physicalIdentity, ambiguousForeignParentKeys });
 		}
 	} catch (error) {
 		mutation.markPartial();
@@ -339,7 +334,7 @@ export async function runSessions(pi: ExtensionAPI, ctx: ExtensionCommandContext
 	if (chosen === undefined || chosen === null) return;
 	if (chosen.actionable === false) {
 		const filename = chosen.info.path.split(/[\\/]/).pop() ?? chosen.info.path;
-		ctx.ui.notify(`Cannot open ${filename}: ${chosen.remote?.error ?? "Remote session is unavailable"}`, "warning");
+		ctx.ui.notify(`Cannot open ${filename}: ${chosen.observation?.error ?? "Remote session is unavailable"}`, "warning");
 		return;
 	}
 	await resume(ctx, chosen, undefined, ctx.mode === "tui");

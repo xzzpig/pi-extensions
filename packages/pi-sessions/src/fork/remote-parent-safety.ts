@@ -9,9 +9,11 @@ import {
   resolveRelativeParent,
   type ParentCandidateDescriptor,
 } from "./relative-parent.ts";
-import type { RcloneClient } from "./rclone/client.ts";
-import type { RcloneArchiveLocation } from "./storage/config.ts";
-import { listRemoteSessions, probeRemoteParents } from "./storage/remote-catalog.ts";
+import {
+  usableArchiveEntry,
+  archiveHandle,
+  type ArchiveReader,
+} from "./storage/backend.ts";
 
 /** Logical and physical directory slugs for a live path managed through an alias. */
 export function eligibleRemoteParentSlugs(file: string): string[] {
@@ -35,19 +37,14 @@ export interface AmbiguousRemoteParentOptions {
   members?: readonly string[];
 }
 
-/** Relative parent keys ambiguous when live and remote identities are considered together. */
-export async function ambiguousRemoteParentKeys(
-  client: RcloneClient,
-  location: RcloneArchiveLocation,
+export async function ambiguousArchiveParentKeys(
+  backend: ArchiveReader,
   file: string,
   options: AmbiguousRemoteParentOptions = {},
 ): Promise<Set<string>> {
   const root = sessionsRoot();
   const ambiguous = new Set<string>();
-  const headerCache = new Map<
-    string,
-    ReturnType<typeof hasSessionHeader>
-  >();
+  const headerCache = new Map<string, ReturnType<typeof hasSessionHeader>>();
   const allowedBySlug = new Map<string, Set<string>>();
   let slugs: string[];
   if (options.members !== undefined) {
@@ -81,17 +78,18 @@ export async function ambiguousRemoteParentKeys(
       if (!readOnlyManagedSessionPath(path, root)) continue;
       local.set(entry.name, path);
     }
-    const remoteEntries = options.members !== undefined
-      ? await probeRemoteParents(client, location, slug, local.keys())
-      : await listRemoteSessions(client, location, slug, {
-          includeSession: (filename) => local.has(filename),
-        });
+    const remoteEntries = await backend.findParentCandidates(
+      [...local.keys()].map((name) => `${slug}/${name}`),
+      { exact: options.members !== undefined },
+    );
     for (const entry of remoteEntries) {
-      if (!entry.summary || entry.error)
-        throw new Error(
-          entry.error ?? `Missing remote summary: ${entry.layout.summaryPath}`,
-        );
-      const path = local.get(entry.layout.filename)!;
+      if (!usableArchiveEntry(entry))
+        throw new Error(entry.error ?? "Missing remote summary");
+      const key = `${slug}/${basename(entry.metadata.origin)}`;
+      if (key !== entry.metadata.origin && key !== entry.metadata.sourceAlias)
+        throw new Error("Invalid parent candidate");
+      const path = local.get(basename(key));
+      if (!path) throw new Error("Invalid parent candidate");
       const { dev, ino } = statSync(path, { bigint: true });
       const physical = `${dev}:${ino}`;
       let header = headerCache.get(physical);
@@ -99,7 +97,6 @@ export async function ambiguousRemoteParentKeys(
         header = hasSessionHeader(path, root);
         headerCache.set(physical, header);
       }
-      const key = `${slug}/${entry.layout.filename}`;
       const candidates: ParentCandidateDescriptor[] = [
         {
           path,
@@ -112,15 +109,11 @@ export async function ambiguousRemoteParentKeys(
           localTree: "live",
         },
         {
-          path: entry.layout.jsonlPath,
+          path: archiveHandle(entry.ref),
           key,
           preference: 1,
           remote: true,
-          id: entry.summary.idPresent
-            ? entry.summary.idNegativeZero
-              ? -0
-              : entry.summary.id
-            : undefined,
+          id: entry.metadata.id,
           idKnown: true,
           kind: "session",
         },

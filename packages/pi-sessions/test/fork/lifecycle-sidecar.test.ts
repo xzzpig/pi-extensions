@@ -2376,7 +2376,8 @@ test("failed SDK append after archived sidecar revocation logs deletion and keep
   }
 });
 
-test("resume refuses before SDK switch when a newly appeared live hard link cannot revoke its sidecar", async () => {
+for (const late of [true, false])
+test(late ? "resume refuses a changed archive revision when a live hard link appears" : "resume refuses before SDK switch when an existing live hard link cannot revoke its sidecar", async () => {
   const fs = (await import("node:fs")).default,
     { syncBuiltinESMExports } = await import("node:module"),
     { runSessions } = await import("../../src/commands.ts"),
@@ -2395,6 +2396,11 @@ test("resume refuses before SDK switch when a newly appeared live hard link cann
       before = readFileSync(archive, "utf8"),
       metadata = readFileSync(side, "utf8"),
       notices: string[] = [];
+    const link = () => {
+      mkdirSync(dirname(live), { recursive: true });
+      linkSync(archive, live);
+    };
+    if (!late) link();
     let switched = false;
     const ctx = {
       mode: "print",
@@ -2403,8 +2409,7 @@ test("resume refuses before SDK switch when a newly appeared live hard link cann
       ui: {
         notify: (m: string) => notices.push(m),
         select: async (_t: string, items: string[]) => {
-          mkdirSync(dirname(live), { recursive: true });
-          linkSync(archive, live);
+          if (late) link();
           fs.unlinkSync = ((p: import("node:fs").PathLike) => {
             if (
               String(p).includes("/proc/self/fd/") &&
@@ -2423,13 +2428,13 @@ test("resume refuses before SDK switch when a newly appeared live hard link cann
       },
     };
     try {
-      await runSessions({} as never, ctx as never, "archived");
+      await runSessions({} as never, ctx as never, late ? "archived" : "active");
     } finally {
       fs.unlinkSync = unlink;
       syncBuiltinESMExports();
     }
     assert.equal(switched, false);
-    assert.ok(notices.some((m) => m.includes("denied")));
+    assert.match(notices.join(" "), late ? /Archive identity changed/ : /revoke denied/);
     assert.equal(readFileSync(archive, "utf8"), before);
     assert.equal(readFileSync(live, "utf8"), before);
     assert.equal(readFileSync(side, "utf8"), metadata);

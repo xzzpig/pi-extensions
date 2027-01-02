@@ -1,10 +1,7 @@
 import test, { type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import { fixture } from "./batch-fixture.ts";
-import {
-  createLocalHost,
-  preview,
-} from "../../src/fork/batch-archive/plan.ts";
+import { createLocalHost, preview } from "../../src/fork/batch-archive/plan.ts";
 import { execute } from "../../src/fork/batch-archive/execute.ts";
 import type { BatchProgressEvent } from "../../src/fork/batch-archive/protocol.ts";
 import {
@@ -23,7 +20,7 @@ import { basename, dirname, join } from "node:path";
 import { sidecarPath } from "../../src/fork/archive-sidecar.ts";
 import { setGuardProbe } from "../../src/fork/guard-probe.ts";
 import { setReadProbe } from "../../src/fork/io-probe.ts";
-import { ambiguousRemoteParentKeys } from "../../src/fork/remote-parent-safety.ts";
+import { ambiguousRemoteParentKeys } from "./file-parent-fixture.ts";
 import { RcloneClient, RcloneError } from "../../src/fork/rclone/client.ts";
 import { setPending } from "../../src/state.ts";
 import { cwdDirName } from "../../src/paths.ts";
@@ -157,7 +154,11 @@ test("revalidation read failure stops further trees", async (t) => {
   assert.match(r.error, /read failure/);
   assert.ok(existsSync(a) && existsSync(b));
 });
-function onFirstProbe(t: TestContext, action: "remote-parents" | "preflight", change: () => void) {
+function onFirstProbe(
+  t: TestContext,
+  action: "remote-parents" | "preflight",
+  change: () => void,
+) {
   let active = false;
   let triggered = false;
   const stat = RcloneClient.prototype.stat;
@@ -172,7 +173,10 @@ function onFirstProbe(t: TestContext, action: "remote-parents" | "preflight", ch
     return stat.apply(this, args);
   };
   return (event: BatchProgressEvent) => {
-    active = event.phase === "execute" && event.treeIndex === 1 && event.action === action;
+    active =
+      event.phase === "execute" &&
+      event.treeIndex === 1 &&
+      event.action === action;
   };
 }
 
@@ -261,9 +265,18 @@ for (const phase of ["confirmation", "parent probe", "target probe"])
       req.current = () => nested;
     };
     if (phase === "confirmation") protect();
-    const r = await execute(batch, phase === "confirmation" ? {} : {
-      progress: onFirstProbe(t, phase === "parent probe" ? "remote-parents" : "preflight", protect),
-    });
+    const r = await execute(
+      batch,
+      phase === "confirmation"
+        ? {}
+        : {
+            progress: onFirstProbe(
+              t,
+              phase === "parent probe" ? "remote-parents" : "preflight",
+              protect,
+            ),
+          },
+    );
     assert.equal(r.skipped, 1, r.error);
     assert.equal(r.completed, 1, r.error);
     assert.ok(existsSync(a) && existsSync(nested) && !existsSync(b));
@@ -275,7 +288,8 @@ for (const phase of ["confirmation", "parent probe", "target probe"])
   });
 test("local source vanishes at handoff after preparation", async (t) => {
   const { add, req } = fixture(t);
-  const a = add("a"), b = add("b");
+  const a = add("a"),
+    b = add("b");
   const batch = await preview(req);
   const running = execute(batch);
   unlinkSync(a);
@@ -371,7 +385,9 @@ test("empty and duplicate batch parent candidates issue zero and one probes", as
   const client = new RcloneClient();
   await ambiguousRemoteParentKeys(client, REMOTE_LOCATION, a, { members: [] });
   assert.deepEqual(readInvocations(dir), []);
-  await ambiguousRemoteParentKeys(client, REMOTE_LOCATION, a, { members: [a, a] });
+  await ambiguousRemoteParentKeys(client, REMOTE_LOCATION, a, {
+    members: [a, a],
+  });
   const calls = readInvocations(dir);
   assert.equal(calls.length, 1);
   assert.ok(calls[0]!.args.includes("--stat"));
@@ -388,7 +404,7 @@ test("preview is local-only and execute orders per-tree rclone requests", async 
     p.trees.map((tree) => tree.root),
     [a, b],
   );
-  assert.equal(p.location.kind, "rclone");
+  assert.equal(p.location?.kind, "rclone");
   assert.equal(existsSync(join(dir, "log")), false);
   process.env.FAKE_RCLONE_FAIL_AUTH = "1";
   const unreachable = await preview(req);
@@ -412,9 +428,15 @@ test("preview is local-only and execute orders per-tree rclone requests", async 
     );
   const calls = readInvocations(dir);
   assert.ok(!calls.some(({ args }) => args.includes("--recursive")));
-  assert.ok(calls.every(({ command, args }) => command !== "lsjson" || args.includes("--stat")));
+  assert.ok(
+    calls.every(
+      ({ command, args }) => command !== "lsjson" || args.includes("--stat"),
+    ),
+  );
   assert.ok(calls[0]!.args.at(-1)?.endsWith(basename(a)));
-  const firstB = calls.findIndex(({ args }) => args.some((arg) => arg.includes(basename(b))));
+  const firstB = calls.findIndex(({ args }) =>
+    args.some((arg) => arg.includes(basename(b))),
+  );
   assert.ok(firstB > 0 && calls[firstB]!.args.includes("--stat"));
   const copyto = calls
     .map((call, index) => ({ call, index }))
@@ -555,8 +577,13 @@ test("per-tree remote parent scope includes logical and physical slug aliases", 
   assert.ok(r.reasons.has("changed or ambiguous"));
   const calls = readInvocations(dir);
   for (const slug of ["--alias--", "--example--"]) {
-    assert.ok(calls.some(({ args }) => args.includes("--stat") &&
-      args.at(-1)?.endsWith(`/${slug}/${basename(a)}`)));
+    assert.ok(
+      calls.some(
+        ({ args }) =>
+          args.includes("--stat") &&
+          args.at(-1)?.endsWith(`/${slug}/${basename(a)}`),
+      ),
+    );
   }
   assert.ok(
     calls.some(
@@ -640,7 +667,8 @@ test("remote target conflict stops later trees", async (t) => {
 test("parent stat timeout stops the batch before target checks", async (t) => {
   const { dir, add, req } = fixture(t);
   fakeRemote(dir);
-  const a = add("a"), b = add("b");
+  const a = add("a"),
+    b = add("b");
   const progress = onFirstProbe(t, "remote-parents", () => {
     throw new RcloneError("timeout", "lsjson --stat timed out");
   });
@@ -1155,7 +1183,12 @@ test("execute splits an affected component while a stable approved tree complete
   assert.equal(r.failed, 0);
   assert.equal(r.remaining, 0);
   assert.deepEqual(r.reasons, new Set(["membership or file changed"]));
-  assert.ok(existsSync(parent) && existsSync(first) && existsSync(second) && existsSync(other));
+  assert.ok(
+    existsSync(parent) &&
+      existsSync(first) &&
+      existsSync(second) &&
+      existsSync(other),
+  );
   assert.ok(!existsSync(stable));
   assert.deepEqual(components.sort(), [parent, other].sort());
   assert.deepEqual(candidatePairs, [1]);
@@ -1293,7 +1326,10 @@ test("execute skips trees affected by a symlink-retargeted non-normalized parent
   assert.equal(result.remaining, 0);
   assert.ok(result.reasons.has("ambiguous parent"));
   for (const file of [a, b, c]) {
-    assert.deepEqual(readFileSync(file), file === a ? aBefore : file === b ? bBefore : cBefore);
+    assert.deepEqual(
+      readFileSync(file),
+      file === a ? aBefore : file === b ? bBefore : cBefore,
+    );
     assert.equal(existsSync(archivePath(file)), false);
   }
   assert.equal(existsSync(stableRoot), false);
@@ -1301,3 +1337,172 @@ test("execute skips trees affected by a symlink-retargeted non-normalized parent
   assert.equal(existsSync(archivePath(stableRoot)), true);
   assert.equal(existsSync(archivePath(stableChild)), true);
 });
+
+import { MemoryStore } from "./memory-backend.ts";
+import { withLiveHandoff } from "../../src/fork/storage/handoff.ts";
+test("M16: memory worker handler skips changed membership and only moves stable trees", async (t) => {
+  const { req, add } = fixture(t);
+  const parent = add("a");
+  const stable = add("z");
+  const store = new MemoryStore();
+  const factory = () => withLiveHandoff(store);
+  const batch = await preview(req, { factory });
+  assert.equal(batch.location, undefined);
+  assert.equal(batch.libraryId, store.descriptor.id);
+  const child = add("b", parent);
+  const r = await execute(batch, { factory });
+  assert.equal(r.completed, 1, r.error);
+  assert.equal(r.skipped, 1);
+  assert.ok(existsSync(parent) && existsSync(child) && !existsSync(stable));
+  assert.equal((await store.findParentCandidates([stable])).length, 1);
+});
+test("M13/M16: conflict on child stops before first publication and later trees", async (t) => {
+  const { req, add } = fixture(t);
+  const parent = add("a");
+  const child = add("b", parent);
+  const stable = add("z");
+  const store = new MemoryStore();
+  const factory = () => withLiveHandoff(store);
+  const batch = await preview(req, { factory });
+  assert.equal(batch.location, undefined);
+  assert.equal(batch.libraryId, store.descriptor.id);
+  store.checkTarget = async (metadata) => {
+    if (metadata.origin.endsWith(basename(child)))
+      throw new Error("blocked child");
+  };
+  const r = await execute(batch, { factory });
+  assert.match(r.error, /blocked child/);
+  assert.equal(r.remaining, 1);
+  assert.ok([parent, child, stable].every((file) => existsSync(file)));
+  assert.equal(
+    (await store.findParentCandidates([parent, child, stable])).length,
+    0,
+  );
+});
+
+test("M16: injected worker has no ambient file target and rejects changed library", async (t) => {
+  const { add, req } = fixture(t);
+  const file = add("abc");
+  let store = new MemoryStore("one");
+  const factory = () => withLiveHandoff(store);
+  const batch = await preview(req, { factory });
+  assert.equal(batch.location, undefined);
+  assert.equal(batch.target, "one");
+  process.env.PI_SESSIONS_ARCHIVE_DIR = "rclone://unrelated/other";
+  store = new MemoryStore("two");
+  const r = await execute(batch, { factory });
+  assert.equal(r.remaining, 1);
+  assert.match(r.error, /target changed/);
+  assert.ok(existsSync(file));
+});
+
+test("M16: verified logical preview checks target and execution refreshes parent evidence", async (t) => {
+  const { req, add } = fixture(t);
+  const blocked = add("a"),
+    stable = add("z");
+  const store = new MemoryStore();
+  const backend = withLiveHandoff(store);
+  const factory = () => ({
+    ...backend,
+    descriptor: {
+      ...backend.descriptor,
+      capabilities: {
+        ...backend.descriptor.capabilities,
+        batchPreview: "verified" as const,
+      },
+    },
+  });
+  const { LiveSessionHandoff } = await import(
+    "../../src/fork/storage/live-handoff.ts"
+  );
+  const { payload } = new LiveSessionHandoff().source(blocked);
+  await store.publish(payload);
+  let queries = 0;
+  const find = backend.findParentCandidates;
+  backend.findParentCandidates = async (...args) => {
+    queries++;
+    return find(...args);
+  };
+  const batch = await preview(req, { factory });
+  assert.deepEqual(
+    batch.trees.map((t) => t.root),
+    [stable],
+  );
+  assert.equal(batch.skipped.length, 1);
+  assert.match(batch.skipped[0]!, /target exists/);
+  assert.ok(queries >= 2);
+  const before = queries;
+  assert.ok(existsSync(blocked) && existsSync(stable));
+  const result = await execute(batch, { factory });
+  assert.equal(result.completed, 1, result.error);
+  assert.ok(queries > before);
+  assert.ok(existsSync(blocked) && !existsSync(stable));
+});
+
+for (const probe of ["child", "root"])
+  test(`member replacement during second ${probe} target check skips only the changed tree`, async (t) => {
+    const { add, dir, req } = fixture(t);
+    fakeRemote(dir);
+    const a = add("a");
+    const child = add("child", a);
+    const b = add("b");
+    const batch = await preview(req);
+    const target = basename(probe === "child" ? child : a);
+    const stat = RcloneClient.prototype.stat;
+    let checking = false;
+    let hits = 0;
+    t.after(() => {
+      RcloneClient.prototype.stat = stat;
+    });
+    RcloneClient.prototype.stat = async function (...args) {
+      const result = await stat.apply(this, args);
+      if (checking && args[0].endsWith("/" + target) && ++hits === 2) {
+        renameSync(child, child + ".old");
+        add("child", a);
+      }
+      return result;
+    };
+    const result = await execute(batch, {
+      progress(event) {
+        if (event.action === "preflight" && event.treeIndex === 1)
+          checking = true;
+      },
+    });
+    assert.equal(hits, 2);
+    assert.equal(result.failed, 0, result.error);
+    assert.equal(result.skipped, 1);
+    assert.equal(result.completed, 1);
+    assert.ok(existsSync(a) && existsSync(child) && !existsSync(b));
+    assert.doesNotMatch(
+      readFileSync(join(dir, "log"), "utf8"),
+      /copyto.*_(a|child)\.jsonl/,
+    );
+  });
+
+for (const pass of [1, 2])
+  test(`M16: memory target check ${pass} detects child drift before publication`, async (t) => {
+    const { req, add } = fixture(t);
+    const parent = add("a");
+    const child = add("b", parent);
+    const stable = add("z");
+    const store = new MemoryStore();
+    const factory = () => withLiveHandoff(store);
+    const batch = await preview(req, { factory });
+    let checks = 0;
+    const check = store.checkTarget.bind(store);
+    store.checkTarget = async (metadata) => {
+      await check(metadata);
+      if (metadata.origin.endsWith(basename(parent)) && ++checks === pass) {
+        renameSync(child, child + ".old");
+        add("b", parent);
+      }
+    };
+    const result = await execute(batch, { factory });
+    assert.equal(checks, pass);
+    assert.equal(result.failed, 0, result.error);
+    assert.equal(result.skipped, 1);
+    assert.equal(result.completed, 1);
+    assert.ok(existsSync(parent) && existsSync(child) && !existsSync(stable));
+    assert.equal((await store.findParentCandidates([parent, child])).length, 0);
+    assert.equal((await store.findParentCandidates([stable])).length, 1);
+  });

@@ -124,10 +124,7 @@ test("batch index reuses unchanged parses and rebuilds replaced, deleted, added 
     scan(dir, req, index).map((tree) => tree.root),
     [a, b, c],
   );
-  assert.deepEqual(
-    [a, b, c].map(scans.count),
-    [0, 0, 0],
-  );
+  assert.deepEqual([a, b, c].map(scans.count), [0, 0, 0]);
 
   renameSync(a, `${a}.old`);
   add("a");
@@ -147,9 +144,18 @@ test("batch index reuses unchanged parses and rebuilds replaced, deleted, added 
   unlinkSync(c);
   scans.clear();
   const withoutC = scan(dir, req, index);
-  assert.equal(withoutC.some((tree) => tree.root === c), false);
-  assert.deepEqual([...withoutC].flatMap((tree) => tree.members), [a, b, child]);
-  assert.deepEqual([scans.count(a), scans.count(b), scans.count(child)], [0, 0, 0]);
+  assert.equal(
+    withoutC.some((tree) => tree.root === c),
+    false,
+  );
+  assert.deepEqual(
+    [...withoutC].flatMap((tree) => tree.members),
+    [a, b, child],
+  );
+  assert.deepEqual(
+    [scans.count(a), scans.count(b), scans.count(child)],
+    [0, 0, 0],
+  );
 
   writeFileSync(
     b,
@@ -171,7 +177,10 @@ test("batch index reuses unchanged parses and rebuilds replaced, deleted, added 
 
   scans.clear();
   const fresh = scan(dir, req, createBatchIndex());
-  assert.deepEqual([scans.count(a), scans.count(b), scans.count(child)], [1, 1, 1]);
+  assert.deepEqual(
+    [scans.count(a), scans.count(b), scans.count(child)],
+    [1, 1, 1],
+  );
   assert.deepEqual(
     fresh.map((tree) => [tree.root, tree.members]),
     [[a, [a, b, child]]],
@@ -283,9 +292,7 @@ function fullScanOracle(dir: string, req: OracleRequest) {
       members: group.map((m) => m.path),
     });
   }
-  groups.sort((a, b) =>
-    a.root < b.root ? -1 : a.root > b.root ? 1 : 0,
-  );
+  groups.sort((a, b) => (a.root < b.root ? -1 : a.root > b.root ? 1 : 0));
   return { groups, candidatePairs, pairEvents };
 }
 
@@ -354,8 +361,7 @@ test("relation index matches complete matching for trees, same-parent, and cycle
   assert.ok(
     actual.some(
       (tree) =>
-        tree.reason === "ambiguous parent" &&
-        new Set(tree.members).size === 2,
+        tree.reason === "ambiguous parent" && new Set(tree.members).size === 2,
     ),
   );
 
@@ -402,7 +408,10 @@ test("relation index preserves directory alias matching through strict fallback"
   const oracle = fullScanOracle(aliasDir, { ...req, cwd: "/alias" });
   assert.deepEqual(treeShape(actual), oracle.groups);
   assert.equal(actual.length, 1);
-  assert.equal(actual[0]!.root, join(aliasDir, "2020-01-01T00-00-00-000Z_a-parent.jsonl"));
+  assert.equal(
+    actual[0]!.root,
+    join(aliasDir, "2020-01-01T00-00-00-000Z_a-parent.jsonl"),
+  );
 });
 
 test("relation index refreshes missing and conflicting twin dependencies without file edits", (t) => {
@@ -415,7 +424,10 @@ test("relation index refreshes missing and conflicting twin dependencies without
   const before = scan(scanDir, req, index);
   const oracleBefore = fullScanOracle(scanDir, req);
   assert.deepEqual(treeShape(before), oracleBefore.groups);
-  assert.deepEqual(before.map((tree) => tree.root), [parent]);
+  assert.deepEqual(
+    before.map((tree) => tree.root),
+    [parent],
+  );
 
   mkdirSync(dirname(archiveTwin), { recursive: true });
   writeFileSync(
@@ -472,9 +484,7 @@ test("relation index handles large independent, same-parent and cycle sets acros
   const parent = add("p-shared");
   const children: string[] = [];
   for (let index = 0; index < 48; index++)
-    children.push(
-      add(`s-child-${String(index).padStart(3, "0")}`, parent),
-    );
+    children.push(add(`s-child-${String(index).padStart(3, "0")}`, parent));
   const cycleA = add("y-cycle-a");
   const cycleB = add("y-cycle-b", cycleA);
   writeFileSync(
@@ -620,4 +630,25 @@ test("non-normalized absolute parent references follow symlink retargets through
         group.reason === undefined,
     ),
   );
+});
+
+import { MemoryStore } from "./memory-backend.ts";
+import { withLiveHandoff } from "../../src/fork/storage/handoff.ts";
+test("M16: deferred preview snapshots cutoff and never queries the library", async (t) => {
+  const { req, add } = fixture(t);
+  add("a");
+  const store = new MemoryStore();
+  const factory = () =>
+    new Proxy(withLiveHandoff(store), {
+      get(target, key) {
+        assert.equal(key, "descriptor");
+        return target.descriptor;
+      },
+    });
+  const batch = await preview(req, { factory });
+  const cutoff = req.cutoff;
+  req.cutoff = 0;
+  assert.equal(batch.req.cutoff, cutoff);
+  assert.equal(batch.trees.length, 1);
+  assert.deepEqual(batch.descriptor, store.descriptor);
 });

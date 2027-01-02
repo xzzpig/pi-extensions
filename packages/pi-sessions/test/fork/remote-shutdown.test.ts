@@ -1121,3 +1121,58 @@ test("shutdown reports actual moved sessions when a later descendant upload fail
       false,
     );
   }));
+
+import { archivePendingSession } from "../../src/fork/remote-shutdown.ts";
+import { withLiveHandoff } from "../../src/fork/storage/handoff.ts";
+import { MemoryStore } from "./memory-backend.ts";
+
+test("M17: pending request retries against the execution-time library and subtree", () =>
+  withFixture(async () => {
+    const parent = seedLive("a_parent.jsonl", "parent");
+    const { ctx, notices } = makeContext(parent, "parent");
+    setPending("parent", { path: parent, cwd: CWD, requestedAt: new Date().toISOString() });
+    const first = new MemoryStore("first");
+    first.checkTarget = async () => { throw new Error("target unavailable"); };
+    let store = first;
+    const run = () => archivePendingSession({} as ExtensionAPI, { reason: "new", type: "session_shutdown" }, ctx, "parent", parent, () => withLiveHandoff(store));
+    await run();
+    assert.match(notices.join(" "), /target unavailable/);
+    assert.ok(readPending().parent && existsSync(parent));
+    store = new MemoryStore("next");
+    const child = seedLive("b_child.jsonl", "child", ["new"], parent);
+    await run();
+    assert.equal(readPending().parent, undefined, notices.join(" "));
+    assert.ok(!existsSync(parent) && !existsSync(child));
+    assert.equal((await first.findParentCandidates([parent, child])).length, 0);
+    assert.equal((await store.findParentCandidates([parent, child])).length, 2);
+  }));
+
+test('M15/M17: shutdown reports published target, retained source and unattempted child after cleanup failure',()=>withFixture(async()=>{
+ const parent=seedLive('a_parent.jsonl','parent');const child=seedLive('b_child.jsonl','child',['new'],parent);const target=seedLive('c_target.jsonl','target');const {ctx,notices}=makeContext(parent,'parent');
+ setPending('parent',{path:parent,cwd:CWD,requestedAt:new Date().toISOString()});const store=new MemoryStore('selected');const publish=store.publish.bind(store);
+ store.publish=async(...args)=>{const entry=await publish(...args);fs.appendFileSync(parent,'\n');return entry;};
+ process.env.PI_SESSIONS_ARCHIVE_DIR='bad-relative';
+ await archivePendingSession({} as ExtensionAPI,{reason:'new',type:'session_shutdown',targetSessionFile:target},ctx,'parent',parent,()=>withLiveHandoff(store));
+ assert.match(notices.join(' '),/Partial session: .*parent.*stage: cleanup.*published target: .*selected.*residuals: .*parent.*pending marker retained.*Not attempted.*child/);
+ assert.ok(readPending().parent&&existsSync(parent)&&existsSync(child)&&existsSync(target));assert.equal((await store.findParentCandidates([parent,child])).length,1);
+}));
+
+test('M15/M17: shutdown reports the published remote summary when source cleanup is refused', () =>
+  withFixture(async (fixture) => {
+    const parent = seedLive('a_partial.jsonl', 'partial', ['parent']);
+    const child = seedLive('b_later.jsonl', 'later', ['child'], parent);
+    setPending('partial', {path: parent, cwd: CWD, requestedAt: new Date().toISOString()});
+    const layout = layoutFor('a_partial.jsonl');
+    process.env.FAKE_RCLONE_HOOK_COMMAND = 'copyto';
+    process.env.FAKE_RCLONE_HOOK_MATCH = layout.summaryPath;
+    process.env.FAKE_RCLONE_HOOK_ACTION = 'append';
+    process.env.FAKE_RCLONE_HOOK_TARGET = parent;
+    process.env.FAKE_RCLONE_HOOK_CONTENT = '\n';
+    const {ctx, notices} = makeContext(parent, 'partial', {hasUI: true});
+    await pluginHarness().handlers.get('session_shutdown')!({reason: 'new'}, ctx);
+    const notice = notices.join(' ');
+    assert.match(notice, /Partial session: .*stage: cleanup; published target:/);
+    assert.ok(notice.includes(layout.summaryPath) && notice.includes(child), notice);
+    assert.ok(existsSync(remoteLocal(fixture, layout.summaryPath)));
+    assert.ok(existsSync(parent) && existsSync(child) && readPending().partial);
+  }));

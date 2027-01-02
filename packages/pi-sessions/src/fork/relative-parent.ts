@@ -9,7 +9,7 @@ import {
   isSessionName,
   type RawId,
 } from "./lite-session-info.ts";
-import { resolveArchiveLocation } from "./storage/config.ts";
+import { mountedArchiveRoot } from "./storage/config.ts";
 
 /**
  * Relative identity of a recorded parent reference.
@@ -46,11 +46,7 @@ export function parseRelativeParentKey(
   if (parts.length < 2) return undefined;
   const filename = parts[parts.length - 1]!;
   const slug = parts[parts.length - 2]!;
-  if (
-    !safeSegment(slug) ||
-    !safeSegment(filename) ||
-    !isSessionName(filename)
-  )
+  if (!safeSegment(slug) || !safeSegment(filename) || !isSessionName(filename))
     return undefined;
   return { slug, filename, key: `${slug}/${filename}` };
 }
@@ -68,13 +64,10 @@ export interface LocalManagedRoot {
  * no local archive candidate instead of throwing while resolving relations.
  */
 export function localManagedRoots(): LocalManagedRoot[] {
-  const roots: LocalManagedRoot[] = [
-    { root: sessionsRoot(), tree: "live" },
-  ];
+  const roots: LocalManagedRoot[] = [{ root: sessionsRoot(), tree: "live" }];
   try {
-    const location = resolveArchiveLocation({ validateOverlap: false });
-    if (location.kind === "local")
-      roots.push({ root: location.root, tree: "archive" });
+    const mounted = mountedArchiveRoot();
+    if (mounted !== undefined) roots.push({ root: mounted, tree: "archive" });
   } catch {
     /* No usable local archive root; live candidates still apply. */
   }
@@ -275,7 +268,7 @@ export function resolveRelativeParent(
   parentPath: unknown,
   options: {
     candidates?: readonly ParentCandidateDescriptor[];
-    includeLocalRoots?: boolean;
+    includeLocalRoots?: boolean | "live";
     excludePaths?: readonly string[];
     headerCache?: Map<string, ReturnType<typeof hasSessionHeader>>;
   } = {},
@@ -312,6 +305,7 @@ export function resolveRelativeParent(
   }
   if (options.includeLocalRoots !== false) {
     for (const [index, { root, tree }] of localManagedRoots().entries()) {
+      if (options.includeLocalRoots === "live" && tree !== "live") continue;
       const path = resolve(root, parsed.slug, parsed.filename);
       if (underRoot(root, path) !== parsed.key) continue;
       if (!readOnlyManagedSessionPath(path, root)) continue;
@@ -346,8 +340,7 @@ export function resolveRelativeParent(
   group.sort(
     (a, b) =>
       (a.preference ?? Number.MAX_SAFE_INTEGER) -
-        (b.preference ?? Number.MAX_SAFE_INTEGER) ||
-      lexical(a.path, b.path),
+        (b.preference ?? Number.MAX_SAFE_INTEGER) || lexical(a.path, b.path),
   );
   return {
     status: "matched",

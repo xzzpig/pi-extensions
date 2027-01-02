@@ -2,19 +2,11 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { threadId as mainThreadId } from "node:worker_threads";
-import {
-  chmodSync,
-  copyFileSync,
-  existsSync,
-  mkdirSync,
-} from "node:fs";
+import { chmodSync, copyFileSync, existsSync, mkdirSync } from "node:fs";
 import { basename, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { fixture } from "./batch-fixture.ts";
-import {
-  createLocalHost,
-  preview,
-} from "../../src/fork/batch-archive/plan.ts";
+import { createLocalHost, preview } from "../../src/fork/batch-archive/plan.ts";
 import { execute } from "../../src/fork/batch-archive/execute.ts";
 import {
   BatchCancelledError,
@@ -38,11 +30,7 @@ import {
 } from "../../src/fork/storage/remote.ts";
 import type { MutationResult } from "../../src/fork/mutation-log.ts";
 
-function requestFor(req: {
-  cwd: string;
-  all: boolean;
-  cutoff: number;
-}) {
+function requestFor(req: { cwd: string; all: boolean; cutoff: number }) {
   return { cwd: req.cwd, all: req.all, cutoff: req.cutoff };
 }
 
@@ -66,7 +54,9 @@ test("real worker previews and executes a local batch using workerData agent dir
     summary.trees.map((tree) => tree.root),
     [a, b],
   );
-  assert.equal(summary.location.kind, "local");
+  assert.equal(summary.location?.kind, "local");
+  assert.deepEqual(structuredClone(summary.descriptor), summary.descriptor);
+  assert.equal(summary.descriptor.capabilities.batchPreview, "verified");
   assert.deepEqual(summary.skipped, []);
   const result = await runner.execute();
   assert.equal(result.completed, 2, result.error);
@@ -191,7 +181,7 @@ test("worker rejects approved target when its startup archive config differs", a
   process.env.PI_SESSIONS_ARCHIVE_DIR = hostArchive;
   const summary = await runner.preview();
   assert.equal(summary.treeCount, 2);
-  assert.equal(summary.location.kind, "local");
+  assert.equal(summary.location?.kind, "local");
   assert.equal(
     summary.target,
     createLocalHost(req).snapshot("preview").resolvedPath,
@@ -305,9 +295,7 @@ test("worker progress events and mutation results are forwarded exactly once per
   );
   assert.deepEqual(
     progress
-      .filter(
-        (event) => event.phase === "preview" && event.action === "verify",
-      )
+      .filter((event) => event.phase === "preview" && event.action === "verify")
       .map((event) => [event.completed, event.total]),
     [
       [0, 2],
@@ -347,7 +335,10 @@ test("worker progress events and mutation results are forwarded exactly once per
   assert.equal(mutations.filter((mutation) => mutation.performed).length, 2);
   const counts = new Map<string, number>();
   for (const mutation of mutations)
-    counts.set(mutation.operationId, (counts.get(mutation.operationId) ?? 0) + 1);
+    counts.set(
+      mutation.operationId,
+      (counts.get(mutation.operationId) ?? 0) + 1,
+    );
   assert.ok([...counts.values()].every((count) => count === 1));
   await runner.closed;
 });
@@ -500,16 +491,18 @@ test("execute releases batch partitions after refusal, stop, and host failure", 
   assert.ok(existsSync(b) && existsSync(c));
 });
 
-
-function seedWorkerBrowseCache(location = {
-  kind: "rclone" as const,
-  remote: "nas",
-  directory: "worker-cache",
-  target: "nas:worker-cache",
-}, layout = remoteSessionLayout(location, {
-  slug: "--example--",
-  filename: "cached.jsonl",
-})): void {
+function seedWorkerBrowseCache(
+  location = {
+    kind: "rclone" as const,
+    remote: "nas",
+    directory: "worker-cache",
+    target: "nas:worker-cache",
+  },
+  layout = remoteSessionLayout(location, {
+    slug: "--example--",
+    filename: "cached.jsonl",
+  }),
+): void {
   clearProcessBrowseSummaryCache();
   const summary: RemoteSummary = {
     version: REMOTE_SUMMARY_VERSION,
@@ -540,10 +533,7 @@ function seedWorkerBrowseCache(location = {
 
 function withFakeWorkerRemote(dir: string): void {
   const cli = join(dir, "rclone");
-  copyFileSync(
-    join(import.meta.dirname, "fixtures/fake-rclone.mjs"),
-    cli,
-  );
+  copyFileSync(join(import.meta.dirname, "fixtures/fake-rclone.mjs"), cli);
   chmodSync(cli, 0o755);
   process.env.PATH = `${dir}:${process.env.PATH ?? ""}`;
   process.env.PI_SESSIONS_ARCHIVE_DIR = "rclone://nas/worker-cache";
@@ -597,7 +587,9 @@ test("worker exit while executing clears main-thread browse summaries", async (t
     snapshot(checkpoint) {
       if (checkpoint === "verify" && !terminated) {
         terminated = true;
-        void (runner as unknown as { worker: { terminate(): Promise<number> } }).worker.terminate();
+        void (
+          runner as unknown as { worker: { terminate(): Promise<number> } }
+        ).worker.terminate();
       }
       return base.snapshot(checkpoint);
     },

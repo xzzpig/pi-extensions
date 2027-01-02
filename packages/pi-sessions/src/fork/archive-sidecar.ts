@@ -210,7 +210,7 @@ function valid(
     Number.isInteger(jsonl.ino)
   );
 }
-function fingerprint(file: string): ArchiveSidecar["jsonl"] {
+function fingerprint(file: string): ArchiveSidecar["jsonl"] & { ctimeMs: number } {
   noteRead({ kind: "stat", path: file });
   const stat = statSync(file);
   if (
@@ -223,6 +223,7 @@ function fingerprint(file: string): ArchiveSidecar["jsonl"] {
   return {
     size: stat.size,
     mtimeMs: stat.mtimeMs,
+    ctimeMs: stat.ctimeMs,
     dev: stat.dev,
     ino: stat.ino,
   };
@@ -267,7 +268,7 @@ export function hydrateSidecar(
     firstMessage: sidecar.firstMessage ?? undefined,
     firstEntryId: sidecar.firstEntryId ?? undefined,
     uncertifiableTail: false,
-    identity: { realPath: physical, ...sidecar.jsonl },
+    identity: { realPath: physical, ...sidecar.jsonl, ctimeMs: current.ctimeMs },
     stats: { retainedMessageTextChars: sidecar.firstMessage?.length ?? 0 },
   };
 }
@@ -569,7 +570,7 @@ export function rebuildSidecarSync(
 /** Stable scans are certified; unstable or unwritable results remain usable but pending. */
 export async function rebuildSidecar(
   file: string,
-  options: RebuildOptions = {},
+  options: RebuildOptions & { readOnly?: boolean } = {},
 ): Promise<RebuildResult> {
   let last: LiteSessionInfo | undefined;
   let real: string;
@@ -641,7 +642,7 @@ export async function rebuildSidecar(
       trustedLegacyDate(real, info.id, after.mtimeMs) ??
       iso(info.modified) ??
       new Date(after.mtimeMs).toISOString();
-    if (info.uncertifiableTail) return { info, archivedAt, status: "pending" };
+    if (options.readOnly || info.uncertifiableTail) return { info, archivedAt, status: "pending" };
     const sidecar = construct(info, archivedAt);
     options.signal?.throwIfAborted();
     try {

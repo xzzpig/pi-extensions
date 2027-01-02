@@ -3,7 +3,7 @@ import { statSync } from "node:fs";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
 import { sessionsRoot, underRoot } from "../paths.ts";
 import { assertDistinctSessionRoots } from "./session-catalog.ts";
-import { resolveArchiveLocation } from "./storage/config.ts";
+import { mountedArchiveRoot } from "./storage/config.ts";
 import {
   fileIdentity,
   matchesIdentity,
@@ -36,10 +36,10 @@ export function renameSessionFileImpl(
   const mutation = scope ?? beginMutation();
   try {
     assertDistinctSessionRoots();
-    const location = resolveArchiveLocation({ validateOverlap: false });
+    const mounted = mountedArchiveRoot();
     const archived =
-      location.kind === "local" && underRoot(location.root, file) !== undefined;
-    const root = archived ? location.root : sessionsRoot();
+      mounted !== undefined && underRoot(mounted, file) !== undefined;
+    const root = archived ? mounted : sessionsRoot();
     if (!regularSession(file, root)) {
       mutation.refuse("invalid-destination");
       return false;

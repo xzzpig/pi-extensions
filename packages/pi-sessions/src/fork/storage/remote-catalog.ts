@@ -349,18 +349,20 @@ export async function probeRemoteParents(
   location: RcloneArchiveLocation,
   slug: string,
   filenames: Iterable<string>,
+  signal?: AbortSignal,
 ): Promise<RemoteCatalogEntry[]> {
   const entries: RemoteCatalogEntry[] = [];
   for (const filename of filenames) {
     const layout = remoteSessionLayout(location, { slug, filename });
-    const body = await client.stat(layout.jsonlPath);
+    const body = await client.stat(layout.jsonlPath, runOptions(signal));
     if (!body || body.IsDir) continue;
-    const metadata = await client.stat(layout.summaryPath);
+    const metadata = await client.stat(layout.summaryPath, runOptions(signal));
     const entry = await inspectParent(
       client,
       layout,
       body,
       metadata?.IsDir ? undefined : metadata,
+      signal,
     );
     entries.push(entry);
     if (entry.error) break;

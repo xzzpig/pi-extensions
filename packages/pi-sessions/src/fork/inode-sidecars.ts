@@ -1,7 +1,7 @@
 import { existsSync, lstatSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { archiveRoot } from "../paths.ts";
-import { resolveArchiveLocation } from "./storage/config.ts";
+import { mountedArchiveRoot } from "./storage/config.ts";
 import {
   readSidecar,
   rebuildSidecarSync,
@@ -28,7 +28,7 @@ export function revokeSharedSidecars(
   let remote = false;
   try {
     remote =
-      resolveArchiveLocation({ validateOverlap: false }).kind === "rclone";
+      mountedArchiveRoot() === undefined;
   } catch {
     /* invalid configuration is rejected by the caller's root checks */
   }

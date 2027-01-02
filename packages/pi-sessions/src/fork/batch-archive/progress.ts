@@ -52,11 +52,7 @@ const UNIT_LABELS: Record<BatchProgressUnit, [string, string]> = {
 const STOPPING_LABEL = "Stopping: no new trees will start";
 
 function previewVerifyScope(event: BatchProgressEvent): string | undefined {
-  if (
-    event.phase !== "preview" ||
-    event.action !== "verify" ||
-    !event.path
-  )
+  if (event.phase !== "preview" || event.action !== "verify" || !event.path)
     return undefined;
   const name = basename(event.path);
   const scope = name.endsWith(".jsonl") ? basename(dirname(event.path)) : name;
@@ -244,7 +240,11 @@ export class BatchProgressPanel<T> implements Component {
     const display = this.display;
     let label: string;
     if (display) label = formatProgressAction(display);
-    else label = this.options.phase === "preview" ? "Preparing batch" : "Starting archive";
+    else
+      label =
+        this.options.phase === "preview"
+          ? "Preparing batch"
+          : "Starting archive";
     const seconds = `${elapsed}s`;
     const metrics = display
       ? [
@@ -307,8 +307,7 @@ export function createStatusReporter(
       if (text === last) return;
       last = text;
       if (canStatus) ctx.ui.setStatus(key, text);
-      else if (typeof ctx.ui.notify === "function")
-        ctx.ui.notify(text, "info");
+      else if (typeof ctx.ui.notify === "function") ctx.ui.notify(text, "info");
     },
     clear() {
       last = undefined;
@@ -317,7 +316,62 @@ export function createStatusReporter(
   };
 }
 
+import type { ArchiveFactory } from "../storage/factory.ts";
+import { preview, previewSummary, releaseBatchIndex } from "./plan.ts";
+import { execute } from "./execute.ts";
+
+type Runner = Pick<
+  BatchRunner,
+  "preview" | "execute" | "stop" | "close" | "closed"
+>;
+/** Explicit in-package factories cannot cross MessagePort. Use the same handlers and permit boundary. */
+function injectedRunner(
+  factory: ArchiveFactory,
+  request: BatchRequestData,
+  host: HostSnapshotProvider,
+  progress: BatchProgressListener,
+): Runner {
+  let batch: Awaited<ReturnType<typeof preview>> | undefined;
+  let stopped = false;
+  return {
+    async preview() {
+      batch = await preview(
+        { ...request, current: () => host.snapshot("current").current },
+        { factory, host, progress },
+      );
+      if (stopped) throw new BatchCancelledError();
+      return previewSummary(batch);
+    },
+    async execute() {
+      if (!batch) throw new Error("Batch preview has not completed");
+      const approved = batch;
+      batch = undefined;
+      const result = await execute(approved, {
+        factory,
+        host,
+        progress,
+        permits: {
+          async acquire() {
+            return stopped
+              ? { allowed: false, reason: "stopped" }
+              : { allowed: true };
+          },
+        },
+      });
+      return { ...result, reasons: [...result.reasons] };
+    },
+    stop() {
+      stopped = true;
+    },
+    async close() {
+      if (batch) releaseBatchIndex(batch.index);
+      batch = undefined;
+    },
+    closed: Promise.resolve(),
+  };
+}
 export interface BatchUiControllerOptions {
+  factory?: ArchiveFactory;
   ctx: ExtensionCommandContext;
   request: BatchRequestData;
   host: HostSnapshotProvider;
@@ -328,7 +382,8 @@ export class BatchUiController {
   private readonly ctx: ExtensionCommandContext;
   private readonly request: BatchRequestData;
   private readonly host: HostSnapshotProvider;
-  private runner?: BatchRunner;
+  private runner?: Runner;
+  private readonly factory?: ArchiveFactory;
   private headless = false;
   private activeProgress?: BatchProgressListener;
   private status?: StatusReporter;
@@ -336,6 +391,7 @@ export class BatchUiController {
   private closed = false;
 
   constructor(options: BatchUiControllerOptions) {
+    this.factory = options.factory;
     this.ctx = options.ctx;
     this.request = options.request;
     this.host = options.host;
@@ -345,13 +401,20 @@ export class BatchUiController {
     this.activeProgress?.(event);
   };
 
-  private ensureRunner(): BatchRunner {
+  private ensureRunner(): Runner {
     if (!this.runner) {
-      this.runner = startBatchRunner({
-        request: this.request,
-        host: this.host,
-        progress: this.emitProgress,
-      });
+      this.runner = this.factory
+        ? injectedRunner(
+            this.factory,
+            this.request,
+            this.host,
+            this.emitProgress,
+          )
+        : startBatchRunner({
+            request: this.request,
+            host: this.host,
+            progress: this.emitProgress,
+          });
     }
     return this.runner;
   }

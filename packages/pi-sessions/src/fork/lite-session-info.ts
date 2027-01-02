@@ -62,6 +62,7 @@ export interface LiteSessionInfo {
     ino: number;
     size: number;
     mtimeMs: number;
+    ctimeMs?: number;
   };
   stats: { retainedMessageTextChars: number };
 }
@@ -234,6 +235,7 @@ function createAccumulator(
   fileMtime: Date,
   root?: string,
   onParent?: (parent: string) => void,
+  completeFirstEntry = false,
 ) {
   let header:
     | {
@@ -245,6 +247,8 @@ function createAccumulator(
       }
     | undefined;
   let name: string | undefined;
+  let firstEntryId: string | undefined;
+  let seenEntry = false;
   let count = 0;
   let firstMessage: string | undefined;
   const retained = new MessageTextRetention();
@@ -273,6 +277,10 @@ function createAccumulator(
       header = entry;
       if (typeof entry.parentSession === "string") onParent?.(entry.parentSession);
       return;
+    }
+    if (completeFirstEntry && !seenEntry) {
+      seenEntry = true;
+      if (entry.type !== "session" && typeof entry.id === "string") firstEntryId = entry.id;
     }
     if (entry.type === "session_info") {
       if (entry.name != null && typeof entry.name !== "string") {
@@ -370,7 +378,7 @@ function createAccumulator(
         activitySource: lastActivity && lastActivity > 0 ? "message" : Number.isFinite(headerTime) ? "header" : "mtime",
         messageCount: count,
         firstMessage,
-        firstEntryId: readFirstEntryId(key, root),
+        firstEntryId: completeFirstEntry ? firstEntryId : readFirstEntryId(key, root),
         uncertifiableTail: badTail,
         identity,
         stats: { retainedMessageTextChars: retained.peak },
@@ -384,7 +392,7 @@ function createAccumulator(
 export function readLiteSessionInfoSync(
   path: string,
   root: string,
-  options?: { strictIO?: boolean; onParent?: (parent: string) => void },
+  options?: { strictIO?: boolean; onParent?: (parent: string) => void; completeFirstEntry?: boolean },
 ): LiteSessionInfo | undefined {
   const key = resolve(path);
   let fd: number | undefined;
@@ -404,6 +412,7 @@ export function readLiteSessionInfoSync(
       ino: stat.ino,
       size: stat.size,
       mtimeMs: stat.mtimeMs,
+      ctimeMs: stat.ctimeMs,
     };
     cache.delete(key);
     const scanId = String(++nextScan),
@@ -412,7 +421,7 @@ export function readLiteSessionInfoSync(
     fd = openVerified(key, constants.O_RDONLY, { path: key, ...identity });
     const rootPath = realpathSync(root),
       buffer = Buffer.alloc(64 * 1024);
-    const accumulator = createAccumulator(key, identity, stat.mtime, root, options?.onParent);
+    const accumulator = createAccumulator(key, identity, stat.mtime, root, options?.onParent, options?.completeFirstEntry);
     const splitter = new JsonlLineSplitter({
       decoder: createTextDecoder({ ignoreBOM: true }),
       onLine(line, tail) {
@@ -496,6 +505,7 @@ export async function readLiteSessionInfo(
       ino: stat.ino,
       size: stat.size,
       mtimeMs: stat.mtimeMs,
+      ctimeMs: stat.ctimeMs,
     };
   } catch {
     return undefined;

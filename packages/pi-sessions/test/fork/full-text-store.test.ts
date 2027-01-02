@@ -1,3 +1,4 @@
+import {fileSnapshot, observationFor, type RemoteSessionRef} from "../../src/fork/storage/file-snapshot.ts";
 import assert from "node:assert/strict";
 import {
   readFileSync,
@@ -26,7 +27,7 @@ import {
   RemoteSummaryUseError,
 } from "../../src/fork/storage/browse-summary-cache.ts";
 import { cwdDirName } from "../../src/paths.ts";
-import type { RemoteSessionRef } from "../../src/types.ts";
+
 import type { RemoteSummary } from "../../src/fork/storage/remote.ts";
 function env(fn: (dir: string) => Promise<void>): Promise<void> {
   const dir = mkdtempSync(join(tmpdir(), "full-text-store-")),
@@ -819,7 +820,7 @@ test("delete reports both successful session count and late replacement refusal"
       },
     });
     try {
-      const result = deleteSession(
+      const result = await deleteSession(
         {
           sessionManager: { getSessionFile: () => undefined },
           ui: { notify: (s: string) => notices.push(s) },
@@ -944,7 +945,7 @@ test("Full scans long multi-block local and remote bodies without repeated prefi
       archived: true,
       archiveDate: new Date("2025-01-01T00:00:00.000Z"),
       actionable: true,
-      remote: { location, layout, summary },
+      observation: observationFor({location,layout,summary} as RemoteSessionRef),
     } as never;
     const data = Buffer.from(fileText);
     for (const chunkSize of [16 * 1024, 64 * 1024, 128 * 1024]) {
@@ -1241,7 +1242,7 @@ test("same-fingerprint alias replacement and remote snapshot changes reject stal
       archived: true,
       archiveDate: new Date("2025-01-01T00:00:00.000Z"),
       actionable: true,
-      remote: { location, layout, summary },
+      observation: observationFor({location,layout,summary} as RemoteSessionRef),
     } as never;
     let remoteBody = oldText;
     const client = {
@@ -1264,7 +1265,7 @@ test("same-fingerprint alias replacement and remote snapshot changes reject stal
 
     const remote2 = {
       ...(remote1 as Record<string, unknown>),
-      remote: { ...(remote1 as { remote: object }).remote },
+      observation:observationFor({...fileSnapshot((remote1 as {observation:object}).observation)}),
     } as never;
     const remoteRound2 = remoteStore.beginVerificationRound();
     assert.equal(remoteStore.verifyCached(remote2), false);
@@ -1374,7 +1375,7 @@ test("reused browse summaries are re-read before cached remote bodies are used",
       archived: true,
       archiveDate: new Date("2025-01-01T00:00:00.000Z"),
       actionable: true,
-      remote,
+      observation:observationFor(remote as RemoteSessionRef),
     } as never;
     let freshSummary = baseSummary;
     let catSummaryCalls = 0;
@@ -1545,7 +1546,7 @@ test("cold remote scans compare reused summaries before reading bodies", async (
       archived: true,
       archiveDate: new Date("2025-01-01T00:00:00.000Z"),
       actionable: true,
-      remote,
+      observation:observationFor(remote as RemoteSessionRef),
     } as never;
     let freshSummary: RemoteSummary = {
       ...summary,
@@ -1650,7 +1651,7 @@ test("stale async verifyCachedRemote failures do not clear a newer pass for the 
       archived: true,
       archiveDate: new Date("2025-01-01T00:00:00.000Z"),
       actionable: true,
-      remote,
+      observation:observationFor(remote as RemoteSessionRef),
     } as never;
     let catStreamCalls = 0;
     let catCalls = 0;
@@ -1776,7 +1777,7 @@ test("late verifyCachedRemote completion does not revoke a newer same-fingerprin
         archived: true,
         archiveDate: new Date("2025-01-01T00:00:00.000Z"),
         actionable: true,
-        remote,
+        observation:observationFor(remote as RemoteSessionRef),
       }) as never;
 
     for (const outcome of ["success", "failure"] as const) {
@@ -1916,7 +1917,7 @@ test("forgetting an old remote reference revokes only its in-flight scan and pre
         archived: true,
         archiveDate: new Date("2025-01-01T00:00:00.000Z"),
         actionable: true,
-        remote,
+        observation:observationFor(remote as RemoteSessionRef),
       }) as never;
 
     let catStreamCalls = 0;
@@ -1965,7 +1966,7 @@ test("forgetting an old remote reference revokes only its in-flight scan and pre
     const recordOld = makeRecord(remoteOld);
     const oldScan = store.scan(recordOld);
     await firstStartedPromise;
-    store.forgetRemoteBody(remoteOld);
+    store.forgetRemoteBody(observationFor(remoteOld));
     releaseFirst();
     assert.equal(await oldScan, undefined);
     assert.equal(store.size, 0);
@@ -1977,7 +1978,7 @@ test("forgetting an old remote reference revokes only its in-flight scan and pre
     await secondStartedPromise;
     // Forgetting the old reference must leave the newer same-fingerprint
     // reference's in-flight scan alive.
-    store.forgetRemoteBody(remoteOld);
+    store.forgetRemoteBody(observationFor(remoteOld));
     releaseSecond();
     assert.equal(await newScan, "stale-body-token");
     assert.equal(store.size, 1);

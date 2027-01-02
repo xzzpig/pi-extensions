@@ -6,21 +6,6 @@
  * other.
  */
 import type { SessionInfo } from "@earendil-works/pi-coding-agent";
-import type { RcloneArchiveLocation } from "./fork/storage/config.ts";
-import type {
-  RemoteSessionLayout,
-  RemoteSummary,
-} from "./fork/storage/remote.ts";
-
-/** Remote archive facts attached to catalog rows backed by an rclone location. */
-export interface RemoteSessionRef {
-  location: RcloneArchiveLocation;
-  layout: RemoteSessionLayout;
-  summary?: RemoteSummary;
-  error?: string;
-  jsonl?: { size?: number; modTime?: string; version?: string };
-  summaryFile?: { size?: number; modTime?: string; version?: string };
-}
 
 /** Which sessions the picker loads: this working directory or every one. */
 export type Scope = "current" | "all";
@@ -53,13 +38,17 @@ export type SessionRelation = "fork" | "subagent";
 
 /** A loaded session file plus what the archive tree knows about it. */
 export interface SessionRecord {
+	archiveRef?: import("./fork/storage/backend.ts").ArchivedSessionRef;
+	archiveTarget?: import("./fork/storage/backend.ts").SessionArchiveBackend;
+	archiveBackend?: import("./fork/storage/backend.ts").SessionArchiveBackend;
 	/** Original header identity and searchable preview, when provided by the catalog. */
 	rawId?: string | number | boolean | null;
 	titleText?: string;
 	resolvedParentPath?: string | null;
 	physicalIdentity?: { realPath: string; dev: number; ino: number; size: number; mtimeMs: number };
-	/** Present for rows backed by the configured remote archive. */
-	remote?: RemoteSessionRef;
+	/** Opaque observation for deferred verification; never an archive address. */
+	observation?: import("./fork/storage/backend.ts").ArchiveObservation;
+	archiveError?: string;
 	/** False for display-only remote rows whose summary or payload is invalid. */
 	actionable?: boolean;
 	info: SessionInfo;
